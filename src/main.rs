@@ -23,6 +23,8 @@ pub mod sse_handlers;
 pub mod open_sse_handlers;
 #[path = "../open-sse/executors/index.rs"]
 pub mod open_sse_executors;
+#[path = "../open-sse/translator/index.rs"]
+pub mod open_sse_translator;
 
 
 
