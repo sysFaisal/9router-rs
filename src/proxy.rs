@@ -4,8 +4,8 @@
 use std::path::Path;
 
 use axum::{
-    extract::Path as AxumPath,
-    http::StatusCode,
+    extract::{Path as AxumPath, State},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Json},
     routing::{any, get},
     Router,
@@ -39,6 +39,54 @@ async fn health() -> impl IntoResponse {
     Json(json!({ "status": "ok" }))
 }
 
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    let raw = headers.get("cookie")?.to_str().ok()?;
+    for part in raw.split(';') {
+        let part = part.trim();
+        if let Some((k, v)) = part.split_once('=') {
+            if k.trim() == name {
+                return Some(v.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+// Gate local-only setara dashboardGuard.js canAccessLocalOnlyRoute:
+// CLI token valid ATAU (isLocalRequest + authenticated).
+// ponytail: port machineId (shared/utils/machineId.rs) belum landed, jadi
+// cabang CLI token sengaja selalu false (fail-closed) sampai port itu masuk;
+// gate JWT+local sudah aktif penuh. Route LOCAL_ONLY_PATHS lain menyusul
+// bersama wiring-nya.
+async fn reset_password_gated(
+    State(store): State<auth_api::DbSettingsStore>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    use auth_api::SettingsStore as _;
+    let cli_token_ok = false;
+    let jwt_ok = crate::auth::dashboardSession::verify_dashboard_auth_token(
+        cookie_value(&headers, crate::auth::dashboardSession::AUTH_TOKEN_COOKIE).as_deref(),
+    );
+    let authenticated = jwt_ok
+        || store
+            .get_settings()
+            .await
+            .ok()
+            .and_then(|s| s.get("requireLogin").and_then(|v| v.as_bool()))
+            .map(|b| !b)
+            .unwrap_or(false);
+    let local_ok = auth_api::resolve_local_request(&headers) && authenticated;
+    if cli_token_ok || local_ok {
+        auth_api::reset_password::post(State(store)).await.into_response()
+    } else {
+        (
+            StatusCode::FORBIDDEN,
+            Json(json!({ "error": "Local only: CLI token required" })),
+        )
+            .into_response()
+    }
+}
+
 async fn spa_not_built() -> impl IntoResponse {
     (StatusCode::OK, "frontend belum di-build")
 }
@@ -57,7 +105,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/login", axum::routing::post(auth_api::login::post::<auth_api::DbSettingsStore>))
         .route("/api/auth/logout", axum::routing::post(auth_api::logout::post))
         .route("/api/auth/status", get(auth_api::status::get::<auth_api::DbSettingsStore>))
-        .route("/api/auth/reset-password", axum::routing::post(auth_api::reset_password::post::<auth_api::DbSettingsStore>))
+        .route("/api/auth/reset-password", axum::routing::post(reset_password_gated))
         .route("/api/auth/oidc/start", get(auth_api::oidc_start::get::<auth_api::DbSettingsStore>))
         .route("/api/auth/oidc/callback", get(auth_api::oidc_callback::get::<auth_api::DbSettingsStore>))
         .route("/api/auth/oidc/test", axum::routing::post(auth_api::oidc_test::post::<auth_api::DbSettingsStore>))
