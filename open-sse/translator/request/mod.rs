@@ -4,3 +4,5 @@
 
 #[path = "openai-responses.rs"]
 pub mod openai_responses;
+#[path = "gemini-to-openai.rs"]
+pub mod gemini_to_openai;

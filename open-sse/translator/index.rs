@@ -61,6 +61,8 @@ pub mod concerns_tool_call;
 pub mod concerns_thinking_unified;
 #[path = "concerns/chunk.rs"]
 pub mod concerns_chunk;
+#[path = "concerns/image.rs"]
+pub mod concerns_image;
 #[path = "concerns/json.rs"]
 pub mod concerns_json;
 #[path = "concerns/message.rs"]
@@ -199,6 +201,8 @@ pub fn init_translators() {
     register_request_openai_responses();
     register_response_claude_openai();
     register_response_openai_claude();
+    crate::open_sse_translator::request::gemini_to_openai::register_gemini_openai_request();
+    crate::open_sse_translator::response::gemini_to_openai::register_gemini_openai_response();
     register_response_openai_responses();
 }
 
