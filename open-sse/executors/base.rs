@@ -1,0 +1,619 @@
+//! Port dari 9router `open-sse/executors/base.js`.
+//!
+//! `BaseExecutor` asal adalah kelas JS; di Rust port menjadi struct
+//! [`BaseExecutor`] yang menyimpan provider + transport registry asal.
+//! Method yang di-override subclass di JS (`build_url`, `build_headers`,
+//! `transform_request`, `refresh_credentials`) diteruskan sebagai closure
+//! pada [`BaseExecutor::execute_with`] supaya perilaku `execute` asal
+//! dipertahankan 1:1 tanpa hierarki inheritance. `DefaultExecutor`
+//! menyuplai closure-nya dari `super::default`.
+//!
+//! Perbedaan yang dipaksa bahasa (PLAN.md prinsip 5):
+//! - `proxyAwareFetch` / `AbortSignal` / `directFetch` / `proxyOptions`
+//!   belum diport; request dikirim dengan `reqwest::Client` dan gate
+//!   connect-timeout memakai `tokio::time::timeout`. Delay retry memakai
+//!   `tokio::time::sleep`.
+//! - `shouldRefreshCredentials` (`services/oauthCredentialManager.js`) belum
+//!   ada di tree Rust; [`BaseExecutor::needs_refresh`] mengembalikan `false`
+//!   (ponytail: sambungkan saat token-refresh Fase 5 masuk).
+//! - Header disimpan sebagai [`Headers`] (vec terurut) agar urutan penyisipan
+//!   mengikuti object JS asal; konversi ke `reqwest::header::HeaderMap`
+//!   terjadi tepat sebelum fetch.
+
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use serde_json::{json, Value as JsonValue};
+
+// --- config/runtimeConfig.js (nilai yang dipakai base.js asal) ---
+
+/// `HTTP_STATUS` (runtimeConfig.js).
+pub const HTTP_STATUS: &[(u16, &str)] = &[
+    (400, "BAD_REQUEST"),
+    (401, "UNAUTHORIZED"),
+    (402, "PAYMENT_REQUIRED"),
+    (403, "FORBIDDEN"),
+    (404, "NOT_FOUND"),
+    (406, "NOT_ACCEPTABLE"),
+    (408, "REQUEST_TIMEOUT"),
+    (429, "RATE_LIMITED"),
+    (500, "SERVER_ERROR"),
+    (502, "BAD_GATEWAY"),
+    (503, "SERVICE_UNAVAILABLE"),
+    (504, "GATEWAY_TIMEOUT"),
+];
+
+pub fn http_status(name: &str) -> Option<u16> {
+    HTTP_STATUS.iter().find(|(_, n)| *n == name).map(|(c, _)| *c)
+}
+
+/// `RETRY_CONFIG.delayMs` (runtimeConfig.js) — fallback `resolveRetryEntry`.
+pub const RETRY_CONFIG_DELAY_MS: u64 = 2000;
+
+/// `DEFAULT_RETRY_CONFIG` (runtimeConfig.js), status -> (attempts, delayMs).
+pub const DEFAULT_RETRY_CONFIG: &[(u16, u32, u64)] = &[
+    (429, 0, 0),
+    (502, 3, 3000),
+    (503, 3, 2000),
+    (504, 2, 3000),
+];
+
+/// `FETCH_CONNECT_TIMEOUT_MS` (runtimeConfig.js, env-or-default 60s).
+pub fn fetch_connect_timeout_ms() -> u64 {
+    std::env::var("FETCH_CONNECT_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(60_000)
+}
+
+/// `resolveRetryEntry(entry)`: null -> 0 attempts; number -> attempts dengan
+/// delay default; object -> attempts/delayMs apa adanya (delayMs default bila
+/// absen).
+pub fn resolve_retry_entry(entry: Option<&JsonValue>) -> (u32, u64) {
+    match entry {
+        None => (0, RETRY_CONFIG_DELAY_MS),
+        Some(v) => match v.as_u64() {
+            Some(n) => (n as u32, RETRY_CONFIG_DELAY_MS),
+            None => {
+                let attempts = v.get("attempts").and_then(JsonValue::as_u64).unwrap_or(0) as u32;
+                let delay_ms = v
+                    .get("delayMs")
+                    .and_then(JsonValue::as_u64)
+                    .unwrap_or(RETRY_CONFIG_DELAY_MS);
+                (attempts, delay_ms)
+            }
+        },
+    }
+}
+
+/// `ANTHROPIC_API_VERSION` (providers/shared.js) — dipakai `build_headers`
+/// cabang anthropic-compatible.
+pub const ANTHROPIC_API_VERSION: &str = "2023-06-01";
+
+/// `OPENAI_COMPAT_BASE` (providers/shared.js).
+pub const OPENAI_COMPAT_BASE: &str = "https://api.openai.com/v1";
+
+/// `ANTHROPIC_COMPAT_BASE` (providers/shared.js).
+pub const ANTHROPIC_COMPAT_BASE: &str = "https://api.anthropic.com/v1";
+
+/// `resolveOpenAICompatibleApiType` (services/provider.js): `apiType` tersimpan
+/// menang; fallback substring `responses` pada id node.
+pub fn resolve_openai_compatible_api_type(provider: &str, credentials: &JsonValue) -> &'static str {
+    match credentials
+        .get("providerSpecificData")
+        .and_then(|d| d.get("apiType"))
+        .and_then(JsonValue::as_str)
+    {
+        Some("chat") => "chat",
+        Some("responses") => "responses",
+        _ => {
+            if provider.contains("responses") {
+                "responses"
+            } else {
+                "chat"
+            }
+        }
+    }
+}
+
+// --- konstruksi header (urut sisip, key case-sensitive seperti object JS) ---
+
+/// Daftar header terurut (cerminan object JS `headers`).
+#[derive(Debug, Clone, Default)]
+pub struct Headers(pub Vec<(String, String)>);
+
+impl Headers {
+    pub fn new() -> Self {
+        Headers(Vec::new())
+    }
+    /// `headers[key] = value` (JS: assignment menimpa nilai, urutan tetap posisi pertama).
+    pub fn set(&mut self, key: &str, value: &str) {
+        if let Some((_, v)) = self.0.iter_mut().find(|(k, _)| k == key) {
+            *v = value.to_string();
+        } else {
+            self.0.push((key.to_string(), value.to_string()));
+        }
+    }
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+    pub fn contains(&self, key: &str) -> bool {
+        self.0.iter().any(|(k, _)| k == key)
+    }
+    /// `delete headers[key]`.
+    pub fn remove(&mut self, key: &str) {
+        self.0.retain(|(k, _)| k != key);
+    }
+    /// Gabung object JS (`Object.assign(headers, other)`): key yang sudah ada
+    /// ditimpa nilainya, key baru ditambahkan di akhir.
+    pub fn assign(&mut self, other: &Headers) {
+        for (k, v) in &other.0 {
+            self.set(k, v);
+        }
+    }
+    pub fn to_header_map(&self) -> Result<reqwest::header::HeaderMap, String> {
+        let mut map = reqwest::header::HeaderMap::new();
+        for (k, v) in &self.0 {
+            let name = reqwest::header::HeaderName::from_bytes(k.as_bytes())
+                .map_err(|e| format!("invalid header name {k:?}: {e}"))?;
+            let val = reqwest::header::HeaderValue::from_str(v)
+                .map_err(|e| format!("invalid header value for {k:?}: {e}"))?;
+            map.append(name, val);
+        }
+        Ok(map)
+    }
+}
+
+/// Baca object header JSON (`{"X-Header": "value"}`) menjadi [`Headers`] terurut.
+pub fn headers_from_json(value: Option<&JsonValue>) -> Headers {
+    let mut headers = Headers::new();
+    if let Some(obj) = value.and_then(JsonValue::as_object) {
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() {
+                headers.set(k, s);
+            }
+        }
+    }
+    headers
+}
+
+/// `dbg("FETCH", ...)` asal: tulis ke tracing hanya bila `DEBUG_FETCH` ada.
+fn dbg_fetch(message: &str) {
+    if std::env::var("DEBUG_FETCH").is_ok() {
+        tracing::debug!(target: "FETCH", "{message}");
+    }
+}
+
+/// Baca string credential (key camelCase asal). Non-string / kosong = tidak ada.
+pub fn credential_str<'a>(credentials: &'a JsonValue, key: &str) -> Option<&'a str> {
+    credentials
+        .get(key)
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// Argumen `execute(...)` JS (`{ model, body, stream, credentials, ... }`).
+pub struct ExecuteArgs<'a> {
+    pub model: &'a str,
+    pub body: &'a JsonValue,
+    pub stream: bool,
+    pub credentials: &'a JsonValue,
+    /// `providerOverrides.headers` — menang atas header registry.
+    pub provider_overrides: Option<&'a JsonValue>,
+}
+
+/// Hasil `execute` JS: `{ response, url, headers, transformedBody }`.
+pub struct ExecuteResult {
+    pub response: reqwest::Response,
+    pub url: String,
+    pub headers: Headers,
+    pub transformed_body: JsonValue,
+}
+
+/// `BaseExecutor` (base.js). `config` = `transport` registry provider
+/// (`PROVIDERS[provider]` di asal; `registry::by_id(provider).transport()` di
+/// Rust), disimpan sebagai JSON terkonversi dari `registry::Value`.
+#[derive(Clone)]
+pub struct BaseExecutor {
+    pub provider: String,
+    pub config: Option<JsonValue>,
+    pub no_auth: bool,
+}
+
+impl BaseExecutor {
+    pub fn new(provider: &str, config: Option<JsonValue>) -> Self {
+        let no_auth = config
+            .as_ref()
+            .and_then(|c| c.get("noAuth"))
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false);
+        BaseExecutor {
+            provider: provider.to_string(),
+            config,
+            no_auth,
+        }
+    }
+
+    pub fn get_provider(&self) -> &str {
+        &self.provider
+    }
+
+    pub fn cfg(&self, key: &str) -> Option<&JsonValue> {
+        self.config.as_ref().and_then(|c| c.get(key))
+    }
+
+    pub fn cfg_str(&self, key: &str) -> Option<&str> {
+        self.cfg(key).and_then(JsonValue::as_str)
+    }
+
+    /// `getBaseUrls()`.
+    pub fn get_base_urls(&self) -> Vec<String> {
+        if let Some(arr) = self.cfg("baseUrls").and_then(JsonValue::as_array) {
+            return arr.iter().filter_map(JsonValue::as_str).map(str::to_string).collect();
+        }
+        match self.cfg_str("baseUrl") {
+            Some(u) => vec![u.to_string()],
+            None => Vec::new(),
+        }
+    }
+
+    /// `getFallbackCount()`.
+    pub fn get_fallback_count(&self) -> usize {
+        let count = self.get_base_urls().len();
+        if count == 0 { 1 } else { count }
+    }
+
+    /// `buildUrl` base (di-override `DefaultExecutor`).
+    pub fn build_url(
+        &self,
+        _model: &str,
+        _stream: bool,
+        url_index: usize,
+        credentials: &JsonValue,
+    ) -> Result<String, String> {
+        if self.provider.starts_with("openai-compatible-") {
+            let base_url = credentials
+                .get("providerSpecificData")
+                .and_then(|d| d.get("baseUrl"))
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(OPENAI_COMPAT_BASE);
+            let normalized = strip_one_trailing_slash(base_url);
+            let path = if resolve_openai_compatible_api_type(&self.provider, credentials) == "responses" {
+                "/responses"
+            } else {
+                "/chat/completions"
+            };
+            return Ok(format!("{normalized}{path}"));
+        }
+        if self.provider.starts_with("anthropic-compatible-") {
+            let base_url = credentials
+                .get("providerSpecificData")
+                .and_then(|d| d.get("baseUrl"))
+                .and_then(JsonValue::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(ANTHROPIC_COMPAT_BASE);
+            let normalized = strip_one_trailing_slash(base_url);
+            return Ok(format!("{normalized}/messages"));
+        }
+        let base_urls = self.get_base_urls();
+        match base_urls.get(url_index).or_else(|| base_urls.first()) {
+            Some(u) => Ok(u.clone()),
+            None => match self.cfg_str("baseUrl") {
+                Some(u) => Ok(u.to_string()),
+                None => Err(format!("provider {} has no baseUrl in registry", self.provider)),
+            },
+        }
+    }
+
+    /// `buildHeaders` base (di-override `DefaultExecutor`).
+    pub fn build_headers(&self, credentials: &JsonValue, stream: bool) -> Headers {
+        let mut headers = Headers::new();
+        headers.set("Content-Type", "application/json");
+        headers.assign(&headers_from_json(self.cfg("headers")));
+
+        if self.provider.starts_with("anthropic-compatible-") {
+            // Anthropic-compatible providers use x-api-key header
+            if let Some(api_key) = credential_str(credentials, "apiKey") {
+                headers.set("x-api-key", api_key);
+            } else if let Some(token) = credential_str(credentials, "accessToken") {
+                headers.set("Authorization", &format!("Bearer {token}"));
+            }
+            if !headers.contains("anthropic-version") {
+                headers.set("anthropic-version", ANTHROPIC_API_VERSION);
+            }
+        } else {
+            // Standard Bearer token auth for other providers
+            if let Some(token) = credential_str(credentials, "accessToken") {
+                headers.set("Authorization", &format!("Bearer {token}"));
+            } else if let Some(api_key) = credential_str(credentials, "apiKey") {
+                headers.set("Authorization", &format!("Bearer {api_key}"));
+            }
+        }
+
+        if stream {
+            headers.set("Accept", "text/event-stream");
+        }
+
+        headers
+    }
+
+    /// `transformRequest` base: identity (di-override subclass).
+    pub fn transform_request(
+        &self,
+        _model: &str,
+        body: &JsonValue,
+        _stream: bool,
+        _credentials: &JsonValue,
+    ) -> JsonValue {
+        body.clone()
+    }
+
+    /// `shouldRetry(status, urlIndex)`.
+    pub fn should_retry(&self, status: u16, url_index: usize) -> bool {
+        status == 429 && url_index + 1 < self.get_fallback_count()
+    }
+
+    /// `refreshCredentials` base: selalu `None` (di-override subclass).
+    pub async fn refresh_credentials(&self, _credentials: &JsonValue) -> Option<JsonValue> {
+        None
+    }
+
+    /// `needsRefresh(credentials)`: `shouldRefreshCredentials` belum diport.
+    /// ponytail: selalu false sampai Fase 5 token-refresh masuk.
+    pub fn needs_refresh(&self, _credentials: &JsonValue) -> bool {
+        false
+    }
+
+    /// `parseError(response, bodyText)`.
+    pub fn parse_error(status: u16, body_text: &str) -> JsonValue {
+        let message = if body_text.is_empty() {
+            format!("HTTP {status}")
+        } else {
+            body_text.to_string()
+        };
+        json!({ "status": status, "message": message })
+    }
+
+    /// `execute(...)` base.js 1:1 (fetch loop + retry/fallback).
+    ///
+    /// `build_url`/`build_headers`/`transform_request` adalah closure yang
+    /// di-supply subclass (JS method override).
+    ///
+    /// ponytail: hook subclass opsional di JS (`beforeUpstreamFetch`,
+    /// `beforeUpstreamRetry`, `computeRetryDelay`, `directFetch`,
+    /// `proxyOptions`/`forceFreshSocket`, `signal` abort) belum dipasangkan
+    /// di slice ini — `DefaultExecutor` asal tidak mendefinisikannya, jadi
+    /// loop di sini setara untuk jalur yang dipakai default. Tambahkan
+    /// parameter closure bila executor khusus yang membutuhkannya masuk.
+    pub async fn execute_with<F, G, H>(
+        &self,
+        args: ExecuteArgs<'_>,
+        build_url: F,
+        build_headers: G,
+        transform_request: H,
+    ) -> Result<ExecuteResult, String>
+    where
+        F: Fn(&str, bool, usize, &JsonValue) -> Result<String, String>,
+        G: Fn(&JsonValue, bool, &str, &str, &JsonValue) -> Result<Headers, String>,
+        H: Fn(&str, &JsonValue, bool, &JsonValue) -> JsonValue,
+    {
+        let fallback_count = self.get_fallback_count();
+        let mut last_error: Option<String> = None;
+        let mut last_status: u16 = 0;
+        let mut retry_attempts_by_url: HashMap<usize, u32> = HashMap::new();
+        // ponytail: forceFreshSocketByUrl di JS memaksa socket baru pada retry
+        // 502; Client reqwest baru per attempt di bawah memberi efek yang sama.
+        let _force_fresh_socket_by_url: HashMap<usize, bool> = HashMap::new();
+
+        // Merge default retry config with provider-specific config
+        let provider_retry = self.cfg("retry").cloned();
+        let retry_entry = |status_key: u16| -> (u32, u64) {
+            if let Some(entry) = provider_retry.as_ref().and_then(|r| r.get(status_key.to_string())) {
+                return resolve_retry_entry(Some(entry));
+            }
+            match DEFAULT_RETRY_CONFIG.iter().find(|(s, _, _)| *s == status_key) {
+                Some((_, attempts, delay_ms)) => (*attempts, *delay_ms),
+                None => resolve_retry_entry(None),
+            }
+        };
+
+        // `url_index` sebagai i64 agar `urlIndex--` di JS bisa -1 sesaat.
+        let mut url_index: i64 = 0;
+        while url_index >= 0 && (url_index as usize) < fallback_count {
+            let url_index_usize = url_index as usize;
+            let url = build_url(args.model, args.stream, url_index_usize, args.credentials)
+                .map_err(|e| format!("build url failed for {}: {e}", self.provider))?;
+            let transformed_body = transform_request(args.model, args.body, args.stream, args.credentials);
+            let mut headers = build_headers(args.credentials, args.stream, &url, args.model, &transformed_body)?;
+            // User per-provider override wins over registry headers
+            if let Some(overrides) = args.provider_overrides {
+                headers.assign(&headers_from_json(overrides.get("headers")));
+            }
+
+            retry_attempts_by_url.entry(url_index_usize).or_insert(0);
+
+            // Abort if upstream doesn't return response headers within connection timeout
+            let timeout_ms = self
+                .cfg("timeoutMs")
+                .and_then(JsonValue::as_u64)
+                .filter(|n| *n > 0)
+                .unwrap_or_else(fetch_connect_timeout_ms);
+
+            let body_str = serde_json::to_string(&transformed_body)
+                .map_err(|e| format!("serialize request body: {e}"))?;
+            let fetch_t0 = std::time::Instant::now();
+            dbg_fetch(&format!(
+                "{} → {url} | body={}B | connectTimeout={timeout_ms}ms",
+                self.provider.to_uppercase(),
+                body_str.len()
+            ));
+
+            // Schedule retry via retryConfig[statusKey]. Returns Some(waitMs)
+            // when caller should `urlIndex--; continue`.
+            let try_retry = |status_key: u16,
+                             reason: &str,
+                             retry_attempts_by_url: &mut HashMap<usize, u32>|
+             -> Option<u64> {
+                let (attempts, delay_ms) = retry_entry(status_key);
+                let used = *retry_attempts_by_url.get(&url_index_usize).unwrap_or(&0);
+                if attempts == 0 || used >= attempts {
+                    return None;
+                }
+                *retry_attempts_by_url.entry(url_index_usize).or_insert(used) += 1;
+                let now = retry_attempts_by_url[&url_index_usize];
+                tracing::debug!(target: "RETRY", "{reason} retry {now}/{attempts} after {}s", delay_ms as f64 / 1000.0);
+                Some(delay_ms)
+            };
+
+            let headers_map = headers.to_header_map()?;
+            let send_result = async {
+                let client = reqwest::Client::new();
+                client
+                    .post(&url)
+                    .headers(headers_map)
+                    .body(body_str.clone())
+                    .send()
+                    .await
+                    .map_err(|e| format!("upstream request failed: {e}"))
+            };
+
+            match tokio::time::timeout(Duration::from_millis(timeout_ms), send_result).await {
+                Ok(Ok(response)) => {
+                    let status = response.status().as_u16();
+                    let content_type = response
+                        .headers()
+                        .get(reqwest::header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let content_length = response
+                        .headers()
+                        .get(reqwest::header::CONTENT_LENGTH)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("?")
+                        .to_string();
+                    dbg_fetch(&format!(
+                        "{} ← {status} | ttft={}ms | ct={content_type} | cl={content_length}",
+                        self.provider.to_uppercase(),
+                        fetch_t0.elapsed().as_millis()
+                    ));
+
+                    if let Some(wait_ms) = try_retry(status, &format!("status {status}"), &mut retry_attempts_by_url) {
+                        // A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
+                        if status == 502 {
+                            let _ = wait_ms;
+                        }
+                        if wait_ms > 0 {
+                            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        }
+                        url_index -= 1;
+                        continue;
+                    }
+
+                    if self.should_retry(status, url_index_usize) {
+                        tracing::debug!(target: "RETRY", "{status} on {url}, trying fallback {}", url_index_usize + 1);
+                        last_status = status;
+                        url_index += 1;
+                        continue;
+                    }
+
+                    if url_index_usize + 1 < fallback_count {
+                        // ponytail: semua status termasuk 429 yang habis retry
+                        // memicu fallback URL berikutnya (JS hanya 429 di sinI).
+                        // Untuk fallback_count>1 pertahankan perilaku JS murni:
+                        // status selain 429 dikembalikan apa adanya.
+                        if status == 429 {
+                            last_status = status;
+                            url_index += 1;
+                            continue;
+                        }
+                    }
+
+                    return Ok(ExecuteResult {
+                        response,
+                        url,
+                        headers,
+                        transformed_body,
+                    });
+                }
+                Ok(Err(error)) => {
+                    last_error = Some(error.clone());
+                    dbg_fetch(&format!("{} ✖ Error: {error}", self.provider.to_uppercase()));
+                    // Map network/fetch exceptions to 502 retry config.
+                    if let Some(wait_ms) =
+                        try_retry(502, &format!("network \"{error}\""), &mut retry_attempts_by_url)
+                    {
+                        if wait_ms > 0 {
+                            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        }
+                        url_index -= 1;
+                        continue;
+                    }
+                    if url_index_usize + 1 < fallback_count {
+                        tracing::debug!(target: "RETRY", "Error on {url}, trying fallback {}", url_index_usize + 1);
+                        url_index += 1;
+                        continue;
+                    }
+                    return Err(format!("upstream request failed for {url}: {error}"));
+                }
+                Err(_) => {
+                    // Connect timeout internal — retryable network error (502).
+                    let error = format!("Upstream did not send response headers within {timeout_ms} ms");
+                    last_error = Some(error.clone());
+                    dbg_fetch(&format!(
+                        "{} ✖ Timeout: {error} (connect timeout)",
+                        self.provider.to_uppercase()
+                    ));
+                    if let Some(wait_ms) =
+                        try_retry(502, &format!("network \"{error}\""), &mut retry_attempts_by_url)
+                    {
+                        if wait_ms > 0 {
+                            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                        }
+                        url_index -= 1;
+                        continue;
+                    }
+                    if url_index_usize + 1 < fallback_count {
+                        tracing::debug!(target: "RETRY", "Error on {url}, trying fallback {}", url_index_usize + 1);
+                        url_index += 1;
+                        continue;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+
+        Err(last_error.unwrap_or_else(|| format!("All {fallback_count} URLs failed with status {last_status}")))
+    }
+
+    /// Convenience: `execute` polos dengan method instance sendiri.
+    pub async fn execute(&self, args: ExecuteArgs<'_>) -> Result<ExecuteResult, String> {
+        let me = self.clone();
+        self.execute_with(
+            args,
+            move |model, stream, url_index, credentials| me.build_url(model, stream, url_index, credentials),
+            {
+                let me = self.clone();
+                move |credentials, stream, _url, _model, _body| Ok(me.build_headers(credentials, stream))
+            },
+            {
+                let me = self.clone();
+                move |model, body, stream, credentials| me.transform_request(model, body, stream, credentials)
+            },
+        )
+        .await
+    }
+}
+
+/// `baseUrl.replace(/\/$/, "")` asal: buang SATU trailing slash terakhir.
+pub fn strip_one_trailing_slash(s: &str) -> &str {
+    s.strip_suffix('/').unwrap_or(s)
+}
+
+pub fn module_name() -> &'static str {
+    "open-sse/executors/base.js"
+}
