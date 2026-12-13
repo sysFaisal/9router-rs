@@ -93,6 +93,10 @@ pub struct OAuthConfig {
     pub editorVersion: String,
     pub editorPluginVersion: String,
     pub refresh: String,
+    /// Cursor registry oauth.dbKeys {accessToken, machineId} (pairs).
+    pub dbKeys: Vec<(String, String)>,
+    /// Zed registry oauth.rsaKeyExchange — flag RSA flow, bukan OAuth2.
+    pub rsaKeyExchange: bool,
 }
 
 fn s(v: &str) -> String { v.to_string() }
@@ -247,7 +251,7 @@ pub fn provider_oauth() -> HashMap<String, OAuthConfig> {
         ..Default::default()
     });
 
-    // registry/cursor.js
+    // registry/cursor.js — termasuk dbKeys persis asal (bukan tebakan).
     put("cursor", OAuthConfig {
         apiEndpoint: s("https://api2.cursor.sh"),
         chatEndpoint: s("/aiserver.v1.ChatService/StreamUnifiedChatWithTools"),
@@ -257,10 +261,18 @@ pub fn provider_oauth() -> HashMap<String, OAuthConfig> {
         agentNonPrivacyEndpoint: s("https://agentn.api5.cursor.sh"),
         clientVersion: s("3.12.17"),
         clientType2: s("ide"),
+        dbKeys: vec![
+            (s("accessToken"), s("cursorAuth/accessToken")),
+            (s("machineId"), s("storage.serviceMachineId")),
+        ],
         ..Default::default()
     });
 
-    // registry/gemini-cli.js
+    // registry/gemini-cli.js — entri dipertahankan sebagai OAuth2 karena
+    // authorizeUrl/tokenUrl/userInfoUrl/scopes memang endpoint OAuth Google;
+    // clientId/clientSecret sendiri TIDAK ada di blok ini (dari shared.js
+    // GOOGLE_OAUTH_CLIENT, digabung di gemini_config()). Blok transport.auth
+    // header registry bukan bagian blok oauth: dan bukan pengganti OAuth2.
     put("gemini-cli", OAuthConfig {
         authorizeUrl: s("https://accounts.google.com/o/oauth2/v2/auth"),
         tokenUrl: s("https://oauth2.googleapis.com/token"),
@@ -357,9 +369,13 @@ pub fn provider_oauth() -> HashMap<String, OAuthConfig> {
         ..Default::default()
     });
 
-    // registry/kimchi.js — meUrl/callbackPath/callbackTimeoutMs dipakai services/kimchi.js
-    // tapi tidak ada di registry asal (undefined di JS); nilai di bawah = default handler
-    // provider asal. ponytail: diverifikasi ulang saat providers/kimchi.rs diport.
+    // registry/kimchi.js — F4 diverifikasi terhadap registry asal:
+    // keempat field ini persis blok oauth registry (webAppUrl, validationUrl,
+    // userInfoUrl, modelsUrl). meUrl/callbackPath/callbackTimeoutMs TIDAK ada
+    // di registry asal maupun constants JS (undefined di JS untuk
+    // services/kimchi.js) — nilai default di bawah tanpa sumber asal.
+    // ponytail: jangan pakai sebagai kontrak asal; verifikasi ulang saat
+    // providers/kimchi.rs diport, ganti dengan pembacaan registry nyata.
     put("kimchi", OAuthConfig {
         webAppUrl: s("https://app.kimchi.dev"),
         validationUrl: s("https://api.cast.ai/v1/llm/openai/supported-providers"),
@@ -504,12 +520,19 @@ pub fn provider_oauth() -> HashMap<String, OAuthConfig> {
         ..Default::default()
     });
 
-    // registry/zed.js
+    // registry/zed.js — rsaKeyExchange persis flag registry asal.
     put("zed", OAuthConfig {
         authorizeUrl: s("https://zed.dev/native_app_signin"),
         platform: s("zed"),
+        rsaKeyExchange: true,
         ..Default::default()
     });
+
+    // registry/opencode-go.js + opencode-zen.js sama-sama memakai
+    // OPENCODE_CONSOLE_OAUTH (shared.js); opencode_console_config() di bawah
+    // memuat nilai yang sama persis agar satu sumber nilai.
+    put("opencode-go", opencode_console_oauth_block());
+    put("opencode-zen", opencode_console_oauth_block());
 
     m
 }
@@ -594,8 +617,11 @@ pub fn kimi_config() -> OAuthConfig {
     c
 }
 
-/// OPENCODE_CONSOLE_CONFIG = PROVIDER_OAUTH["opencode-go"] = OPENCODE_CONSOLE_OAUTH (shared.js).
-pub fn opencode_console_config() -> OAuthConfig {
+/// OPENCODE_CONSOLE_OAUTH (shared.js) — blok oauth bersama opencode-go dan
+/// opencode-zen; dipakai provider_oauth() dan opencode_console_config() agar
+/// nilai tidak bercabang. Field `server` asal dipetakan ke authorizeUrl
+/// (satu-satunya field URL server di OAuthConfig).
+fn opencode_console_oauth_block() -> OAuthConfig {
     OAuthConfig {
         clientId: s("opencode-cli"),
         authorizeUrl: s("https://opencode.ai/console"),
@@ -607,6 +633,11 @@ pub fn opencode_console_config() -> OAuthConfig {
         userAgent: s("opencode/1.18.31"),
         ..Default::default()
     }
+}
+
+/// OPENCODE_CONSOLE_CONFIG = PROVIDER_OAUTH["opencode-go"] = OPENCODE_CONSOLE_OAUTH (shared.js).
+pub fn opencode_console_config() -> OAuthConfig {
+    opencode_console_oauth_block()
 }
 
 /// ZED_HOSTED_CONFIG (literal di oauth.js asal, bukan registry).
@@ -808,6 +839,28 @@ mod tests {
             assert!(!aws_region_matches(r), "{r:?}");
             assert_eq!(assert_valid_aws_region(r), Err(s("Invalid region")));
         }
+    }
+
+    #[test]
+    fn opencode_cursor_zed_registry_blocks_restored() {
+        let map = provider_oauth();
+        let go = map.get("opencode-go").expect("opencode-go in provider_oauth");
+        let zen = map.get("opencode-zen").expect("opencode-zen in provider_oauth");
+        assert_eq!(go.clientId, "opencode-cli");
+        assert_eq!(zen.clientId, go.clientId);
+        assert_eq!(zen.deviceCodeUrl, go.deviceCodeUrl);
+        assert_eq!(zen.tokenUrl, go.tokenUrl);
+        assert_eq!(opencode_console_config().clientId, go.clientId);
+
+        let cursor = provider_oauth_entry("cursor");
+        assert_eq!(cursor.dbKeys, vec![
+            (s("accessToken"), s("cursorAuth/accessToken")),
+            (s("machineId"), s("storage.serviceMachineId")),
+        ]);
+
+        let zed = provider_oauth_entry("zed");
+        assert!(zed.rsaKeyExchange);
+        assert_eq!(zed.platform, "zed");
     }
 
     #[test]

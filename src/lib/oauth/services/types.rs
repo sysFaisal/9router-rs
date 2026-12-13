@@ -26,11 +26,22 @@ impl ServerCredentials {
 
 /// POST JSON ke server CLI asal (`${server}/api/cli/providers/<id>`) — pola saveTokens
 /// semua service CLI. Mengembalikan body JSON respons.
+///
+/// Trust level: OPERATOR-ONLY. Fungsi ini mengirim token akses/refresh mentah
+/// ke base URL dari env `OAUTH_CLI_SERVER` dengan header Bearer dari
+/// `OAUTH_CLI_TOKEN`; perilaku ini dipertahankan 1:1 dari asal untuk sekarang.
+/// Ia hanya aman bila operator sendiri yang mengisi env tersebut ke server
+/// CLI tepercaya miliknya — JANGAN isi dari input pengguna, request, atau
+/// config yang bisa ditulis attacker. Bila `server` kosong, fungsi ini
+/// no-op dan mengembalikan `{}` tanpa request jaringan apapun.
 pub async fn post_save_tokens(
     creds: &ServerCredentials,
     provider_path: &str,
     body: serde_json::Value,
 ) -> anyhow::Result<serde_json::Value> {
+    if creds.server.trim().is_empty() {
+        return Ok(serde_json::json!({}));
+    }
     let resp = reqwest::Client::new()
         .post(format!("{}/api/cli/providers/{}", creds.server, provider_path))
         .header("Content-Type", "application/json")

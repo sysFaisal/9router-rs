@@ -604,8 +604,8 @@ pub fn stop_chat_gpt_proxy() { proxy_stop(&CHATGPT_PROXY); }
 /// Proxy generik mode-A untuk sesi berbasis state (xAI): sesi ada → sesi selesai
 /// dengan result {code,state}; tanpa sesi → 302 ke appPort. (server.js startXaiProxy)
 async fn generic_state_proxy(
-    slot: &Mutex<Option<ProxyHandle>>,
-    sessions: &Mutex<Option<HashMap<String, PendingSession>>>,
+    slot: &'static Mutex<Option<ProxyHandle>>,
+    sessions: &'static Mutex<Option<HashMap<String, PendingSession>>>,
     fixed_port: u16,
     _provider: &str,
     app_port: u16,
@@ -617,14 +617,9 @@ async fn generic_state_proxy(
         Err(e) => return fail(if e.kind() == std::io::ErrorKind::AddrInUse { "port_busy".into() } else { e.to_string() }),
     };
     let paths: Vec<String> = paths.iter().map(|s| s.to_string()).collect();
-    // ponytail: sessions borrowed into spawned task leaked by caller design in JS
-    // (global Map). Rust requires 'static; leaked here so proxy keeps working
-    // for process lifetime while slot handle is stopped separately — upgrade
-    // path: own sessions in an Arc<Mutex<...>> passed to factory.
-    let sessions: &'static Mutex<Option<HashMap<String, PendingSession>>> =
-        Box::leak(Box::new(Mutex::new(
-            sessions.lock().unwrap().clone(),
-        )));
+    // sessions adalah static registry (JS Map global), BUKAN snapshot: task
+    // membaca registry yang sama sehingga sesi yang diregister SETELAH proxy
+    // start tetap terlihat oleh lookup callback.
     let task = tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else { break };
@@ -951,5 +946,22 @@ mod tests {
         clear_codex_session("s1");
         assert!(get_codex_session_status("s1").is_none());
         assert!(!register_codex_session("", "v", "r"));
+    }
+
+    #[test]
+    fn xai_session_registered_after_proxy_start_is_visible() {
+        // F1: generic_state_proxy membaca static XAI_SESSIONS yang sama,
+        // bukan clone snapshot saat proxy dibuat; sesi yang diregister
+        // setelah proxy start harus terlihat oleh lookup callback.
+        let state = "xai-state-after-start";
+        clear_xai_session(state);
+        assert!(get_session_raw(&XAI_SESSIONS, state).is_none());
+        assert!(register_xai_session(state, "verifier", "http://127.0.0.1:56121/callback"));
+        let found = get_session_raw(&XAI_SESSIONS, state)
+            .expect("session registered after proxy start must be visible");
+        assert_eq!(found.code_verifier, "verifier");
+        mutate_session(&XAI_SESSIONS, state, |s| { s.status = "done".into(); });
+        assert_eq!(get_session_raw(&XAI_SESSIONS, state).unwrap().status, "done");
+        clear_xai_session(state);
     }
 }
