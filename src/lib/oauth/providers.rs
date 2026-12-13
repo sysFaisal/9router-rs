@@ -12,9 +12,8 @@
 //! internal dapat memakai `crate::oauth::...` / `super::...` tree.
 //!
 //! Isi port Agent F: `constants`, `utils`, `services`, `providerHelpers`,
-//! `kiroExternalIdp`. Folder `providers/` milik worker berikutnya sengaja
-//! TIDAK dideklarasikan di sini; tambahkan deklarasi `providers` oleh owner
-//! folder itu (atau koordinator) setelah isinya selesai.
+//! `kiroExternalIdp`. Folder `providers/` dideklarasikan di bawah oleh
+//! worker F2 (registry provider OAuth 1:1 dari `src/lib/oauth/providers/*.js`).
 //!
 //! Referensi internal memakai path tree relatif (`super::services::oauth`,
 //! `super::constants::oauth`, `super::utils::pkce`), bukan flat stub.
@@ -99,8 +98,78 @@ pub mod providerHelpers;
 #[path = "kiroExternalIdp.rs"]
 pub mod kiroExternalIdp;
 
-/// Registry providers asli (`src/lib/oauth/providers.js`) belum diimplementasikan
-/// oleh Agent F; deklarasi subtree `providers/` menyusul oleh worker providers.
-pub fn module_name() -> &'static str {
-    "src/lib/oauth/providers.js"
+#[path = "providers"]
+pub mod providers {
+    #[path = "_shared.rs"]
+    pub mod _shared;
+    #[path = "antigravity.rs"]
+    pub mod antigravity;
+    #[path = "chatgpt.rs"]
+    pub mod chatgpt;
+    #[path = "claude.rs"]
+    pub mod claude;
+    #[path = "cline.rs"]
+    pub mod cline;
+    #[path = "clinepass.rs"]
+    pub mod clinepass;
+    #[path = "codebuddy-cn.rs"]
+    pub mod codebuddy_cn;
+    #[path = "codebuddy-intl.rs"]
+    pub mod codebuddy_intl;
+    #[path = "codex.rs"]
+    pub mod codex;
+    #[path = "cursor.rs"]
+    pub mod cursor;
+    #[path = "gemini-cli.rs"]
+    pub mod gemini_cli;
+    #[path = "github.rs"]
+    pub mod github;
+    #[path = "gitlab.rs"]
+    pub mod gitlab;
+    #[path = "glm.rs"]
+    pub mod glm;
+    #[path = "google-ai-plan.rs"]
+    pub mod google_ai_plan;
+    #[path = "grok-cli.rs"]
+    pub mod grok_cli;
+    #[path = "iflow.rs"]
+    pub mod iflow;
+    #[path = "index.rs"]
+    pub mod index;
+    #[path = "kilocode.rs"]
+    pub mod kilocode;
+    #[path = "kimchi.rs"]
+    pub mod kimchi;
+    #[path = "kimi.rs"]
+    pub mod kimi;
+    #[path = "kiro.rs"]
+    pub mod kiro;
+    #[path = "minimax-code-global.rs"]
+    pub mod minimax_code_global;
+    #[path = "minimax-code.rs"]
+    pub mod minimax_code;
+    #[path = "minimax-code-shared.rs"]
+    pub mod minimax_code_shared;
+    #[path = "muse.rs"]
+    pub mod muse;
+    #[path = "nous.rs"]
+    pub mod nous;
+    #[path = "opencode-console.rs"]
+    pub mod opencode_console;
+    #[path = "opendesign.rs"]
+    pub mod opendesign;
+    #[path = "qoder-cn.rs"]
+    pub mod qoder_cn;
+    #[path = "qoder.rs"]
+    pub mod qoder;
+    #[path = "trae.rs"]
+    pub mod trae;
+    #[path = "windsurf.rs"]
+    pub mod windsurf;
+    #[path = "xai.rs"]
+    pub mod xai;
+    #[path = "xiaomi-mimo.rs"]
+    pub mod xiaomi_mimo;
+    #[path = "zed.rs"]
+    pub mod zed;
 }

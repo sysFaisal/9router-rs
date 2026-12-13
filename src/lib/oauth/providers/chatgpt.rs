@@ -1,0 +1,251 @@
+//! port dari 9router src/lib/oauth/providers/chatgpt.js
+//!
+//! OpenAI "Sign in with ChatGPT" (SIWC) plan-usage OAuth. Client diregistrasi
+//! dinamis: authorize dengan `dynamic_agent_client`, exchange memakai issued
+//! client_id (oaiapp_…) dari callback. Konstanta CHATGPT_* dari
+//! open-sse/config/chatgpt.js asal (klien JSON tidak tersedia di tree oauth;
+//! nilai disalin dari berkas asal).
+//!
+//! Cabang yang TIDAK diport: `verifyIdentity` memakai `jose`
+//! createRemoteJWKSet + jwtVerify RS256 — crate JWKS/JWT tidak tersedia di
+//! workspace ini. exchange_token membalas Err eksplisit setelah token
+//! endpoint berhasil bila verifikasi identitas tidak dapat dilakukan;
+//! build_auth_url + issued-client-id guard + map_tokens diport penuh.
+//! ponytail: ganti Err di verify_identity dengan jose-padanan (fetch JWKS +
+//! RS256 verify) bila crate jwt tersedia; sampai saat itu login SIWC gagal
+//! keras daripada menyimpan koneksi tak terverifikasi.
+
+#![allow(non_snake_case)]
+
+use ::anyhow::{anyhow, Result};
+
+fn s_field(v: &serde_json::Value, k: &str) -> String { v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string() }
+fn opt_s(v: &serde_json::Value, k: &str) -> Option<String> { let s = v.get(k).and_then(|x| x.as_str())?; if s.trim().is_empty() { None } else { Some(s.to_string()) } }
+fn n_field(v: &serde_json::Value, k: &str) -> Option<i64> { v.get(k).and_then(|x| x.as_i64()) }
+fn clone_or_null(v: &serde_json::Value, k: &str) -> serde_json::Value { v.get(k).cloned().unwrap_or(serde_json::Value::Null) }
+async fn fetch_json_text(resp: reqwest::Response) -> (bool, u16, serde_json::Value, String) {
+    let ok = resp.status().is_success(); let status = resp.status().as_u16();
+    let text = resp.text().await.unwrap_or_default();
+    let json = serde_json::from_str::<serde_json::Value>(&text).unwrap_or(serde_json::Value::Null);
+    (ok, status, json, text)
+}
+
+use crate::oauth::constants::oauth::{provider_oauth_entry, OAuthConfig};
+use crate::oauth::services::http::{encode_query, post_form};
+
+/// CHATGPT_ISSUER (open-sse/config/chatgpt.js asal).
+pub const CHATGPT_ISSUER: &str = "https://auth.openai.com";
+/// CHATGPT_TOKEN_URL (asal).
+pub const CHATGPT_TOKEN_URL: &str = "https://auth.openai.com/api/accounts/oauth/token";
+/// CHATGPT_AUTHORIZE_URL (asal).
+pub const CHATGPT_AUTHORIZE_URL: &str = "https://auth.openai.com/api/accounts/authorize";
+/// CHATGPT_JWKS_URL (asal).
+pub const CHATGPT_JWKS_URL: &str = "https://auth.openai.com/.well-known/jwks.json";
+/// CHATGPT_RESOURCE (asal).
+pub const CHATGPT_RESOURCE: &str = "https://api.openai.com/v1";
+/// CHATGPT_AGENT_NAME (asal).
+pub const CHATGPT_AGENT_NAME: &str = "ChatGPT";
+/// CHATGPT_FIXED_PORT (asal).
+pub const CHATGPT_FIXED_PORT: u16 = 1456;
+/// CHATGPT_PLAN_SCOPE (asal).
+pub const CHATGPT_PLAN_SCOPE: &str = "chatgpt.tokens.use.direct";
+/// CHATGPT_SCOPES (asal).
+pub const CHATGPT_SCOPES: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+
+/// flowType provider asal.
+pub const FLOW_TYPE: &str = "authorization_code_pkce";
+
+/// config provider (registry chatgpt, constants/oauth.rs).
+pub fn config() -> OAuthConfig { provider_oauth_entry("chatgpt") }
+
+/// fixedPort provider asal.
+pub fn fixed_port() -> u16 { CHATGPT_FIXED_PORT }
+
+/// callbackPath provider asal.
+pub fn callback_path() -> &'static str { "/auth/callback" }
+
+/// issuedClientId(value) — /^oaiapp_[A-Za-z0-9_-]+$/
+pub fn issued_client_id(value: &str) -> String {
+    let ok = value.strip_prefix("oaiapp_").map(|rest| {
+        !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    }).unwrap_or(false);
+    if ok { value.to_string() } else { String::new() }
+}
+
+fn verify_client_id(returned: &str) -> Result<String> {
+    if !issued_client_id(returned).is_empty() {
+        return Ok(returned.to_string());
+    }
+    anyhow::bail!("ChatGPT did not return an issued client id; start sign-in again")
+}
+
+/// Opsi prepareConfig asal: {nonce, issuedClientId}.
+#[derive(Debug, Clone)]
+pub struct ChatgptPrepared {
+    pub nonce: String,
+    pub issued_client_id: String,
+}
+
+/// prepareConfig(config, meta) — nonce baru per percobaan; issued client id
+/// dari meta bila valid (returning sign-in memakai registrasi yang sama).
+pub fn prepare_config(meta_client_id: &str) -> ChatgptPrepared {
+    let mut buf = [0u8; 32];
+    getrandom::fill(&mut buf).expect("getrandom");
+    ChatgptPrepared {
+        nonce: crate::oauth::utils::pkce::base64url(&buf),
+        issued_client_id: issued_client_id(meta_client_id),
+    }
+}
+
+/// buildAuthUrl(config, redirectUri, state, codeChallenge) — bentuk registry;
+/// issued id mengalahkan placeholder; agent_name_hint hanya untuk registrasi baru.
+pub fn build_auth_url(prepared: &ChatgptPrepared, redirect_uri: &str, state: &str, code_challenge: &str) -> String {
+    let cfg = config();
+    let authorize = if cfg.authorizeUrl.is_empty() { CHATGPT_AUTHORIZE_URL.to_string() } else { cfg.authorizeUrl.clone() };
+    let scope = if cfg.scope.is_empty() { CHATGPT_SCOPES.to_string() } else { cfg.scope.clone() };
+    let resource = if cfg.resource.is_empty() { CHATGPT_RESOURCE.to_string() } else { cfg.resource.clone() };
+    let client_id = if !prepared.issued_client_id.is_empty() { prepared.issued_client_id.clone() } else if !cfg.clientId.is_empty() { cfg.clientId.clone() } else { "dynamic_agent_client".to_string() };
+    let mut params: Vec<(&str, String)> = vec![("client_id", client_id)];
+    if prepared.issued_client_id.is_empty() {
+        params.push(("agent_name_hint", CHATGPT_AGENT_NAME.to_string()));
+    }
+    params.extend([
+        ("response_type", "code".to_string()),
+        ("redirect_uri", redirect_uri.to_string()),
+        ("scope", scope),
+        ("resource", resource),
+        ("state", state.to_string()),
+        ("nonce", prepared.nonce.clone()),
+        ("code_challenge_method", "S256".to_string()),
+        ("code_challenge", code_challenge.to_string()),
+    ]);
+    format!("{}?{}", authorize, encode_query(&params))
+}
+
+/// Klaim identitas terverifikasi (verifyIdentity asal).
+#[derive(Debug, Clone)]
+pub struct VerifiedIdentity {
+    pub subject: String,
+    pub email: Option<String>,
+}
+
+/// verifyIdentity(idToken, clientId, nonce) — Err eksplisit: JWKS RS256
+/// verifikasi (jose) tidak tersedia di workspace (lihat doc module).
+pub fn verify_identity(_id_token: &str, _client_id: &str, _nonce: &str) -> Result<VerifiedIdentity> {
+    anyhow::bail!("ChatGPT SIWC identity verification (JWKS RS256) belum terport: crate JWT/JWKS tidak tersedia di workspace")
+}
+
+/// Klaim ID token yang belum terverifikasi-semantik (hanya decode untuk
+/// tampilan email/subject setelah exchange berhasil di jalur non-JWKS).
+/// TIDAK menggantikan verify_identity.
+pub fn decode_unverified_claims(id_token: &str) -> serde_json::Value {
+    let parts: Vec<&str> = id_token.split('.').collect();
+    if parts.len() < 2 { return serde_json::Value::Null; }
+    match crate::oauth::utils::pkce::base64url_decode(parts[1]) {
+        Some(b) => serde_json::from_slice(&b).unwrap_or(serde_json::Value::Null),
+        None => serde_json::Value::Null,
+    }
+}
+
+/// exchangeToken(config, code, redirectUri, codeVerifier, state, meta)
+/// Urutan asal dipertahankan: verifikasi issued id → POST token → pastikan
+/// access_token → verifyIdentity (di sini Err eksplisit, lihat doc module).
+pub async fn exchange_token(
+    cfg: &OAuthConfig,
+    code: &str,
+    redirect_uri: &str,
+    code_verifier: &str,
+    _state: &str,
+    meta_nonce: &str,
+    meta_client_id: &str,
+    prepared_issued_client_id: &str,
+) -> Result<serde_json::Value> {
+    let issued = {
+        let a = issued_client_id(meta_client_id);
+        if !a.is_empty() { a } else { issued_client_id(prepared_issued_client_id) }
+    };
+    let client_id = verify_client_id(&issued)?;
+    let token_url = if cfg.tokenUrl.is_empty() { CHATGPT_TOKEN_URL.to_string() } else { cfg.tokenUrl.clone() };
+    let resource = if cfg.resource.is_empty() { CHATGPT_RESOURCE.to_string() } else { cfg.resource.clone() };
+    let form: Vec<(&str, String)> = vec![
+        ("grant_type", "authorization_code".into()),
+        ("client_id", client_id.clone()),
+        ("code", code.to_string()),
+        ("code_verifier", code_verifier.to_string()),
+        ("redirect_uri", redirect_uri.to_string()),
+        ("resource", resource),
+    ];
+    let tokens = post_form(&token_url, &form, &[]).await
+        .map_err(|e| anyhow!("ChatGPT token exchange failed: {}", e))?;
+    if s_field(&tokens, "access_token").is_empty() {
+        anyhow::bail!("ChatGPT sign-in returned no access token");
+    }
+    let verified = verify_identity(&s_field(&tokens, "id_token"), &client_id, meta_nonce)?;
+    let mut out = tokens.clone();
+    if let Some(o) = out.as_object_mut() {
+        o.insert("_clientId".into(), serde_json::json!(client_id));
+        o.insert("_verified".into(), serde_json::json!({
+            "subject": verified.subject,
+            "email": verified.email.unwrap_or_default(),
+        }));
+    }
+    Ok(out)
+}
+
+/// hasChatGptPlanScope(scopes) — chatgpt.js asal.
+pub fn has_chatgpt_plan_scope(scopes: &[String]) -> bool {
+    scopes.iter().any(|s| s == CHATGPT_PLAN_SCOPE)
+}
+
+/// mapTokens(tokens)
+pub fn map_tokens(tokens: &serde_json::Value) -> serde_json::Value {
+    let scopes: Vec<String> = tokens.get("scope").and_then(|v| v.as_str())
+        .map(|s| s.split_whitespace().filter(|x| !x.is_empty()).map(|x| x.to_string()).collect())
+        .unwrap_or_default();
+    let permitted = has_chatgpt_plan_scope(&scopes);
+    let verified_email = tokens.get("_verified").and_then(|v| v.get("email")).and_then(|v| v.as_str()).filter(|s| !s.is_empty());
+    let subject = tokens.get("_verified").and_then(|v| v.get("subject")).cloned().unwrap_or(serde_json::Value::Null);
+    serde_json::json!({
+        "accessToken": clone_or_null(tokens, "access_token"),
+        "refreshToken": clone_or_null(tokens, "refresh_token"),
+        "idToken": clone_or_null(tokens, "id_token"),
+        "expiresIn": clone_or_null(tokens, "expires_in"),
+        "email": verified_email.map(|s| serde_json::json!(s)).unwrap_or(serde_json::Value::Null),
+        "isActive": permitted,
+        "lastError": if permitted { serde_json::Value::Null } else { serde_json::json!("ChatGPT plan usage was not authorized. Sign in again to enable it.") },
+        "providerSpecificData": {
+            "issuer": CHATGPT_ISSUER,
+            "subject": subject,
+            "clientId": clone_or_null(tokens, "_clientId"),
+            "scopes": scopes,
+            "earliestRefreshAt": clone_or_null(tokens, "earliest_refresh_at"),
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issued_id_guard_and_auth_url() {
+        assert_eq!(issued_client_id("oaiapp_AbC-123_x"), "oaiapp_AbC-123_x");
+        assert_eq!(issued_client_id("dynamic_agent_client"), "");
+        assert_eq!(issued_client_id("oaiapp_"), "");
+        let p = prepare_config("oaiapp_abc123");
+        assert!(!p.nonce.is_empty());
+        let url = build_auth_url(&p, "http://localhost:1456/auth/callback", "st", "ch");
+        assert!(url.contains("client_id=oaiapp_abc123"), "{url}");
+        assert!(!url.contains("agent_name_hint"), "{url}");
+        let p2 = prepare_config("");
+        let url2 = build_auth_url(&p2, "http://localhost:1456/auth/callback", "st", "ch");
+        assert!(url2.contains("agent_name_hint=ChatGPT"), "{url2}");
+    }
+
+    #[test]
+    fn map_tokens_plan_scope_gate() {
+        let t = serde_json::json!({ "access_token": "a", "scope": "openid chatgpt.tokens.use.direct", "_clientId": "oaiapp_x" });
+        let m = map_tokens(&t);
+        assert_eq!(m["isActive"], true);
+    }
+}
