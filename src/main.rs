@@ -29,6 +29,13 @@ pub mod open_sse_translator;
 
 
 
+#[path = "../open-sse/providers/pricing.rs"]
+pub mod providers_pricing;
+#[path = "../open-sse/providers/visionPatterns.rs"]
+pub mod providers_vision_patterns;
+#[path = "../open-sse/providers/capabilities.rs"]
+pub mod providers_capabilities;
+
 #[path = "../open-sse/providers/registry/index.rs"]
 pub mod registry;
 
