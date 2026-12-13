@@ -1,0 +1,10 @@
+//! ponytail: port dari 9router `open-sse/providers/registry/bedrock-xai.js` — data 1:1 (urutan field & nilai sama dengan JS asal).
+//! ponytail: field dinamis/ekspresi di asal dikonstankan di sini.
+use super::{ProviderDef, Value};
+
+pub const PROVIDER_ID: &str = "bedrock-xai";
+
+pub static PROVIDER: ProviderDef = ProviderDef {
+    id: "bedrock-xai",
+    fields: &[("id", Value::Str("bedrock-xai")), ("alias", Value::Str("brx")), ("aliases", Value::Arr(&[Value::Str("bedrock-grok")])), ("uiAlias", Value::Str("brx")), ("category", Value::Str("apikey")), ("authType", Value::Str("apikey")), ("apiKeyOptionalWith", Value::Str("profile")), ("credentialForm", Value::Str("aws")), ("display", Value::Obj(&[("name", Value::Str("AWS Bedrock (xAI)")), ("icon", Value::Str("cloud")), ("color", Value::Str("#FF9900")), ("textIcon", Value::Str("BX")), ("website", Value::Str("https://aws.amazon.com/bedrock/")), ("notice", Value::Obj(&[("text", Value::Str("xAI Grok models hosted on AWS Bedrock. Authenticate exactly like the AWS Bedrock provider: fill in Profile and Region and leave the API key empty, then run `aws sso login --profile <name>`; or use static keys with the AWS secret access key as the API key. Note Grok is a reasoning model and spends output budget thinking before it answers — a small max_tokens returns finish_reason \"length\" with empty content, so allow a few thousand tokens.")), ("apiKeyUrl", Value::Str("https://console.aws.amazon.com/iam/home#/security_credentials"))]))])), ("transport", Value::Obj(&[("baseUrl", Value::Str("https://bedrock-runtime.{region}.amazonaws.com")), ("auth", Value::Obj(&[("header", Value::Str("aws-sigv4")), ("scheme", Value::Str("raw"))]))])), ("passthroughModels", Value::Bool(true)), ("models", Value::Arr(&[Value::Obj(&[("id", Value::Str("us.xai.grok-4.6")), ("name", Value::Str("Grok 4.6"))]), Value::Obj(&[("id", Value::Str("global.xai.grok-4.6")), ("name", Value::Str("Grok 4.6 (global)"))])])), ("hasProviderSpecificData", Value::Bool(true))],
+};

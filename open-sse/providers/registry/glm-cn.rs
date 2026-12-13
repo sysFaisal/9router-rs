@@ -1,0 +1,10 @@
+//! ponytail: port dari 9router `open-sse/providers/registry/glm-cn.js` — data 1:1 (urutan field & nilai sama dengan JS asal).
+//! ponytail: field dinamis/ekspresi di asal dikonstankan di sini.
+use super::{ProviderDef, Value};
+
+pub const PROVIDER_ID: &str = "glm-cn";
+
+pub static PROVIDER: ProviderDef = ProviderDef {
+    id: "glm-cn",
+    fields: &[("id", Value::Str("glm-cn")), ("priority", Value::Float(130.0)), ("alias", Value::Str("glm-cn")), ("display", Value::Obj(&[("name", Value::Str("GLM (China)")), ("icon", Value::Str("code")), ("color", Value::Str("#DC2626")), ("textIcon", Value::Str("GC")), ("website", Value::Str("https://open.bigmodel.cn")), ("notice", Value::Obj(&[("apiKeyUrl", Value::Str("https://open.bigmodel.cn/usercenter/apikeys"))]))])), ("category", Value::Str("apikey")), ("transport", Value::Obj(&[("baseUrl", Value::Str("https://open.bigmodel.cn/api/coding/paas/v4/chat/completions")), ("headers", Value::Obj(&[])), ("usage", Value::Obj(&[("url", Value::Str("https://open.bigmodel.cn/api/monitor/usage/quota/limit"))]))])), ("models", Value::Arr(&[Value::Obj(&[("id", Value::Str("glm-5.4")), ("name", Value::Str("GLM 5.4"))]), Value::Obj(&[("id", Value::Str("glm-5.3")), ("name", Value::Str("GLM 5.3"))]), Value::Obj(&[("id", Value::Str("glm-5.3-flash")), ("name", Value::Str("GLM 5.3 Flash (Vision)"))]), Value::Obj(&[("id", Value::Str("glm-5.2")), ("name", Value::Str("GLM 5.2"))]), Value::Obj(&[("id", Value::Str("glm-5.1")), ("name", Value::Str("GLM 5.1"))]), Value::Obj(&[("id", Value::Str("glm-5-turbo")), ("name", Value::Str("GLM 5 Turbo"))]), Value::Obj(&[("id", Value::Str("glm-5")), ("name", Value::Str("GLM 5"))]), Value::Obj(&[("id", Value::Str("glm-4.7")), ("name", Value::Str("GLM-4.7"))]), Value::Obj(&[("id", Value::Str("glm-4.6v")), ("name", Value::Str("GLM 4.6V (Vision)"))]), Value::Obj(&[("id", Value::Str("glm-4.6")), ("name", Value::Str("GLM-4.6"))]), Value::Obj(&[("id", Value::Str("glm-4.5-air")), ("name", Value::Str("GLM-4.5-Air"))])])), ("features", Value::Obj(&[("usage", Value::Bool(true)), ("usageApikey", Value::Bool(true))]))],
+};

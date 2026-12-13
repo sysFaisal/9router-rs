@@ -1,0 +1,10 @@
+//! ponytail: port dari 9router `open-sse/providers/registry/voyage-ai.js` — data 1:1 (urutan field & nilai sama dengan JS asal).
+//! ponytail: field dinamis/ekspresi di asal dikonstankan di sini.
+use super::{ProviderDef, Value};
+
+pub const PROVIDER_ID: &str = "voyage-ai";
+
+pub static PROVIDER: ProviderDef = ProviderDef {
+    id: "voyage-ai",
+    fields: &[("id", Value::Str("voyage-ai")), ("priority", Value::Float(40.0)), ("alias", Value::Str("voyage-ai")), ("uiAlias", Value::Str("voyage")), ("display", Value::Obj(&[("name", Value::Str("Voyage AI")), ("icon", Value::Str("data_array")), ("color", Value::Str("#0EA5E9")), ("textIcon", Value::Str("VG")), ("website", Value::Str("https://www.voyageai.com")), ("notice", Value::Obj(&[("apiKeyUrl", Value::Str("https://dash.voyageai.com/api-keys"))]))])), ("category", Value::Str("apikey")), ("authType", Value::Str("apikey")), ("transport", Value::Null), ("models", Value::Arr(&[Value::Obj(&[("id", Value::Str("voyage-3-large")), ("name", Value::Str("Voyage 3 Large")), ("kind", Value::Str("embedding"))]), Value::Obj(&[("id", Value::Str("voyage-3.5")), ("name", Value::Str("Voyage 3.5")), ("kind", Value::Str("embedding"))]), Value::Obj(&[("id", Value::Str("voyage-3.5-lite")), ("name", Value::Str("Voyage 3.5 Lite")), ("kind", Value::Str("embedding"))]), Value::Obj(&[("id", Value::Str("voyage-code-3")), ("name", Value::Str("Voyage Code 3")), ("kind", Value::Str("embedding"))]), Value::Obj(&[("id", Value::Str("voyage-finance-2")), ("name", Value::Str("Voyage Finance 2")), ("kind", Value::Str("embedding"))]), Value::Obj(&[("id", Value::Str("voyage-law-2")), ("name", Value::Str("Voyage Law 2")), ("kind", Value::Str("embedding"))]), Value::Obj(&[("id", Value::Str("voyage-multilingual-2")), ("name", Value::Str("Voyage Multilingual 2")), ("kind", Value::Str("embedding"))])])), ("serviceKinds", Value::Arr(&[Value::Str("embedding")])), ("embeddingConfig", Value::Obj(&[("baseUrl", Value::Str("https://api.voyageai.com/v1/embeddings"))]))],
+};

@@ -1,0 +1,10 @@
+//! ponytail: port dari 9router `open-sse/providers/registry/deepgram.js` — data 1:1 (urutan field & nilai sama dengan JS asal).
+//! ponytail: field dinamis/ekspresi di asal dikonstankan di sini.
+use super::{ProviderDef, Value};
+
+pub const PROVIDER_ID: &str = "deepgram";
+
+pub static PROVIDER: ProviderDef = ProviderDef {
+    id: "deepgram",
+    fields: &[("id", Value::Str("deepgram")), ("priority", Value::Float(20.0)), ("alias", Value::Str("deepgram")), ("aliases", Value::Arr(&[Value::Str("dg")])), ("uiAlias", Value::Str("dg")), ("display", Value::Obj(&[("name", Value::Str("Deepgram")), ("icon", Value::Str("mic")), ("color", Value::Str("#13EF93")), ("textIcon", Value::Str("DG")), ("website", Value::Str("https://deepgram.com")), ("notice", Value::Obj(&[("text", Value::Str("$200 free credit on signup (no card required). Aura-1: $0.015/1k chars, Aura-2: $0.030/1k chars (Pay-As-You-Go).")), ("apiKeyUrl", Value::Str("https://console.deepgram.com/api-keys"))]))])), ("category", Value::Str("apikey")), ("authType", Value::Str("apikey")), ("transport", Value::Obj(&[("baseUrl", Value::Str("https://api.deepgram.com/v1/listen"))])), ("models", Value::Arr(&[Value::Obj(&[("id", Value::Str("nova-3")), ("name", Value::Str("Nova 3")), ("params", Value::Arr(&[Value::Str("language")])), ("kind", Value::Str("stt"))]), Value::Obj(&[("id", Value::Str("nova-2")), ("name", Value::Str("Nova 2")), ("params", Value::Arr(&[Value::Str("language")])), ("kind", Value::Str("stt"))]), Value::Obj(&[("id", Value::Str("whisper-large")), ("name", Value::Str("Whisper Large")), ("params", Value::Arr(&[Value::Str("language")])), ("kind", Value::Str("stt"))]), Value::Obj(&[("id", Value::Str("nova")), ("name", Value::Str("Nova")), ("kind", Value::Str("stt"))])])), ("serviceKinds", Value::Arr(&[Value::Str("stt")])), ("sttConfig", Value::Obj(&[("baseUrl", Value::Str("https://api.deepgram.com/v1/listen")), ("authType", Value::Str("apikey")), ("authHeader", Value::Str("token")), ("format", Value::Str("deepgram"))]))],
+};

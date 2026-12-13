@@ -1,0 +1,10 @@
+//! ponytail: port dari 9router `open-sse/providers/registry/stability-ai.js` — data 1:1 (urutan field & nilai sama dengan JS asal).
+//! ponytail: field dinamis/ekspresi di asal dikonstankan di sini.
+use super::{ProviderDef, Value};
+
+pub const PROVIDER_ID: &str = "stability-ai";
+
+pub static PROVIDER: ProviderDef = ProviderDef {
+    id: "stability-ai",
+    fields: &[("id", Value::Str("stability-ai")), ("priority", Value::Float(60.0)), ("alias", Value::Str("stability-ai")), ("aliases", Value::Arr(&[Value::Str("stability")])), ("uiAlias", Value::Str("stability")), ("display", Value::Obj(&[("name", Value::Str("Stability AI")), ("icon", Value::Str("image")), ("color", Value::Str("#8B5CF6")), ("textIcon", Value::Str("SA")), ("website", Value::Str("https://stability.ai")), ("notice", Value::Obj(&[("apiKeyUrl", Value::Str("https://platform.stability.ai/account/keys"))]))])), ("category", Value::Str("apikey")), ("authType", Value::Str("apikey")), ("transport", Value::Null), ("models", Value::Arr(&[Value::Obj(&[("id", Value::Str("stable-image-ultra")), ("name", Value::Str("Stable Image Ultra")), ("params", Value::Arr(&[Value::Str("size")])), ("kind", Value::Str("image"))]), Value::Obj(&[("id", Value::Str("stable-image-core")), ("name", Value::Str("Stable Image Core")), ("params", Value::Arr(&[Value::Str("size"), Value::Str("style")])), ("kind", Value::Str("image"))]), Value::Obj(&[("id", Value::Str("sd3.5-large")), ("name", Value::Str("Stable Diffusion 3.5 Large")), ("params", Value::Arr(&[Value::Str("size")])), ("kind", Value::Str("image"))]), Value::Obj(&[("id", Value::Str("sd3.5-large-turbo")), ("name", Value::Str("Stable Diffusion 3.5 Large Turbo")), ("params", Value::Arr(&[Value::Str("size")])), ("kind", Value::Str("image"))]), Value::Obj(&[("id", Value::Str("sd3.5-medium")), ("name", Value::Str("Stable Diffusion 3.5 Medium")), ("params", Value::Arr(&[Value::Str("size")])), ("kind", Value::Str("image"))])])), ("serviceKinds", Value::Arr(&[Value::Str("image")])), ("imageConfig", Value::Obj(&[("baseUrl", Value::Str("https://api.stability.ai/v2beta/stable-image/generate"))]))],
+};

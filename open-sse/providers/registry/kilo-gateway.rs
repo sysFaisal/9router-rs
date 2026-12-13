@@ -1,0 +1,10 @@
+//! ponytail: port dari 9router `open-sse/providers/registry/kilo-gateway.js` — data 1:1 (urutan field & nilai sama dengan JS asal).
+//! ponytail: field dinamis/ekspresi di asal dikonstankan di sini.
+use super::{ProviderDef, Value};
+
+pub const PROVIDER_ID: &str = "kilo-gateway";
+
+pub static PROVIDER: ProviderDef = ProviderDef {
+    id: "kilo-gateway",
+    fields: &[("id", Value::Str("kilo-gateway")), ("alias", Value::Str("kgw")), ("aliases", Value::Arr(&[Value::Str("kilo-gateway"), Value::Str("kilogateway")])), ("uiAlias", Value::Str("kgw")), ("category", Value::Str("freeTier")), ("display", Value::Obj(&[("name", Value::Str("Kilo Gateway")), ("icon", Value::Str("login")), ("color", Value::Str("#8B5CF6")), ("textIcon", Value::Str("KG")), ("website", Value::Str("https://kilo.ai")), ("notice", Value::Obj(&[("apiKeyUrl", Value::Str("https://kilo.ai/dashboard?tab=apiKeys"))]))])), ("authType", Value::Str("apikey")), ("authModes", Value::Arr(&[Value::Str("apikey")])), ("transport", Value::Obj(&[("baseUrl", Value::Str("https://api.kilo.ai/api/gateway/chat/completions")), ("validateUrl", Value::Str("https://api.kilo.ai/api/gateway/models"))])), ("models", Value::Arr(&[Value::Obj(&[("id", Value::Str("kilo-auto/free")), ("name", Value::Str("Kilo Auto Free")), ("contextLength", Value::Float(256000.0))]), Value::Obj(&[("id", Value::Str("nvidia/nemotron-3-super-120b-a12b:free")), ("name", Value::Str("Nemotron 3 Super 120B (Free)")), ("contextLength", Value::Float(262144.0))]), Value::Obj(&[("id", Value::Str("nvidia/nemotron-3-ultra-550b-a55b:free")), ("name", Value::Str("Nemotron 3 Ultra 550B (Free)")), ("contextLength", Value::Float(1000000.0))]), Value::Obj(&[("id", Value::Str("kwaipilot/kat-coder-pro-v2.5:free")), ("name", Value::Str("Kat Coder Pro v2.5 (Free)")), ("contextLength", Value::Float(256000.0))]), Value::Obj(&[("id", Value::Str("kilo-auto/frontier")), ("name", Value::Str("Kilo Auto Frontier")), ("contextLength", Value::Float(1000000.0))]), Value::Obj(&[("id", Value::Str("kilo-auto/balanced")), ("name", Value::Str("Kilo Auto Balanced")), ("contextLength", Value::Float(1000000.0))])]))],
+};
