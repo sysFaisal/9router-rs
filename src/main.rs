@@ -471,6 +471,7 @@ async fn main() -> anyhow::Result<()> {
     let db = SqlitePool::connect_with(options)
         .await
         .context("open sqlite database")?;
+    crate::db::init_db(&db).await.context("initialize database schema")?;
 
     let state = AppState {
         db,

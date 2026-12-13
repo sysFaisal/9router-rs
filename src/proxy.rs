@@ -4,9 +4,10 @@
 use std::path::Path;
 
 use axum::{
+    body::Bytes,
     extract::{Path as AxumPath, State},
     http::{HeaderMap, StatusCode},
-    response::{IntoResponse, Json},
+    response::{IntoResponse, Json, Response},
     routing::{any, get},
     Router,
 };
@@ -102,6 +103,34 @@ async fn spa_not_built() -> impl IntoResponse {
     (StatusCode::OK, "frontend belum di-build")
 }
 
+// Gateway Fase 3 (855362a). Route asal src/app/api/v1/{chat/completions, messages,
+// responses}/route.js semuanya memanggil handleChat(request); endpoint diteruskan
+// ke chatCore.detect_format. MVP: format non-openai dibalas unsupported_format 400
+// di chatCore sampai translator diport (Fase 4+). /v1/models tetap 501 di bawah.
+async fn chat_completions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    crate::sse_handlers::chat::handle_chat_with_db(&state.db, &headers, &body, "/v1/chat/completions").await
+}
+
+async fn messages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    crate::sse_handlers::chat::handle_chat_with_db(&state.db, &headers, &body, "/v1/messages").await
+}
+
+async fn responses(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    crate::sse_handlers::chat::handle_chat_with_db(&state.db, &headers, &body, "/v1/responses").await
+}
+
 pub fn router(state: AppState) -> Router {
     // ponytail: static dir checked at startup; restart after `vite build` to serve dist/.
     let frontend: Router<AppState> = if Path::new("dist/index.html").exists() {
@@ -141,6 +170,9 @@ pub fn router(state: AppState) -> Router {
                 not_implemented("api", &format!("/api/{path}"))
             }),
         )
+        .route("/v1/chat/completions", axum::routing::post(chat_completions))
+        .route("/v1/messages", axum::routing::post(messages))
+        .route("/v1/responses", axum::routing::post(responses))
         .route(
             "/v1/{*path}",
             any(|AxumPath(path): AxumPath<String>| async move {
