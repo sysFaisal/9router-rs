@@ -199,6 +199,11 @@ pub fn init_translators() {
     register_request_openai_responses();
     register_response_claude_openai();
     register_response_openai_claude();
+    register_response_openai_responses();
+}
+
+fn register_response_openai_responses() {
+    crate::open_sse_translator::response::openai_responses::register_openai_responses_response();
 }
 
 fn register_response_claude_openai() {

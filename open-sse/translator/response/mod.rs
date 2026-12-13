@@ -7,3 +7,5 @@
 pub mod claude_to_openai;
 #[path = "openai-to-claude.rs"]
 pub mod openai_to_claude;
+#[path = "openai-responses.rs"]
+pub mod openai_responses;
