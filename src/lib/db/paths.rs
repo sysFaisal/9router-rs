@@ -1,12 +1,13 @@
 //! Port dari 9router `src/lib/db/paths.js` + `src/lib/dataDir.js`.
-//! Aturan baru 9road: DATA_DIR default `~/.9road` (BUKAN ~/.9router), port 20228.
-//! Isi DB tetap identik formatnya — satu file bisa dipakai bergantian cukup
-//! dengan menunjuk DATA_DIR yang sama.
+//! Kontrak PLAN.md: DATA_DIR default `~/.9router` — DB file yang sama bisa
+//! dipakai bergantian oleh 9router (port 20128) dan 9road (port 20228).
+//! Perbaikan review DB e6ca109 (FAIL poin 3): default lama `~/.9road`
+//! menyalahi kontrak tersebut; diselaraskan ke `~/.9router`.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
-const APP_NAME: &str = "9road";
+const APP_NAME: &str = "9router";
 
 fn default_dir() -> PathBuf {
     if cfg!(windows) {

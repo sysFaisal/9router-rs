@@ -7,7 +7,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 
 use anyhow::Context;
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
+use sqlx::sqlite::SqlitePool;
 use tokio::net::TcpListener;
 use tracing::info;
 
@@ -413,22 +413,20 @@ fn env_port() -> u16 {
     }
 }
 
+/// Satu-satunya resolver DATA_DIR runtime: delegasi ke `db::paths::data_dir`
+/// (env DATA_DIR else default `~/.9router` sesuai kontrak PLAN.md, dengan
+/// guard EACCES + Windows-Unix-path seperti `dataDir.js` asal). Ekspansi
+/// leading `~/` dilakukan di sini karena `paths.rs` tidak meng-expand-nya —
+/// pola yang sama dipakai `DATA_DIR=~/...` di `.env`.
 fn env_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("DATA_DIR") {
         let dir = dir.trim();
-        if !dir.is_empty() {
-            // Expand a leading "~/" so DATA_DIR=~/.9road from .env works literally.
-            if let Some(rest) = dir.strip_prefix("~/") {
-                let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-                return PathBuf::from(home).join(rest);
-            }
-            return PathBuf::from(dir);
+        if let Some(rest) = dir.strip_prefix("~/") {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            return PathBuf::from(home).join(rest);
         }
     }
-    // ponytail: default ~/.9road, deliberately NOT ~/.9router (Fase 0 isolation).
-    // Upgrade path: Fase 1A reconciles with PLAN.md DB-compat location.
-    let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".9road")
+    crate::db::paths::data_dir()
 }
 
 async fn shutdown_signal() {
@@ -469,9 +467,13 @@ async fn main() -> anyhow::Result<()> {
     tokio::fs::create_dir_all(config.data_dir.join("db"))
         .await
         .context("create data/db directory")?;
-    let options = SqliteConnectOptions::new()
-        .filename(config.data_dir.join("db").join("data.sqlite"))
-        .create_if_missing(true);
+    // PRAGMA kontrak (WAL, synchronous=NORMAL, temp_store, mmap, cache,
+    // foreign_keys, busy_timeout) lewat driver::connect_options — perbaikan
+    // sub-temuan FAIL review DB e6ca109: pool polos di sini dulu tidak
+    // menerapkan PRAGMA per-koneksi tersebut.
+    let options = crate::db::driver::connect_options(
+        &config.data_dir.join("db").join("data.sqlite"),
+    );
     let db = SqlitePool::connect_with(options)
         .await
         .context("open sqlite database")?;
