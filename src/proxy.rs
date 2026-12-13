@@ -54,16 +54,27 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 
 // Gate local-only setara dashboardGuard.js canAccessLocalOnlyRoute:
 // CLI token valid ATAU (isLocalRequest + authenticated).
-// ponytail: port machineId (shared/utils/machineId.rs) belum landed, jadi
-// cabang CLI token sengaja selalu false (fail-closed) sampai port itu masuk;
-// gate JWT+local sudah aktif penuh. Route LOCAL_ONLY_PATHS lain menyusul
+// Cabang CLI token memakai getConsistentMachineId("9r-cli-auth") 1:1 asal
+// (machineId terport di a577015). Route LOCAL_ONLY_PATHS lain menyusul
 // bersama wiring-nya.
 async fn reset_password_gated(
     State(store): State<auth_api::DbSettingsStore>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
     use auth_api::SettingsStore as _;
-    let cli_token_ok = false;
+    // CLI token: header x-9r-cli-token == getConsistentMachineId("9r-cli-auth").
+    // SECURITY: bandingkan hash SHA-256 kedua sisi agar waktu perbandingan
+    // tidak membocorkan token yang benar (timing side-channel).
+    let cli_token_ok = headers
+        .get("x-9r-cli-token")
+        .and_then(|v| v.to_str().ok())
+        .map(|t| {
+            use sha2::{Digest, Sha256};
+            let expected =
+                crate::stub_shared_utils_machineId::get_consistent_machine_id(Some("9r-cli-auth"));
+            !t.is_empty() && Sha256::digest(t.as_bytes()) == Sha256::digest(expected.as_bytes())
+        })
+        .unwrap_or(false);
     let jwt_ok = crate::auth::dashboardSession::verify_dashboard_auth_token(
         cookie_value(&headers, crate::auth::dashboardSession::AUTH_TOKEN_COOKIE).as_deref(),
     );
