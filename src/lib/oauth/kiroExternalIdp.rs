@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::oauth::providerHelpers::decode_jwt_payload;
+use crate::oauth::providerHelpers::{decode_jwt_payload, url_hostname};
 
 const MICROSOFT_TOKEN_ENDPOINT_HOSTS: [&str; 3] = [
     "login.microsoftonline.com",
@@ -32,7 +32,9 @@ pub fn validate_microsoft_token_endpoint(raw_endpoint: &str) -> Result<String, S
     if token_endpoint.is_empty() { return Err("token_endpoint is required".into()); }
     let rest = token_endpoint.strip_prefix("https://")
         .ok_or("token_endpoint must use https")?;
-    let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("").to_lowercase();
+    // SECURITY: hostname dibaca setelah '@' terakhir (userinfo) — tanpa itu
+    // `https://login.microsoftonline.com@evil.com/` lolos allowlist.
+    let host = url_hostname(rest);
     if !MICROSOFT_TOKEN_ENDPOINT_HOSTS.contains(&host.as_str()) {
         return Err("token_endpoint must be a Microsoft login endpoint".into());
     }
@@ -203,6 +205,22 @@ mod tests {
         assert!(validate_microsoft_token_endpoint("http://login.microsoftonline.com/x").is_err());
         assert!(validate_microsoft_token_endpoint("https://evil.com/x").is_err());
         assert!(validate_microsoft_token_endpoint("").is_err());
+        // SECURITY regression (review FAIL-A): userinfo "@" bypass.
+        assert!(validate_microsoft_token_endpoint("https://login.microsoftonline.com@evil.com/").is_err());
+        assert!(validate_microsoft_token_endpoint("https://login.microsoftonline.com@evil.com:443/").is_err());
+    }
+
+    #[test]
+    fn microsoft_endpoint_rejects_userinfo_bypass() {
+        // Regresi SSRF userinfo: host allowlist di userinfo TIDAK boleh lolos.
+        assert!(validate_microsoft_token_endpoint("https://login.microsoftonline.com@evil.com/").is_err());
+        assert!(validate_microsoft_token_endpoint("https://login.microsoftonline.com@evil.com:443/").is_err());
+        assert!(validate_microsoft_token_endpoint("https://user:pass@login.microsoftonline.com@evil.com/").is_err());
+        assert!(validate_microsoft_token_endpoint("https://login.microsoftonline.com@/x").is_err());
+        assert!(validate_microsoft_token_endpoint("HTTPS://login.microsoftonline.com/common/oauth2/v2.0/token").is_err());
+        assert!(validate_microsoft_token_endpoint("https://login.microsoftonline.com/common/oauth2/v2.0/token").is_ok());
+        assert!(validate_microsoft_token_endpoint("https://login.microsoft.com/common/oauth2/v2.0/token").is_ok());
+        assert!(validate_microsoft_token_endpoint("https://login.windows.net/common/oauth2/v2.0/token").is_ok());
     }
 
     #[test]

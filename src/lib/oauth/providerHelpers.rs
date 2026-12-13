@@ -27,13 +27,29 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Ekstrak hostname dari authority URL https (setelah "https://"), mengikuti
+/// semantik URL: authority berakhir di '/', '?', atau '#'; bila ada userinfo,
+/// host sebenarnya adalah bagian SETELAH '@' terakhir (bukan sebelum '@');
+/// port (':') setelah host dibuang. Mengembalikan "" bila authority kosong
+/// atau berakhir persis di '@' tanpa host — pemanggil wajib menolaknya.
+/// SECURITY: tanpa penanganan '@', URL `https://auth.x.ai@evil.com/` lolos
+/// validasi host `auth.x.ai` lalu reqwest POST ke evil.com (bypass SSRF userinfo).
+pub fn url_hostname(rest_after_scheme: &str) -> String {
+    let authority = rest_after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = match authority.rfind('@') {
+        Some(at) => &authority[at + 1..],
+        None => authority,
+    };
+    hostport.split(':').next().unwrap_or("").to_lowercase()
+}
+
 /// validateXaiOAuthEndpoint(rawUrl, field) — https + host x.ai/*.x.ai.
 pub fn validate_xai_oauth_endpoint(raw_url: &str, field: &str) -> Result<String, String> {
     let value = raw_url.trim();
     if value.is_empty() { return Err(format!("xai discovery {} is empty", field)); }
     let rest = value.strip_prefix("https://")
         .ok_or_else(|| format!("xai discovery {} must use https: {}", field, value))?;
-    let host = rest.split(['/', '?', '#', ':']).next().unwrap_or("").to_lowercase();
+    let host = url_hostname(rest);
     if host != "x.ai" && !host.ends_with(".x.ai") {
         return Err(format!("xai discovery {} host {} is not on x.ai", field, host));
     }
@@ -104,4 +120,25 @@ pub async fn fetch_kiro_profile_arn(access_token: &str) -> Option<String> {
         .iter()
         .find_map(|p| p.get("arn").and_then(|v| v.as_str()).map(|s| s.trim().to_string()))
         .filter(|s| !s.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SECURITY regression (review FAIL-A): userinfo "@" tidak boleh membuat
+    // host allowlist palsu lolos — host sebenarnya adalah setelah '@' terakhir.
+    #[test]
+    fn xai_endpoint_rejects_userinfo_bypass() {
+        assert!(validate_xai_oauth_endpoint("https://auth.x.ai@evil.com/", "authorization_endpoint").is_err());
+        assert!(validate_xai_oauth_endpoint("https://auth.x.ai@evil.com:443/", "token_endpoint").is_err());
+        assert!(validate_xai_oauth_endpoint("https://user:pass@auth.x.ai@evil.com/", "authorization_endpoint").is_err());
+        assert!(validate_xai_oauth_endpoint("https://auth.x.ai@/x", "authorization_endpoint").is_err());
+        assert!(validate_xai_oauth_endpoint("HTTPS://auth.x.ai/oauth2/authorize", "authorization_endpoint").is_err());
+        assert!(validate_xai_oauth_endpoint("https://auth.x.ai/", "authorization_endpoint").is_ok());
+        assert!(validate_xai_oauth_endpoint("https://x.ai/oauth2/token", "token_endpoint").is_ok());
+        assert!(validate_xai_oauth_endpoint("https://api.x.ai/v1", "token_endpoint").is_ok());
+        assert_eq!(url_hostname("auth.x.ai@evil.com:443/path"), "evil.com");
+        assert_eq!(url_hostname("auth.x.ai:443/path"), "auth.x.ai");
+    }
 }
