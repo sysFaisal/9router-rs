@@ -13,6 +13,18 @@ use tracing::info;
 
 mod proxy;
 
+// Gateway trees (file Agent D memakai path absolut crate::sse_services /
+// crate::sse_handlers / crate::open_sse_handlers::chat_core).
+#[path = "sse/services/mod.rs"]
+pub mod sse_services;
+#[path = "sse/handlers/mod.rs"]
+pub mod sse_handlers;
+#[path = "../open-sse/handlers/mod.rs"]
+pub mod open_sse_handlers;
+
+
+
+
 #[path = "../open-sse/providers/registry/index.rs"]
 pub mod registry;
 
@@ -355,42 +367,6 @@ mod stub_shared_utils_proxyPoolSelection;
 mod stub_shared_utils_selectableModels;
 #[path = "shared/utils/ssrfGuard.rs"]
 mod stub_shared_utils_ssrfGuard;
-#[path = "sse/handlers/chat.rs"]
-mod stub_sse_handlers_chat;
-#[path = "sse/handlers/embeddings.rs"]
-mod stub_sse_handlers_embeddings;
-#[path = "sse/handlers/fetch.rs"]
-mod stub_sse_handlers_fetch;
-#[path = "sse/handlers/imageGeneration.rs"]
-mod stub_sse_handlers_imageGeneration;
-#[path = "sse/handlers/search.rs"]
-mod stub_sse_handlers_search;
-#[path = "sse/handlers/stt.rs"]
-mod stub_sse_handlers_stt;
-#[path = "sse/handlers/systemone.rs"]
-mod stub_sse_handlers_systemone;
-#[path = "sse/handlers/tts.rs"]
-mod stub_sse_handlers_tts;
-#[path = "sse/handlers/videoGeneration.rs"]
-mod stub_sse_handlers_videoGeneration;
-#[path = "sse/services/antigravityQuota.rs"]
-mod stub_sse_services_antigravityQuota;
-#[path = "sse/services/auth.rs"]
-mod stub_sse_services_auth;
-#[path = "sse/services/backgroundTokenRefresh.rs"]
-mod stub_sse_services_backgroundTokenRefresh;
-#[path = "sse/services/claudeQuotaRecovery.rs"]
-mod stub_sse_services_claudeQuotaRecovery;
-#[path = "sse/services/codexQuotaRecovery.rs"]
-mod stub_sse_services_codexQuotaRecovery;
-#[path = "sse/services/keyAccess.rs"]
-mod stub_sse_services_keyAccess;
-#[path = "sse/services/model.rs"]
-mod stub_sse_services_model;
-#[path = "sse/services/systemoneRouter.rs"]
-mod stub_sse_services_systemoneRouter;
-#[path = "sse/services/tokenRefresh.rs"]
-mod stub_sse_services_tokenRefresh;
 #[path = "sse/utils/logger.rs"]
 mod stub_sse_utils_logger;
 #[path = "store/headerFilterStore.rs"]
