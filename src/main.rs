@@ -13,6 +13,9 @@ use tracing::info;
 
 mod proxy;
 
+#[path = "../open-sse/providers/registry/index.rs"]
+pub mod registry;
+
 // --- existing 1:1 mirror stubs under src/ (contents owned by later-phase agents) ---
 // Generated Fase 0: one #[path] leaf module per existing mirror stub under src/.
 // proxy.rs is excluded here (declared as `mod proxy` above); regenerate if stubs are added/renamed.
@@ -70,128 +73,8 @@ mod stub_lib_network_netlifyRelay;
 mod stub_lib_network_outboundProxy;
 #[path = "lib/network/proxyTest.rs"]
 mod stub_lib_network_proxyTest;
-#[path = "lib/oauth/constants/oauth.rs"]
-mod stub_lib_oauth_constants_oauth;
-#[path = "lib/oauth/constants/xai.rs"]
-mod stub_lib_oauth_constants_xai;
-#[path = "lib/oauth/kiroExternalIdp.rs"]
-mod stub_lib_oauth_kiroExternalIdp;
-#[path = "lib/oauth/providerHelpers.rs"]
-mod stub_lib_oauth_providerHelpers;
 #[path = "lib/oauth/providers.rs"]
-mod stub_lib_oauth_providers;
-#[path = "lib/oauth/providers/_shared.rs"]
-mod stub_lib_oauth_providers__shared;
-#[path = "lib/oauth/providers/antigravity.rs"]
-mod stub_lib_oauth_providers_antigravity;
-#[path = "lib/oauth/providers/chatgpt.rs"]
-mod stub_lib_oauth_providers_chatgpt;
-#[path = "lib/oauth/providers/claude.rs"]
-mod stub_lib_oauth_providers_claude;
-#[path = "lib/oauth/providers/cline.rs"]
-mod stub_lib_oauth_providers_cline;
-#[path = "lib/oauth/providers/clinepass.rs"]
-mod stub_lib_oauth_providers_clinepass;
-#[path = "lib/oauth/providers/codebuddy-cn.rs"]
-mod stub_lib_oauth_providers_codebuddy_cn;
-#[path = "lib/oauth/providers/codebuddy-intl.rs"]
-mod stub_lib_oauth_providers_codebuddy_intl;
-#[path = "lib/oauth/providers/codex.rs"]
-mod stub_lib_oauth_providers_codex;
-#[path = "lib/oauth/providers/cursor.rs"]
-mod stub_lib_oauth_providers_cursor;
-#[path = "lib/oauth/providers/gemini-cli.rs"]
-mod stub_lib_oauth_providers_gemini_cli;
-#[path = "lib/oauth/providers/github.rs"]
-mod stub_lib_oauth_providers_github;
-#[path = "lib/oauth/providers/gitlab.rs"]
-mod stub_lib_oauth_providers_gitlab;
-#[path = "lib/oauth/providers/glm.rs"]
-mod stub_lib_oauth_providers_glm;
-#[path = "lib/oauth/providers/google-ai-plan.rs"]
-mod stub_lib_oauth_providers_google_ai_plan;
-#[path = "lib/oauth/providers/grok-cli.rs"]
-mod stub_lib_oauth_providers_grok_cli;
-#[path = "lib/oauth/providers/iflow.rs"]
-mod stub_lib_oauth_providers_iflow;
-#[path = "lib/oauth/providers/index.rs"]
-mod stub_lib_oauth_providers_index;
-#[path = "lib/oauth/providers/kilocode.rs"]
-mod stub_lib_oauth_providers_kilocode;
-#[path = "lib/oauth/providers/kimchi.rs"]
-mod stub_lib_oauth_providers_kimchi;
-#[path = "lib/oauth/providers/kimi.rs"]
-mod stub_lib_oauth_providers_kimi;
-#[path = "lib/oauth/providers/kiro.rs"]
-mod stub_lib_oauth_providers_kiro;
-#[path = "lib/oauth/providers/minimax-code.rs"]
-mod stub_lib_oauth_providers_minimax_code;
-#[path = "lib/oauth/providers/minimax-code-global.rs"]
-mod stub_lib_oauth_providers_minimax_code_global;
-#[path = "lib/oauth/providers/minimax-code-shared.rs"]
-mod stub_lib_oauth_providers_minimax_code_shared;
-#[path = "lib/oauth/providers/muse.rs"]
-mod stub_lib_oauth_providers_muse;
-#[path = "lib/oauth/providers/nous.rs"]
-mod stub_lib_oauth_providers_nous;
-#[path = "lib/oauth/providers/opencode-console.rs"]
-mod stub_lib_oauth_providers_opencode_console;
-#[path = "lib/oauth/providers/opendesign.rs"]
-mod stub_lib_oauth_providers_opendesign;
-#[path = "lib/oauth/providers/qoder.rs"]
-mod stub_lib_oauth_providers_qoder;
-#[path = "lib/oauth/providers/qoder-cn.rs"]
-mod stub_lib_oauth_providers_qoder_cn;
-#[path = "lib/oauth/providers/trae.rs"]
-mod stub_lib_oauth_providers_trae;
-#[path = "lib/oauth/providers/windsurf.rs"]
-mod stub_lib_oauth_providers_windsurf;
-#[path = "lib/oauth/providers/xai.rs"]
-mod stub_lib_oauth_providers_xai;
-#[path = "lib/oauth/providers/xiaomi-mimo.rs"]
-mod stub_lib_oauth_providers_xiaomi_mimo;
-#[path = "lib/oauth/providers/zed.rs"]
-mod stub_lib_oauth_providers_zed;
-#[path = "lib/oauth/services/antigravity.rs"]
-mod stub_lib_oauth_services_antigravity;
-#[path = "lib/oauth/services/claude.rs"]
-mod stub_lib_oauth_services_claude;
-#[path = "lib/oauth/services/codex.rs"]
-mod stub_lib_oauth_services_codex;
-#[path = "lib/oauth/services/cursor.rs"]
-mod stub_lib_oauth_services_cursor;
-#[path = "lib/oauth/services/gemini.rs"]
-mod stub_lib_oauth_services_gemini;
-#[path = "lib/oauth/services/github.rs"]
-mod stub_lib_oauth_services_github;
-#[path = "lib/oauth/services/iflow.rs"]
-mod stub_lib_oauth_services_iflow;
-#[path = "lib/oauth/services/index.rs"]
-mod stub_lib_oauth_services_index;
-#[path = "lib/oauth/services/kimchi.rs"]
-mod stub_lib_oauth_services_kimchi;
-#[path = "lib/oauth/services/kiro.rs"]
-mod stub_lib_oauth_services_kiro;
-#[path = "lib/oauth/services/oauth.rs"]
-mod stub_lib_oauth_services_oauth;
-#[path = "lib/oauth/services/openai.rs"]
-mod stub_lib_oauth_services_openai;
-#[path = "lib/oauth/services/qoder.rs"]
-mod stub_lib_oauth_services_qoder;
-#[path = "lib/oauth/services/xai.rs"]
-mod stub_lib_oauth_services_xai;
-#[path = "lib/oauth/utils/banner.rs"]
-mod stub_lib_oauth_utils_banner;
-#[path = "lib/oauth/utils/ideDetect.rs"]
-mod stub_lib_oauth_utils_ideDetect;
-#[path = "lib/oauth/utils/pkce.rs"]
-mod stub_lib_oauth_utils_pkce;
-#[path = "lib/oauth/utils/server.rs"]
-mod stub_lib_oauth_utils_server;
-#[path = "lib/oauth/utils/ui.rs"]
-mod stub_lib_oauth_utils_ui;
-#[path = "lib/oauth/utils/zedCredentials.rs"]
-mod stub_lib_oauth_utils_zedCredentials;
+pub mod oauth;
 #[path = "lib/providerConnectionResponse.rs"]
 mod stub_lib_providerConnectionResponse;
 #[path = "lib/providerNormalization.rs"]
