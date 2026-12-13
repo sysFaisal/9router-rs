@@ -57,7 +57,7 @@ pub fn url_encode_component(s: &str) -> String {
     let mut out = String::new();
     for &b in s.as_bytes() {
         match b {
-            b'A'..=b'z' if b.is_ascii_alphanumeric() => out.push(b as char),
+            b if b.is_ascii_alphanumeric() => out.push(b as char),
             b'-' | b'_' | b'.' | b'~' | b'!' | b'\'' | b'(' | b')' | b'*' => out.push(b as char),
             _ => out.push_str(&format!("%{:02X}", b)),
         }
