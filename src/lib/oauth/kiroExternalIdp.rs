@@ -221,6 +221,10 @@ mod tests {
         assert!(validate_microsoft_token_endpoint("https://login.microsoftonline.com/common/oauth2/v2.0/token").is_ok());
         assert!(validate_microsoft_token_endpoint("https://login.microsoft.com/common/oauth2/v2.0/token").is_ok());
         assert!(validate_microsoft_token_endpoint("https://login.windows.net/common/oauth2/v2.0/token").is_ok());
+        // Regresi SSRF backslash (re-review FAIL): '\\' terminator authority,
+        // jadi host sebenarnya adalah evil.com, bukan yang setelah '@'.
+        assert!(validate_microsoft_token_endpoint("https://evil.com\\@login.microsoftonline.com/").is_err());
+        assert!(validate_microsoft_token_endpoint("https://evil.com\\login.microsoftonline.com/").is_err());
     }
 
     #[test]

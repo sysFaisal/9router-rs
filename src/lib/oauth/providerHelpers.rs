@@ -28,14 +28,19 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// Ekstrak hostname dari authority URL https (setelah "https://"), mengikuti
-/// semantik URL: authority berakhir di '/', '?', atau '#'; bila ada userinfo,
-/// host sebenarnya adalah bagian SETELAH '@' terakhir (bukan sebelum '@');
-/// port (':') setelah host dibuang. Mengembalikan "" bila authority kosong
-/// atau berakhir persis di '@' tanpa host — pemanggil wajib menolaknya.
-/// SECURITY: tanpa penanganan '@', URL `https://auth.x.ai@evil.com/` lolos
-/// validasi host `auth.x.ai` lalu reqwest POST ke evil.com (bypass SSRF userinfo).
+/// semantik URL WHATWG: authority berakhir di '/', '\\', '?', atau '#' (untuk
+/// skema special https, backslash juga terminator — parser reqwest/url sama);
+/// bila ada userinfo, host sebenarnya adalah bagian SETELAH '@' terakhir di
+/// dalam authority (bukan sebelum '@'); port (':') setelah host dibuang.
+/// Mengembalikan "" bila authority kosong atau berakhir persis di '@' tanpa
+/// host — pemanggil wajib menolaknya.
+/// SECURITY: tanpa penanganan '@', `https://auth.x.ai@evil.com/` lolos
+/// validasi host `auth.x.ai` lalu reqwest POST ke evil.com (SSRF userinfo);
+/// tanpa '\\' sebagai terminator, `https://evil.com\@auth.x.ai/` dibaca
+/// host=`auth.x.ai` oleh validator tetapi evil.com oleh reqwest (SSRF backslash,
+/// temuan re-review FAIL task_291e5ec41beb).
 pub fn url_hostname(rest_after_scheme: &str) -> String {
-    let authority = rest_after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let authority = rest_after_scheme.split(['/', '\\', '?', '#']).next().unwrap_or("");
     let hostport = match authority.rfind('@') {
         Some(at) => &authority[at + 1..],
         None => authority,
@@ -140,5 +145,18 @@ mod tests {
         assert!(validate_xai_oauth_endpoint("https://api.x.ai/v1", "token_endpoint").is_ok());
         assert_eq!(url_hostname("auth.x.ai@evil.com:443/path"), "evil.com");
         assert_eq!(url_hostname("auth.x.ai:443/path"), "auth.x.ai");
+    }
+
+    // SECURITY regression (re-review FAIL): backslash adalah terminator
+    // authority WHATWG — tanpa itu `evil.com\@auth.x.ai` lolos validator
+    // (host dibaca setelah '@') tetapi reqwest mengirim ke evil.com.
+    #[test]
+    fn xai_endpoint_rejects_backslash_bypass() {
+        assert!(validate_xai_oauth_endpoint("https://evil.com\\@auth.x.ai/", "token_endpoint").is_err());
+        assert!(validate_xai_oauth_endpoint("https://evil.com\\auth.x.ai/", "token_endpoint").is_err());
+        assert_eq!(url_hostname("evil.com\\@auth.x.ai/"), "evil.com");
+        assert_eq!(url_hostname("evil.com\\auth.x.ai/"), "evil.com");
+        // Backslash setelah host allowlist: JS membaca host=auth.x.ai, tetap ok.
+        assert!(validate_xai_oauth_endpoint("https://auth.x.ai\\@evil.com/", "token_endpoint").is_ok());
     }
 }
