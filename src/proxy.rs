@@ -26,6 +26,12 @@ use crate::AppState;
 #[path = "app/api/auth/index.rs"]
 pub mod auth_api;
 
+// Tree /v1/models (Agent D slice 2, 8b2e727). Handler:
+// v1_models::route::get, v1_models::info::route::get,
+// v1_models::catchall::route::get.
+#[path = "app/api/v1/models/index.rs"]
+pub mod v1_models;
+
 fn not_implemented(kind: &str, path: &str) -> impl IntoResponse {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -173,6 +179,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/chat/completions", axum::routing::post(chat_completions))
         .route("/v1/messages", axum::routing::post(messages))
         .route("/v1/responses", axum::routing::post(responses))
+        .route("/v1/models", get(v1_models::route::get).options(v1_models::route::options))
+        .route("/v1/models/info", get(v1_models::info::route::get).options(v1_models::info::route::options))
+        .route("/v1/models/{*rest}", get(v1_models::catchall::route::get).options(v1_models::catchall::route::options))
         .route(
             "/v1/{*path}",
             any(|AxumPath(path): AxumPath<String>| async move {

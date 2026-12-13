@@ -21,6 +21,8 @@ pub mod sse_services;
 pub mod sse_handlers;
 #[path = "../open-sse/handlers/mod.rs"]
 pub mod open_sse_handlers;
+#[path = "../open-sse/executors/index.rs"]
+pub mod open_sse_executors;
 
 
 

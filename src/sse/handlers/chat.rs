@@ -26,7 +26,7 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::db::driver::DbPool;
-use crate::open_sse_handlers::chat_core::{handle_chat_core, DefaultOpenAiCompatExecutor};
+use crate::open_sse_handlers::chat_core::handle_chat_core;
 use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key, mask_key};
 use crate::sse_services::model::{get_combo_models, get_model_info};
 
@@ -237,8 +237,9 @@ pub async fn handle_single_model_chat(
             obj.insert("model".to_string(), Value::String(format!("{provider}/{model}")));
         }
 
+        let executor = crate::open_sse_executors::get_executor(&provider);
         let result = handle_chat_core(
-            &DefaultOpenAiCompatExecutor,
+            &executor,
             &provider,
             &model,
             upstream_body,
