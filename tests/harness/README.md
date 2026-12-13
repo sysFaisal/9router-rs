@@ -44,9 +44,14 @@ Asserted against the real upstream data; kept visible, not silently fixed:
   The collision test only flags it when a side is visible.
 - `gemini` declares some model ids twice (`gemini-2.5-pro` etc.) — once as
   chat, once with `kind: "stt"`. The duplicate test keys on `(id, kind)`.
-- Two models use non-literal ids (`id: GROK_CLI_MODEL` in grok-cli.js);
-  the fixture extractor stores `null` and the duplicate test skips them
-  with that reason.
+  The fixture also carries `gemini-2.5-flash-lite` on both lanes; that is
+  how the extraction landed in the fixture, not a claim that upstream
+  declares that exact pair.
+- Two fixture model entries have `id: null`: grok-cli index 0
+  (`id: GROK_CLI_MODEL`, a non-literal constant the extractor cannot
+  resolve) and codex index 35 (extractor artifact at the end of the
+  `models` block in codex.js). Both are skipped by the duplicate test
+  with that reason; neither is faked.
 
 ## Ignored (translator behaviour)
 

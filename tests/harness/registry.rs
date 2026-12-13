@@ -15,8 +15,9 @@ use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
 pub struct ModelEntry {
-    /// `None` only for non-literal ids upstream (`id: GROK_CLI_MODEL` in
-    /// grok-cli.js) — the fixture extractor cannot resolve constants.
+    /// `None` only for entries the extractor could not resolve: grok-cli
+    /// index 0 (`id: GROK_CLI_MODEL`, a non-literal constant) and codex
+    /// index 35 (artifact at the end of the `models` block in codex.js).
     pub id: Option<String>,
     /// Model lane (`kind` in the source entry); absent = default chat lane.
     pub kind: Option<String>,
@@ -172,8 +173,8 @@ fn declared_model_lists_have_no_duplicate_ids() {
         if let Some(models) = &e.models {
             let mut seen: HashSet<(&str, Option<&str>)> = HashSet::new();
             for m in models {
-                // Non-literal ids (`id: GROK_CLI_MODEL`) cannot be checked
-                // by the fixture extractor; skip with reason, do not fake.
+                // Unresolved ids (grok-cli `GROK_CLI_MODEL`, codex index 35
+                // extractor artifact) cannot be checked; skip, do not fake.
                 let Some(id) = m.id.as_deref() else { continue };
                 assert!(!id.trim().is_empty(), "empty model id in {}", e.id);
                 assert!(
