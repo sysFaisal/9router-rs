@@ -20,7 +20,14 @@ use axum::{
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use serde_json::{json, Value as JsonValue};
+use futures_util::StreamExt;
+use serde_json::{json, Map, Value as JsonValue};
+
+use crate::open_sse_translator::formats::FORMATS;
+use crate::open_sse_translator::{
+    init_state as translator_init_state, init_translators, translate_request, translate_response,
+    TranslateRequestParams, TranslatorState,
+};
 
 /// Satu panggilan upstream ke executor (mirror argumen `executor.execute()` JS).
 #[derive(Debug, Clone)]
@@ -173,28 +180,312 @@ pub fn build_upstream_headers(
     Ok(headers)
 }
 
-/// `detectFormatByEndpoint` (formats.js) + `detectFormat` (provider.js) MVP:
-/// endpoint menentukan format; selain openai belum ada translator.
+/// Konversi `registry::Value` statis -> `serde_json::Value`
+/// (urutan object dipertahankan; cerminan helper yang sama di
+/// `executors/default.rs`).
+fn registry_value_to_json(value: &crate::registry::Value) -> JsonValue {
+    use crate::registry::Value as V;
+    match value {
+        V::Null => JsonValue::Null,
+        V::Bool(b) => JsonValue::Bool(*b),
+        V::Int(n) => JsonValue::Number((*n).into()),
+        V::Float(f) => {
+            serde_json::Number::from_f64(*f).map(JsonValue::Number).unwrap_or(JsonValue::Null)
+        }
+        V::Str(s) => JsonValue::String((*s).to_string()),
+        V::Arr(items) => JsonValue::Array(items.iter().map(registry_value_to_json).collect()),
+        V::Obj(pairs) => {
+            let mut map = Map::new();
+            for (k, v) in *pairs {
+                map.insert((*k).to_string(), registry_value_to_json(v));
+            }
+            JsonValue::Object(map)
+        }
+    }
+}
+
+/// `resolveOpenAICompatibleApiType` (services/provider.js asal):
+/// stored `providerSpecificData.apiType` menang; fallback substring id.
+fn resolve_openai_compatible_api_type(provider: &str, credentials: &JsonValue) -> &'static str {
+    if let Some(stored) = credentials
+        .get("providerSpecificData")
+        .and_then(|d| d.get("apiType"))
+        .and_then(JsonValue::as_str)
+    {
+        if stored == "chat" || stored == "responses" {
+            return if stored == "responses" { FORMATS::OPENAI_RESPONSES } else { FORMATS::OPENAI };
+        }
+    }
+    if provider.contains("responses") {
+        FORMATS::OPENAI_RESPONSES
+    } else {
+        FORMATS::OPENAI
+    }
+}
+
+/// `getTargetFormat(provider, credentials)` (services/provider.js asal).
+/// ponytail: cabang `getProviderConfig` non-compat dibaca dari registry
+/// (`transport.format`, fallback openai) — shape `PROVIDERS[provider]` asal
+/// yang disintesis untuk compat nodes tidak dipakai di jalur ini.
+pub fn get_target_format(provider: &str, credentials: &JsonValue) -> &'static str {
+    if provider.starts_with("openai-compatible-") {
+        return resolve_openai_compatible_api_type(provider, credentials);
+    }
+    if provider.starts_with("anthropic-compatible-") {
+        return FORMATS::CLAUDE;
+    }
+    match crate::registry::by_id(provider).and_then(|def| def.transport_format()) {
+        Some(format) => format,
+        None => FORMATS::OPENAI,
+    }
+}
+
+/// `resolveTransport(provider, sourceFormat)` (services/provider.js asal):
+/// entri `transports[]` registry yang `format`-nya cocok dengan sourceFormat.
+fn resolve_transport(provider: &str, source_format: &str) -> Option<JsonValue> {
+    let def = crate::registry::by_id(provider)?;
+    let transports = def.get("transports")?.as_arr()?;
+    transports
+        .iter()
+        .find(|t| t.get("format").and_then(|v| v.as_str()) == Some(source_format))
+        .map(registry_value_to_json)
+}
+
+/// `findModel` + `modelTargetFormat`/`modelSupportedFormats`/`modelStrip`
+/// (config/providerModels.js + providers/models/schema.js asal), dibaca
+/// langsung dari `models[]` registry. ponytail: fallback family OpenCode
+/// (`opencodeFamilyFormats`, `isMuseSparkModel` di
+/// `providers/models/helpers.js`) masih stub Fase 0 — model tak dikenal di
+/// provider opencode memakai transport default, dan strip kosong.
+fn find_registry_model(
+    provider: &str,
+    model: &str,
+) -> Option<&'static crate::registry::Value> {
+    let def = crate::registry::by_id(provider)?;
+    let models = def.models()?;
+    let base = model.trim_end_matches(|c: char| c == ' ' || c == ')');
+    let base = match model.rfind('(') {
+        Some(idx) if model.ends_with(')') => model[..idx].trim(),
+        _ => base,
+    };
+    models
+        .iter()
+        .find(|m| m.get("id").and_then(|v| v.as_str()) == Some(model) || m.get("id").and_then(|v| v.as_str()) == Some(base))
+        .or_else(|| {
+            if provider == "kiro" || provider == "kr" {
+                // `normalizeModelId`: hyphen digit-digit -> dot (schema.js asal).
+                let normalized: String = {
+                    let bytes = model.as_bytes();
+                    let mut out = String::with_capacity(model.len());
+                    let mut i = 0;
+                    while i < bytes.len() {
+                        if bytes[i] == b'-'
+                            && i > 0
+                            && bytes[i - 1].is_ascii_digit()
+                            && i + 1 < bytes.len()
+                            && bytes[i + 1].is_ascii_digit()
+                        {
+                            out.push('.');
+                        } else {
+                            out.push(bytes[i] as char);
+                        }
+                        i += 1;
+                    }
+                    out
+                };
+                models
+                    .iter()
+                    .find(|m| m.get("id").and_then(|v| v.as_str()).is_some_and(|id| id == normalized))
+            } else {
+                None
+            }
+        })
+}
+
+fn model_target_format(provider: &str, model: &str) -> Option<&'static str> {
+    find_registry_model(provider, model)
+        .and_then(|m| m.get("targetFormat"))
+        .and_then(|v| v.as_str())
+}
+
+fn model_supported_formats(provider: &str, model: &str) -> Option<Vec<&'static str>> {
+    let formats = find_registry_model(provider, model)?
+        .get("supportedFormats")?
+        .as_arr()?;
+    Some(formats.iter().filter_map(|v| v.as_str()).collect())
+}
+
+fn model_strip_list(provider: &str, model: &str) -> Vec<String> {
+    find_registry_model(provider, model)
+        .and_then(|m| m.get("strip"))
+        .and_then(|v| v.as_arr())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Pemilihan target format 1:1 `handleChatCore` asal (baris alias ->
+/// runtimeTransport -> targetFormat): transport yang cocok sourceFormat
+/// menang kecuali guard per-model `supportedFormats` menolaknya, lalu
+/// transport untuk `modelTargetFormat`, lalu `getTargetFormat`. Mengembalikan
+/// (target_format, runtime_transport untuk disuntikkan ke credentials).
+fn resolve_target_format(
+    provider: &str,
+    model: &str,
+    source_format: &str,
+    credentials: &JsonValue,
+) -> (String, Option<JsonValue>) {
+    let model_target = model_target_format(provider, model).map(|s| s.to_string());
+    let supported = model_supported_formats(provider, model);
+    let runtime_transport = resolve_transport(provider, source_format);
+    let model_target_transport = match &model_target {
+        Some(fmt) => resolve_transport(provider, fmt),
+        None => None,
+    };
+    let use_transport = match &supported {
+        None => runtime_transport,
+        Some(formats) if formats.iter().any(|f| *f == source_format) => runtime_transport,
+        Some(_) => model_target_transport,
+    };
+    if let Some(rt) = &use_transport {
+        if let Some(fmt) = rt.get("format").and_then(JsonValue::as_str) {
+            return (fmt.to_string(), Some(rt.clone()));
+        }
+    }
+    if let Some(fmt) = model_target {
+        return (fmt, use_transport);
+    }
+    (get_target_format(provider, credentials).to_string(), use_transport)
+}
+
+/// `detectFormat(body)` (services/provider.js asal) — deteksi dari body.
+/// JS truthiness dipertahankan: field object/array truthy walau kosong,
+/// string kosong/0/false/null/undefined falsy (serde: `is_truthy` di bawah
+/// hanya untuk field skalar `logit_bias`/`user`/`stream_options`/
+/// `response_format`; `!== undefined` untuk field numerik selalu true bila
+/// key ada, termasuk null).
+fn js_truthy_scalar(v: &JsonValue) -> bool {
+    match v {
+        JsonValue::Null | JsonValue::Bool(false) => false,
+        JsonValue::Bool(true) => true,
+        JsonValue::Number(n) => n.as_f64().map(|f| f != 0.0).unwrap_or(false),
+        JsonValue::String(s) => !s.is_empty(),
+        JsonValue::Array(_) | JsonValue::Object(_) => true,
+    }
+}
+
+pub fn detect_format_body(body: &JsonValue) -> &'static str {
+    // OpenAI Responses API: input array/string tanpa messages.
+    if body.get("messages").is_none() {
+        if let Some(input) = body.get("input") {
+            if input.is_array() || input.is_string() {
+                let truthy = match input {
+                    JsonValue::String(s) => !s.is_empty(),
+                    _ => true,
+                };
+                if truthy {
+                    return FORMATS::OPENAI_RESPONSES;
+                }
+            }
+        }
+    }
+    // Antigravity: Gemini wrapped in body.request.
+    if body.get("request").and_then(|r| r.get("contents")).is_some_and(JsonValue::is_array)
+        && body.get("userAgent").and_then(JsonValue::as_str) == Some("antigravity")
+    {
+        return FORMATS::ANTIGRAVITY;
+    }
+    // Gemini format: has contents array.
+    if body.get("contents").is_some_and(JsonValue::is_array) {
+        return FORMATS::GEMINI;
+    }
+    // OpenAI-specific indicators (checked BEFORE Claude).
+    let openai_field = |key: &str| body.get(key).is_some_and(js_truthy_scalar);
+    if openai_field("stream_options")
+        || openai_field("response_format")
+        || body.get("logprobs").is_some()
+        || body.get("top_logprobs").is_some()
+        || body.get("n").is_some()
+        || body.get("presence_penalty").is_some()
+        || body.get("frequency_penalty").is_some()
+        || openai_field("logit_bias")
+        || openai_field("user")
+    {
+        return FORMATS::OPENAI;
+    }
+    // Claude format heuristics (services/provider.js asal).
+    if let Some(messages) = body.get("messages").and_then(JsonValue::as_array) {
+        if let Some(first_msg) = messages.first() {
+            let content = first_msg.get("content").and_then(JsonValue::as_array);
+            let model_has_slash = body
+                .get("model")
+                .and_then(JsonValue::as_str)
+                .map(|m| m.contains('/'))
+                .unwrap_or(false);
+            if let Some(content) = content {
+                let first_type = content
+                    .first()
+                    .and_then(|c| c.get("type"))
+                    .and_then(JsonValue::as_str);
+                if first_type == Some("text") && !model_has_slash {
+                    if js_truthy_scalar(body.get("system").unwrap_or(&JsonValue::Null))
+                        || js_truthy_scalar(body.get("anthropic_version").unwrap_or(&JsonValue::Null))
+                    {
+                        return FORMATS::CLAUDE;
+                    }
+                    let has_claude_image = content.iter().any(|c| {
+                        c.get("type").and_then(JsonValue::as_str) == Some("image")
+                            && c.get("source").and_then(|s| s.get("type")).and_then(JsonValue::as_str)
+                                == Some("base64")
+                    });
+                    let has_openai_image = content.iter().any(|c| {
+                        c.get("type").and_then(JsonValue::as_str) == Some("image_url")
+                            && c.get("image_url").and_then(|i| i.get("url")).is_some()
+                    });
+                    if has_claude_image {
+                        return FORMATS::CLAUDE;
+                    }
+                    if has_openai_image {
+                        return FORMATS::OPENAI;
+                    }
+                    let has_claude_tool = content.iter().any(|c| {
+                        matches!(
+                            c.get("type").and_then(JsonValue::as_str),
+                            Some("tool_use") | Some("tool_result")
+                        )
+                    });
+                    if has_claude_tool {
+                        return FORMATS::CLAUDE;
+                    }
+                }
+            }
+        }
+        // content string / indeterminate: system key ada (!== undefined) -> claude.
+        if body.get("system").is_some()
+            || js_truthy_scalar(body.get("anthropic_version").unwrap_or(&JsonValue::Null))
+        {
+            return FORMATS::CLAUDE;
+        }
+    }
+    FORMATS::OPENAI
+}
+
+/// `detectFormatByEndpoint` (formats.js) + `detectFormat` (provider.js):
+/// endpoint `/v1/responses` dan `/v1/messages` selalu menang; selain itu
+/// deteksi body (`detect_format_body`), termasuk kurator chat+input[]
+/// dari `detectFormatByEndpoint` yang jatuh ke openai lewat default body.
 pub fn detect_format(endpoint: &str, body: &JsonValue) -> &'static str {
     if endpoint.contains("/v1/responses") {
-        return "openai-responses";
+        return FORMATS::OPENAI_RESPONSES;
     }
     if endpoint.contains("/v1/messages") {
-        return "claude";
+        return FORMATS::CLAUDE;
     }
-    if endpoint.contains("/v1/chat/completions") && body.get("input").is_some_and(JsonValue::is_array) {
-        return "openai";
-    }
-    if body.get("input").is_some() && body.get("messages").is_none() {
-        return "openai-responses";
-    }
-    if body.get("contents").is_some_and(JsonValue::is_array) {
-        return "gemini";
-    }
-    if body.get("system").is_some() || body.get("anthropic_version").is_some() {
-        return "claude";
-    }
-    "openai"
+    detect_format_body(body)
 }
 
 /// `stripContinuityFields(body)` port 1:1.
@@ -213,33 +504,190 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, axum::Json(json!({ "error": message }))).into_response()
 }
 
-/// `handleChatCore()` MVP: detectFormat -> executor -> teruskan response.
+/// Render satu hasil `translate_response` sebagai frame SSE client
+/// (satu `data: {...}\n\n` per item, mengikuti konvensi streaming asal).
+fn sse_frame(value: &JsonValue) -> String {
+    format!("data: {}\n\n", value)
+}
+
+/// Stream SSE upstream -> stream SSE client dengan `translate_response`
+/// per event. Buffer teks dipecah per baris; event multi-baris digabung
+/// per konvensi SSE (`data:` lines digabung `\n`). Event yang payload-nya
+/// bukan JSON lolos apa adanya (raw line diteruskan) — upstream error text
+/// tetap terbaca client. State translator dibawa sepanjang stream.
+fn translate_sse_stream(
+    upstream: impl futures_util::Stream<Item = Result<axum::body::Bytes, reqwest::Error>>
+        + Send
+        + 'static,
+    target_format: String,
+    source_format: &'static str,
+    mut state: TranslatorState,
+) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send {
+    let upstream: futures_util::stream::BoxStream<'static, Result<axum::body::Bytes, reqwest::Error>> =
+        upstream.boxed();
+    futures_util::stream::unfold(
+        (upstream, String::new(), Vec::<String>::new(), state, target_format, source_format, false),
+        |(mut upstream, mut buffer, mut pending_data, mut state, target_format, source_format, flushed)| async move {
+            if flushed {
+                return None;
+            }
+            let mut out = String::new();
+            loop {
+                // Ada event lengkap di buffer? Pecah sebelum tarik chunk lagi.
+                while let Some(nl) = buffer.find('\n') {
+                    let line = buffer[..nl].trim_end_matches('\r').to_string();
+                    buffer.drain(..=nl);
+                    if line.is_empty() {
+                        if !pending_data.is_empty() {
+                            let payload = pending_data.join("\n");
+                            pending_data.clear();
+                            match serde_json::from_str::<JsonValue>(&payload) {
+                                Ok(chunk) => {
+                                    for item in translate_response(&target_format, source_format, &chunk, &mut state) {
+                                        out.push_str(&sse_frame(&item));
+                                    }
+                                }
+                                Err(_) => {
+                                    out.push_str(&format!("data: {payload}\n\n"));
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some(rest) = line.strip_prefix("data:") {
+                        pending_data.push(rest.trim_start().to_string());
+                    } else if line.starts_with(':') {
+                        // SSE comment/heartbeat: teruskan apa adanya.
+                        out.push_str(&format!("{line}\n\n"));
+                    }
+                    // Field SSE lain (event:/id:/retry:) dilewati — payload
+                    // data: adalah satu-satunya yang diterjemahkan stream asal.
+                }
+                if !out.is_empty() {
+                    // Simpan state (dibawa mutasi) untuk chunk berikutnya.
+                    return Some((
+                        Ok(axum::body::Bytes::from(out)),
+                        (upstream, buffer, pending_data, state, target_format, source_format, flushed),
+                    ));
+                }
+                match upstream.next().await {
+                    Some(Ok(bytes)) => {
+                        buffer.push_str(&String::from_utf8_lossy(&bytes));
+                    }
+                    Some(Err(e)) => {
+                        return Some((
+                            Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
+                            (upstream, buffer, pending_data, state, target_format, source_format, true),
+                        ));
+                    }
+                    None => {
+                        // EOF: flush sisa buffer + pending payload tanpa newline akhir.
+                        if !buffer.trim().is_empty() {
+                            if let Some(rest) = buffer.trim().strip_prefix("data:") {
+                                pending_data.push(rest.trim_start().to_string());
+                            } else {
+                                out.push_str(buffer.trim());
+                                out.push_str("\n\n");
+                            }
+                        }
+                        if !pending_data.is_empty() {
+                            let payload = pending_data.join("\n");
+                            pending_data.clear();
+                            match serde_json::from_str::<JsonValue>(&payload) {
+                                Ok(chunk) => {
+                                    for item in translate_response(&target_format, source_format, &chunk, &mut state) {
+                                        out.push_str(&sse_frame(&item));
+                                    }
+                                }
+                                Err(_) => {
+                                    out.push_str(&format!("data: {payload}\n\n"));
+                                }
+                            }
+                        }
+                        let flushed_now = true;
+                        if out.is_empty() {
+                            return None;
+                        }
+                        return Some((
+                            Ok(axum::body::Bytes::from(out)),
+                            (upstream, buffer, pending_data, state, target_format, source_format, flushed_now),
+                        ));
+                    }
+                }
+            }
+        },
+    )
+}
+
+/// `handleChatCore()` — detectFormat -> translateRequest -> executor ->
+/// translateResponse (streaming / JSON) -> SSE/JSON ke client.
 /// ponytail: SKIP eksplisit (belum diport, jangan setengah jalan) —
-/// translator pivot (format selain openai -> Err `unsupported_format`),
 /// RTK/headroom/caveman/ponytail/pxpipe token savers, retry + token refresh
-/// saat 401/403, bypass naming, modality strip, request logging/usage detail.
-/// Tambah satu per satu; streaming path di bawah tidak berubah.
+/// saat 401/403, bypass naming, modality strip, request logging/usage detail,
+/// passthrough native (`isNativePassthrough`), forced-SSE-to-JSON untuk
+/// provider forceStream (handler terpisah di asal), fallback family OpenCode
+/// (`opencodeFamilyFormats`/`isMuseSparkModel` masih stub). Pair translator
+/// yang belum ada di registry -> 400 `unsupported_format` sebelum dispatch
+/// (bukan body salah format ke upstream). Target format dari transport
+/// (`runtimeTransport`) tidak divalidasi terhadap executor khusus — semua
+/// provider saat ini memakai DefaultExecutor yang menghormati
+/// `credentials.runtimeTransport` di `build_url`.
 pub async fn handle_chat_core<E: ChatExecutor>(
     executor: &E,
     provider: &str,
     model: &str,
     mut body: JsonValue,
-    credentials: JsonValue,
+    mut credentials: JsonValue,
     endpoint: &str,
 ) -> Result<Response> {
+    init_translators();
     let source_format = detect_format(endpoint, &body);
-    if source_format != "openai" {
+    let (target_format, runtime_transport) = resolve_target_format(provider, model, source_format, &credentials);
+    if let Some(rt) = runtime_transport {
+        if let Some(obj) = credentials.as_object_mut() {
+            obj.insert("runtimeTransport".to_string(), rt);
+        }
+    }
+    // Pair yang belum diport ditolak sebelum dispatch: pipeline pivot asal
+    // melewatkan langkah yang hilang secara diam-diam, yang di gateway
+    // berarti body salah format terkirim ke upstream.
+    if !crate::open_sse_translator::has_request_translation(source_format, &target_format)
+        || !crate::open_sse_translator::has_response_translation(&target_format, source_format)
+    {
         return Ok(error_response(
             StatusCode::BAD_REQUEST,
-            &format!("unsupported_format: {source_format} (translator belum diport di MVP)"),
+            &format!("unsupported_format: {source_format} -> {target_format} (translator belum diport)"),
         ));
     }
-    strip_continuity_fields(&mut body);
     let stream = body.get("stream").and_then(JsonValue::as_bool).unwrap_or(false);
+    let strip_list = model_strip_list(provider, model);
+    let params = TranslateRequestParams {
+        credentials: Some(credentials.clone()),
+        provider: Some(provider.to_string()),
+        strip_list,
+        ..TranslateRequestParams::default()
+    };
+    let mut translated = translate_request(source_format, &target_format, model, &body, stream, &params);
+    // `translatedBody._toolNameMap` / `_customToolNames` asal dibaca lalu
+    // dihapus sebelum dispatch; state response membawa toolNameMap.
+    let mut tool_name_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    if let Some(obj) = translated.as_object_mut() {
+        if let Some(map) = obj.remove("_toolNameMap").and_then(|v| v.as_object().cloned()) {
+            for (k, v) in map {
+                if let Some(s) = v.as_str() {
+                    tool_name_map.insert(k, s.to_string());
+                }
+            }
+        }
+        obj.remove("_customToolNames");
+        obj.insert("model".to_string(), JsonValue::String(model.to_string()));
+        obj.insert("stream".to_string(), JsonValue::Bool(stream));
+    }
+    strip_continuity_fields(&mut translated);
     let req = ExecutorRequest {
         provider: provider.to_string(),
         model: model.to_string(),
-        body,
+        body: translated,
         credentials,
         stream,
     };
@@ -251,21 +699,169 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     .map_err(|e| anyhow!(e))?;
 
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-    let content_type = resp
+    let upstream_type = resp
         .headers()
         .get(header::CONTENT_TYPE)
-        .cloned()
-        .unwrap_or(HeaderValue::from_static("application/json"));
-    let builder = Response::builder().status(status).header(header::CONTENT_TYPE, content_type);
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/json")
+        .to_string();
+    let is_sse = upstream_type.contains("text/event-stream");
+
     if stream {
-        // Streaming wajib tidak di-buffer penuh: bytes_stream -> Body langsung.
-        Ok(builder.body(Body::from_stream(resp.bytes_stream())).expect("valid response builder"))
-    } else {
-        let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
-        Ok(builder.body(Body::from(bytes)).expect("valid response builder"))
+        let mut state = translator_init_state(source_format);
+        state.tool_name_map = tool_name_map;
+        let builder = Response::builder().status(status).header(header::CONTENT_TYPE, "text/event-stream");
+        if source_format == target_format {
+            // Passthrough identik asal (translateResponse same-format):
+            // chunk upstream diteruskan tanpa buffer ulang.
+            return Ok(builder
+                .body(Body::from_stream(resp.bytes_stream()))
+                .expect("valid response builder"));
+        }
+        let translated_stream = translate_sse_stream(resp.bytes_stream(), target_format, source_format, state);
+        return Ok(builder.body(Body::from_stream(translated_stream)).expect("valid response builder"));
     }
+    if is_sse || source_format != target_format {
+        // Non-streaming client, upstream SSE (atau body perlu diterjemahkan):
+        // baca penuh, terjemahkan event per event, render ulang sebagai JSON
+        // client-format. ponytail: handler asal memakai translateResponse
+        // per chunk SSE juga di jalur ini (nonStreamingHandler) — hasil
+        // digabung di sini secara minimal; usage/finishReason detail
+        // mengikuti converter per-format yang sudah terport.
+        let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
+        if !status.is_success() {
+            let builder = Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, upstream_type.as_str());
+            return Ok(builder.body(Body::from(bytes)).expect("valid response builder"));
+        }
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        let mut state = translator_init_state(source_format);
+        state.tool_name_map = tool_name_map;
+        let mut items: Vec<JsonValue> = Vec::new();
+        for line in text.lines() {
+            let Some(rest) = line.trim().strip_prefix("data:") else { continue };
+            let payload = rest.trim();
+            if payload == "[DONE]" {
+                continue;
+            }
+            if let Ok(chunk) = serde_json::from_str::<JsonValue>(payload) {
+                items.extend(translate_response(&target_format, source_format, &chunk, &mut state));
+            }
+        }
+        if items.is_empty() {
+            // Bukan SSE yang bisa diparse: teruskan body asli.
+            let builder = Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, upstream_type.as_str());
+            return Ok(builder.body(Body::from(bytes)).expect("valid response builder"));
+        }
+        let is_claude_client = source_format == FORMATS::CLAUDE;
+        let is_responses_client = source_format == FORMATS::OPENAI_RESPONSES;
+        let joined = if items.len() == 1 {
+            items[0].clone()
+        } else {
+            JsonValue::Array(items)
+        };
+        let rendered = if is_claude_client || is_responses_client {
+            joined
+        } else {
+            // OpenAI client: gabung pilihan streaming jadi satu completion
+            // (minimal: teks pertama + tool_calls terakhir + usage terakhir).
+            let mut content = String::new();
+            let mut tool_calls: Vec<JsonValue> = Vec::new();
+            let mut usage = JsonValue::Null;
+            let mut finish_reason = JsonValue::Null;
+            let mut id = JsonValue::Null;
+            let mut model_out = JsonValue::Null;
+            for item in if joined.is_array() { joined.as_array().cloned().unwrap_or_default() } else { vec![joined.clone()] } {
+                if item.get("id").is_some() {
+                    id = item["id"].clone();
+                }
+                if item.get("model").is_some() {
+                    model_out = item["model"].clone();
+                }
+                if let Some(u) = item.get("usage") {
+                    usage = u.clone();
+                }
+                if let Some(choices) = item.get("choices").and_then(JsonValue::as_array) {
+                    for choice in choices {
+                        if choice.get("finish_reason").is_some() {
+                            finish_reason = choice["finish_reason"].clone();
+                        }
+                        if let Some(delta) = choice.get("delta") {
+                            if let Some(t) = delta.get("content").and_then(JsonValue::as_str) {
+                                content.push_str(t);
+                            }
+                            if let Some(tc) = delta.get("tool_calls").and_then(JsonValue::as_array) {
+                                tool_calls.extend(tc.iter().cloned());
+                            }
+                        }
+                        if let Some(msg) = choice.get("message") {
+                            if let Some(t) = msg.get("content").and_then(JsonValue::as_str) {
+                                if content.is_empty() {
+                                    content = t.to_string();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let mut message = json!({ "role": "assistant", "content": content });
+            if !tool_calls.is_empty() {
+                message["tool_calls"] = JsonValue::Array(tool_calls);
+            }
+            json!({
+                "id": id,
+                "object": "chat.completion",
+                "created": 0,
+                "model": model_out,
+                "choices": [{ "index": 0, "message": message, "finish_reason": finish_reason }],
+                "usage": usage,
+            })
+        };
+        let body_bytes = serde_json::to_vec(&rendered).unwrap_or_default();
+        let builder = Response::builder().status(status).header(header::CONTENT_TYPE, "application/json");
+        return Ok(builder.body(Body::from(body_bytes)).expect("valid response builder"));
+    }
+    let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
+    let builder = Response::builder().status(status).header(header::CONTENT_TYPE, upstream_type.as_str());
+    Ok(builder.body(Body::from(bytes)).expect("valid response builder"))
 }
 
 pub fn module_name() -> &'static str {
     "open-sse/handlers/chatCore.js"
+}
+
+#[cfg(test)]
+mod format_checks {
+    use super::*;
+
+    // Satu self-check port 1:1: deteksi format endpoint/body, target format
+    // provider, dan pemilihan transport. Jalankan: cargo test --bin 9road format_checks
+    #[test]
+    fn detect_and_target_format() {
+        // Endpoint menang atas body (detectFormatByEndpoint + detectFormat).
+        let responses_body = json!({ "input": "hi" });
+        assert_eq!(detect_format("/v1/responses", &responses_body), FORMATS::OPENAI_RESPONSES);
+        let claude_body = json!({ "model": "claude-x", "system": "sys", "messages": [{ "role": "user", "content": "hi" }] });
+        assert_eq!(detect_format("/v1/messages", &claude_body), FORMATS::CLAUDE);
+        assert_eq!(detect_format_body(&claude_body), FORMATS::CLAUDE);
+        // input string tanpa messages -> openai-responses (detectFormat body).
+        assert_eq!(detect_format_body(&responses_body), FORMATS::OPENAI_RESPONSES);
+        // OpenAI-specific field menang sebelum heuristik claude.
+        let openai_body = json!({ "model": "gpt-x", "n": 2, "messages": [{ "role": "user", "content": "hi" }] });
+        assert_eq!(detect_format_body(&openai_body), FORMATS::OPENAI);
+        // Target format: registry transport.format, fallback openai.
+        assert_eq!(get_target_format("openai", &JsonValue::Null), FORMATS::OPENAI);
+        assert_eq!(get_target_format("anthropic-compatible-x", &JsonValue::Null), FORMATS::CLAUDE);
+        assert_eq!(
+            get_target_format("openai-compatible-responses-1", &JsonValue::Null),
+            FORMATS::OPENAI_RESPONSES
+        );
+        // Pair guard: responses->openai terdaftar (slice translator), claude->openai belum.
+        init_translators();
+        assert!(crate::open_sse_translator::has_request_translation(FORMATS::OPENAI_RESPONSES, FORMATS::OPENAI));
+        assert!(!crate::open_sse_translator::has_request_translation(FORMATS::CLAUDE, FORMATS::OPENAI));
+    }
 }

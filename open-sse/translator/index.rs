@@ -140,6 +140,38 @@ fn get_response_fn(from: &str, to: &str) -> Option<ResponseFn> {
     guard.as_ref().and_then(|m| m.get(&registry_key(from, to)).copied())
 }
 
+/// Cek ketersediaan pair request untuk `source -> target` mengikuti pipeline
+/// pivot asal: direct route persis, atau source->openai lalu openai->target
+/// (langkah yang formatnya openai dilewati). Dipakai handler untuk menolak
+/// format yang pair-nya belum diport sebelum dispatch ke upstream —
+/// `translate_request` asal diam-diam melewatkan langkah yang fn-nya hilang,
+/// yang di gateway berarti body salah format terkirim ke upstream.
+pub fn has_request_translation(source: &str, target: &str) -> bool {
+    if source == target {
+        return true;
+    }
+    if get_request_fn(source, target).is_some() {
+        return true;
+    }
+    let step1 = source == FORMATS::OPENAI || get_request_fn(source, FORMATS::OPENAI).is_some();
+    let step2 = target == FORMATS::OPENAI || get_request_fn(FORMATS::OPENAI, target).is_some();
+    step1 && step2
+}
+
+/// Cek ketersediaan pair response untuk `target -> source` (arah sebaliknya),
+/// dengan logika pivot yang sama seperti [`has_request_translation`].
+pub fn has_response_translation(target: &str, source: &str) -> bool {
+    if source == target {
+        return true;
+    }
+    if get_response_fn(target, source).is_some() {
+        return true;
+    }
+    let step1 = target == FORMATS::OPENAI || get_response_fn(target, FORMATS::OPENAI).is_some();
+    let step2 = source == FORMATS::OPENAI || get_response_fn(FORMATS::OPENAI, source).is_some();
+    step1 && step2
+}
+
 // No-op: translators self-register via the static imports at the bottom of this file.
 // Di Rust self-register dilakukan `init_translators()` (lihat bawah) yang
 // memanggil register_* dari modul pair yang diport.
