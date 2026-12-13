@@ -20,3 +20,10 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
+getrandom = "0.3"
+# Fase 1B (Agent B auth): HS256 JWT + bcrypt-compatible verify + base64url.
+# ponytail: coordinator to review — these three crates are the minimal set for
+# dashboardSession/oidc; remove if Fase 0 prefers hand-rolled crypto.
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+hmac = "0.12"
+sha2 = "0.10"
