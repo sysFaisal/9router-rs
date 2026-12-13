@@ -59,6 +59,20 @@ pub mod errors;
 pub mod concerns_tool_call;
 #[path = "concerns/thinkingUnified.rs"]
 pub mod concerns_thinking_unified;
+#[path = "concerns/chunk.rs"]
+pub mod concerns_chunk;
+#[path = "concerns/json.rs"]
+pub mod concerns_json;
+#[path = "concerns/message.rs"]
+pub mod concerns_message;
+#[path = "concerns/finishReason.rs"]
+pub mod concerns_finish_reason;
+#[path = "concerns/usage.rs"]
+pub mod concerns_usage;
+#[path = "concerns/reasoning.rs"]
+pub mod concerns_reasoning;
+#[path = "concerns/claudeMessage.rs"]
+pub mod concerns_claude_message;
 
 pub use formats::FORMATS;
 
