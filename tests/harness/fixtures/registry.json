@@ -1,0 +1,7858 @@
+{
+  "source": "9router open-sse/providers/registry/*.js (id/alias/models/serviceKinds, extracted by tests/harness/gen-registry-fixture.mjs)",
+  "count": 154,
+  "entries": [
+    {
+      "file": "agnes.js",
+      "id": "agnes",
+      "alias": "agnes",
+      "hidden": false,
+      "models": [
+        {
+          "id": "agnes-2.5-flash",
+          "kind": null
+        },
+        {
+          "id": "agnes-2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "agnes-2.5-pro-beta",
+          "kind": null
+        },
+        {
+          "id": "agnes-3.0-flash",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "alicode-intl.js",
+      "id": "alicode-intl",
+      "alias": "alicode-intl",
+      "hidden": false,
+      "models": [
+        {
+          "id": "qwen3.5-plus",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-next",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-plus",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "alicode.js",
+      "id": "alicode",
+      "alias": "alicode",
+      "hidden": false,
+      "models": [
+        {
+          "id": "qwen3.5-plus",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "qwen3-max-2026-01-23",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-next",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-plus",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "alims-intl.js",
+      "id": "alims-intl",
+      "alias": "alims-intl",
+      "hidden": false,
+      "models": [
+        {
+          "id": "qwen3.5-plus",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-next",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-plus",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "alitp-intl.js",
+      "id": "alitp-intl",
+      "alias": "alitp-intl",
+      "hidden": false,
+      "models": [
+        {
+          "id": "auto",
+          "kind": null
+        },
+        {
+          "id": "qwen4-max",
+          "kind": null
+        },
+        {
+          "id": "qwen4-max-preview",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-max-preview",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3.6-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro-0813",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-0731",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "anthropic.js",
+      "id": "anthropic",
+      "alias": "anthropic",
+      "hidden": false,
+      "models": [
+        {
+          "id": "claude-sonnet-4-20250514",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-20250514",
+          "kind": null
+        },
+        {
+          "id": "claude-3-5-sonnet-20241022",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "imageToText"
+      ]
+    },
+    {
+      "file": "antigravity.js",
+      "id": "antigravity",
+      "alias": "ag",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gemini-4-hydrogen-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-hydrogen-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-hydrogen-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-hydrogen-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-hydrogen",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-carbon-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-carbon-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-carbon-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-carbon",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-argon-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-argon-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-argon-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-argon",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-neon-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-neon-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-neon-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-neon-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-neon",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.6-flash-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.6-flash-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.6-flash-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-pro-agent",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-low",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-5-max",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-5-high",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-5-medium",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-5-low",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-5-max",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-5-high",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-5-medium",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-5-low",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4-6",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-6-thinking",
+          "kind": null
+        },
+        {
+          "id": "gpt-oss-120b-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-flash-image",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "image",
+        "webSearch"
+      ]
+    },
+    {
+      "file": "api-airforce.js",
+      "id": "api-airforce",
+      "alias": "af",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-oss-120b",
+          "kind": null
+        },
+        {
+          "id": "gpt-oss-20b",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7-code",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "assemblyai.js",
+      "id": "assemblyai",
+      "alias": "assemblyai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "universal-3-pro",
+          "kind": "stt"
+        },
+        {
+          "id": "universal-2",
+          "kind": "stt"
+        },
+        {
+          "id": "best",
+          "kind": "stt"
+        },
+        {
+          "id": "nano",
+          "kind": "stt"
+        }
+      ],
+      "serviceKinds": [
+        "stt"
+      ]
+    },
+    {
+      "file": "atria.js",
+      "id": "atria",
+      "alias": "atria",
+      "hidden": false,
+      "models": [
+        {
+          "id": "Atria-Dawn-Preview",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "aws-polly.js",
+      "id": "aws-polly",
+      "alias": "polly",
+      "hidden": false,
+      "models": [
+        {
+          "id": "standard",
+          "kind": null
+        },
+        {
+          "id": "neural",
+          "kind": null
+        },
+        {
+          "id": "long-form",
+          "kind": null
+        },
+        {
+          "id": "generative",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "azure.js",
+      "id": "azure",
+      "alias": "azure",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": []
+    },
+    {
+      "file": "bai.js",
+      "id": "bai",
+      "alias": "bai",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": []
+    },
+    {
+      "file": "baidu.js",
+      "id": "baidu",
+      "alias": "qianfan",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "qwen3.5-397b-a17b",
+          "kind": null
+        },
+        {
+          "id": "qwen3.5-27b",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "bazaarlink.js",
+      "id": "bazaarlink",
+      "alias": "bzl",
+      "hidden": false,
+      "models": [
+        {
+          "id": "auto:free",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-nano",
+          "kind": null
+        },
+        {
+          "id": "grok-4.3",
+          "kind": null
+        },
+        {
+          "id": "grok-4.20",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-flash-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-flash-lite-preview",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.7",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.5",
+          "kind": null
+        },
+        {
+          "id": "qwen3.6-plus",
+          "kind": null
+        },
+        {
+          "id": "nemotron-3-super-120b-a12b",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "bedrock-xai.js",
+      "id": "bedrock-xai",
+      "alias": "brx",
+      "hidden": false,
+      "models": [
+        {
+          "id": "us.xai.grok-4.6",
+          "kind": null
+        },
+        {
+          "id": "global.xai.grok-4.6",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "bedrock.js",
+      "id": "bedrock",
+      "alias": "br",
+      "hidden": false,
+      "models": [
+        {
+          "id": "us.anthropic.claude-opus-5",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-sonnet-5",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-fable-5",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-opus-4-8",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-opus-4-7",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-sonnet-4-6",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-opus-4-5-20251101-v1:0",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-opus-4-1-20250805-v1:0",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-sonnet-4-20250514-v1:0",
+          "kind": null
+        },
+        {
+          "id": "us.anthropic.claude-3-haiku-20240307-v1:0",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "black-forest-labs.js",
+      "id": "black-forest-labs",
+      "alias": "black-forest-labs",
+      "hidden": false,
+      "models": [
+        {
+          "id": "flux-pro-1.1",
+          "kind": "image"
+        },
+        {
+          "id": "flux-pro-1.1-ultra",
+          "kind": "image"
+        },
+        {
+          "id": "flux-pro",
+          "kind": "image"
+        },
+        {
+          "id": "flux-dev",
+          "kind": "image"
+        },
+        {
+          "id": "flux-kontext-pro",
+          "kind": "image"
+        },
+        {
+          "id": "flux-kontext-max",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "blackbox.js",
+      "id": "blackbox",
+      "alias": "blackbox",
+      "hidden": false,
+      "models": [
+        {
+          "id": "claude-fable-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-pro",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-nano",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "grok-4.3",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm"
+      ]
+    },
+    {
+      "file": "bluesminds.js",
+      "id": "bluesminds",
+      "alias": "bm",
+      "hidden": true,
+      "models": [
+        {
+          "id": "gpt-4.1",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1-nano",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4-5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4-5",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.0-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.0-flash-exp",
+          "kind": null
+        },
+        {
+          "id": "qwen-turbo",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2-thinking",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-5",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "brave-search.js",
+      "id": "brave-search",
+      "alias": "brave",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "byteplus.js",
+      "id": "byteplus",
+      "alias": "byteplus",
+      "hidden": false,
+      "models": [
+        {
+          "id": "seed-2-0-pro-260328",
+          "kind": null
+        },
+        {
+          "id": "seed-2-0-code-preview-260328",
+          "kind": null
+        },
+        {
+          "id": "seed-2-0-mini-260215",
+          "kind": null
+        },
+        {
+          "id": "seed-2-0-lite-260228",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2-thinking-251104",
+          "kind": null
+        },
+        {
+          "id": "glm-4-7-251222",
+          "kind": null
+        },
+        {
+          "id": "gpt-oss-120b-250805",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm"
+      ]
+    },
+    {
+      "file": "cartesia.js",
+      "id": "cartesia",
+      "alias": "cartesia",
+      "hidden": true,
+      "models": [
+        {
+          "id": "sonic-2",
+          "kind": null
+        },
+        {
+          "id": "sonic-3",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "cerebras.js",
+      "id": "cerebras",
+      "alias": "cerebras",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-oss-120b",
+          "kind": null
+        },
+        {
+          "id": "zai-glm-4.7",
+          "kind": null
+        },
+        {
+          "id": "llama-3.3-70b",
+          "kind": null
+        },
+        {
+          "id": "llama-4-scout-17b-16e-instruct",
+          "kind": null
+        },
+        {
+          "id": "qwen-3-235b-a22b-instruct-2507",
+          "kind": null
+        },
+        {
+          "id": "qwen-3-32b",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "chatgpt-web.js",
+      "id": "chatgpt-web",
+      "alias": "chatgpt-web",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-5-6",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-6-thinking",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-6-pro",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna-free",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna-free-thinking",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-5-instant",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-5-thinking",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-5-pro",
+          "kind": null
+        },
+        {
+          "id": "gpt-image-2",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "chatgpt.js",
+      "id": "chatgpt",
+      "alias": "cgt",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-6.3-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.2-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "chutes.js",
+      "id": "chutes",
+      "alias": "chutes",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": []
+    },
+    {
+      "file": "claude.js",
+      "id": "claude",
+      "alias": "cc",
+      "hidden": false,
+      "models": [
+        {
+          "id": "claude-fable-5-2",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5",
+          "kind": null
+        },
+        {
+          "id": "claude-fable-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4-5-20251001",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "cline.js",
+      "id": "cline",
+      "alias": "cl",
+      "hidden": false,
+      "models": [
+        {
+          "id": "anthropic/claude-opus-4.7",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-sonnet-4.6",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-opus-4.6",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.3-codex",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-3.1-pro-preview",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-3.1-flash-lite-preview",
+          "kind": null
+        },
+        {
+          "id": "kwaipilot/kat-coder-pro",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "clinepass.js",
+      "id": "clinepass",
+      "alias": "clinepass",
+      "hidden": false,
+      "models": [
+        {
+          "id": "cline-pass/glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/kimi-k2.7-code",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/mimo-v2.5",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/mimo-v2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/qwen3.7-max",
+          "kind": null
+        },
+        {
+          "id": "cline-pass/qwen3.7-plus",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "cloudflare-ai.js",
+      "id": "cloudflare-ai",
+      "alias": "cloudflare-ai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "@cf/cloudflare/clef-flash",
+          "kind": "systemone"
+        },
+        {
+          "id": "@cf/cloudflare/clef",
+          "kind": "systemone"
+        },
+        {
+          "id": "@cf/cloudflare/clef-omni",
+          "kind": "systemone"
+        },
+        {
+          "id": "@cf/cloudflare/clairic",
+          "kind": "systemone"
+        },
+        {
+          "id": "@cf/meta/llama-3.1-8b-instruct-awq",
+          "kind": null
+        },
+        {
+          "id": "@cf/mistralai/mistral-small-3.1-24b-instruct",
+          "kind": null
+        },
+        {
+          "id": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+          "kind": null
+        },
+        {
+          "id": "@cf/meta/llama-4-scout-17b-16e-instruct",
+          "kind": null
+        },
+        {
+          "id": "@cf/deepseek-ai/deepseek-v4.1-flash-1017",
+          "kind": null
+        },
+        {
+          "id": "@cf/google/gemma-4-26b-a4b-it",
+          "kind": null
+        },
+        {
+          "id": "@cf/moonshotai/kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "@cf/zai-org/glm-4.7-flash",
+          "kind": null
+        },
+        {
+          "id": "@cf/zai-org/glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "@cf/openai/gpt-oss-120b",
+          "kind": null
+        },
+        {
+          "id": "@cf/openai/gpt-oss-20b",
+          "kind": null
+        },
+        {
+          "id": "@cf/qwen/qwen2.5-coder-32b-instruct",
+          "kind": null
+        },
+        {
+          "id": "@cf/qwen/qwen3.8-27b",
+          "kind": null
+        },
+        {
+          "id": "@cf/black-forest-labs/flux-2-klein-9b",
+          "kind": "image"
+        },
+        {
+          "id": "@cf/black-forest-labs/flux-2-klein-4b",
+          "kind": "image"
+        },
+        {
+          "id": "@cf/black-forest-labs/flux-2-dev",
+          "kind": "image"
+        },
+        {
+          "id": "@cf/leonardo/lucid-origin",
+          "kind": "image"
+        },
+        {
+          "id": "@cf/leonardo/phoenix-1.0",
+          "kind": "image"
+        },
+        {
+          "id": "@cf/black-forest-labs/flux-1-schnell",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "image",
+        "systemone"
+      ]
+    },
+    {
+      "file": "codebuddy-cn.js",
+      "id": "codebuddy-cn",
+      "alias": "cbcn",
+      "hidden": false,
+      "models": [
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "hy3",
+          "kind": null
+        },
+        {
+          "id": "hy4-preview",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flash",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3-1",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.8-preview",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "codebuddy-intl.js",
+      "id": "codebuddy-intl",
+      "alias": "cbai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "glm-5.0",
+          "kind": null
+        },
+        {
+          "id": "glm-5.0-turbo",
+          "kind": null
+        },
+        {
+          "id": "glm-5v-turbo",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.7",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "hy3-preview",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v3-2-volc",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "codex.js",
+      "id": "codex",
+      "alias": "cx",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-6.3-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.3-astra[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.2-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.2-sol[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.2-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.2-astra[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.1-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-astra[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-sol[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-luna[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol-review",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra-review",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna[1m]",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna-review",
+          "kind": null
+        },
+        {
+          "id": "gpt-daybreak-blue-latest",
+          "kind": null
+        },
+        {
+          "id": "gpt-reserve",
+          "kind": null
+        },
+        {
+          "id": "codex-auto-review",
+          "kind": null
+        },
+        {
+          "id": "gpt-image-2.5",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.5-flare",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.5-sunburst",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.6-flare",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.6-sunburst",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-1.5",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-6-sol-image",
+          "kind": "image"
+        },
+        {
+          "id": "transcribe",
+          "kind": "stt"
+        },
+        {
+          "id": null,
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "image",
+        "stt"
+      ]
+    },
+    {
+      "file": "cohere.js",
+      "id": "cohere",
+      "alias": "cohere",
+      "hidden": false,
+      "models": [
+        {
+          "id": "command-r-plus-08-2024",
+          "kind": null
+        },
+        {
+          "id": "command-r-08-2024",
+          "kind": null
+        },
+        {
+          "id": "command-a-03-2025",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "comfyui.js",
+      "id": "comfyui",
+      "alias": "comfyui",
+      "hidden": false,
+      "models": [
+        {
+          "id": "flux-dev",
+          "kind": "image"
+        },
+        {
+          "id": "sdxl",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "commandcode.js",
+      "id": "commandcode",
+      "alias": "commandcode",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek/deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek/deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K3.1-Pro",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.7-Code",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.7-Code-Highspeed",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.6",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.5",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.4",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.2",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.2-Fast",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.1",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5",
+          "kind": null
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M3",
+          "kind": null
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M2.7",
+          "kind": null
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "xiaomi/mimo-v2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "xiaomi/mimo-v2.5",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3.6-Max-Preview",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3.6-Plus",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3.7-Max",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3.7-Plus",
+          "kind": null
+        },
+        {
+          "id": "stepfun/Step-3.7-Flash",
+          "kind": null
+        },
+        {
+          "id": "stepfun/Step-3.5-Flash",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3-ultra-550b-a55b",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-4-carbon",
+          "kind": null
+        },
+        {
+          "id": "claude-fable-5-2",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "coqui.js",
+      "id": "coqui",
+      "alias": "coqui",
+      "hidden": true,
+      "models": [
+        {
+          "id": "tts_models/en/ljspeech/tacotron2-DDC",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "cursor.js",
+      "id": "cursor",
+      "alias": "cu",
+      "hidden": false,
+      "models": [
+        {
+          "id": "default",
+          "kind": null
+        },
+        {
+          "id": "grok-4.7",
+          "kind": null
+        },
+        {
+          "id": "grok-4.6",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5",
+          "kind": null
+        },
+        {
+          "id": "grok-4",
+          "kind": null
+        },
+        {
+          "id": "grok-3",
+          "kind": null
+        },
+        {
+          "id": "grok-composer-2.5",
+          "kind": null
+        },
+        {
+          "id": "grok-composer-2",
+          "kind": null
+        },
+        {
+          "id": "claude-4.5-opus-high-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-4.5-opus-high",
+          "kind": null
+        },
+        {
+          "id": "claude-4.5-sonnet-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-4.5-sonnet",
+          "kind": null
+        },
+        {
+          "id": "claude-4.5-haiku",
+          "kind": null
+        },
+        {
+          "id": "claude-4.5-opus",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-codex",
+          "kind": null
+        },
+        {
+          "id": "claude-4.6-opus-max",
+          "kind": null
+        },
+        {
+          "id": "claude-4.6-sonnet-medium-thinking",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-flash-preview",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "dahl.js",
+      "id": "dahl",
+      "alias": "dahl",
+      "hidden": false,
+      "models": [
+        {
+          "id": "zai-org/GLM-5.3-Flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash-0731",
+          "kind": null
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M2.7",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "deepgram.js",
+      "id": "deepgram",
+      "alias": "deepgram",
+      "hidden": false,
+      "models": [
+        {
+          "id": "nova-3",
+          "kind": "stt"
+        },
+        {
+          "id": "nova-2",
+          "kind": "stt"
+        },
+        {
+          "id": "whisper-large",
+          "kind": "stt"
+        },
+        {
+          "id": "nova",
+          "kind": "stt"
+        }
+      ],
+      "serviceKinds": [
+        "stt"
+      ]
+    },
+    {
+      "file": "deeprelay.js",
+      "id": "deeprelay",
+      "alias": "deeprelay",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3.1-pro",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3.6-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3.5-9b",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3.1-flash",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-open-816b-a42b",
+          "kind": null
+        },
+        {
+          "id": "muse-glimmer-30b",
+          "kind": null
+        },
+        {
+          "id": "gpt-oss-120b",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "deepseek-web.js",
+      "id": "deepseek-web",
+      "alias": "deepseek-web",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro-think",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro-search",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro-think-search",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-think",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-search",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-think-search",
+          "kind": null
+        },
+        {
+          "id": "deepseek-chat",
+          "kind": null
+        },
+        {
+          "id": "deepseek-reasoner",
+          "kind": null
+        },
+        {
+          "id": "DeepSeek-R1",
+          "kind": null
+        },
+        {
+          "id": "DeepSeek-R1-Search",
+          "kind": null
+        },
+        {
+          "id": "DeepSeek-V3.2",
+          "kind": null
+        },
+        {
+          "id": "DeepSeek-Search",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "deepseek.js",
+      "id": "deepseek",
+      "alias": "deepseek",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro-max",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro-none",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-vision-exp",
+          "kind": null
+        },
+        {
+          "id": "deepseek-chat",
+          "kind": null
+        },
+        {
+          "id": "deepseek-reasoner",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "desearch.js",
+      "id": "desearch",
+      "alias": "desearch",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "devin-cli.js",
+      "id": "devin-cli",
+      "alias": "dv",
+      "hidden": true,
+      "models": [
+        {
+          "id": "swe-1.6-fast",
+          "kind": null
+        },
+        {
+          "id": "swe-1.6",
+          "kind": null
+        },
+        {
+          "id": "swe-1.5-fast",
+          "kind": null
+        },
+        {
+          "id": "swe-1.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-max",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-high",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-medium",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-low",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6-thinking-1m",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.6-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.6",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.0-flash-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "edge-tts.js",
+      "id": "edge-tts",
+      "alias": "edge-tts",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "elevenlabs.js",
+      "id": "elevenlabs",
+      "alias": "el",
+      "hidden": false,
+      "models": [
+        {
+          "id": "scribe_v1",
+          "kind": "stt"
+        },
+        {
+          "id": "scribe_v3",
+          "kind": "stt"
+        },
+        {
+          "id": "scribe_v2",
+          "kind": "stt"
+        }
+      ],
+      "serviceKinds": [
+        "tts",
+        "stt"
+      ]
+    },
+    {
+      "file": "exa.js",
+      "id": "exa",
+      "alias": "exa",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch",
+        "webFetch"
+      ]
+    },
+    {
+      "file": "fal-ai.js",
+      "id": "fal-ai",
+      "alias": "fal-ai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "fal-ai/flux/schnell",
+          "kind": "image"
+        },
+        {
+          "id": "fal-ai/flux/dev",
+          "kind": "image"
+        },
+        {
+          "id": "fal-ai/flux-pro/v1.1",
+          "kind": "image"
+        },
+        {
+          "id": "fal-ai/flux-pro/v1.1-ultra",
+          "kind": "image"
+        },
+        {
+          "id": "fal-ai/recraft-v3",
+          "kind": "image"
+        },
+        {
+          "id": "fal-ai/ideogram/v2",
+          "kind": "image"
+        },
+        {
+          "id": "fal-ai/stable-diffusion-v35-large",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "featherless.js",
+      "id": "featherless",
+      "alias": "featherless",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.2",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.1",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.7-Code",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.6",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.5",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "firecrawl.js",
+      "id": "firecrawl",
+      "alias": "firecrawl",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webFetch"
+      ]
+    },
+    {
+      "file": "fireworks.js",
+      "id": "fireworks",
+      "alias": "fireworks",
+      "hidden": false,
+      "models": [
+        {
+          "id": "accounts/fireworks/models/deepseek-v3p1",
+          "kind": null
+        },
+        {
+          "id": "accounts/fireworks/models/llama-v3p3-70b-instruct",
+          "kind": null
+        },
+        {
+          "id": "accounts/fireworks/models/qwen3-235b-a22b",
+          "kind": null
+        },
+        {
+          "id": "nomic-ai/nomic-embed-text-v1.5",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding"
+      ]
+    },
+    {
+      "file": "fish-audio.js",
+      "id": "fish-audio",
+      "alias": "fish",
+      "hidden": false,
+      "models": [
+        {
+          "id": "s2.1-pro-free",
+          "kind": null
+        },
+        {
+          "id": "s2.1-pro",
+          "kind": null
+        },
+        {
+          "id": "s2-pro",
+          "kind": null
+        },
+        {
+          "id": "s1",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "gemini-cli.js",
+      "id": "gemini-cli",
+      "alias": "gc",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gemini-3.1-pro-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-pro-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-flash-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-flash-lite-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-flash-lite",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "gemini-web.js",
+      "id": "gemini-web",
+      "alias": "gemini-web",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gemini-3.1-pro",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "gemini-image",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "gemini.js",
+      "id": "gemini",
+      "alias": "gemini",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gemini-4-hydrogen",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-argon",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.6-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.5-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-flash-lite-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-flash-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "gemma-4-31b-it",
+          "kind": null
+        },
+        {
+          "id": "gemini-embedding-2-preview",
+          "kind": "embedding"
+        },
+        {
+          "id": "gemini-embedding-001",
+          "kind": "embedding"
+        },
+        {
+          "id": "text-embedding-005",
+          "kind": "embedding"
+        },
+        {
+          "id": "text-embedding-004",
+          "kind": "embedding"
+        },
+        {
+          "id": "gemini-3.1-flash-image-preview",
+          "kind": "image"
+        },
+        {
+          "id": "gemini-3-pro-image-preview",
+          "kind": "image"
+        },
+        {
+          "id": "gemini-2.5-flash-image",
+          "kind": "image"
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "kind": "stt"
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "kind": "stt"
+        },
+        {
+          "id": "gemini-2.5-flash-lite",
+          "kind": "stt"
+        },
+        {
+          "id": "gemini-2.0-flash",
+          "kind": "stt"
+        },
+        {
+          "id": "gemini-2.5-flash-native-audio-preview-09-17",
+          "kind": "stt"
+        },
+        {
+          "id": "gemini-3.5-transcribe-live",
+          "kind": "stt"
+        },
+        {
+          "id": "gemini-3.1-flash-tts-preview",
+          "kind": "tts"
+        },
+        {
+          "id": "gemini-2.5-flash-preview-tts",
+          "kind": "tts"
+        },
+        {
+          "id": "gemini-2.5-pro-preview-tts",
+          "kind": "tts"
+        },
+        {
+          "id": "embedding-001",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding",
+        "image",
+        "imageToText",
+        "webSearch",
+        "tts",
+        "stt"
+      ]
+    },
+    {
+      "file": "github.js",
+      "id": "github",
+      "alias": "gh",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-5-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "kind": null
+        },
+        {
+          "id": "claude-fable-5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8-fast",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5.5",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-argon",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3",
+          "kind": null
+        },
+        {
+          "id": "mai-code-1.1-flash",
+          "kind": null
+        },
+        {
+          "id": "text-embedding-3-small",
+          "kind": "embedding"
+        },
+        {
+          "id": "text-embedding-ada-002",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding"
+      ]
+    },
+    {
+      "file": "gitlab.js",
+      "id": "gitlab",
+      "alias": null,
+      "hidden": true,
+      "models": null,
+      "serviceKinds": []
+    },
+    {
+      "file": "glm-cn.js",
+      "id": "glm-cn",
+      "alias": "glm-cn",
+      "hidden": false,
+      "models": [
+        {
+          "id": "glm-5.4",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "glm-5-turbo",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        },
+        {
+          "id": "glm-4.6v",
+          "kind": null
+        },
+        {
+          "id": "glm-4.6",
+          "kind": null
+        },
+        {
+          "id": "glm-4.5-air",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "glm.js",
+      "id": "glm",
+      "alias": "glm",
+      "hidden": false,
+      "models": [
+        {
+          "id": "glm-5.4",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "glm-5-turbo",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        },
+        {
+          "id": "glm-4.6v",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "webSearch"
+      ]
+    },
+    {
+      "file": "google-ai-plan.js",
+      "id": "google-ai-plan",
+      "alias": "gaip",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gemini-4-hydrogen",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-neon",
+          "kind": null
+        },
+        {
+          "id": "gemini-4-carbon",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.5-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "gemini-flash-lite-latest",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "google-pse.js",
+      "id": "google-pse",
+      "alias": "gpse",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "google-tts.js",
+      "id": "google-tts",
+      "alias": "google-tts",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "grok-cli.js",
+      "id": "grok-cli",
+      "alias": "gcli",
+      "hidden": false,
+      "models": [
+        {
+          "id": null,
+          "kind": null
+        },
+        {
+          "id": "grok-4.7",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5-high",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5-medium",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5-low",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "grok-web.js",
+      "id": "grok-web",
+      "alias": "grok-web",
+      "hidden": false,
+      "models": [
+        {
+          "id": "grok-image",
+          "kind": "image"
+        },
+        {
+          "id": "grok-video",
+          "kind": "video"
+        },
+        {
+          "id": "grok-3",
+          "kind": null
+        },
+        {
+          "id": "grok-3-mini",
+          "kind": null
+        },
+        {
+          "id": "grok-3-thinking",
+          "kind": null
+        },
+        {
+          "id": "grok-4",
+          "kind": null
+        },
+        {
+          "id": "grok-4-mini",
+          "kind": null
+        },
+        {
+          "id": "grok-4-thinking",
+          "kind": null
+        },
+        {
+          "id": "grok-4-heavy",
+          "kind": null
+        },
+        {
+          "id": "grok-4.1-mini",
+          "kind": null
+        },
+        {
+          "id": "grok-4.1-fast",
+          "kind": null
+        },
+        {
+          "id": "grok-4.1-expert",
+          "kind": null
+        },
+        {
+          "id": "grok-4.1-thinking",
+          "kind": null
+        },
+        {
+          "id": "grok-4.2",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "image",
+        "video"
+      ]
+    },
+    {
+      "file": "groq.js",
+      "id": "groq",
+      "alias": "groq",
+      "hidden": false,
+      "models": [
+        {
+          "id": "llama-3.3-70b-versatile",
+          "kind": null
+        },
+        {
+          "id": "meta-llama/llama-4-maverick-17b-128e-instruct",
+          "kind": null
+        },
+        {
+          "id": "qwen/qwen3-32b",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "kind": null
+        },
+        {
+          "id": "whisper-large-v3",
+          "kind": "stt"
+        },
+        {
+          "id": "whisper-large-v3-turbo",
+          "kind": "stt"
+        },
+        {
+          "id": "distil-whisper-large-v3-en",
+          "kind": "stt"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "imageToText",
+        "stt"
+      ]
+    },
+    {
+      "file": "huggingface.js",
+      "id": "huggingface",
+      "alias": "huggingface",
+      "hidden": false,
+      "models": [
+        {
+          "id": "black-forest-labs/FLUX.1-schnell",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.1-dev",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.1-Krea-dev",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.1-Kontext-dev",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.2-dev",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.2-klein-9B",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.2-klein-4B",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.2-klein-base-9B",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.2-klein-base-4B",
+          "kind": "image"
+        },
+        {
+          "id": "stabilityai/stable-diffusion-xl-base-1.0",
+          "kind": "image"
+        },
+        {
+          "id": "stabilityai/stable-diffusion-3.5-large",
+          "kind": "image"
+        },
+        {
+          "id": "stabilityai/stable-diffusion-3.5-large-turbo",
+          "kind": "image"
+        },
+        {
+          "id": "Qwen/Qwen-Image",
+          "kind": "image"
+        },
+        {
+          "id": "Qwen/Qwen-Image-2512",
+          "kind": "image"
+        },
+        {
+          "id": "Qwen/Qwen-Image-Edit",
+          "kind": "image"
+        },
+        {
+          "id": "Qwen/Qwen-Image-Edit-2509",
+          "kind": "image"
+        },
+        {
+          "id": "Qwen/Qwen-Image-Edit-2511",
+          "kind": "image"
+        },
+        {
+          "id": "ideogram-ai/ideogram-4-fp8",
+          "kind": "image"
+        },
+        {
+          "id": "tencent/HunyuanImage-3.0",
+          "kind": "image"
+        },
+        {
+          "id": "Tongyi-MAI/Z-Image-Turbo",
+          "kind": "image"
+        },
+        {
+          "id": "krea/Krea-2-Turbo",
+          "kind": "image"
+        },
+        {
+          "id": "HiDream-ai/HiDream-I1-Fast",
+          "kind": "image"
+        },
+        {
+          "id": "playgroundai/playground-v2.5-1024px-aesthetic",
+          "kind": "image"
+        },
+        {
+          "id": "openai/whisper-large-v3",
+          "kind": "stt"
+        },
+        {
+          "id": "openai/whisper-large-v3-turbo",
+          "kind": "stt"
+        }
+      ],
+      "serviceKinds": [
+        "image",
+        "stt"
+      ]
+    },
+    {
+      "file": "hyperbolic.js",
+      "id": "hyperbolic",
+      "alias": "hyperbolic",
+      "hidden": false,
+      "models": [
+        {
+          "id": "Qwen/QwQ-32B",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-R1",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3",
+          "kind": null
+        },
+        {
+          "id": "meta-llama/Llama-3.3-70B-Instruct",
+          "kind": null
+        },
+        {
+          "id": "meta-llama/Llama-3.2-3B-Instruct",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen2.5-72B-Instruct",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen2.5-Coder-32B-Instruct",
+          "kind": null
+        },
+        {
+          "id": "NousResearch/Hermes-3-Llama-3.1-70B",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "iflow.js",
+      "id": "iflow",
+      "alias": "if",
+      "hidden": true,
+      "models": [
+        {
+          "id": "qwen3-coder-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3-vl-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3-max-preview",
+          "kind": null
+        },
+        {
+          "id": "qwen3-235b",
+          "kind": null
+        },
+        {
+          "id": "qwen3-235b-a22b-instruct",
+          "kind": null
+        },
+        {
+          "id": "qwen3-235b-a22b-thinking-2507",
+          "kind": null
+        },
+        {
+          "id": "qwen3-32b",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v3.2",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v3.1",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v3",
+          "kind": null
+        },
+        {
+          "id": "deepseek-r1",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7",
+          "kind": null
+        },
+        {
+          "id": "iflow-rome-30ba3b",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "inworld.js",
+      "id": "inworld",
+      "alias": "inworld",
+      "hidden": false,
+      "models": [
+        {
+          "id": "inworld-tts-1.5-mini",
+          "kind": null
+        },
+        {
+          "id": "inworld-tts-1.5-max",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "jina-ai.js",
+      "id": "jina-ai",
+      "alias": "jina",
+      "hidden": false,
+      "models": [
+        {
+          "id": "jina-embeddings-v3",
+          "kind": null
+        },
+        {
+          "id": "jina-embeddings-v2-base-en",
+          "kind": null
+        },
+        {
+          "id": "jina-embeddings-v2-base-code",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "embedding"
+      ]
+    },
+    {
+      "file": "jina-reader.js",
+      "id": "jina-reader",
+      "alias": "jina-reader",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webFetch"
+      ]
+    },
+    {
+      "file": "kilo-gateway.js",
+      "id": "kilo-gateway",
+      "alias": "kgw",
+      "hidden": false,
+      "models": [
+        {
+          "id": "kilo-auto/free",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3-super-120b-a12b:free",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
+          "kind": null
+        },
+        {
+          "id": "kwaipilot/kat-coder-pro-v2.5:free",
+          "kind": null
+        },
+        {
+          "id": "kilo-auto/frontier",
+          "kind": null
+        },
+        {
+          "id": "kilo-auto/balanced",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "kilocode.js",
+      "id": "kilocode",
+      "alias": "kc",
+      "hidden": false,
+      "models": [
+        {
+          "id": "anthropic/claude-sonnet-4-20250514",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-opus-4-20250514",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-2.5-flash",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-4.1",
+          "kind": null
+        },
+        {
+          "id": "openai/o3",
+          "kind": null
+        },
+        {
+          "id": "deepseek/deepseek-chat",
+          "kind": null
+        },
+        {
+          "id": "deepseek/deepseek-reasoner",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "kimchi.js",
+      "id": "kimchi",
+      "alias": "kimchi",
+      "hidden": false,
+      "models": [
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "nemotron-3-ultra-fp4",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.7",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-6",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4-6",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "imageToText"
+      ]
+    },
+    {
+      "file": "kimi.js",
+      "id": "kimi",
+      "alias": "kimi",
+      "hidden": false,
+      "models": [
+        {
+          "id": "kimi-k3",
+          "kind": null
+        },
+        {
+          "id": "k3",
+          "kind": null
+        },
+        {
+          "id": "k3.1-pro",
+          "kind": null
+        },
+        {
+          "id": "k3.1-pro-highspeed",
+          "kind": null
+        },
+        {
+          "id": "kimi-for-coding",
+          "kind": null
+        },
+        {
+          "id": "kimi-for-coding-highspeed",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7-code",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7-code-highspeed",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5-thinking",
+          "kind": null
+        },
+        {
+          "id": "kimi-latest",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "webSearch"
+      ]
+    },
+    {
+      "file": "kiro.js",
+      "id": "kiro",
+      "alias": "kr",
+      "hidden": false,
+      "models": [
+        {
+          "id": "claude-opus-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5.5-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5.5-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5.5-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.5-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.5-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.5-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5",
+          "kind": null
+        },
+        {
+          "id": "deepseek-3.2",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-next",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.5-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5-thinking",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol-thinking",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra-thinking",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.5-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5-agentic",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol-agentic",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra-agentic",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.5-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra-thinking-agentic",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna-thinking-agentic",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "linkup.js",
+      "id": "linkup",
+      "alias": "linkup",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "llm7.js",
+      "id": "llm7",
+      "alias": "llm7",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "local-device.js",
+      "id": "local-device",
+      "alias": "local-device",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "mimo-free.js",
+      "id": "mimo-free",
+      "alias": "mmf",
+      "hidden": true,
+      "models": [
+        {
+          "id": "mimo-auto",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "minimax-cn.js",
+      "id": "minimax-cn",
+      "alias": "minimax-cn",
+      "hidden": false,
+      "models": [
+        {
+          "id": "MiniMax-M3.1-Flash",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M3",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M4",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.7",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.1",
+          "kind": null
+        },
+        {
+          "id": "speech-2.8-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-2.8-turbo",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-2.6-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-2.6-turbo",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-02-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-02-turbo",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-01-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-01-turbo",
+          "kind": "tts"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "tts"
+      ]
+    },
+    {
+      "file": "minimax-code-global.js",
+      "id": "minimax-code-global",
+      "alias": "mmg",
+      "hidden": false,
+      "models": [
+        {
+          "id": "MiniMax-M3.1-Flash-Preview",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M3",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.7",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.7-highspeed",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "minimax-code.js",
+      "id": "minimax-code",
+      "alias": "mm",
+      "hidden": false,
+      "models": [
+        {
+          "id": "MiniMax-M3.1-Flash-Preview",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M3",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.7",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.7-highspeed",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "minimax.js",
+      "id": "minimax",
+      "alias": "minimax",
+      "hidden": false,
+      "models": [
+        {
+          "id": "MiniMax-M3.1-Flash",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M3",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M4",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.7",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.1",
+          "kind": null
+        },
+        {
+          "id": "minimax-image-01",
+          "kind": "image"
+        },
+        {
+          "id": "speech-2.8-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-2.8-turbo",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-2.6-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-2.6-turbo",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-02-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-02-turbo",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-01-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "speech-01-turbo",
+          "kind": "tts"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "image",
+        "imageToText",
+        "webSearch",
+        "tts"
+      ]
+    },
+    {
+      "file": "mistral.js",
+      "id": "mistral",
+      "alias": "mistral",
+      "hidden": false,
+      "models": [
+        {
+          "id": "mistral-large-latest",
+          "kind": null
+        },
+        {
+          "id": "codestral-latest",
+          "kind": null
+        },
+        {
+          "id": "mistral-medium-latest",
+          "kind": null
+        },
+        {
+          "id": "mistral-embed",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "imageToText",
+        "embedding"
+      ]
+    },
+    {
+      "file": "mmf.js",
+      "id": "mmf",
+      "alias": null,
+      "hidden": true,
+      "models": [
+        {
+          "id": "mimo-auto",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "morph.js",
+      "id": "morph",
+      "alias": "morph",
+      "hidden": false,
+      "models": [
+        {
+          "id": "morph-v3-large",
+          "kind": null
+        },
+        {
+          "id": "morph-v3-fast",
+          "kind": null
+        },
+        {
+          "id": "morph-qwen35-397b",
+          "kind": null
+        },
+        {
+          "id": "morph-minimax27-230b",
+          "kind": null
+        },
+        {
+          "id": "morph-qwen36-27b",
+          "kind": null
+        },
+        {
+          "id": "morph-dsv4flash",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "muse-web.js",
+      "id": "muse-web",
+      "alias": "muse-web",
+      "hidden": false,
+      "models": [
+        {
+          "id": "muse-chat",
+          "kind": null
+        },
+        {
+          "id": "muse-image",
+          "kind": "image"
+        },
+        {
+          "id": "muse-video",
+          "kind": "video"
+        }
+      ],
+      "serviceKinds": [
+        "image",
+        "video"
+      ]
+    },
+    {
+      "file": "muse.js",
+      "id": "muse",
+      "alias": "muse",
+      "hidden": false,
+      "models": [
+        {
+          "id": "muse-spark-1.3",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.2",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.1",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.3-contributor",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.2-contributor",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "nace.js",
+      "id": "nace",
+      "alias": "nace",
+      "hidden": false,
+      "models": [
+        {
+          "id": "drex-max",
+          "kind": "systemone"
+        },
+        {
+          "id": "drex-v2.0",
+          "kind": "systemone"
+        }
+      ],
+      "serviceKinds": [
+        "systemone"
+      ]
+    },
+    {
+      "file": "nanobanana.js",
+      "id": "nanobanana",
+      "alias": "nanobanana",
+      "hidden": false,
+      "models": [
+        {
+          "id": "nanobanana-flash",
+          "kind": "image"
+        },
+        {
+          "id": "nanobanana-pro",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "nebius.js",
+      "id": "nebius",
+      "alias": "nebius",
+      "hidden": false,
+      "models": [
+        {
+          "id": "meta-llama/Llama-3.3-70B-Instruct",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3-Embedding-8B",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding"
+      ]
+    },
+    {
+      "file": "nous.js",
+      "id": "nous",
+      "alias": "nous",
+      "hidden": false,
+      "models": [
+        {
+          "id": "meituan/longcat-2.0:free",
+          "kind": null
+        },
+        {
+          "id": "meituan/longcat-2.5-preview:free",
+          "kind": null
+        },
+        {
+          "id": "stepfun/step-5-preview:free",
+          "kind": null
+        },
+        {
+          "id": "upstage/solar-mini4:free",
+          "kind": null
+        },
+        {
+          "id": "stepfun/step-3.7-flash:free",
+          "kind": null
+        },
+        {
+          "id": "poolside/laguna-s-2.1:free",
+          "kind": null
+        },
+        {
+          "id": "poolside/laguna-xs-2.1:free",
+          "kind": null
+        },
+        {
+          "id": "stealth/missingno",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "imageToText"
+      ]
+    },
+    {
+      "file": "nvidia.js",
+      "id": "nvidia",
+      "alias": "nvidia",
+      "hidden": false,
+      "models": [
+        {
+          "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3.5-bolt-e4b",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3-ultra-550b-a55b",
+          "kind": null
+        },
+        {
+          "id": "poolside/laguna-xs-2.1",
+          "kind": null
+        },
+        {
+          "id": "meta/llama-guard-4-12b",
+          "kind": null
+        },
+        {
+          "id": "nvidia/riva-translate-4b-instruct-v2",
+          "kind": null
+        },
+        {
+          "id": "meta/llama-3.3-70b-instruct",
+          "kind": null
+        },
+        {
+          "id": "minimaxai/minimax-m2.7",
+          "kind": null
+        },
+        {
+          "id": "minimaxai/minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "minimaxai/minimax-m3.1-flash",
+          "kind": null
+        },
+        {
+          "id": "z-ai/glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3.5-embed-8b",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-embed-1b",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/nemotron-3-embed-1b",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/nv-embedqa-mistral-7b-v2",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/embed-qa-4",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/llama-3.2-nemoretriever-1b-vlm-embed-v1",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/llama-3.2-nv-embedqa-1b-v1",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/nvclip",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/parakeet-ctc-1.1b-asr",
+          "kind": "stt"
+        },
+        {
+          "id": "fastpitch",
+          "kind": "tts"
+        },
+        {
+          "id": "tacotron2",
+          "kind": "tts"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "tts",
+        "embedding"
+      ]
+    },
+    {
+      "file": "ollama-local.js",
+      "id": "ollama-local",
+      "alias": "ollama-local",
+      "hidden": false,
+      "models": [
+        {
+          "id": "clef",
+          "kind": "systemone"
+        },
+        {
+          "id": "clef-flash",
+          "kind": "systemone"
+        },
+        {
+          "id": "phonon:latest",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:multilingual",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:40m-multilingual",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:en",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:31m-en",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:40m-en",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:de",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:40m-de",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:es",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:40m-es",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:fr",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:40m-fr",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:pt",
+          "kind": "tts"
+        },
+        {
+          "id": "phonon:40m-pt",
+          "kind": "tts"
+        },
+        {
+          "id": "nomic-embed-text",
+          "kind": "embedding"
+        },
+        {
+          "id": "nomic-embed-text:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "nomic-embed-text:v1.5",
+          "kind": "embedding"
+        },
+        {
+          "id": "nomic-embed-text:137m-v1.5-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "nomic-embed-text-v2-moe",
+          "kind": "embedding"
+        },
+        {
+          "id": "nomic-embed-text-v2-moe:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:8b",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:8b-q4_K_M",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:8b-q8_0",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:8b-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:4b",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:4b-q4_K_M",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:4b-q8_0",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:4b-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:0.6b",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:0.6b-q8_0",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen3-embedding:0.6b-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-m3",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-m3:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-m3:567m",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-m3:567m-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-large",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-large:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-large:335m",
+          "kind": "embedding"
+        },
+        {
+          "id": "bge-large:335m-en-v1.5-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "mxbai-embed-large",
+          "kind": "embedding"
+        },
+        {
+          "id": "mxbai-embed-large:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "mxbai-embed-large:335m",
+          "kind": "embedding"
+        },
+        {
+          "id": "mxbai-embed-large:v1",
+          "kind": "embedding"
+        },
+        {
+          "id": "mxbai-embed-large:335m-v1-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma:300m",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma:300m-bf16",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma:300m-qat-q4_0",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma:300m-qat-q8_0",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:740m",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:740m-bf16",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:740m-q8_0",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:570m",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:570m-bf16-text-audio",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:570m-q8_0-text-audio",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:440m",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:440m-bf16-text-vision",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:440m-q8_0-text-vision",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:270m",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:270m-bf16-text",
+          "kind": "embedding"
+        },
+        {
+          "id": "embeddinggemma-2:270m-q8_0-text",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm:33m",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm:22m",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm:l12-v2",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm:l6-v2",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm:33m-l12-v2-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "all-minilm:22m-l6-v2-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:335m",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:137m",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:110m",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:33m",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:22m",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:l",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:m",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:m-long",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:s",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:xs",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:335m-l-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:137m-m-long-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:110m-m-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:33m-s-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed:22m-xs-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed2",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed2:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed2:568m",
+          "kind": "embedding"
+        },
+        {
+          "id": "snowflake-arctic-embed2:568m-l-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "granite-embedding",
+          "kind": "embedding"
+        },
+        {
+          "id": "granite-embedding:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "granite-embedding:278m",
+          "kind": "embedding"
+        },
+        {
+          "id": "granite-embedding:30m",
+          "kind": "embedding"
+        },
+        {
+          "id": "granite-embedding:30m-en",
+          "kind": "embedding"
+        },
+        {
+          "id": "granite-embedding:278m-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "granite-embedding:30m-en-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "paraphrase-multilingual",
+          "kind": "embedding"
+        },
+        {
+          "id": "paraphrase-multilingual:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "paraphrase-multilingual:278m",
+          "kind": "embedding"
+        },
+        {
+          "id": "paraphrase-multilingual:278m-mpnet-base-v2-fp16",
+          "kind": "embedding"
+        },
+        {
+          "id": "laya",
+          "kind": "embedding"
+        },
+        {
+          "id": "laya:latest",
+          "kind": "embedding"
+        },
+        {
+          "id": "laya:421m-english-bf16",
+          "kind": "embedding"
+        },
+        {
+          "id": "laya:322m-multilingual-bf16",
+          "kind": "embedding"
+        },
+        {
+          "id": "laya:421m-typed-decisions-bf16",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "systemone",
+        "tts",
+        "embedding"
+      ]
+    },
+    {
+      "file": "ollama-search.js",
+      "id": "ollama-search",
+      "alias": "ollama-search",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "ollama.js",
+      "id": "ollama",
+      "alias": "ollama",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-oss:120b",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.5",
+          "kind": null
+        },
+        {
+          "id": "glm-4.7-flash",
+          "kind": null
+        },
+        {
+          "id": "qwen3.5",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash:cloud",
+          "kind": null
+        },
+        {
+          "id": "clef",
+          "kind": "systemone"
+        },
+        {
+          "id": "clef-flash",
+          "kind": "systemone"
+        },
+        {
+          "id": "clef:cloud",
+          "kind": "systemone"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "webFetch",
+        "systemone"
+      ]
+    },
+    {
+      "file": "openai.js",
+      "id": "openai",
+      "alias": "openai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-nano",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.1",
+          "kind": null
+        },
+        {
+          "id": "gpt-5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-nano",
+          "kind": null
+        },
+        {
+          "id": "gpt-4o",
+          "kind": null
+        },
+        {
+          "id": "gpt-4o-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-4-turbo",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1-nano",
+          "kind": null
+        },
+        {
+          "id": "o3",
+          "kind": null
+        },
+        {
+          "id": "o3-mini",
+          "kind": null
+        },
+        {
+          "id": "o3-pro",
+          "kind": null
+        },
+        {
+          "id": "o4-mini",
+          "kind": null
+        },
+        {
+          "id": "o1",
+          "kind": null
+        },
+        {
+          "id": "o1-mini",
+          "kind": null
+        },
+        {
+          "id": "text-embedding-3-large",
+          "kind": "embedding"
+        },
+        {
+          "id": "text-embedding-3-small",
+          "kind": "embedding"
+        },
+        {
+          "id": "text-embedding-ada-002",
+          "kind": "embedding"
+        },
+        {
+          "id": "tts-1",
+          "kind": "tts"
+        },
+        {
+          "id": "tts-1-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "gpt-4o-mini-tts",
+          "kind": "tts"
+        },
+        {
+          "id": "whisper-1",
+          "kind": "stt"
+        },
+        {
+          "id": "gpt-4o-transcribe",
+          "kind": "stt"
+        },
+        {
+          "id": "gpt-4o-mini-transcribe",
+          "kind": "stt"
+        },
+        {
+          "id": "gpt-image-2.5",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.5-flare",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.5-sunburst",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-1",
+          "kind": "image"
+        },
+        {
+          "id": "dall-e-3",
+          "kind": "image"
+        },
+        {
+          "id": "dall-e-2",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding",
+        "tts",
+        "stt",
+        "image",
+        "imageToText",
+        "webSearch"
+      ]
+    },
+    {
+      "file": "opencode-go.js",
+      "id": "opencode-go",
+      "alias": "opencode-go",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7-code",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3.1-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-vision-exp",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        },
+        {
+          "id": "longcat-2.0",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-flash",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-pro",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2-pro",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2-omni",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.7",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.5",
+          "kind": null
+        },
+        {
+          "id": "space-bunny-free",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3.6-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3.5-plus",
+          "kind": null
+        },
+        {
+          "id": "hy4-preview",
+          "kind": null
+        },
+        {
+          "id": "hy3",
+          "kind": null
+        },
+        {
+          "id": "hy3-preview",
+          "kind": null
+        },
+        {
+          "id": "omen-alpha",
+          "kind": null
+        },
+        {
+          "id": "grok-4.7",
+          "kind": null
+        },
+        {
+          "id": "grok-4.6",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-luna",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.2-contributor",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.3-contributor",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-5-5",
+          "kind": null
+        },
+        {
+          "id": "jev-1.14",
+          "kind": "systemone"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "systemone"
+      ]
+    },
+    {
+      "file": "opencode-zen.js",
+      "id": "opencode-zen",
+      "alias": "ocz",
+      "hidden": false,
+      "models": [
+        {
+          "id": "claude-fable-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-8",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-7",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-6",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4-6",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4-5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4-5",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.6-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.5-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.5-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-flash",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-pro",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-pro",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-nano",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-spark",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-codex",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.1",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.1-codex-max",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.1-codex",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.1-codex-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-codex",
+          "kind": null
+        },
+        {
+          "id": "gpt-5-nano",
+          "kind": null
+        },
+        {
+          "id": "grok-build-0.1",
+          "kind": null
+        },
+        {
+          "id": "grok-4.6",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.3",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.2",
+          "kind": null
+        },
+        {
+          "id": "qwen3.6-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3.5-plus",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-vision-exp",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        },
+        {
+          "id": "glm-5",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.7",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.5",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7-code",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "big-pickle",
+          "kind": null
+        },
+        {
+          "id": "union-alpha",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-free",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-flash-free",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5-free",
+          "kind": null
+        },
+        {
+          "id": "ling-3.0-flash-fin-free",
+          "kind": null
+        },
+        {
+          "id": "nemotron-3-ultra-free",
+          "kind": null
+        },
+        {
+          "id": "nemotron-3.5-lightning-free",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.3-contributor-free",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.2-contributor-free",
+          "kind": null
+        },
+        {
+          "id": "jev-1.13",
+          "kind": "systemone"
+        },
+        {
+          "id": "jev-1.13-free",
+          "kind": "systemone"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "systemone"
+      ]
+    },
+    {
+      "file": "opencode.js",
+      "id": "opencode",
+      "alias": "oc",
+      "hidden": false,
+      "models": [
+        {
+          "id": "muse-spark-1.2-contributor-free",
+          "kind": null
+        },
+        {
+          "id": "muse-spark-1.3-contributor-free",
+          "kind": null
+        },
+        {
+          "id": "union-alpha",
+          "kind": null
+        },
+        {
+          "id": "jev-1.13-free",
+          "kind": "systemone"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "systemone"
+      ]
+    },
+    {
+      "file": "opendesign-go.js",
+      "id": "opendesign-go",
+      "alias": "opendesign-go",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-vision-exp",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flashx",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.7-code",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-flash",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-pro",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-max",
+          "kind": null
+        },
+        {
+          "id": "hy4-preview",
+          "kind": null
+        },
+        {
+          "id": "gpt-6.1-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-luna",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-terra",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-sol",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.6-luna",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.8",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-fable-5.1",
+          "kind": null
+        },
+        {
+          "id": "claude-fable-5",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.7-flash",
+          "kind": null
+        },
+        {
+          "id": "grok-4.7",
+          "kind": null
+        },
+        {
+          "id": "grok-4.6",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "openrouter.js",
+      "id": "openrouter",
+      "alias": "openrouter",
+      "hidden": false,
+      "models": [
+        {
+          "id": "openai/text-embedding-3-large",
+          "kind": "embedding"
+        },
+        {
+          "id": "openai/text-embedding-3-small",
+          "kind": "embedding"
+        },
+        {
+          "id": "openai/text-embedding-ada-002",
+          "kind": "embedding"
+        },
+        {
+          "id": "qwen/qwen3-embedding-8b",
+          "kind": "embedding"
+        },
+        {
+          "id": "perplexity/pplx-embed-v1-4b",
+          "kind": "embedding"
+        },
+        {
+          "id": "perplexity/pplx-embed-v1-0.6b",
+          "kind": "embedding"
+        },
+        {
+          "id": "nvidia/llama-nemotron-embed-vl-1b-v2:free",
+          "kind": "embedding"
+        },
+        {
+          "id": "elevenlabs/eleven-v4-turbo",
+          "kind": "tts"
+        },
+        {
+          "id": "fish-audio/drama-3",
+          "kind": "tts"
+        },
+        {
+          "id": "openai/gpt-4o-mini-tts",
+          "kind": "tts"
+        },
+        {
+          "id": "openai/tts-1-hd",
+          "kind": "tts"
+        },
+        {
+          "id": "openai/tts-1",
+          "kind": "tts"
+        },
+        {
+          "id": "openai/dall-e-3",
+          "kind": "image"
+        },
+        {
+          "id": "openai/gpt-image-1",
+          "kind": "image"
+        },
+        {
+          "id": "google/imagen-3.0-generate-002",
+          "kind": "image"
+        },
+        {
+          "id": "black-forest-labs/FLUX.1-schnell",
+          "kind": "image"
+        },
+        {
+          "id": "google/veo-3.1",
+          "kind": "video"
+        },
+        {
+          "id": "openai/sora-2-pro",
+          "kind": "video"
+        },
+        {
+          "id": "bytedance/seedance-2.0",
+          "kind": "video"
+        },
+        {
+          "id": "typesafe/jev-1.13",
+          "kind": "systemone"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding",
+        "tts",
+        "imageToText",
+        "video",
+        "systemone"
+      ]
+    },
+    {
+      "file": "perplexity-agent.js",
+      "id": "perplexity-agent",
+      "alias": "perplexity-agent",
+      "hidden": false,
+      "models": [
+        {
+          "id": "perplexity/sonar",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.4-mini",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-sonnet-4-6",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-opus-4-8",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-3.1-pro-preview",
+          "kind": null
+        },
+        {
+          "id": "xai/grok-4.20-reasoning",
+          "kind": null
+        },
+        {
+          "id": "perplexity/glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "perplexity/kimi-k2.7-code",
+          "kind": null
+        },
+        {
+          "id": "nvidia/nemotron-3-super-120b-a12b",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "webSearch"
+      ]
+    },
+    {
+      "file": "perplexity-web.js",
+      "id": "perplexity-web",
+      "alias": "perplexity-web",
+      "hidden": false,
+      "models": [
+        {
+          "id": "pplx-auto",
+          "kind": null
+        },
+        {
+          "id": "pplx-sonar",
+          "kind": null
+        },
+        {
+          "id": "pplx-gpt",
+          "kind": null
+        },
+        {
+          "id": "pplx-gemini",
+          "kind": null
+        },
+        {
+          "id": "pplx-sonnet",
+          "kind": null
+        },
+        {
+          "id": "pplx-opus",
+          "kind": null
+        },
+        {
+          "id": "pplx-nemotron",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "perplexity.js",
+      "id": "perplexity",
+      "alias": "perplexity",
+      "hidden": false,
+      "models": [
+        {
+          "id": "sonar-pro",
+          "kind": null
+        },
+        {
+          "id": "sonar",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "webSearch"
+      ]
+    },
+    {
+      "file": "playht.js",
+      "id": "playht",
+      "alias": "playht",
+      "hidden": true,
+      "models": [
+        {
+          "id": "PlayDialog",
+          "kind": null
+        },
+        {
+          "id": "Play3.0-mini",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "poolside.js",
+      "id": "poolside",
+      "alias": "poolside",
+      "hidden": false,
+      "models": [
+        {
+          "id": "poolside/laguna-s-2.1",
+          "kind": null
+        },
+        {
+          "id": "poolside/laguna-xs-2.1",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "qoder-cn.js",
+      "id": "qoder-cn",
+      "alias": "qdcn",
+      "hidden": false,
+      "models": [
+        {
+          "id": "ultimate",
+          "kind": null
+        },
+        {
+          "id": "auto",
+          "kind": null
+        },
+        {
+          "id": "performance",
+          "kind": null
+        },
+        {
+          "id": "efficient",
+          "kind": null
+        },
+        {
+          "id": "lite",
+          "kind": null
+        },
+        {
+          "id": "qmodel_38max",
+          "kind": null
+        },
+        {
+          "id": "qmodel_latest",
+          "kind": null
+        },
+        {
+          "id": "qmodel",
+          "kind": null
+        },
+        {
+          "id": "qfmodel",
+          "kind": null
+        },
+        {
+          "id": "kmodel_latest",
+          "kind": null
+        },
+        {
+          "id": "kmodel",
+          "kind": null
+        },
+        {
+          "id": "gmodel",
+          "kind": null
+        },
+        {
+          "id": "gfmodel",
+          "kind": null
+        },
+        {
+          "id": "dmodel",
+          "kind": null
+        },
+        {
+          "id": "dfmodel",
+          "kind": null
+        },
+        {
+          "id": "mmodel",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "qoder.js",
+      "id": "qoder",
+      "alias": "qd",
+      "hidden": false,
+      "models": [
+        {
+          "id": "ultimate",
+          "kind": null
+        },
+        {
+          "id": "auto",
+          "kind": null
+        },
+        {
+          "id": "performance",
+          "kind": null
+        },
+        {
+          "id": "efficient",
+          "kind": null
+        },
+        {
+          "id": "lite",
+          "kind": null
+        },
+        {
+          "id": "qmodel_38max",
+          "kind": null
+        },
+        {
+          "id": "qmodel_latest",
+          "kind": null
+        },
+        {
+          "id": "qmodel",
+          "kind": null
+        },
+        {
+          "id": "qfmodel",
+          "kind": null
+        },
+        {
+          "id": "kmodel_latest",
+          "kind": null
+        },
+        {
+          "id": "kmodel",
+          "kind": null
+        },
+        {
+          "id": "gmodel",
+          "kind": null
+        },
+        {
+          "id": "gfmodel",
+          "kind": null
+        },
+        {
+          "id": "dmodel",
+          "kind": null
+        },
+        {
+          "id": "dfmodel",
+          "kind": null
+        },
+        {
+          "id": "mmodel",
+          "kind": null
+        },
+        {
+          "id": "smodel",
+          "kind": null
+        },
+        {
+          "id": "cmodel",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "qwencloud.js",
+      "id": "qwencloud",
+      "alias": "qwencloud",
+      "hidden": false,
+      "models": [
+        {
+          "id": "auto",
+          "kind": null
+        },
+        {
+          "id": "qwen4-max",
+          "kind": null
+        },
+        {
+          "id": "qwen4-max-preview",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.8-flash",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-max",
+          "kind": null
+        },
+        {
+          "id": "qwen3.7-plus",
+          "kind": null
+        },
+        {
+          "id": "qwen3.6-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro-0813",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash-0731",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash-1017",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "recraft.js",
+      "id": "recraft",
+      "alias": "recraft",
+      "hidden": false,
+      "models": [
+        {
+          "id": "recraftv3",
+          "kind": "image"
+        },
+        {
+          "id": "recraftv2",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "runcrate.js",
+      "id": "runcrate",
+      "alias": "runcrate",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.3",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.3-Flash",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3.8-Flash",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "runwayml.js",
+      "id": "runwayml",
+      "alias": "runwayml",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gen4_image",
+          "kind": "image"
+        },
+        {
+          "id": "gen4_image_turbo",
+          "kind": "image"
+        },
+        {
+          "id": "gen4_turbo",
+          "kind": "video"
+        },
+        {
+          "id": "gen3a_turbo",
+          "kind": "video"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "sambanova.js",
+      "id": "sambanova",
+      "alias": "samba",
+      "hidden": true,
+      "models": [
+        {
+          "id": "MiniMax-M2.7",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "sdwebui.js",
+      "id": "sdwebui",
+      "alias": "sdwebui",
+      "hidden": false,
+      "models": [
+        {
+          "id": "stable-diffusion-v1-5",
+          "kind": "image"
+        },
+        {
+          "id": "sdxl-base-1.0",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "searchapi.js",
+      "id": "searchapi",
+      "alias": "searchapi",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "searxng.js",
+      "id": "searxng",
+      "alias": "searxng",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "selfhosted-embedding.js",
+      "id": "selfhosted-embedding",
+      "alias": "selfhosted-embedding",
+      "hidden": false,
+      "models": [
+        {
+          "id": "embedding",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "embedding"
+      ]
+    },
+    {
+      "file": "selfhosted-stt.js",
+      "id": "selfhosted-stt",
+      "alias": "selfhosted-stt",
+      "hidden": false,
+      "models": [
+        {
+          "id": "whisper-1",
+          "kind": "stt"
+        }
+      ],
+      "serviceKinds": [
+        "stt"
+      ]
+    },
+    {
+      "file": "selfhosted-tts.js",
+      "id": "selfhosted-tts",
+      "alias": "selfhosted-tts",
+      "hidden": false,
+      "models": [
+        {
+          "id": "kokoro",
+          "kind": "tts"
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "sensenova-intl.js",
+      "id": "sensenova-intl",
+      "alias": "sensenova-intl",
+      "hidden": false,
+      "models": [
+        {
+          "id": "sensenova-6.8-flash",
+          "kind": null
+        },
+        {
+          "id": "sensenova-6.8-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "sensenova-6.7-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "sensenova-u1.5-lite",
+          "kind": "image"
+        },
+        {
+          "id": "sensenova-u1-fast",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "image",
+        "imageToText"
+      ]
+    },
+    {
+      "file": "sensenova.js",
+      "id": "sensenova",
+      "alias": "sensenova",
+      "hidden": false,
+      "models": [
+        {
+          "id": "sensenova-6.8-flash",
+          "kind": null
+        },
+        {
+          "id": "sensenova-6.8-flash-lite",
+          "kind": null
+        },
+        {
+          "id": "sensenova-u1.5-lite",
+          "kind": "image"
+        },
+        {
+          "id": "sensenova-u1.5-fast",
+          "kind": "image"
+        },
+        {
+          "id": "deepseek-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "glm-5.3",
+          "kind": null
+        },
+        {
+          "id": "glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "kimi-k3",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "image",
+        "imageToText"
+      ]
+    },
+    {
+      "file": "serper.js",
+      "id": "serper",
+      "alias": "serper",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "siliconflow.js",
+      "id": "siliconflow",
+      "alias": "siliconflow",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V4-Flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.2",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.2-Exp",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.1",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-V3.1-Terminus",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-R1",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3.5-397B-A17B",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3.5-122B-A10B",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5.1",
+          "kind": null
+        },
+        {
+          "id": "zai-org/GLM-5",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.6",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/Kimi-K2.5",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-oss-120b",
+          "kind": null
+        },
+        {
+          "id": "MiniMaxAI/MiniMax-M2.5",
+          "kind": null
+        },
+        {
+          "id": "inclusionAI/Ling-flash-2.0",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "stability-ai.js",
+      "id": "stability-ai",
+      "alias": "stability-ai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "stable-image-ultra",
+          "kind": "image"
+        },
+        {
+          "id": "stable-image-core",
+          "kind": "image"
+        },
+        {
+          "id": "sd3.5-large",
+          "kind": "image"
+        },
+        {
+          "id": "sd3.5-large-turbo",
+          "kind": "image"
+        },
+        {
+          "id": "sd3.5-medium",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "synthetic.js",
+      "id": "synthetic",
+      "alias": "synthetic",
+      "hidden": false,
+      "models": [
+        {
+          "id": "hf:zai-org/GLM-5.3",
+          "kind": null
+        },
+        {
+          "id": "hf:zai-org/GLM-5.3-Flash",
+          "kind": null
+        },
+        {
+          "id": "hf:zai-org/GLM-4.7-Flash",
+          "kind": null
+        },
+        {
+          "id": "hf:moonshotai/Kimi-K3",
+          "kind": null
+        },
+        {
+          "id": "hf:deepseek-ai/DeepSeek-V4.1-Flash",
+          "kind": null
+        },
+        {
+          "id": "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017",
+          "kind": null
+        },
+        {
+          "id": "hf:Qwen/Qwen3.8-27B",
+          "kind": null
+        },
+        {
+          "id": "hf:openai/gpt-oss-120b",
+          "kind": null
+        },
+        {
+          "id": "hf:nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "tavily.js",
+      "id": "tavily",
+      "alias": "tavily",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch",
+        "webFetch"
+      ]
+    },
+    {
+      "file": "tencent.js",
+      "id": "tencent",
+      "alias": "hunyuan",
+      "hidden": false,
+      "models": [
+        {
+          "id": "hunyuan-turbos-latest",
+          "kind": null
+        },
+        {
+          "id": "hunyuan-t1-latest",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "tinyfish.js",
+      "id": "tinyfish",
+      "alias": "tinyfish",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch",
+        "webFetch"
+      ]
+    },
+    {
+      "file": "together.js",
+      "id": "together",
+      "alias": "together",
+      "hidden": false,
+      "models": [
+        {
+          "id": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+          "kind": null
+        },
+        {
+          "id": "deepseek-ai/DeepSeek-R1",
+          "kind": null
+        },
+        {
+          "id": "Qwen/Qwen3-235B-A22B",
+          "kind": null
+        },
+        {
+          "id": "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
+          "kind": null
+        },
+        {
+          "id": "BAAI/bge-large-en-v1.5",
+          "kind": "embedding"
+        },
+        {
+          "id": "togethercomputer/m2-bert-80M-8k-retrieval",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding"
+      ]
+    },
+    {
+      "file": "tokenharbor.js",
+      "id": "tokenharbor",
+      "alias": "tokenharbor",
+      "hidden": false,
+      "models": [
+        {
+          "id": "claude-opus-5.5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-5",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-astra",
+          "kind": null
+        },
+        {
+          "id": "gpt-6-sol",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4.1-flash:free",
+          "kind": null
+        },
+        {
+          "id": "grok-4.7",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "tokenrouter.js",
+      "id": "tokenrouter",
+      "alias": "tokenrouter",
+      "hidden": false,
+      "models": [
+        {
+          "id": "anthropic/claude-haiku-4.5",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-sonnet-4.6",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-opus-4.8",
+          "kind": null
+        },
+        {
+          "id": "anthropic/claude-opus-4.8-fast",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.4-mini",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.4-pro",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.5",
+          "kind": null
+        },
+        {
+          "id": "openai/gpt-5.6-sol",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-3.5-flash",
+          "kind": null
+        },
+        {
+          "id": "google/gemini-3.6-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek/deepseek-v4-flash",
+          "kind": null
+        },
+        {
+          "id": "deepseek/deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "qwen/qwen3-coder-next",
+          "kind": null
+        },
+        {
+          "id": "qwen/qwen3.7-max",
+          "kind": null
+        },
+        {
+          "id": "qwen/qwen3.8-max",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/kimi-k2.7-code",
+          "kind": null
+        },
+        {
+          "id": "moonshotai/kimi-k3-free",
+          "kind": null
+        },
+        {
+          "id": "z-ai/glm-5.3-free",
+          "kind": null
+        },
+        {
+          "id": "z-ai/glm-5.2",
+          "kind": null
+        },
+        {
+          "id": "z-ai/glm-5-turbo",
+          "kind": null
+        },
+        {
+          "id": "x-ai/grok-4.5",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding",
+        "image"
+      ]
+    },
+    {
+      "file": "topaz.js",
+      "id": "topaz",
+      "alias": "topaz",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "image"
+      ]
+    },
+    {
+      "file": "tortoise.js",
+      "id": "tortoise",
+      "alias": "tortoise",
+      "hidden": true,
+      "models": [
+        {
+          "id": "tortoise-v2",
+          "kind": null
+        }
+      ],
+      "serviceKinds": [
+        "tts"
+      ]
+    },
+    {
+      "file": "trae.js",
+      "id": "trae",
+      "alias": "tr",
+      "hidden": false,
+      "models": [
+        {
+          "id": "auto",
+          "kind": null
+        },
+        {
+          "id": "work",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-flash-solo",
+          "kind": null
+        },
+        {
+          "id": "minimax-m3",
+          "kind": null
+        },
+        {
+          "id": "minimax-m2.7",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "uc-web.js",
+      "id": "uc-web",
+      "alias": "uc",
+      "hidden": false,
+      "models": [
+        {
+          "id": "seedream-v4.5",
+          "kind": "image"
+        },
+        {
+          "id": "seedream-v5",
+          "kind": "image"
+        },
+        {
+          "id": "seedream-v5-flash",
+          "kind": "image"
+        },
+        {
+          "id": "nano-banana-pro-ultra",
+          "kind": "image"
+        },
+        {
+          "id": "nano-banana-pro",
+          "kind": "image"
+        },
+        {
+          "id": "nano-banana",
+          "kind": "image"
+        },
+        {
+          "id": "nano-banana-2",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.5-flare",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2.5-sunburst",
+          "kind": "image"
+        },
+        {
+          "id": "wan-2.6-image",
+          "kind": "image"
+        },
+        {
+          "id": "wan-2.7-text-to-image",
+          "kind": "image"
+        },
+        {
+          "id": "wan-2.7-text-to-image-pro",
+          "kind": "image"
+        },
+        {
+          "id": "prefect-pony-xl",
+          "kind": "image"
+        },
+        {
+          "id": "1.0",
+          "kind": "image"
+        },
+        {
+          "id": "1.1",
+          "kind": "image"
+        },
+        {
+          "id": "2.0",
+          "kind": "image"
+        },
+        {
+          "id": "flux-2-max",
+          "kind": "image"
+        },
+        {
+          "id": "SDXL",
+          "kind": "image"
+        },
+        {
+          "id": "realism",
+          "kind": "image"
+        },
+        {
+          "id": "realism-2",
+          "kind": "image"
+        },
+        {
+          "id": "z-image-turbo",
+          "kind": "image"
+        },
+        {
+          "id": "default",
+          "kind": "video"
+        },
+        {
+          "id": "turbo",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.2-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.2-uncensored-v2",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.6",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.6-ultra",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.7",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.7-pro",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.7-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "wan-2.7-uncensored-v2",
+          "kind": "video"
+        },
+        {
+          "id": "wan-3.0",
+          "kind": "video"
+        },
+        {
+          "id": "wan-3.0-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "wan-3.0-uncensored-pro",
+          "kind": "video"
+        },
+        {
+          "id": "sora-2",
+          "kind": "video"
+        },
+        {
+          "id": "sora-2-pro",
+          "kind": "video"
+        },
+        {
+          "id": "grok-imagine-video",
+          "kind": "video"
+        },
+        {
+          "id": "bytedance-seedance-2.0",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-2.0-fast",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-2.0-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-2.0-fast-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-2.0-mini-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-2.0-mini-turbo",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-v1.5-pro-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-2.5-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "seedance-2.5",
+          "kind": "video"
+        },
+        {
+          "id": "vidu-q3-uncensored",
+          "kind": "video"
+        },
+        {
+          "id": "av-gen-v2",
+          "kind": "video"
+        },
+        {
+          "id": "cosmos-predict",
+          "kind": "video"
+        },
+        {
+          "id": "minimax-h3",
+          "kind": "video"
+        },
+        {
+          "id": "happyhorse-1.0",
+          "kind": "video"
+        }
+      ],
+      "serviceKinds": [
+        "image",
+        "video"
+      ]
+    },
+    {
+      "file": "v1m.js",
+      "id": "v1m",
+      "alias": "v1m",
+      "hidden": false,
+      "models": [
+        {
+          "id": "rev-latest",
+          "kind": "systemone"
+        },
+        {
+          "id": "v1m-decision-engine",
+          "kind": "systemone"
+        }
+      ],
+      "serviceKinds": [
+        "systemone"
+      ]
+    },
+    {
+      "file": "venice.js",
+      "id": "venice",
+      "alias": "venice",
+      "hidden": false,
+      "models": [
+        {
+          "id": "venice-uncensored-1-2",
+          "kind": null
+        },
+        {
+          "id": "zai-org-glm-5",
+          "kind": null
+        },
+        {
+          "id": "qwen3-235b-a22b-instruct-2507",
+          "kind": null
+        },
+        {
+          "id": "qwen3-coder-480b-a35b-instruct-turbo",
+          "kind": null
+        },
+        {
+          "id": "qwen3-vl-235b-a22b",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4-pro",
+          "kind": null
+        },
+        {
+          "id": "llama-3.3-70b",
+          "kind": null
+        },
+        {
+          "id": "hermes-3-llama-3.1-405b",
+          "kind": null
+        },
+        {
+          "id": "mistral-small-3-2-24b-instruct",
+          "kind": null
+        },
+        {
+          "id": "text-embedding-3-large",
+          "kind": "embedding"
+        },
+        {
+          "id": "text-embedding-bge-m3",
+          "kind": "embedding"
+        },
+        {
+          "id": "text-embedding-qwen3-8b",
+          "kind": "embedding"
+        },
+        {
+          "id": "venice-sd35",
+          "kind": "image"
+        },
+        {
+          "id": "flux-2-pro",
+          "kind": "image"
+        },
+        {
+          "id": "gpt-image-2",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "embedding",
+        "image"
+      ]
+    },
+    {
+      "file": "veoaifree-web.js",
+      "id": "veoaifree-web",
+      "alias": "veo-free",
+      "hidden": false,
+      "models": [
+        {
+          "id": "veo",
+          "kind": "video"
+        },
+        {
+          "id": "seedance",
+          "kind": "video"
+        },
+        {
+          "id": "nano-banana",
+          "kind": "image"
+        }
+      ],
+      "serviceKinds": [
+        "image",
+        "video"
+      ]
+    },
+    {
+      "file": "vercel-ai-gateway.js",
+      "id": "vercel-ai-gateway",
+      "alias": "vercel-ai-gateway",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "llm",
+        "embedding",
+        "image",
+        "imageToText",
+        "webSearch"
+      ]
+    },
+    {
+      "file": "vertex-partner.js",
+      "id": "vertex-partner",
+      "alias": "vertex-partner",
+      "hidden": false,
+      "models": [
+        {
+          "id": "deepseek-ai/deepseek-v3.2-maas",
+          "kind": null
+        },
+        {
+          "id": "qwen/qwen3-next-80b-a3b-thinking-maas",
+          "kind": null
+        },
+        {
+          "id": "qwen/qwen3-next-80b-a3b-instruct-maas",
+          "kind": null
+        },
+        {
+          "id": "zai-org/glm-5-maas",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "vertex.js",
+      "id": "vertex",
+      "alias": "vertex",
+      "hidden": false,
+      "models": [
+        {
+          "id": "gemini-4-argon",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-flash-lite-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-3-flash-preview",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-flash",
+          "kind": null
+        },
+        {
+          "id": "veo-3.1-generate-preview",
+          "kind": "video"
+        },
+        {
+          "id": "veo-3.1-fast-generate-preview",
+          "kind": "video"
+        },
+        {
+          "id": "veo-3.0-generate-001",
+          "kind": "video"
+        },
+        {
+          "id": "veo-2.0-generate-001",
+          "kind": "video"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "imageToText",
+        "video"
+      ]
+    },
+    {
+      "file": "volcengine-ark.js",
+      "id": "volcengine-ark",
+      "alias": "volcengine-ark",
+      "hidden": false,
+      "models": [
+        {
+          "id": "Doubao-Seed-2.0-Code",
+          "kind": null
+        },
+        {
+          "id": "Doubao-Seed-2.0-pro",
+          "kind": null
+        },
+        {
+          "id": "Doubao-Seed-2.0-lite",
+          "kind": null
+        },
+        {
+          "id": "Doubao-Seed-Code",
+          "kind": null
+        },
+        {
+          "id": "DeepSeek-V4-Flash",
+          "kind": null
+        },
+        {
+          "id": "DeepSeek-V4-Pro",
+          "kind": null
+        },
+        {
+          "id": "GLM-5.1",
+          "kind": null
+        },
+        {
+          "id": "MiniMax-M2.7",
+          "kind": null
+        },
+        {
+          "id": "Kimi-K2.6",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "voyage-ai.js",
+      "id": "voyage-ai",
+      "alias": "voyage-ai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "voyage-3-large",
+          "kind": "embedding"
+        },
+        {
+          "id": "voyage-3.5",
+          "kind": "embedding"
+        },
+        {
+          "id": "voyage-3.5-lite",
+          "kind": "embedding"
+        },
+        {
+          "id": "voyage-code-3",
+          "kind": "embedding"
+        },
+        {
+          "id": "voyage-finance-2",
+          "kind": "embedding"
+        },
+        {
+          "id": "voyage-law-2",
+          "kind": "embedding"
+        },
+        {
+          "id": "voyage-multilingual-2",
+          "kind": "embedding"
+        }
+      ],
+      "serviceKinds": [
+        "embedding"
+      ]
+    },
+    {
+      "file": "windsurf.js",
+      "id": "windsurf",
+      "alias": "ws",
+      "hidden": false,
+      "models": [
+        {
+          "id": "swe-1.6-fast",
+          "kind": null
+        },
+        {
+          "id": "swe-1.6",
+          "kind": null
+        },
+        {
+          "id": "swe-1.5-fast",
+          "kind": null
+        },
+        {
+          "id": "swe-1.5",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-max",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-xhigh",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-high",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-medium",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-low",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.7-review",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6-thinking-1m",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6-1m",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.6",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.6-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.6",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.5-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-opus-4.5",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.5-thinking",
+          "kind": null
+        },
+        {
+          "id": "claude-sonnet-4.5",
+          "kind": null
+        },
+        {
+          "id": "claude-haiku-4.5",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-xhigh-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-high-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-medium-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-low-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-none-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.5-none",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-xhigh-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-high-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-medium-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-low-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-none-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-none",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.4-mini-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-xhigh-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-high-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-medium-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-low-fast",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.3-codex-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-xhigh",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-high",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-medium",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-low",
+          "kind": null
+        },
+        {
+          "id": "gpt-5.2-none",
+          "kind": null
+        },
+        {
+          "id": "gpt-5",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1-mini",
+          "kind": null
+        },
+        {
+          "id": "gpt-4.1-nano",
+          "kind": null
+        },
+        {
+          "id": "gpt-4o",
+          "kind": null
+        },
+        {
+          "id": "gpt-4o-mini",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.1-pro-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.0-flash-high",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.0-flash-medium",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.0-flash-low",
+          "kind": null
+        },
+        {
+          "id": "gemini-3.0-flash-minimal",
+          "kind": null
+        },
+        {
+          "id": "gemini-2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "deepseek-v4",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.6",
+          "kind": null
+        },
+        {
+          "id": "kimi-k2.5",
+          "kind": null
+        },
+        {
+          "id": "glm-5.1",
+          "kind": null
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "xai.js",
+      "id": "xai",
+      "alias": "xai",
+      "hidden": false,
+      "models": [
+        {
+          "id": "grok-4.7",
+          "kind": null
+        },
+        {
+          "id": "grok-4.6",
+          "kind": null
+        },
+        {
+          "id": "grok-4.5",
+          "kind": null
+        },
+        {
+          "id": "grok-4",
+          "kind": null
+        },
+        {
+          "id": "grok-4-fast-reasoning",
+          "kind": null
+        },
+        {
+          "id": "grok-code-fast-1",
+          "kind": null
+        },
+        {
+          "id": "grok-3",
+          "kind": null
+        },
+        {
+          "id": "grok-2-image-1212",
+          "kind": "image"
+        },
+        {
+          "id": "grok-imagine-video",
+          "kind": "video"
+        },
+        {
+          "id": "grok-voice-transcribe-2.0",
+          "kind": "stt"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "imageToText",
+        "webSearch",
+        "image",
+        "video",
+        "stt",
+        "tts"
+      ]
+    },
+    {
+      "file": "xiaomi-mimo.js",
+      "id": "xiaomi-mimo",
+      "alias": "xiaomi-mimo",
+      "hidden": false,
+      "models": [
+        {
+          "id": "mimo-v2.6-pro",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-flash",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-pro-ultraspeed",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5-pro",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2-omni",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2-flash",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5-tts",
+          "kind": "tts"
+        }
+      ],
+      "serviceKinds": [
+        "llm",
+        "tts"
+      ]
+    },
+    {
+      "file": "xiaomi-tokenplan.js",
+      "id": "xiaomi-tokenplan",
+      "alias": "xiaomi-tokenplan",
+      "hidden": false,
+      "models": [
+        {
+          "id": "mimo-v2.6-pro",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.6-flash",
+          "kind": null
+        },
+        {
+          "id": "mimo-v2.5-asr",
+          "kind": "stt"
+        },
+        {
+          "id": "mimo-v2.5-tts",
+          "kind": "tts"
+        },
+        {
+          "id": "mimo-v2.5-tts-voiceclone",
+          "kind": "tts"
+        },
+        {
+          "id": "mimo-v2.5-tts-voicedesign",
+          "kind": "tts"
+        }
+      ],
+      "serviceKinds": []
+    },
+    {
+      "file": "xquik.js",
+      "id": "xquik",
+      "alias": "xquik",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "youcom.js",
+      "id": "youcom",
+      "alias": "youcom",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": [
+        "webSearch"
+      ]
+    },
+    {
+      "file": "zed.js",
+      "id": "zed",
+      "alias": "zd",
+      "hidden": false,
+      "models": null,
+      "serviceKinds": []
+    }
+  ]
+}
