@@ -19,6 +19,12 @@ use tower_http::{
 
 use crate::AppState;
 
+// Satu mod tree auth API (Agent B). Path handler aktual:
+// auth_api::login::post, auth_api::logout::post, auth_api::status::get,
+// auth_api::reset_password::post, auth_api::oidc_start::get, dst.
+#[path = "app/api/auth/index.rs"]
+pub mod auth_api;
+
 fn not_implemented(kind: &str, path: &str) -> impl IntoResponse {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -47,7 +53,22 @@ pub fn router(state: AppState) -> Router {
         Router::new().fallback(spa_not_built)
     };
 
+    let auth_routes = Router::new()
+        .route("/api/auth/login", axum::routing::post(auth_api::login::post::<auth_api::DbSettingsStore>))
+        .route("/api/auth/logout", axum::routing::post(auth_api::logout::post))
+        .route("/api/auth/status", get(auth_api::status::get::<auth_api::DbSettingsStore>))
+        .route("/api/auth/reset-password", axum::routing::post(auth_api::reset_password::post::<auth_api::DbSettingsStore>))
+        .route("/api/auth/oidc/start", get(auth_api::oidc_start::get::<auth_api::DbSettingsStore>))
+        .route("/api/auth/oidc/callback", get(auth_api::oidc_callback::get::<auth_api::DbSettingsStore>))
+        .route("/api/auth/oidc/test", axum::routing::post(auth_api::oidc_test::post::<auth_api::DbSettingsStore>))
+        .route("/api/auth/saml/start", get(auth_api::saml_start::get::<auth_api::DbSettingsStore>))
+        .route("/api/auth/saml/acs", axum::routing::post(auth_api::saml_acs::post::<auth_api::DbSettingsStore>))
+        .route("/api/auth/saml/metadata", get(auth_api::saml_metadata::get::<auth_api::DbSettingsStore>))
+        .route("/api/auth/saml/test", axum::routing::post(auth_api::saml_test::post::<auth_api::DbSettingsStore>))
+        .with_state(auth_api::DbSettingsStore(state.db.clone()));
+
     Router::new()
+        .merge(auth_routes)
         .route("/api/health", get(health))
         .route(
             "/api/v1/{*path}",

@@ -30,16 +30,8 @@ mod stub_i18n_runtime;
 mod stub_instrumentation;
 #[path = "lib/appUpdater.rs"]
 mod stub_lib_appUpdater;
-#[path = "lib/auth/dashboardSession.rs"]
-mod stub_lib_auth_dashboardSession;
-#[path = "lib/auth/loginLimiter.rs"]
-mod stub_lib_auth_loginLimiter;
-#[path = "lib/auth/oidc.rs"]
-mod stub_lib_auth_oidc;
-#[path = "lib/auth/saml.rs"]
-mod stub_lib_auth_saml;
-#[path = "lib/auth/trustedPeer.rs"]
-mod stub_lib_auth_trustedPeer;
+#[path = "lib/auth/index.rs"]
+pub mod auth;
 #[path = "lib/cloudflare-worker-upload.rs"]
 mod stub_lib_cloudflare_worker_upload;
 #[path = "lib/comboPresets.rs"]
@@ -48,62 +40,8 @@ mod stub_lib_comboPresets;
 mod stub_lib_consoleLogBuffer;
 #[path = "lib/dataDir.rs"]
 mod stub_lib_dataDir;
-#[path = "lib/db/adapters/betterSqliteAdapter.rs"]
-mod stub_lib_db_adapters_betterSqliteAdapter;
-#[path = "lib/db/adapters/bunSqliteAdapter.rs"]
-mod stub_lib_db_adapters_bunSqliteAdapter;
-#[path = "lib/db/adapters/nodeSqliteAdapter.rs"]
-mod stub_lib_db_adapters_nodeSqliteAdapter;
-#[path = "lib/db/adapters/sqljsAdapter.rs"]
-mod stub_lib_db_adapters_sqljsAdapter;
-#[path = "lib/db/backup.rs"]
-mod stub_lib_db_backup;
-#[path = "lib/db/driver.rs"]
-mod stub_lib_db_driver;
-#[path = "lib/db/helpers/jsonCol.rs"]
-mod stub_lib_db_helpers_jsonCol;
-#[path = "lib/db/helpers/kvStore.rs"]
-mod stub_lib_db_helpers_kvStore;
-#[path = "lib/db/helpers/metaStore.rs"]
-mod stub_lib_db_helpers_metaStore;
-#[path = "lib/db/helpers/nullBytes.rs"]
-mod stub_lib_db_helpers_nullBytes;
 #[path = "lib/db/index.rs"]
-mod stub_lib_db_index;
-#[path = "lib/db/migrate.rs"]
-mod stub_lib_db_migrate;
-#[path = "lib/db/migrations/001-initial.rs"]
-mod stub_lib_db_migrations_001_initial;
-#[path = "lib/db/migrations/index.rs"]
-mod stub_lib_db_migrations_index;
-#[path = "lib/db/paths.rs"]
-mod stub_lib_db_paths;
-#[path = "lib/db/repos/aliasRepo.rs"]
-mod stub_lib_db_repos_aliasRepo;
-#[path = "lib/db/repos/apiKeysRepo.rs"]
-mod stub_lib_db_repos_apiKeysRepo;
-#[path = "lib/db/repos/combosRepo.rs"]
-mod stub_lib_db_repos_combosRepo;
-#[path = "lib/db/repos/connectionsRepo.rs"]
-mod stub_lib_db_repos_connectionsRepo;
-#[path = "lib/db/repos/disabledModelsRepo.rs"]
-mod stub_lib_db_repos_disabledModelsRepo;
-#[path = "lib/db/repos/nodesRepo.rs"]
-mod stub_lib_db_repos_nodesRepo;
-#[path = "lib/db/repos/pricingRepo.rs"]
-mod stub_lib_db_repos_pricingRepo;
-#[path = "lib/db/repos/proxyPoolsRepo.rs"]
-mod stub_lib_db_repos_proxyPoolsRepo;
-#[path = "lib/db/repos/requestDetailsRepo.rs"]
-mod stub_lib_db_repos_requestDetailsRepo;
-#[path = "lib/db/repos/settingsRepo.rs"]
-mod stub_lib_db_repos_settingsRepo;
-#[path = "lib/db/repos/usageRepo.rs"]
-mod stub_lib_db_repos_usageRepo;
-#[path = "lib/db/schema.rs"]
-mod stub_lib_db_schema;
-#[path = "lib/db/version.rs"]
-mod stub_lib_db_version;
+mod db;
 #[path = "lib/disabledModelsDb.rs"]
 mod stub_lib_disabledModelsDb;
 #[path = "lib/grokBuildConfig.rs"]
