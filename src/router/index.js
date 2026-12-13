@@ -3,8 +3,10 @@ import { createRouter, createWebHistory } from 'vue-router';
 // Fase 0: lazy imports point at existing mirror stubs under src/app/... .
 // Settings has no page.vue stub (only settings/pricing/) — reuse that stub.
 const routes = [
-  { path: '/', name: 'landing', component: () => import('../app/page.vue') },
+  { path: '/', name: 'landing', component: () => import('../app/landing/page.vue') },
+  { path: '/landing', redirect: '/' },
   { path: '/login', name: 'login', component: () => import('../app/login/page.vue') },
+  { path: '/callback', name: 'callback', component: () => import('../app/callback/page.vue') },
   {
     path: '/dashboard',
     component: () => import('../app/(dashboard)/layout.vue'),
