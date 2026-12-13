@@ -36,18 +36,30 @@ pub mod base;
 #[path = "default.rs"]
 pub mod default_executor;
 
+#[path = "ollama-local.rs"]
+pub mod ollama_local;
+
+#[path = "azure.rs"]
+pub mod azure;
+
+#[path = "claude.rs"]
+pub mod claude;
+
 pub use base::BaseExecutor;
 pub use default_executor::DefaultExecutor;
+pub use ollama_local::OllamaLocalExecutor;
+pub use azure::AzureExecutor;
+pub use claude::ClaudeExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
 
 /// Provider dengan executor khusus (map `executors` di index.js asal).
-/// Slice ini kosong: semua provider memakai default, persis fallback
-/// `getExecutor` asal (`if (executors[provider]) ... else DefaultExecutor`).
+/// Key persis map JS asal: `azure`, `claude`, `ollama-local`
+/// (index.js baris 46, 47, 78). Tambahkan entri lain saat executornya diport.
 ///
-/// ponytail: isi saat executor khusus diport (kiro/cursor/dll. Fase 4+).
-pub const SPECIALIZED_PROVIDERS: &[&str] = &[];
+/// ponytail: isi bertahap mengikuti executor yang terport (kiro/cursor/dll. Fase 4+).
+pub const SPECIALIZED_PROVIDERS: &[&str] = &["azure", "claude", "ollama-local"];
 
 /// `hasSpecializedExecutor(provider)`.
 pub fn has_specialized_executor(provider: &str) -> bool {
@@ -60,6 +72,12 @@ pub fn has_specialized_executor(provider: &str) -> bool {
 #[derive(Clone)]
 pub enum Executor {
     Default(DefaultExecutor),
+    /// `new OllamaLocalExecutor()` (index.js: `"ollama-local"`).
+    OllamaLocal(OllamaLocalExecutor),
+    /// `new AzureExecutor()` (index.js: `azure`).
+    Azure(AzureExecutor),
+    /// `new ClaudeExecutor()` (index.js: `claude`).
+    Claude(ClaudeExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -69,6 +87,9 @@ impl Executor {
     pub fn provider(&self) -> &str {
         match self {
             Executor::Default(e) => e.provider.as_str(),
+            Executor::OllamaLocal(e) => e.get_provider(),
+            Executor::Azure(e) => e.get_provider(),
+            Executor::Claude(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -81,6 +102,9 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
     ) -> Result<reqwest::Response, String> {
         match self {
             Executor::Default(e) => e.execute_streaming(req).await,
+            Executor::OllamaLocal(e) => e.execute_streaming(req).await,
+            Executor::Azure(e) => e.execute_streaming(req).await,
+            Executor::Claude(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -91,6 +115,9 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
     ) -> Result<reqwest::Response, String> {
         match self {
             Executor::Default(e) => e.execute_json(req).await,
+            Executor::OllamaLocal(e) => e.execute_json(req).await,
+            Executor::Azure(e) => e.execute_json(req).await,
+            Executor::Claude(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -100,15 +127,20 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
 static DEFAULT_CACHE: Mutex<Option<HashMap<String, DefaultExecutor>>> = Mutex::new(None);
 
 /// `getExecutor(provider)` — JS mapping: `getExecutor -> get_executor`.
+/// Key persis map `executors` index.js asal (azure/claude/ollama-local).
 pub fn get_executor(provider: &str) -> Executor {
-    // ponytail: map khusus kosong di slice ini; struktur dipertahankan agar
-    // penambahan executor khusus tidak mengubah API.
-    if has_specialized_executor(provider) {
-        // unreachable untuk SPECIALIZED_PROVIDERS kosong; jalur ini menjadi
-        // dispatch khusus saat map diisi (tambah varian Executor di atas).
-        return Executor::Default(DefaultExecutor::new(provider));
+    match provider {
+        "ollama-local" => Executor::OllamaLocal(OllamaLocalExecutor::new()),
+        "azure" => Executor::Azure(AzureExecutor::new()),
+        "claude" => Executor::Claude(ClaudeExecutor::new()),
+        _ if has_specialized_executor(provider) => {
+            // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
+            // menjadi dispatch khusus saat executor baru diport (tambah
+            // varian Executor + arm match di atas, signature tidak berubah).
+            Executor::Default(DefaultExecutor::new(provider))
+        }
+        _ => Executor::Fallback(get_or_create_default(provider)),
     }
-    Executor::Fallback(get_or_create_default(provider))
 }
 
 /// Default executor ter-cache per provider (clone murah provider+config JSON).
