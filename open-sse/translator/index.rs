@@ -197,6 +197,16 @@ fn ensure_initialized() {}
 pub fn init_translators() {
     ensure_initialized();
     register_request_openai_responses();
+    register_response_claude_openai();
+    register_response_openai_claude();
+}
+
+fn register_response_claude_openai() {
+    crate::open_sse_translator::response::claude_to_openai::register_claude_openai_response();
+}
+
+fn register_response_openai_claude() {
+    crate::open_sse_translator::response::openai_to_claude::register_openai_claude_response();
 }
 
 fn register_request_openai_responses() {

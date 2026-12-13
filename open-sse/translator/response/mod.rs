@@ -1,6 +1,9 @@
-//! Subtree response translator — belum ada modul yang diport di slice ini.
-//! Semua pair response (claude-to-openai, openai-to-claude, openai-responses,
-//! gemini-to-openai) tertunda karena concerns yang mereka butuhkan belum
-//! terport (chunk/usage/reasoning/finishReason, toolCall response helpers,
-//! thoughtSignatureStore). File stub Fase 0 tetap tidak disentuh; modul
-//! baru dideklarasikan di sini saat pair-nya diport.
+//! Subtree response translator — modul yang sudah diport di slice ini:
+//! `claude-to-openai` dan `openai-to-claude` (concerns chunk/usage/reasoning/
+//! finishReason sudah terport). Pair lain tetap stub Fase 0 dan tidak
+//! dideklarasikan di sini sampai file pair-nya diport.
+
+#[path = "claude-to-openai.rs"]
+pub mod claude_to_openai;
+#[path = "openai-to-claude.rs"]
+pub mod openai_to_claude;
