@@ -201,6 +201,8 @@ pub fn init_translators() {
     register_request_openai_responses();
     register_response_claude_openai();
     register_response_openai_claude();
+    crate::open_sse_translator::request::claude_to_openai::register_claude_openai_request();
+    crate::open_sse_translator::request::openai_to_claude::register_openai_claude_request();
     crate::open_sse_translator::request::gemini_to_openai::register_gemini_openai_request();
     crate::open_sse_translator::response::gemini_to_openai::register_gemini_openai_response();
     register_response_openai_responses();
