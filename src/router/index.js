@@ -87,6 +87,10 @@ const routes = [
         component: () => import('../app/(dashboard)/dashboard/cli-tools/[toolId]/page.vue'),
       },
       {
+        path: 'media-providers',
+        redirect: '/dashboard/media-providers/web',
+      },
+      {
         path: 'media-providers/web',
         name: 'dashboard-media-providers-web',
         component: () => import('../app/(dashboard)/dashboard/media-providers/web/page.vue'),

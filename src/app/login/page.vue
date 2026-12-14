@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari 9router src/app/login/page.js -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -10,8 +10,7 @@ const error = ref("");
 const resetHint = ref("");
 const retryAfter = ref(0);
 const loading = ref(false);
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const hasPassword = ref(true);
+const hasPassword = ref(null);
 const authMode = ref("password");
 const ssoType = ref("oidc");
 const oidcConfigured = ref(false);
@@ -21,15 +20,94 @@ const samlLoginLabel = ref("Sign in with SAML SSO");
 const mustChange = ref(false);
 const newPassword = ref("");
 
-// ponytail: handleLogin asal memanggil API login dan mengirim password — dibuat disabled/no-op di slice statis; password hanya state lokal form, tidak dikirim/disimpan, tidak ada sukses palsu.
-function handleLogin(event) { event?.preventDefault(); }
+let retryTimer = null;
+onMounted(() => {
+  retryTimer = setInterval(() => { if (retryAfter.value > 0) retryAfter.value -= 1; }, 1000);
+  checkAuth();
+});
+onBeforeUnmount(() => { if (retryTimer) clearInterval(retryTimer); });
 
-// ponytail: handleSetNewPassword asal mengirim password baru lewat API — dibuat disabled/no-op di slice statis; password baru hanya state lokal form, tidak dikirim/disimpan, tidak ada sukses palsu.
-function handleSetNewPassword(event) { event?.preventDefault(); }
+async function checkAuth() {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(`${window.location.origin}/api/auth/status`, { signal: controller.signal });
+    clearTimeout(timeoutId);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.authenticated === true || data.requireLogin === false) {
+        window.location.assign("/dashboard");
+        return;
+      }
+      hasPassword.value = !!data.hasPassword;
+      authMode.value = data.authMode || "password";
+      ssoType.value = data.ssoType || "oidc";
+      oidcConfigured.value = data.oidcConfigured === true;
+      oidcLoginLabel.value = data.oidcLoginLabel || "Sign in with OIDC";
+      samlConfigured.value = data.samlConfigured === true;
+      samlLoginLabel.value = data.samlLoginLabel || "Sign in with SAML SSO";
+    } else {
+      hasPassword.value = true;
+    }
+  } catch {
+    clearTimeout(timeoutId);
+    hasPassword.value = true;
+  }
+}
 
-// ponytail: handleOidcLogin/handleSamlLogin asal mengarahkan browser ke endpoint SSO asal — dibuat no-op di slice statis; tombol tetap mengikuti kondisi asal (tidak tampil bila tidak terkonfigurasi).
-function handleOidcLogin() {}
-function handleSamlLogin() {}
+async function handleLogin(event) {
+  event?.preventDefault();
+  loading.value = true;
+  error.value = "";
+  resetHint.value = "";
+  try {
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: password.value }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.mustChangePassword) { mustChange.value = true; return; }
+      window.location.assign("/dashboard");
+    } else {
+      const data = await res.json();
+      error.value = data.error || "Invalid password";
+      if (data.resetHint) resetHint.value = data.resetHint;
+      if (data.retryAfter) retryAfter.value = Number(data.retryAfter);
+    }
+  } catch {
+    error.value = "An error occurred. Please try again.";
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function handleSetNewPassword(event) {
+  event?.preventDefault();
+  loading.value = true;
+  error.value = "";
+  try {
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ currentPassword: password.value, newPassword: newPassword.value }),
+    });
+    if (res.ok) {
+      window.location.assign("/dashboard");
+    } else {
+      const data = await res.json();
+      error.value = data.error || "Failed to set password";
+    }
+  } catch {
+    error.value = "An error occurred. Please try again.";
+  } finally {
+    loading.value = false;
+  }
+}
+
+function handleOidcLogin() { window.location.href = "/api/auth/oidc/start"; }
+function handleSamlLogin() { window.location.href = "/api/auth/saml/start"; }
 
 const isSsoEnabled = computed(() => ["sso", "oidc", "saml", "both"].includes(authMode.value));
 const activeSsoType = computed(() => ssoType.value || (authMode.value === "saml" ? "saml" : "oidc"));
@@ -82,8 +160,7 @@ const passwordAvailable = computed(() => authMode.value === "password" || authMo
             autofocus
             :error="error"
           />
-          <!-- ponytail: Set password asal mengirim password baru lewat API; static preview -> disabled no-op. -->
-          <Button type="submit" variant="primary" class-name="w-full" :loading="loading" disabled>
+          <Button type="submit" variant="primary" class-name="w-full" :loading="loading">
             Set password
           </Button>
         </form>
@@ -127,8 +204,7 @@ const passwordAvailable = computed(() => authMode.value === "password" || authMo
               </p>
             </div>
 
-            <!-- ponytail: Login asal mengirim password lewat API; static preview -> disabled no-op. -->
-            <Button type="submit" variant="primary" class-name="w-full" :loading="loading" disabled>
+            <Button type="submit" variant="primary" class-name="w-full" :loading="loading" :disabled="retryAfter > 0">
               {{ retryAfter > 0 ? `Wait ${retryAfter}s` : "Login" }}
             </Button>
 

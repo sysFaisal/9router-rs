@@ -27,7 +27,7 @@ const props = defineProps({
   status: { type: Object, default: null },
 });
 
-const showBadge = computed(() => variant === "badge" && !!props.status?.expired || variant === "badge" && !!props.status?.blocked);
+const showBadge = computed(() => props.variant === "badge" && !!props.status?.expired || props.variant === "badge" && !!props.status?.blocked);
 const badgeLabel = computed(() => (props.status?.expired ? "Expired" : "Limit reached"));
 const pct = computed(() => (props.status?.limit ? Math.min(100, Math.round(props.status.ratio * 100)) : 0));
 const barColor = computed(() => {
@@ -43,7 +43,7 @@ const resetLabel = computed(() => {
 </script>
 
 <template>
-  <template v-if="variant === 'badge'">
+  <template v-if="props.variant === 'badge'">
     <span
       v-if="showBadge"
       class="rounded-full bg-red-500/10 px-2 py-0.5 text-[10px] font-medium text-red-600 dark:text-red-400"

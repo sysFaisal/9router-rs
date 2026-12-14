@@ -4,6 +4,8 @@ import tailwindcss from "@tailwindcss/vite";
 import { fileURLToPath, URL } from "node:url";
 
 export default defineConfig({
+  // ponytail: output Vue ke vue-dist/ agar tidak tabrakan dengan crates/frontend/dist (Leptos, branch main).
+  build: { outDir: "vue-dist", emptyOutDir: true },
   plugins: [vue(), tailwindcss()],
   resolve: {
     alias: {

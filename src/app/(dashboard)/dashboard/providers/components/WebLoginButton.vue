@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 
-defineProps({
+const props = defineProps({
   providerId: { type: String, required: true },
   onConnected: { type: Function, default: undefined },
   size: { type: String, default: "sm" },
@@ -82,7 +82,7 @@ export const WEB_LOGIN_PROVIDERS = new Set([
 
 <template>
   <Button
-    :size="size"
+    :size="props.size"
     :icon="phase === 'success' ? 'check_circle' : 'language'"
     variant="secondary"
     title="Open a browser window, log in by hand — the cookie is captured automatically"
