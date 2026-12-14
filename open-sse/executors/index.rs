@@ -296,6 +296,21 @@ pub mod grok_web;
 // varian Executor/SPECIALIZED_PROVIDERS/get_executor) di src/main.rs.
 #[path = "chatgpt-web.rs"]
 pub mod chatgpt_web;
+#[path = "cursor.rs"]
+pub mod cursor_executor;
+
+#[path = "kiro.rs"]
+pub mod kiro_executor;
+
+#[path = "codex.rs"]
+pub mod codex_executor;
+
+#[path = "qoder.rs"]
+pub mod qoder_executor;
+
+#[path = "devin-cli.rs"]
+pub mod devin_cli_executor;
+
 
 #[path = "gemini-web.rs"]
 pub mod gemini_web;
@@ -347,6 +362,14 @@ pub use google_ai_plan::GoogleAiPlanExecutor;
 pub use muse_web::MuseWebExecutor;
 pub use antigravity::AntigravityExecutor;
 pub use grok_web::GrokWebExecutor;
+pub use deepseek_web::DeepSeekWebExecutor;
+pub use gemini_web::GeminiWebExecutor;
+pub use chatgpt_web::ChatGptWebExecutor;
+pub use devin_cli_executor::DevinCliExecutor;
+pub use qoder_executor::QoderExecutor;
+pub use codex_executor::CodexExecutor;
+pub use kiro_executor::KiroExecutor;
+pub use cursor_executor::CursorExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -398,6 +421,16 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "gcli",
     "gb",
     "grok-web",
+    "devin-cli",
+    "chatgpt-web",
+    "gemini-web",
+    "deepseek-web",
+    "cu",
+    "cursor",
+    "codex",
+    "kiro",
+    "qoder-cn",
+    "qoder",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -493,6 +526,26 @@ pub enum Executor {
     GrokCliGb(GrokCliExecutor),
     /// `new GrokWebExecutor()` (index.js: `grok-web`).
     GrokWeb(GrokWebExecutor),
+    /// `new QoderExecutor()` (index.js batch4).
+    Qoder(QoderExecutor),
+    /// `new QoderExecutor()` (index.js batch4).
+    QoderCn(QoderExecutor),
+    /// `new KiroExecutor()` (index.js batch4).
+    Kiro(KiroExecutor),
+    /// `new CodexExecutor()` (index.js batch4).
+    Codex(CodexExecutor),
+    /// `new CursorExecutor()` (index.js batch4).
+    Cursor(CursorExecutor),
+    /// `new CursorExecutor()` (index.js batch4).
+    CursorAlias(CursorExecutor),
+    /// `new DeepSeekWebExecutor()` (index.js batch4).
+    DeepseekWeb(DeepSeekWebExecutor),
+    /// `new GeminiWebExecutor()` (index.js batch4).
+    GeminiWeb(GeminiWebExecutor),
+    /// `new ChatGptWebExecutor()` (index.js batch4).
+    ChatgptWeb(ChatGptWebExecutor),
+    /// `new DevinCliExecutor()` (index.js batch4).
+    DevinCli(DevinCliExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -543,6 +596,16 @@ impl Executor {
             Executor::GrokCliAlias(e) => e.get_provider(),
             Executor::GrokCliGb(e) => e.get_provider(),
             Executor::GrokWeb(e) => e.get_provider(),
+            Executor::DevinCli(e) => e.get_provider(),
+            Executor::ChatgptWeb(e) => e.get_provider(),
+            Executor::GeminiWeb(e) => e.get_provider(),
+            Executor::DeepseekWeb(e) => e.get_provider(),
+            Executor::CursorAlias(e) => e.get_provider(),
+            Executor::Cursor(e) => e.get_provider(),
+            Executor::Codex(e) => e.get_provider(),
+            Executor::Kiro(e) => e.get_provider(),
+            Executor::QoderCn(e) => e.get_provider(),
+            Executor::Qoder(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -596,6 +659,16 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::GrokCliAlias(e) => e.execute_streaming(req).await,
             Executor::GrokCliGb(e) => e.execute_streaming(req).await,
             Executor::GrokWeb(e) => e.execute_streaming(req).await,
+            Executor::Qoder(e) => e.execute_streaming(req).await,
+            Executor::QoderCn(e) => e.execute_streaming(req).await,
+            Executor::Kiro(e) => e.execute_streaming(req).await,
+            Executor::Codex(e) => e.execute_streaming(req).await,
+            Executor::Cursor(e) => e.execute_streaming(req).await,
+            Executor::CursorAlias(e) => e.execute_streaming(req).await,
+            Executor::DeepseekWeb(e) => e.execute_streaming(req).await,
+            Executor::GeminiWeb(e) => e.execute_streaming(req).await,
+            Executor::ChatgptWeb(e) => e.execute_streaming(req).await,
+            Executor::DevinCli(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -647,6 +720,16 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::GrokCliAlias(e) => e.execute_json(req).await,
             Executor::GrokCliGb(e) => e.execute_json(req).await,
             Executor::GrokWeb(e) => e.execute_json(req).await,
+            Executor::Qoder(e) => e.execute_json(req).await,
+            Executor::QoderCn(e) => e.execute_json(req).await,
+            Executor::Kiro(e) => e.execute_json(req).await,
+            Executor::Codex(e) => e.execute_json(req).await,
+            Executor::Cursor(e) => e.execute_json(req).await,
+            Executor::CursorAlias(e) => e.execute_json(req).await,
+            Executor::DeepseekWeb(e) => e.execute_json(req).await,
+            Executor::GeminiWeb(e) => e.execute_json(req).await,
+            Executor::ChatgptWeb(e) => e.execute_json(req).await,
+            Executor::DevinCli(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -700,6 +783,16 @@ pub fn get_executor(provider: &str) -> Executor {
         "gcli" => Executor::GrokCliAlias(GrokCliExecutor::new()),
         "gb" => Executor::GrokCliGb(GrokCliExecutor::new()),
         "grok-web" => Executor::GrokWeb(GrokWebExecutor::new()),
+        "devin-cli" => Executor::DevinCli(DevinCliExecutor::new()),
+        "chatgpt-web" => Executor::ChatgptWeb(ChatGptWebExecutor::new()),
+        "gemini-web" => Executor::GeminiWeb(GeminiWebExecutor::new()),
+        "deepseek-web" => Executor::DeepseekWeb(DeepSeekWebExecutor::new()),
+        "cu" => Executor::CursorAlias(CursorExecutor::new()),
+        "cursor" => Executor::Cursor(CursorExecutor::new()),
+        "codex" => Executor::Codex(CodexExecutor::new()),
+        "kiro" => Executor::Kiro(KiroExecutor::new()),
+        "qoder-cn" => Executor::QoderCn(QoderExecutor::new("qoder-cn")),
+        "qoder" => Executor::Qoder(QoderExecutor::new("qoder")),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah

@@ -383,6 +383,8 @@ pub mod open_sse_utils_writable_data_dir;
 pub mod open_sse_utils_dpop;
 #[path = "../open-sse/utils/opencodeFingerprint.rs"]
 pub mod open_sse_utils_opencode_fingerprint;
+#[path = "../open-sse/utils/sse.rs"]
+pub mod open_sse_utils_sse;
 #[path = "../open-sse/utils/sseConstants.rs"]
 pub mod open_sse_utils_sse_constants;
 

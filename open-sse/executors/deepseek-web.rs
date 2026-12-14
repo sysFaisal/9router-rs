@@ -380,7 +380,7 @@ enum LineOutcome {
 struct LineProcessor<'a> {
     stream_model: &'a str,
     thinking_model: bool,
-    on_text: Box<dyn FnMut(&str, &str) + 'a>, // (formatted_text, path)
+    on_text: Box<dyn FnMut(&str, &str) + Send + 'a>, // (formatted_text, path) — Send: future executor wajib Send (trait chatCore)
 }
 
 impl<'a> LineProcessor<'a> {
