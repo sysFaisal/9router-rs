@@ -1,11 +1,11 @@
-<!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Kirim pesan asal selalu POST streaming ke /api/dashboard/chat/completions — di slice statis tombol kirim dibuat disabled (tidak memanggil API apa pun, tidak menampilkan respons model palsu). Composer/draft/attach lokal boleh diketik; model & history dari konstanta lokal previewProviders/previewSessions (asal: localStorage + /api/providers). Attach gambar lokal (FileReader, tanpa jaringan) dipertahankan. Enter-to-send dibuat no-op karena send non-operasional. Banner loadError, tombol Stop, dan kursor streaming asal dirender sebagai kondisi inert (selalu false/kosong di slice statis). -->
+<!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Model kini dari GET /v1/models nyata (fallback preview bila gagal/kosong) dan kirim POST streaming ke /v1/chat/completions (endpoint asal /api/dashboard/chat/completions tidak ada di backend Rust) dengan model=identifier dari /v1/models; sesi tetap lokal in-memory (asal localStorage, tidak dipersist). Attach gambar lokal (FileReader) dikirim sebagai image_url dataUrl seperti asal. Bila /v1/models kosong/gagal, daftar model memakai preview lokal. -->
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static preview fallback; diganti katalog /v1/models nyata bila tersedia.
 const previewProviders = [
   {
     providerId: "anthropic",
@@ -54,6 +54,7 @@ const previewSessions = [
   },
 ];
 
+const providerGroups = ref(previewProviders);
 const sessions = ref(previewSessions.map((s) => ({ ...s, messages: [...s.messages] })));
 const activeSessionId = ref(previewSessions[0].id);
 const activeProviderId = ref("anthropic");
@@ -65,10 +66,10 @@ const historyOpen = ref(false);
 const fileInputRef = ref(null);
 const modelMenuRef = ref(null);
 const historyMenuRef = ref(null);
-// ponytail: state loading/streaming/error asal — selalu inert di slice statis (tanpa pemanggilan API/stream).
 const loadingData = ref(false);
 const isSending = ref(false);
 const loadError = ref("");
+let abortController = null;
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -77,7 +78,7 @@ function createId() {
 
 const modelIndex = computed(() => {
   const map = new Map();
-  for (const group of previewProviders) {
+  for (const group of providerGroups.value) {
     for (const model of group.models) {
       map.set(model.id, { ...model, providerId: group.providerId, providerName: group.providerName });
     }
@@ -86,7 +87,7 @@ const modelIndex = computed(() => {
 });
 
 const activeProviderGroup = computed(
-  () => previewProviders.find((g) => g.providerId === activeProviderId.value) || previewProviders[0] || null,
+  () => providerGroups.value.find((g) => g.providerId === activeProviderId.value) || providerGroups.value[0] || null,
 );
 
 const activeModel = computed(() => {
@@ -101,8 +102,7 @@ const activeModel = computed(() => {
 const currentSession = computed(() => sessions.value.find((s) => s.id === activeSessionId.value) || null);
 const currentMessages = computed(() => currentSession.value?.messages || []);
 const sessionItems = computed(() => [...sessions.value].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()));
-// ponytail: send non-operasional di slice statis — selalu disabled, tidak ada respons palsu.
-const canSend = computed(() => false);
+const canSend = computed(() => Boolean(activeModel.value) && !isSending.value && (draft.value.trim() !== "" || attachments.value.length > 0));
 const modelLabel = computed(() => (activeModel.value ? `${activeModel.value.name}` : "Select model"));
 const modelSubLabel = computed(() => (activeModel.value ? activeModel.value.requestModel : "Choose from connected providers"));
 
@@ -242,16 +242,123 @@ function getLatestText(session) {
   return textValue(latest?.content) || "Empty chat";
 }
 
-// ponytail: send asal POST streaming ke API — dibuat no-op/disabled di slice statis; jangan tampilkan respons model palsu.
-function noopSend() {}
+function updateSession(sessionId, updater) {
+  sessions.value = sessions.value.map((s) => (s.id === sessionId ? updater({ ...s, messages: [...s.messages] }) : s));
+}
 
-// ponytail: stop asal abort stream — no-op di slice statis (isSending selalu false).
-function noopStop() {}
+function buildUserContent(message) {
+  const text = textValue(message.content).trim();
+  const atts = Array.isArray(message.attachments) ? message.attachments : [];
+  if (atts.length === 0) return text;
+  const content = [];
+  if (text) content.push({ type: "text", text });
+  for (const a of atts) if (a?.dataUrl) content.push({ type: "image_url", image_url: { url: a.dataUrl } });
+  return content.length > 0 ? content : text;
+}
+
+function readAssistantText(chunk) {
+  const delta = chunk?.choices?.[0]?.delta;
+  if (typeof delta?.content === "string") return delta.content;
+  if (Array.isArray(delta?.content)) return delta.content.map((c) => (typeof c === "string" ? c : c?.text || "")).join("");
+  const msg = chunk?.choices?.[0]?.message;
+  if (typeof msg?.content === "string") return msg.content;
+  if (typeof chunk?.output_text === "string") return chunk.output_text;
+  return "";
+}
+
+function makeSessionTitle(text) {
+  const t = (text || "").trim();
+  return t ? t.slice(0, 60) : "New chat";
+}
+
+// ponytail: kirim POST streaming ke /v1/chat/completions nyata (/api/dashboard/chat/completions tidak ada di backend Rust); model = identifier /v1/models.
+async function handleSend() {
+  const model = activeModel.value;
+  const text = draft.value.trim();
+  if (!model || isSending.value || (!text && attachments.value.length === 0)) return;
+  if (!activeSessionId.value || !sessions.value.find((s) => s.id === activeSessionId.value)) {
+    handleNewChat();
+  }
+  const sessionId = activeSessionId.value;
+  const userMessage = { id: createId(), role: "user", content: text, attachments: [...attachments.value], status: "done" };
+  const assistantMessageId = createId();
+  updateSession(sessionId, (s) => ({
+    ...s,
+    title: s.title === "New chat" ? makeSessionTitle(text) : s.title,
+    updatedAt: new Date().toISOString(),
+    messages: [...s.messages, userMessage, { id: assistantMessageId, role: "assistant", content: "", status: "streaming" }],
+  }));
+  draft.value = "";
+  attachments.value = [];
+  isSending.value = true;
+  abortController?.abort();
+  abortController = new AbortController();
+
+  const sessionAfter = sessions.value.find((s) => s.id === sessionId);
+  const requestMessages = (sessionAfter?.messages || [])
+    .filter((m) => !(m.role === "assistant" && m.id === assistantMessageId))
+    .map((m) => ({ role: m.role, content: m.role === "user" ? buildUserContent(m) : m.content }));
+
+  try {
+    const response = await fetch("/v1/chat/completions", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ model: model.requestModel || model.id, messages: requestMessages, stream: true }),
+      signal: abortController.signal,
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(textValue(err.error || err.message || `Request failed (${response.status})`));
+    }
+    const reader = response.body?.getReader();
+    if (!reader) {
+      const data = await response.json().catch(() => ({}));
+      const fallback = textValue(data?.choices?.[0]?.message?.content || data?.output_text || "");
+      updateSession(sessionId, (s) => ({ ...s, updatedAt: new Date().toISOString(), messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: fallback, status: "done" } : m)) }));
+      return;
+    }
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let assistantText = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const t = readAssistantText(JSON.parse(payload));
+          if (!t) continue;
+          assistantText += t;
+          updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: assistantText, status: "streaming" } : m)) }));
+        } catch { /* abaikan chunk rusak */ }
+      }
+    }
+    updateSession(sessionId, (s) => ({ ...s, updatedAt: new Date().toISOString(), messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: assistantText || m.content, status: "done" } : m)) }));
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      const errorText = textValue(error?.message || error);
+      updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: m.content || `Error: ${errorText}`, status: "error" } : m)) }));
+    }
+  } finally {
+    isSending.value = false;
+  }
+}
+
+function handleStop() {
+  abortController?.abort();
+}
 
 function handleKeyDown(event) {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    // ponytail: Enter-to-send non-operasional (send disabled di slice statis).
+    handleSend();
   }
 }
 
@@ -263,8 +370,41 @@ function handleClickOutside(event) {
     historyOpen.value = false;
   }
 }
-onMounted(() => document.addEventListener("mousedown", handleClickOutside));
-onUnmounted(() => document.removeEventListener("mousedown", handleClickOutside));
+// ponytail: katalog dari GET /v1/models nyata; group by owned_by (provider alias), display id setelah prefix provider. Bila gagal/kosong, tetap preview lokal.
+onMounted(async () => {
+  document.addEventListener("mousedown", handleClickOutside);
+  loadingData.value = true;
+  try {
+    const res = await fetch("/v1/models", { credentials: "same-origin", cache: "no-store" });
+    if (!res.ok) throw new Error(`models ${res.status}`);
+    const data = await res.json().catch(() => ({}));
+    const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+    const groups = new Map();
+    for (const item of items) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      if (!id) continue;
+      const providerId = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : id.split("/")[0] || "other";
+      const name = id.startsWith(`${providerId}/`) ? id.slice(providerId.length + 1) : id;
+      if (!groups.has(providerId)) groups.set(providerId, { providerId, providerName: providerId, models: [] });
+      groups.get(providerId).models.push({ id, requestModel: id, name });
+    }
+    const normalized = [...groups.values()].filter((g) => g.models.length > 0);
+    if (normalized.length > 0) {
+      providerGroups.value = normalized;
+      const first = normalized[0].models[0];
+      if (!modelIndex.value.has(activeModelId.value)) {
+        activeSessionId.value = "";
+        activeProviderId.value = first.providerId || normalized[0].providerId;
+        activeModelId.value = first.id;
+      }
+    }
+  } catch { /* tetap preview lokal */ }
+  loadingData.value = false;
+});
+onUnmounted(() => {
+  document.removeEventListener("mousedown", handleClickOutside);
+  abortController?.abort();
+});
 </script>
 
 <template>
@@ -295,7 +435,7 @@ onUnmounted(() => document.removeEventListener("mousedown", handleClickOutside))
               <p class="text-sm text-text-muted">Only from connected providers</p>
             </div>
             <div class="max-h-[60vh] overflow-y-auto p-2 custom-scrollbar">
-              <div v-for="group in previewProviders" :key="group.providerId" class="mb-2 rounded-[16px] border border-border bg-surface-2 p-2">
+              <div v-for="group in providerGroups" :key="group.providerId" class="mb-2 rounded-[16px] border border-border bg-surface-2 p-2">
                 <div class="flex items-center justify-between px-2 py-2">
                   <p class="text-sm font-semibold text-text-main">{{ group.providerName }}</p>
                   <Badge size="sm" variant="default">{{ group.models.length }}</Badge>
@@ -437,12 +577,10 @@ onUnmounted(() => document.removeEventListener("mousedown", handleClickOutside))
                 </div>
 
                 <div class="flex items-center gap-2">
-                  <!-- ponytail: stop asal abort stream — hanya tampil saat isSending (selalu false di slice statis). -->
-                  <button v-if="isSending" type="button" aria-label="Stop generating" disabled class="p-2 text-text-main bg-surface-2 hover:bg-surface-3 transition rounded-full h-8 w-8 flex items-center justify-center" @click="noopStop">
+                  <button v-if="isSending" type="button" aria-label="Stop generating" class="p-2 text-text-main bg-surface-2 hover:bg-surface-3 transition rounded-full h-8 w-8 flex items-center justify-center" @click="handleStop">
                     <span class="material-symbols-outlined text-[16px]">stop</span>
                   </button>
-                  <!-- ponytail: kirim asal selalu memanggil API streaming — disabled/no-op di slice statis, tanpa respons palsu. -->
-                  <button type="button" aria-label="Send message" disabled title="Kirim pesan belum tersedia di preview statis" class="h-8 w-8 rounded-full flex items-center justify-center transition bg-surface-2 text-text-muted cursor-not-allowed" @click="noopSend">
+                  <button v-else type="button" aria-label="Send message" title="Kirim pesan" :disabled="!canSend" :class="`h-8 w-8 rounded-full flex items-center justify-center transition ${canSend ? 'bg-primary text-primary-foreground hover:opacity-90' : 'bg-surface-2 text-text-muted cursor-not-allowed'}`" @click="handleSend">
                     <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
                   </button>
                 </div>

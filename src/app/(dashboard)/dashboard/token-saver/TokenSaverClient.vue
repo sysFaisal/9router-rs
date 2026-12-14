@@ -1,8 +1,8 @@
-<!-- ponytail: port visual 1:1 dari 9router token-saver/TokenSaverClient.js. Semua fetch/polling asal (settings, headroom status/extras, pxpipe status/health, log polling) diganti konstanta lokal preview*; toggle & level hanya mengubah state lokal atau tampil disabled, aksi API dibuat disabled/no-op lokal, tanpa toast sukses palsu. JSX `false &&` PXPIPE asal (hidden dari UI) dipertahankan sebagai v-if="false"; modal PXPIPE asal isOpen=false juga dipertahankan sebagai :is-open="false" agar visual 1:1. -->
+<!-- ponytail: port visual 1:1 dari 9router token-saver/TokenSaverClient.js. Settings kini dari GET+PATCH nyata /api/settings (pola Leptos token_saver.rs; backend Rust meng-expose PATCH, bukan PUT); status proses headroom/pxpipe tetap preview lokal (installed=false), aksi API proses (start/stop/install/remove/recheck) tetap disabled/no-op, tanpa toast sukses palsu. JSX `false &&` PXPIPE asal (hidden dari UI) dipertahankan sebagai v-if="false"; modal PXPIPE asal isOpen=false juga dipertahankan sebagai :is-open="false" agar visual 1:1. -->
 <!-- ponytail: preview headroomStatus.installed=false, jadi blok Compression extras (v-if) dan cabang extras install/uninstall tidak tampil; bloknya dipertahankan persis untuk saat API terport. -->
 <!-- ponytail: tombol Copy memakai hook useCopyToClipboard yang sudah terport; bukan fetch/API. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -102,31 +102,94 @@ const pxpipeActionError = ref("");
 const { copied, copy } = useCopyToClipboard();
 const pipInstallCmd = 'pip install "headroom-ai[proxy]"';
 
-// ponytail: toggle & level hanya mengubah state lokal; tidak memanggil API, tidak menampilkan toast sukses palsu.
+// ponytail: settings nyata dari GET /api/settings; backend Rust expose PATCH (bukan PUT seperti Leptos put_json) — revert lokal bila gagal, tanpa toast sukses palsu.
+async function patchSettings(body) {
+  const res = await fetch("/api/settings", {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`settings ${res.status}`);
+}
+
+function putRevert(field, value, revert) {
+  patchSettings({ [field]: value }).catch(() => revert());
+}
+
+function boolOr(v, key, fallback) { return typeof v?.[key] === "boolean" ? v[key] : fallback; }
+function strOr(v, key, fallback) {
+  const x = v?.[key];
+  return typeof x === "string" || typeof x === "number" ? String(x) : fallback;
+}
+
+onMounted(async () => {
+  try {
+    const res = await fetch("/api/settings", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (!v || typeof v !== "object" || Array.isArray(v)) return;
+    rtkEnabled.value = boolOr(v, "rtkEnabled", previewSettings.rtkEnabled);
+    headroomEnabled.value = boolOr(v, "headroomEnabled", previewSettings.headroomEnabled);
+    headroomUrl.value = strOr(v, "headroomUrl", previewSettings.headroomUrl);
+    headroomTimeoutMs.value = strOr(v, "headroomTimeoutMs", String(previewSettings.headroomTimeoutMs));
+    codeAware.value = boolOr(v, "headroomCompressUserMessages", previewSettings.headroomCodeAware);
+    // ponytail: kompress tidak punya field settings yang terbaca; tetap preview lokal (pola Leptos).
+    cavemanEnabled.value = boolOr(v, "cavemanEnabled", previewSettings.cavemanEnabled);
+    cavemanLevel.value = strOr(v, "cavemanLevel", previewSettings.cavemanLevel);
+    ponytailEnabled.value = boolOr(v, "ponytailEnabled", previewSettings.ponytailEnabled);
+    ponytailLevel.value = strOr(v, "ponytailLevel", previewSettings.ponytailLevel);
+    customPromptEnabled.value = boolOr(v, "customPromptEnabled", previewSettings.customPromptEnabled);
+    customPrompt.value = strOr(v, "customPrompt", previewSettings.customPrompt);
+    reaAllowEnabled.value = boolOr(v, "reaAllowEnabled", previewSettings.reaAllowEnabled);
+    pxpipeEnabled.value = boolOr(v, "pxpipeEnabled", previewSettings.pxpipeEnabled);
+    pxpipeMinChars.value = strOr(v, "pxpipeMinChars", String(previewSettings.pxpipeMinChars));
+  } catch { /* gagal load -> tetap preview lokal */ }
+});
+
 function handleRtkEnabled(value) {
+  const prev = rtkEnabled.value;
   rtkEnabled.value = value;
+  putRevert("rtkEnabled", value, () => { rtkEnabled.value = prev; });
 }
 function handleCavemanEnabled(value) {
+  const prev = cavemanEnabled.value;
   cavemanEnabled.value = value;
+  putRevert("cavemanEnabled", value, () => { cavemanEnabled.value = prev; });
 }
 function handleCavemanLevel(level) {
+  const prev = cavemanLevel.value;
   cavemanLevel.value = level;
+  // ponytail: pola Leptos — level hanya dipersist bila saver aktif.
+  if (cavemanEnabled.value) putRevert("cavemanLevel", level, () => { cavemanLevel.value = prev; });
 }
 function handlePonytailEnabled(value) {
+  const prev = ponytailEnabled.value;
   ponytailEnabled.value = value;
+  putRevert("ponytailEnabled", value, () => { ponytailEnabled.value = prev; });
 }
 function handlePonytailLevel(level) {
+  const prev = ponytailLevel.value;
   ponytailLevel.value = level;
+  if (ponytailEnabled.value) putRevert("ponytailLevel", level, () => { ponytailLevel.value = prev; });
 }
 function handleCustomPromptEnabled(value) {
+  const prev = customPromptEnabled.value;
   customPromptEnabled.value = value;
+  // ponytail: teks textarea saja tetap lokal; customPrompt ikut PATCH saat toggle berubah (pola Leptos).
+  patchSettings({ customPromptEnabled: value, customPrompt: customPrompt.value }).catch(() => { customPromptEnabled.value = prev; });
 }
 function handleReaAllowEnabled(value) {
+  const prev = reaAllowEnabled.value;
   reaAllowEnabled.value = value;
+  putRevert("reaAllowEnabled", value, () => { reaAllowEnabled.value = prev; });
 }
 function handleHeadroomEnabled(value) {
+  const prev = headroomEnabled.value;
+  const prevUrl = headroomUrl.value;
   headroomUrl.value = headroomUrl.value.trim() || "http://localhost:8787";
   headroomEnabled.value = value;
+  putRevert("headroomEnabled", value, () => { headroomEnabled.value = prev; headroomUrl.value = prevUrl; });
 }
 function handleHeadroomUrlBlur() {
   headroomUrl.value = headroomUrl.value.trim() || "http://localhost:8787";
@@ -134,11 +197,13 @@ function handleHeadroomUrlBlur() {
 function handleHeadroomTimeoutBlur() {
   const raw = Math.round(Number(headroomTimeoutMs.value));
   headroomTimeoutMs.value = Number.isFinite(raw) && raw > 0 ? raw : 3000;
+  putRevert("headroomTimeoutMs", Number(headroomTimeoutMs.value), () => { headroomTimeoutMs.value = previewSettings.headroomTimeoutMs; });
 }
 function handlePxpipeMinCharsBlur() {
   pxpipeMinChars.value = Math.max(0, Number(pxpipeMinChars.value) || 25000);
+  putRevert("pxpipeMinChars", Number(pxpipeMinChars.value), () => { pxpipeMinChars.value = previewSettings.pxpipeMinChars; });
 }
-// ponytail: tombol aksi API (start/stop/restart/install/remove/recheck headroom & pxpipe) dibuat disabled/no-op lokal; tidak ada fetch.
+// ponytail: tombol aksi proses headroom/pxpipe (start/stop/install/remove/recheck) tetap disabled/no-op lokal persis Leptos; tidak ada fetch.
 function refreshHeadroomStatus() {}
 function handleHeadroomStart() {}
 function handleHeadroomStop() {}
