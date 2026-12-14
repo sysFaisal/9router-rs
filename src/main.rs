@@ -36,6 +36,9 @@ pub mod providers_vision_patterns;
 #[path = "../open-sse/providers/capabilities.rs"]
 pub mod providers_capabilities;
 
+#[path = "../open-sse/services/thoughtSignatureStore.rs"]
+pub mod open_sse_services_thought_signature_store;
+
 #[path = "../open-sse/providers/registry/index.rs"]
 pub mod registry;
 
@@ -485,6 +488,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("open sqlite database")?;
     crate::db::init_db(&db).await.context("initialize database schema")?;
+    open_sse_services_thought_signature_store::set_db_pool(db.clone());
 
     let state = AppState {
         db,

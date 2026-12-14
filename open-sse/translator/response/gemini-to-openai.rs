@@ -8,26 +8,13 @@
 //! `sessionId`) disimpan di `extra` dengan nama JS apa adanya (keputusan
 //! koordinator; lihat `extra_get`/`extra_set`).
 //!
-//! ponytail: `storeGeminiThoughtSignature` dari
-//! `../../services/thoughtSignatureStore.js` BELUM terport utuh (file
-//! `open-sse/services/thoughtSignatureStore.rs` masih stub Fase 0 dan di
-//! luar scope slice ini). Di file ini diimplementasikan lokal minimal
-//! ([`store_gemini_thought_signature_local`]): in-memory map per proses
-//! saja (HashMap statis + Mutex), 1 jam TTL mengikuti `MEMORY_TTL_MS` asal,
-//! cap 2000 entri dengan prune tertua mengikuti `MAX_SIGNATURES` asal.
-//! Batasnya (kontrak asal lebih dari sekadar store/get dalam memori):
-//! - Tanpa persistence SQLite (`makeKv` scope `gemini_thought_signatures`,
-//!   TTL 7 hari, prune berkala tiap 100 store) — signature hilang saat
-//!   proses restart dan tidak terlihat lintas proses.
-//! - Tanpa `signatureFamily`/`isCompatible` (filter keluarga model
-//!   claude/gemini: signature Claude yang direplay ke Gemini ditolak 400
-//!   di asal) dan tanpa get (`getGeminiThoughtSignature`/
-//!   `getGeminiThoughtSignatureSync` tidak dipakai file ini, tapi dipakai
-//!   translator lain).
-//! Upgrade path: port `open-sse/services/thoughtSignatureStore.rs` utuh
-//! (RAM + SQLite kv + family) lalu ganti pemanggilan lokal di file ini.
+//! `storeGeminiThoughtSignature` dari
+//! `../../services/thoughtSignatureStore.js` terport penuh di
+//! `open-sse/services/thoughtSignatureStore.rs`
+//! (`crate::open_sse_services_thought_signature_store::store_gemini_thought_signature`):
+//! RAM + SQLite kv (`makeKv` scope `gemini_thought_signatures`, TTL 7
+//! hari, prune berkala tiap 100 store) + filter `signatureFamily`.
 
-use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
@@ -69,67 +56,9 @@ fn js_truthy(v: &Value) -> bool {
     }
 }
 
-// ---------------------------------------------------------------------------
-// ponytail: storeGeminiThoughtSignature lokal minimal (lihat header file).
-// Kontrak asal (`services/thoughtSignatureStore.js:86`):
 // `storeGeminiThoughtSignature(toolCallId, signature, sessionId = null,
-// model = null)` — no-op bila toolCallId/signature bukan string non-kosong;
-// menulis key `${sessionId}:${toolCallId}` (bila sessionId string) DAN
-// `toolCallId` polos ke RAM map (+ SQLite async di asal) dengan
-// `expiresAt = now + MEMORY_TTL_MS` (1 jam); prune expired + cap
-// `MAX_SIGNATURES` (2000, buang tertua) sebelum tulis.
-// ---------------------------------------------------------------------------
-
-/// `MAX_SIGNATURES` lokal (`services/thoughtSignatureStore.js` asal).
-const LOCAL_MAX_SIGNATURES: usize = 2000;
-/// `MEMORY_TTL_MS` lokal (`services/thoughtSignatureStore.js` asal): 1 jam.
-const LOCAL_MEMORY_TTL_MS: u128 = 1000 * 60 * 60;
-
-static LOCAL_THOUGHT_SIGNATURES: Mutex<Option<std::collections::HashMap<String, (String, u128)>>> =
-    Mutex::new(None);
-
-/// Versi lokal minimal `storeGeminiThoughtSignature` (RAM saja; lihat header).
-/// Urutan operasi mengikuti asal: validasi string -> prune -> tulis kedua key.
-pub fn store_gemini_thought_signature_local(
-    tool_call_id: &str,
-    signature: &str,
-    session_id: Option<&str>,
-    _model: Option<&str>,
-) {
-    if tool_call_id.is_empty() || signature.is_empty() {
-        return;
-    }
-    let now = now_unix_ms();
-    let mut guard = LOCAL_THOUGHT_SIGNATURES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let map = guard.get_or_insert_with(std::collections::HashMap::new);
-    // pruneMemoryExpired asal: buang expired, lalu tertua sampai <= cap.
-    map.retain(|_, (_, expires_at)| *expires_at > now);
-    while map.len() > LOCAL_MAX_SIGNATURES {
-        let oldest = map
-            .iter()
-            .min_by_key(|(_, (_, exp))| *exp)
-            .map(|(k, _)| k.clone());
-        match oldest {
-            Some(k) => {
-                map.remove(&k);
-            }
-            None => break,
-        }
-    }
-    let expires_at = now + LOCAL_MEMORY_TTL_MS;
-    if let Some(session) = session_id.filter(|s| !s.is_empty()) {
-        map.insert(
-            format!("{session}:{tool_call_id}"),
-            (signature.to_string(), expires_at),
-        );
-    }
-    map.insert(
-        tool_call_id.to_string(),
-        (signature.to_string(), expires_at),
-    );
-}
+// model = null)` dari `services/thoughtSignatureStore.js` dipanggil
+// langsung ke port penuhnya (RAM + SQLite kv + family); lihat header.
 
 /// `chunkMeta(state)` — `{ id: \`chatcmpl-${state.messageId}\`, created: …,
 ///  model: state.model }`. `created` di-refresh per chunk (asal: Date.now()
@@ -214,7 +143,7 @@ fn emit_function_call(
             .and_then(|v| v.as_str())
             .map(|s| s.to_string());
         let model = state.model.clone();
-        store_gemini_thought_signature_local(
+        crate::open_sse_services_thought_signature_store::store_gemini_thought_signature(
             call_id_str,
             sig,
             session_id.as_deref(),
