@@ -36,6 +36,9 @@ pub mod providers_vision_patterns;
 #[path = "../open-sse/providers/capabilities.rs"]
 pub mod providers_capabilities;
 
+#[path = "../open-sse/providers/registry/index.rs"]
+pub mod registry;
+
 #[path = "../open-sse/services/thoughtSignatureStore.rs"]
 pub mod open_sse_services_thought_signature_store;
 #[path = "../open-sse/services/claudeThinkingStore.rs"]
@@ -79,9 +82,6 @@ pub mod open_sse_utils_aws_event_stream;
 pub mod open_sse_providers_models_helpers;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
-
-#[path = "../open-sse/providers/registry/index.rs"]
-pub mod registry;
 
 // --- existing 1:1 mirror stubs under src/ (contents owned by later-phase agents) ---
 // Generated Fase 0: one #[path] leaf module per existing mirror stub under src/.

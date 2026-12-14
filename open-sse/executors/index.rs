@@ -116,6 +116,9 @@ pub mod opencode_go;
 #[path = "opencode-zen.rs"]
 pub mod opencode_zen;
 
+#[path = "opencode.rs"]
+pub mod opencode;
+
 // providers/models/helpers.rs terdaftar sekali di crate root (`open_sse_providers_models_helpers`).
 
 
@@ -131,6 +134,95 @@ pub mod veoaifree_web;
 
 #[path = "perplexity-web.rs"]
 pub mod perplexity_web;
+
+#[path = "grok-cli.rs"]
+pub mod grok_cli;
+
+// ponytail (koordinator): config grok-cli (`open-sse/config/grokCli.rs`),
+// slice providerModels (`open-sse/config/providerModels.rs`, HANYA
+// `getModelUpstreamId` + helper murninya), dan `MEMORY_CONFIG`
+// (`open-sse/config/runtimeConfig.rs`) belum terdaftar di `src/main.rs`
+// (runtimeConfig sudah dideklarasikan lokal di `executors/opencode.rs`
+// sebagai modul `runtime_config` — modul yang sama TIDAK boleh
+// dideklarasikan ulang di sini). Deklarasikan SATU kali lokal di
+// tree-root ini agar `grok-cli.rs` bisa import via
+// `super::grok_cli_config` / `super::provider_models` /
+// `super::runtime_config_grokcli`; hoist ke deklarasi crate root
+// (`open_sse_config_grok_cli`, `open_sse_config_provider_models`,
+// `open_sse_config_runtime_config`) saat koordinator menata dan
+// menyatukan deklarasi runtimeConfig.
+#[path = "../config/grokCli.rs"]
+pub mod grok_cli_config;
+
+#[path = "../config/providerModels.rs"]
+pub mod provider_models;
+
+#[path = "../config/runtimeConfig.rs"]
+pub mod runtime_config_grokcli;
+
+#[path = "google-ai-plan.rs"]
+pub mod google_ai_plan;
+
+// ponytail (koordinator): modul service Google AI Plan + DPoP + dedup refresh
+// belum terdaftar di `src/main.rs` — dideklarasikan SATU kali lokal di
+// tree-root executors ini agar terkompilasi untuk slice ini; hoist ke
+// deklarasi crate root (`open_sse_utils_dpop`,
+// `open_sse_services_google_ai_plan_auth`,
+// `open_sse_services_token_refresh_dedup`) di main.rs saat koordinator menata.
+// Path: `crate::open_sse_executors::open_sse_utils_dpop`,
+// `crate::open_sse_executors::open_sse_services_google_ai_plan_auth`,
+// `crate::open_sse_executors::open_sse_services_token_refresh_dedup`.
+#[path = "../utils/dpop.rs"]
+pub mod open_sse_utils_dpop;
+
+#[path = "../services/googleAiPlanAuth.rs"]
+pub mod open_sse_services_google_ai_plan_auth;
+
+#[path = "../services/tokenRefresh/dedup.rs"]
+pub mod open_sse_services_token_refresh_dedup;
+
+#[path = "muse-web.rs"]
+pub mod muse_web;
+
+#[path = "antigravity.rs"]
+pub mod antigravity;
+
+// ponytail (koordinator): modul antigravity (config appConstants,
+// defaultThinkingSignature, runtimeConfig HTTP_STATUS/timeout, service
+// antigravity429Guard, util geminiLongDecode) belum terdaftar di
+// `src/main.rs` — dideklarasikan SATU kali lokal di tree-root executors
+// ini agar `antigravity.rs` bisa import via `super::app_constants` /
+// `super::antigravity_429_guard` / `super::gemini_long_decode` /
+// `super::default_thinking_signature` /
+// `super::runtime_config_antigravity`; hoist ke deklarasi crate root
+// (`open_sse_config_app_constants`, `open_sse_config_default_thinking_signature`,
+// `open_sse_services_antigravity_429_guard`, `open_sse_utils_gemini_long_decode`)
+// di main.rs saat koordinator menata. CATATAN: `runtimeConfig.rs` sudah
+// dideklarasikan lokal di `executors/opencode.rs` (modul `runtime_config`)
+// dan di tree-root ini untuk grok-cli (`runtime_config_grokcli`) — file
+// yang sama TIDAK boleh dideklarasikan ulang; deklarasi
+// `runtime_config_antigravity` di bawah memuat file yang sama untuk
+// potongan HTTP_STATUS/STREAM_FIRST_CHUNK_TIMEOUT_MS yang dipakai
+// antigravity (nilai identik asal; koordinator satukan saat hoist).
+// Path: `crate::open_sse_executors::app_constants`,
+// `crate::open_sse_executors::default_thinking_signature`,
+// `crate::open_sse_executors::antigravity_429_guard`,
+// `crate::open_sse_executors::gemini_long_decode`,
+// `crate::open_sse_executors::runtime_config_antigravity`.
+#[path = "../config/appConstants.rs"]
+pub mod app_constants;
+
+#[path = "../config/defaultThinkingSignature.rs"]
+pub mod default_thinking_signature;
+
+#[path = "../services/antigravity429Guard.rs"]
+pub mod antigravity_429_guard;
+
+#[path = "../utils/geminiLongDecode.rs"]
+pub mod gemini_long_decode;
+
+#[path = "../config/runtimeConfig.rs"]
+pub mod runtime_config_antigravity;
 
 // ponytail (koordinator): util SSE (`open-sse/utils/sse.rs`,
 // `open-sse/utils/sseConstants.rs`) belum terdaftar di `src/main.rs` —
@@ -174,6 +266,29 @@ pub mod grok_web_tools;
 #[path = "chatgptWebTools.rs"]
 pub mod chatgpt_web_tools;
 
+// ponytail (koordinator): executor grok-web + util/service-nya
+// (`zstdCompat`, `webCookieAuth`, `grokTlsClient`):
+// - util/service dideklarasikan SATU tempat di tree-root ini agar
+//   terkompilasi (`crate::open_sse_executors::open_sse_utils_zstd_compat`,
+//   `...::open_sse_utils_web_cookie_auth`,
+//   `...::open_sse_services_grok_tls_client`) — hoist ke deklarasi
+//   crate-root di `src/main.rs` saat koordinator menata; lalu ganti path
+//   import di `grok-web.rs` (dan pemakai lain seperti muse-web).
+// - executornya terdaftar di bawah sebagai varian/arms + entri
+//   `SPECIALIZED_PROVIDERS`/`get_executor` persis key map asal
+//   `index.js:66` (`"grok-web": new GrokWebExecutor()`).
+#[path = "../utils/zstdCompat.rs"]
+pub mod open_sse_utils_zstd_compat;
+
+#[path = "../utils/webCookieAuth.rs"]
+pub mod open_sse_utils_web_cookie_auth;
+
+#[path = "../services/grokTlsClient.rs"]
+pub mod open_sse_services_grok_tls_client;
+
+#[path = "grok-web.rs"]
+pub mod grok_web;
+
 // zedAuth terdaftar sekali di crate root (`open_sse_shared_zed_auth`).
 
 // streamHelpers dan providers/shared terdaftar sekali di crate root
@@ -208,10 +323,16 @@ pub use bedrock::BedrockExecutor;
 pub use trae::TraeExecutor;
 pub use opencode_go::OpenCodeGoExecutor;
 pub use opencode_zen::OpenCodeZenExecutor;
+pub use opencode::OpenCodeExecutor;
 pub use windsurf::WindsurfExecutor;
 pub use uc_web::UcWebExecutor;
 pub use veoaifree_web::VeoAiFreeWebExecutor;
 pub use perplexity_web::PerplexityWebExecutor;
+pub use grok_cli::GrokCliExecutor;
+pub use google_ai_plan::GoogleAiPlanExecutor;
+pub use muse_web::MuseWebExecutor;
+pub use antigravity::AntigravityExecutor;
+pub use grok_web::GrokWebExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -252,9 +373,17 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "windsurf",
     "opencode-go",
     "opencode-zen",
+    "opencode",
     "veoaifree-web",
     "uc-web",
     "perplexity-web",
+    "google-ai-plan",
+    "muse-web",
+    "antigravity",
+    "grok-cli",
+    "gcli",
+    "gb",
+    "grok-web",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -328,12 +457,28 @@ pub enum Executor {
     OpenCodeGo(OpenCodeGoExecutor),
     /// `new OpenCodeZenExecutor()` (index.js: `opencode-zen`).
     OpenCodeZen(OpenCodeZenExecutor),
+    /// `new OpenCodeExecutor()` (index.js: `opencode`).
+    OpenCode(OpenCodeExecutor),
     /// `new UcWebExecutor()` (index.js: `uc-web`).
     UcWeb(UcWebExecutor),
     /// `new VeoAiFreeWebExecutor()` (index.js: `veoaifree-web`).
     VeoAiFreeWeb(VeoAiFreeWebExecutor),
     /// `new PerplexityWebExecutor()` (index.js: `perplexity-web`).
     PerplexityWeb(PerplexityWebExecutor),
+    /// `new GoogleAiPlanExecutor()` (index.js: `google-ai-plan`).
+    GoogleAiPlan(GoogleAiPlanExecutor),
+    /// `new MuseWebExecutor()` (index.js: `muse-web`).
+    MuseWeb(MuseWebExecutor),
+    /// `new AntigravityExecutor()` (index.js: `antigravity`).
+    Antigravity(AntigravityExecutor),
+    /// `new GrokCliExecutor()` (index.js: `grok-cli`).
+    GrokCli(GrokCliExecutor),
+    /// `new GrokCliExecutor()` (index.js alias `gcli`).
+    GrokCliAlias(GrokCliExecutor),
+    /// `new GrokCliExecutor()` (index.js alias `gb`).
+    GrokCliGb(GrokCliExecutor),
+    /// `new GrokWebExecutor()` (index.js: `grok-web`).
+    GrokWeb(GrokWebExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -373,9 +518,17 @@ impl Executor {
             Executor::Windsurf(e) => e.get_provider(),
             Executor::OpenCodeGo(e) => e.get_provider(),
             Executor::OpenCodeZen(e) => e.get_provider(),
+            Executor::OpenCode(e) => e.get_provider(),
             Executor::UcWeb(e) => e.get_provider(),
             Executor::VeoAiFreeWeb(e) => e.get_provider(),
             Executor::PerplexityWeb(e) => e.get_provider(),
+            Executor::GoogleAiPlan(e) => e.get_provider(),
+            Executor::MuseWeb(e) => e.get_provider(),
+            Executor::Antigravity(e) => e.get_provider(),
+            Executor::GrokCli(e) => e.get_provider(),
+            Executor::GrokCliAlias(e) => e.get_provider(),
+            Executor::GrokCliGb(e) => e.get_provider(),
+            Executor::GrokWeb(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -418,9 +571,17 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Windsurf(e) => e.execute_streaming(req).await,
             Executor::OpenCodeGo(e) => e.execute_streaming(req).await,
             Executor::OpenCodeZen(e) => e.execute_streaming(req).await,
+            Executor::OpenCode(e) => e.execute_streaming(req).await,
             Executor::UcWeb(e) => e.execute_streaming(req).await,
             Executor::VeoAiFreeWeb(e) => e.execute_streaming(req).await,
             Executor::PerplexityWeb(e) => e.execute_streaming(req).await,
+            Executor::GoogleAiPlan(e) => e.execute_streaming(req).await,
+            Executor::MuseWeb(e) => e.execute_streaming(req).await,
+            Executor::Antigravity(e) => e.execute_streaming(req).await,
+            Executor::GrokCli(e) => e.execute_streaming(req).await,
+            Executor::GrokCliAlias(e) => e.execute_streaming(req).await,
+            Executor::GrokCliGb(e) => e.execute_streaming(req).await,
+            Executor::GrokWeb(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -461,9 +622,17 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Windsurf(e) => e.execute_json(req).await,
             Executor::OpenCodeGo(e) => e.execute_json(req).await,
             Executor::OpenCodeZen(e) => e.execute_json(req).await,
+            Executor::OpenCode(e) => e.execute_json(req).await,
             Executor::UcWeb(e) => e.execute_json(req).await,
             Executor::VeoAiFreeWeb(e) => e.execute_json(req).await,
             Executor::PerplexityWeb(e) => e.execute_json(req).await,
+            Executor::GoogleAiPlan(e) => e.execute_json(req).await,
+            Executor::MuseWeb(e) => e.execute_json(req).await,
+            Executor::Antigravity(e) => e.execute_json(req).await,
+            Executor::GrokCli(e) => e.execute_json(req).await,
+            Executor::GrokCliAlias(e) => e.execute_json(req).await,
+            Executor::GrokCliGb(e) => e.execute_json(req).await,
+            Executor::GrokWeb(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -506,9 +675,17 @@ pub fn get_executor(provider: &str) -> Executor {
         "windsurf" => Executor::Windsurf(WindsurfExecutor::new()),
         "opencode-go" => Executor::OpenCodeGo(OpenCodeGoExecutor::new()),
         "opencode-zen" => Executor::OpenCodeZen(OpenCodeZenExecutor::new()),
+        "opencode" => Executor::OpenCode(OpenCodeExecutor::new()),
         "uc-web" => Executor::UcWeb(UcWebExecutor::new()),
         "veoaifree-web" => Executor::VeoAiFreeWeb(VeoAiFreeWebExecutor::new()),
         "perplexity-web" => Executor::PerplexityWeb(PerplexityWebExecutor::new()),
+        "google-ai-plan" => Executor::GoogleAiPlan(GoogleAiPlanExecutor::new()),
+        "muse-web" => Executor::MuseWeb(MuseWebExecutor::new()),
+        "antigravity" => Executor::Antigravity(AntigravityExecutor::new()),
+        "grok-cli" => Executor::GrokCli(GrokCliExecutor::new()),
+        "gcli" => Executor::GrokCliAlias(GrokCliExecutor::new()),
+        "gb" => Executor::GrokCliGb(GrokCliExecutor::new()),
+        "grok-web" => Executor::GrokWeb(GrokWebExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah

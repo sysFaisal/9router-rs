@@ -1,6 +1,3 @@
-<script setup>
-</script>
-
 <template>
 <div class="flex flex-col gap-6">
   <!-- ponytail: port dari 9router media-providers/combo/[id]/page.js -->
