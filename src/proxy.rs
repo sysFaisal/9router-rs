@@ -88,6 +88,11 @@ pub mod providers_api;
 #[path = "app/api/oauth/index.rs"]
 pub mod oauth_api;
 
+// Tree /api/connections (dari branch leptos): handler memakai state
+// DbSettingsStore(pool) seperti auth_routes, bukan AppState.
+#[path = "app/api/connections/mod.rs"]
+pub mod connections_api;
+
 // ── Peer lokal (setara custom-server.js) ──────────────────────────────────
 // custom-server.js di JS men-stamp header dari socket TCP. Di binary Rust
 // tidak ada wrapper eksternal, jadi stamp dilakukan di middleware dari
@@ -140,10 +145,9 @@ async fn stamp_peer_headers(
 
 // ── Dashboard guard (setara middleware.ts + dashboardGuard.js) ────────────
 // ponytail: hook getSettings/validateApiKey sinkron di dashboardGuard
-// memanggil closure yang membaca pool dari OnceLock. Query async dijalankan
-// via tokio::runtime::Handle::try_current().block_on — aman karena hook
-// dipanggil dari konteks request task (bukan dari dalam block_on). Bila
-// tidak ada runtime aktif (test sinkron), fail-closed.
+// membaca pool dari OnceLock. Query async dijalankan di spawn_blocking
+// dengan runtime lokal + mpsc (block_on Handle::current dari async worker
+// panic). Bila tidak ada runtime/pool, fail-closed.
 
 static GUARD_DB: OnceLock<Mutex<Option<crate::db::driver::DbPool>>> = OnceLock::new();
 
@@ -164,25 +168,43 @@ pub fn init_dashboard_guard(pool: crate::db::driver::DbPool) {
         crate::stub_dashboardGuard::DashboardGuardHooks {
             get_settings: || {
                 let Some(db) = guard_db() else { return None };
-                let Ok(handle) = tokio::runtime::Handle::try_current() else {
-                    return None;
-                };
-                handle.block_on(async move {
-                    crate::db::repos::settingsRepo::get_settings(&db)
-                        .await
-                        .ok()
-                })
+                // Sync hook dipanggil dari async worker; jangan block_on
+                // Handle::current (panic). Query jalan di blocking pool
+                // dengan runtime sendiri, hasil lewat mpsc.
+                let (tx, rx) = std::sync::mpsc::channel();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        let v = rt.block_on(async move {
+                            crate::db::repos::settingsRepo::get_settings(&db)
+                                .await
+                                .ok()
+                        });
+                        let _ = tx.send(v);
+                    }
+                });
+                rx.recv().ok().flatten()
             },
             validate_api_key: |key: &str| {
                 let Some(db) = guard_db() else { return false };
-                let Ok(handle) = tokio::runtime::Handle::try_current() else {
-                    return false;
-                };
-                handle.block_on(async move {
-                    crate::db::repos::apiKeysRepo::validate_api_key(&db, key)
-                        .await
-                        .unwrap_or(false)
-                })
+                let key = key.to_string();
+                let (tx, rx) = std::sync::mpsc::channel();
+                tokio::task::spawn_blocking(move || {
+                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        let v = rt.block_on(async move {
+                            crate::db::repos::apiKeysRepo::validate_api_key(&db, &key)
+                                .await
+                                .unwrap_or(false)
+                        });
+                        let _ = tx.send(v);
+                    }
+                });
+                rx.recv().unwrap_or(false)
             },
             get_consistent_machine_id: |salt| {
                 crate::open_sse_shared_machine_id::get_consistent_machine_id(Some(salt))
@@ -389,8 +411,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/auth/saml/test", axum::routing::post(auth_api::saml_test::post::<auth_api::DbSettingsStore>))
         .with_state(auth_api::DbSettingsStore(state.db.clone()));
 
+    let connections_routes = Router::new()
+        .route("/api/connections", axum::routing::get(connections_api::route::get).post(connections_api::route::post))
+        .route("/api/connections/{id}", axum::routing::get(connections_api::id::route::get).put(connections_api::id::route::put).delete(connections_api::id::route::delete))
+        .with_state(auth_api::DbSettingsStore(state.db.clone()));
+
     Router::new()
         .merge(auth_routes)
+        .merge(connections_routes)
         .route("/api/cli-tools/all-statuses", axum::routing::get(cli_tools_api::all_statuses::route::get))
         .route("/api/cli-tools/antigravity-mitm", axum::routing::get(cli_tools_api::antigravity_mitm::route::get).post(cli_tools_api::antigravity_mitm::route::post).patch(cli_tools_api::antigravity_mitm::route::patch).delete(cli_tools_api::antigravity_mitm::route::delete))
         .route("/api/cli-tools/antigravity-mitm/alias", axum::routing::get(cli_tools_api::antigravity_mitm::alias::route::get).put(cli_tools_api::antigravity_mitm::alias::route::put))
