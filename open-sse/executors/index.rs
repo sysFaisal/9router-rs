@@ -84,6 +84,12 @@ pub mod codebuddy_intl;
 #[path = "mimo-free.rs"]
 pub mod mimo_free;
 
+#[path = "github.rs"]
+pub mod github;
+
+// streamHelpers dan providers/shared terdaftar sekali di crate root
+// (`open_sse_utils_stream_helpers`, `open_sse_providers_shared`).
+
 // proxyFetch, tokenRefresh, dan commandCodeHeaders terdaftar sekali
 // di crate root (`open_sse_utils_proxy_fetch`,
 // `open_sse_services_token_refresh`, `open_sse_shared_command_code_headers`).
@@ -106,6 +112,7 @@ pub use commandcode::CommandCodeExecutor;
 pub use codebuddy_cn::CodeBuddyExecutor;
 pub use codebuddy_intl::CodeBuddyIntlExecutor;
 pub use mimo_free::MimoFreeExecutor;
+pub use github::GithubExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -135,6 +142,7 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "codebuddy-intl",
     "mimo-free",
     "mmf",
+    "github",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -186,6 +194,8 @@ pub enum Executor {
     MimoFree(MimoFreeExecutor),
     /// `new MimoFreeExecutor()` (index.js: alias `mmf`).
     MimoFreeAlias(MimoFreeExecutor),
+    /// `new GithubExecutor()` (index.js: `github`).
+    Github(GithubExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -214,6 +224,7 @@ impl Executor {
             Executor::CodeBuddyIntl(e) => e.get_provider(),
             Executor::MimoFree(e) => e.get_provider(),
             Executor::MimoFreeAlias(e) => e.get_provider(),
+            Executor::Github(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -245,6 +256,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::CodeBuddyIntl(e) => e.execute_streaming(req).await,
             Executor::MimoFree(e) => e.execute_streaming(req).await,
             Executor::MimoFreeAlias(e) => e.execute_streaming(req).await,
+            Executor::Github(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -274,6 +286,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::CodeBuddyIntl(e) => e.execute_json(req).await,
             Executor::MimoFree(e) => e.execute_json(req).await,
             Executor::MimoFreeAlias(e) => e.execute_json(req).await,
+            Executor::Github(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -305,6 +318,7 @@ pub fn get_executor(provider: &str) -> Executor {
         "codebuddy-intl" => Executor::CodeBuddyIntl(CodeBuddyIntlExecutor::new()),
         "mimo-free" => Executor::MimoFree(MimoFreeExecutor::new()),
         "mmf" => Executor::MimoFreeAlias(MimoFreeExecutor::new_alias()),
+        "github" => Executor::Github(GithubExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah

@@ -61,6 +61,10 @@ pub mod open_sse_services_token_refresh;
 pub mod open_sse_shared_command_code_headers;
 #[path = "../open-sse/utils/codebuddyStream.rs"]
 pub mod open_sse_utils_codebuddy_stream;
+#[path = "../open-sse/utils/streamHelpers.rs"]
+pub mod open_sse_utils_stream_helpers;
+#[path = "../open-sse/providers/shared.rs"]
+pub mod open_sse_providers_shared;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
 
