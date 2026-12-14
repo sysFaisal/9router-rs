@@ -20,13 +20,14 @@ const previewData = {
   unavailableCount: 1,
 };
 
+const liveData = ref(null);
 const expanded = ref(false);
 const wrapperRef = ref(null);
 const triggerRef = ref(null);
 
-const models = computed(() => previewData.models || []);
+const models = computed(() => liveData.value?.models || previewData.models || []);
 const unavailableCount = computed(
-  () => previewData.unavailableCount || models.value.filter((m) => m.status !== "available").length,
+  () => liveData.value?.unavailableCount ?? models.value.filter((m) => m.status !== "available").length,
 );
 const isHealthy = computed(() => unavailableCount.value === 0);
 const byProvider = computed(() => {
@@ -48,17 +49,32 @@ function onKeydown(e) {
   expanded.value = false;
   triggerRef.value?.focus();
 }
+let pollTimer = null;
+async function fetchStatus() {
+  try {
+    const res = await fetch("/api/models/availability", { credentials: "same-origin" });
+    if (res.ok) liveData.value = await res.json();
+  } catch { /* ponytail: silent fail, retry pada poll berikutnya */ }
+}
+async function handleClearCooldown(m) {
+  try {
+    const res = await fetch("/api/models/availability", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "clearCooldown", provider: m.provider, model: m.model }) });
+    if (res.ok) await fetchStatus();
+  } catch { /* ponytail: gagal diam-diam seperti asal (notify error saja) */ }
+}
 onMounted(() => {
   document.addEventListener("mousedown", onDocMouseDown);
   document.addEventListener("keydown", onKeydown);
+  fetchStatus();
+  pollTimer = setInterval(fetchStatus, 30000);
 });
 onBeforeUnmount(() => {
   document.removeEventListener("mousedown", onDocMouseDown);
   document.removeEventListener("keydown", onKeydown);
+  if (pollTimer) clearInterval(pollTimer);
 });
 
-// ponytail: refresh/clear cooldown asal memanggil API; static preview -> no-op lokal.
-function noop() {}
+
 </script>
 
 <template>
@@ -98,7 +114,7 @@ function noop() {}
           type="button"
           aria-label="Refresh model status"
           class="p-1.5 rounded-lg hover:bg-surface text-text-muted hover:text-text-main transition-colors"
-          @click="noop"
+          @click="fetchStatus"
         >
           <span aria-hidden="true" class="material-symbols-outlined text-[14px]">refresh</span>
         </button>
@@ -125,7 +141,7 @@ function noop() {}
                   <span class="font-mono text-xs text-text-main truncate">{{ m.model }}</span>
                 </div>
                 <!-- ponytail: Clear cooldown asal memanggil API; static preview -> disabled no-op. -->
-                <Button v-if="m.status === 'cooldown'" size="sm" variant="ghost" disabled class-name="text-[10px] px-1.5! py-0.5! ml-2" @click="noop">
+                <Button v-if="m.status === 'cooldown'" size="sm" variant="ghost" class-name="text-[10px] px-1.5! py-0.5! ml-2" @click="handleClearCooldown(m)">
                   Clear
                 </Button>
               </div>

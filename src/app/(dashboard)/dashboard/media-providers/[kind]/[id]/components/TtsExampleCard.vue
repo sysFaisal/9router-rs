@@ -199,8 +199,30 @@ function pickVoice(v) {
   selectedVoiceName.value = v.name;
   if (config.value.hasVoiceIdInput) voiceId.value = v.id;
 }
-// ponytail: Run asal memanggil API speech (playback) -> disabled no-op pada static preview; klik tidak menjalankan apa pun.
-function noopRun() {}
+const running = ref(false);
+const audioUrl = ref("");
+const downloadUrl = ref("");
+const jsonResponse = ref(null);
+const latency = ref(null);
+async function handleRun() {
+  if (!input.value.trim() || !modelFull.value || running.value) return;
+  running.value = true; error.value = ""; audioUrl.value = ""; downloadUrl.value = ""; jsonResponse.value = null;
+  const start = Date.now();
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (apiKey.value) headers["Authorization"] = `Bearer ${apiKey.value}`;
+    const url = `/api/v1/audio/speech${responseFormat.value === "json" ? "?response_format=json" : ""}`;
+    const res = await fetch(url, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify({ ...ttsBody.value, input: input.value.trim() }) });
+    latency.value = Date.now() - start;
+    if (!res.ok) { const d = await res.json().catch(() => ({})); error.value = d?.error?.message || d?.error || `HTTP ${res.status}`; return; }
+    if (responseFormat.value === "json") { jsonResponse.value = await res.json().catch(() => ({})); return; }
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    audioUrl.value = blobUrl;
+    downloadUrl.value = blobUrl;
+  } catch (err) { error.value = err?.message || "Network error"; }
+  finally { running.value = false; }
+}
 </script>
 
 <template>
@@ -432,9 +454,9 @@ function noopRun() {}
               <!-- ponytail: tombol Run asal memanggil API speech (playback) -> disabled no-op pada static preview. -->
               <button
                 type="button"
-                disabled
+                :disabled="running"
                 class="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                @click="noopRun"
+                @click="handleRun"
               >
                 <span class="material-symbols-outlined text-[14px]">play_arrow</span>
                 Run
@@ -445,6 +467,10 @@ function noopRun() {}
         </div>
 
         <p v-if="error" class="text-xs text-red-500 break-words">{{ error }}</p>
+        <audio v-if="audioUrl" :src="audioUrl" controls class="w-full" />
+        <a v-if="downloadUrl" :href="downloadUrl" download="speech.mp3" class="text-xs text-primary hover:underline">Download audio</a>
+        <span v-if="latency != null" class="text-[11px] text-text-muted">⚡ {{ latency }}ms</span>
+        <pre v-if="jsonResponse" class="text-xs font-mono bg-sidebar rounded-lg px-3 py-2.5 overflow-x-auto whitespace-pre-wrap break-all">{{ JSON.stringify(jsonResponse, null, 2) }}</pre>
 
         <div>
           <span class="text-xs font-semibold text-text-muted uppercase tracking-wider">Response</span>

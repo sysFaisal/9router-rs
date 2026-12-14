@@ -81,8 +81,25 @@ function onEndpointInput(e) {
   if (useTunnel.value) tunnelEndpoint.value = e.target.value;
   else localEndpoint.value = e.target.value;
 }
-// ponytail: Run asal memanggil API embeddings -> disabled no-op pada static preview; klik tidak menjalankan apa pun.
-function noopRun() {}
+const running = ref(false);
+const resultText = ref("");
+async function handleRun() {
+  if (!input.value.trim() || !modelFull.value || running.value) return;
+  running.value = true; error.value = ""; resultText.value = "";
+  const start = Date.now();
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (apiKey.value) headers["Authorization"] = `Bearer ${apiKey.value}`;
+    const res = await fetch("/api/v1/embeddings", { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(buildBody.value) });
+    const latencyMs = Date.now() - start;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { error.value = data?.error?.message || data?.error || `HTTP ${res.status}`; return; }
+    const clone = JSON.parse(JSON.stringify(data));
+    (clone.data || []).forEach((item) => { if (Array.isArray(item.embedding) && item.embedding.length > 4) item.embedding = [...item.embedding.slice(0, 4).map((v) => Number.parseFloat(Number(v).toFixed(6))), `... (${item.embedding.length} dims)`]; });
+    resultText.value = `${JSON.stringify(clone, null, 2)}\n\n⚡ ${latencyMs}ms`;
+  } catch (err) { error.value = err?.message || "Network error"; }
+  finally { running.value = false; }
+}
 </script>
 
 <template>
@@ -207,9 +224,9 @@ function noopRun() {}
             <!-- ponytail: tombol Run asal memanggil API embeddings -> disabled no-op pada static preview. -->
             <button
               type="button"
-              disabled
+              :disabled="running"
               class="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              @click="noopRun"
+              @click="handleRun"
             >
               <span class="material-symbols-outlined text-[14px]">play_arrow</span>
               Run
@@ -220,6 +237,7 @@ function noopRun() {}
       </div>
 
       <p v-if="error" class="text-xs text-red-500 break-words">{{ error }}</p>
+      <pre v-if="resultText" class="text-xs font-mono bg-sidebar rounded-lg px-3 py-2.5 overflow-x-auto whitespace-pre-wrap break-all">{{ resultText }}</pre>
 
       <div>
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">

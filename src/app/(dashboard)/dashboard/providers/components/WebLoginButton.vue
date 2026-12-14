@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari 9router providers/components/WebLoginButton.js. Start/cancel/poll asal memanggil API web-login -> disabled/no-op lokal (tidak ada fetch/polling, tidak ada cookie/localStorage disimpan, tidak ada sukses palsu); modal profil tetap bisa dibuka/dipilih lokal. WEB_LOGIN_PROVIDERS asal diekspor ulang via blok script biasa di file ini (pola Card.vue). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 
@@ -63,8 +63,42 @@ function handleNewProfile() {
   if (!previewProfiles.value.includes(cleaned)) previewProfiles.value = [...previewProfiles.value, cleaned];
   pickProfile(cleaned);
 }
-// ponytail: start/cancel/poll API asal dibuat no-op visual; tidak ada fetch, tidak ada polling.
-function noop() {}
+let pollTimer = null;
+let closeTimer = null;
+function stopPolling() { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } }
+function poll() {
+  stopPolling();
+  pollTimer = setInterval(async () => {
+    try {
+      const res = await fetch(`/api/providers/web-login?provider=${encodeURIComponent(props.providerId)}`, { cache: "no-store", credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (data.status === "success") {
+        stopPolling(); phase.value = "success";
+        message.value = data.email ? `Signed in as ${data.email}` : "Connection saved";
+        if (typeof props.onConnected === "function") props.onConnected();
+        closeTimer = setTimeout(() => { open.value = false; message.value = ""; }, 1500);
+      } else if (data.status === "error" || data.status === "timeout" || data.status === "cancelled") {
+        stopPolling(); phase.value = "error"; message.value = data.error || "Login failed";
+      } else if (phase.value === "opening") { phase.value = "waiting"; }
+    } catch { /* transient network hiccup — keep polling */ }
+  }, 2000);
+}
+async function handleStart() {
+  phase.value = "opening"; message.value = "";
+  try {
+    const res = await fetch("/api/providers/web-login", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: props.providerId, profile: profile.value }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { phase.value = "error"; message.value = data.error || "Failed to start login"; return; }
+    phase.value = "waiting";
+    message.value = "A browser window has opened — log in there, this page updates itself.";
+    poll();
+  } catch (err) { phase.value = "error"; message.value = err?.message || "Failed to start login"; }
+}
+function handleCancel() {
+  fetch(`/api/providers/web-login?provider=${encodeURIComponent(props.providerId)}`, { method: "DELETE", credentials: "same-origin" }).catch(() => {});
+  stopPolling(); phase.value = "idle"; message.value = "";
+}
+onBeforeUnmount(() => { stopPolling(); if (closeTimer) clearTimeout(closeTimer); });
 </script>
 
 <script>
@@ -155,10 +189,10 @@ export const WEB_LOGIN_PROVIDERS = new Set([
 
       <div class="flex gap-2">
         <Button v-if="phase === 'success'" full-width @click="handleClose">Done</Button>
-        <Button v-else-if="busy" variant="ghost" full-width disabled @click="noop">Cancel</Button>
+        <Button v-else-if="busy" variant="ghost" full-width @click="handleCancel">Cancel</Button>
         <template v-else>
           <!-- ponytail: Open Browser & Login asal membuka browser + polling API; static preview -> disabled no-op. -->
-          <Button full-width disabled @click="noop">
+          <Button full-width @click="handleStart">
             Open Browser &amp; Login
           </Button>
           <Button variant="ghost" full-width :disabled="busy" @click="handleClose">Close</Button>

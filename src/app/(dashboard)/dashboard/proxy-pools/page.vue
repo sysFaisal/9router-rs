@@ -77,8 +77,144 @@ const selectedIds = computed(() => visiblePools.value.filter((pool) => selectedP
 const activeCount = computed(() => proxyPools.value.filter((pool) => pool.isActive === true).length);
 const allSelected = computed(() => visiblePools.value.length > 0 && selectedIds.value.length === visiblePools.value.length);
 
-// ponytail: handler yang tetap no-op lokal: test/toggle/bulk/health/deploy/import (Leptos referensi proxy_pools.rs juga membiarkannya no-op).
-function noop() {}
+async function handleTestPool(poolId) {
+  if (!poolId || testingId.value) return;
+  testingId.value = poolId;
+  pageError.value = "";
+  try {
+    const res = await fetch(`/api/proxy-pools/${encodeURIComponent(poolId)}/test`, { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { pageError.value = data.error || "Failed to test proxy"; return; }
+    await refetchPools();
+    if (!data.ok) pageError.value = "Proxy test failed";
+  } catch { pageError.value = "Failed to test proxy"; }
+  finally { testingId.value = null; }
+}
+async function handleTogglePool(pool) {
+  const next = !pool.isActive;
+  const snapshot = proxyPools.value;
+  proxyPools.value = proxyPools.value.map((p) => (p.id === pool.id ? { ...p, isActive: next } : p));
+  try {
+    const res = await fetch(`/api/proxy-pools/${encodeURIComponent(pool.id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive: next }) });
+    if (!res.ok) { proxyPools.value = snapshot; const b = await res.json().catch(() => ({})); pageError.value = b.error || "Failed to update active state"; }
+  } catch { proxyPools.value = snapshot; pageError.value = "Failed to update active state"; }
+}
+async function bulkSetActive(isActive) {
+  const targets = selectedIds.value.length > 0 ? selectedIds.value : visiblePools.value.map((p) => p.id);
+  if (!targets.length || bulkBusy.value) return;
+  bulkBusy.value = true; pageError.value = "";
+  try {
+    let ok = 0; let failed = 0;
+    for (const id of targets) {
+      try {
+        const res = await fetch(`/api/proxy-pools/${encodeURIComponent(id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive }) });
+        if (res.ok) ok += 1; else failed += 1;
+      } catch { failed += 1; }
+    }
+    await refetchPools();
+    if (failed) pageError.value = `${isActive ? "Activated" : "Deactivated"} ${ok}, failed ${failed}`;
+  } finally { bulkBusy.value = false; }
+}
+function askBulkDelete() {
+  if (!selectedIds.value.length) return;
+  confirmState.value = { title: "Delete Proxy Pools", message: `Delete ${selectedIds.value.length} proxy pool(s)?`, bulk: true };
+}
+async function handleHealthCheck() {
+  const targets = selectedIds.value.length > 0 ? visiblePools.value.filter((p) => selectedIds.value.includes(p.id)) : visiblePools.value;
+  if (!targets.length || healthChecking.value) return;
+  healthChecking.value = true;
+  healthProgress.value = { current: 0, total: targets.length };
+  pageError.value = "";
+  let alive = 0; const deadIds = []; let done = 0;
+  const queue = [...targets];
+  const worker = async () => {
+    while (queue.length > 0) {
+      const pool = queue.shift();
+      if (!pool) break;
+      try {
+        const res = await fetch(`/api/proxy-pools/${encodeURIComponent(pool.id)}/test`, { method: "POST", credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) alive += 1; else deadIds.push(pool.id);
+      } catch { deadIds.push(pool.id); }
+      done += 1;
+      healthProgress.value = { current: done, total: targets.length };
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: Math.min(10, targets.length) }, worker));
+    await refetchPools();
+    if (deadIds.length > 0) {
+      confirmState.value = { title: "Disable Dead Proxies", message: `Alive: ${alive}, Dead: ${deadIds.length}.\n\nDisable ${deadIds.length} dead proxies?`, deadIds: [...deadIds] };
+    }
+  } finally {
+    healthChecking.value = false;
+    healthProgress.value = { current: 0, total: 0 };
+  }
+}
+function parseProxyLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes("://")) {
+    const parsed = new URL(trimmed);
+    const hostLabel = parsed.port ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
+    return { proxyUrl: parsed.toString(), name: `Imported ${hostLabel}` };
+  }
+  const parts = trimmed.split(":");
+  if (parts.length === 4) {
+    const [host, port, username, password] = parts;
+    if (!host || !port || !username || !password) throw new Error("Invalid host:port:user:pass format");
+    const proxyUrl = `http://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}`;
+    const parsed = new URL(proxyUrl);
+    return { proxyUrl: parsed.toString(), name: `Imported ${host}:${port}` };
+  }
+  throw new Error("Unsupported format");
+}
+async function handleBatchImport() {
+  if (importing.value) return;
+  const lines = batchImportText.value.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (!lines.length) return;
+  formError.value = "";
+  importing.value = true;
+  try {
+    const parsedEntries = [];
+    for (const line of lines) {
+      try { const e = parseProxyLine(line); if (e) parsedEntries.push(e); } catch (err) { formError.value = err?.message || "Invalid proxy line"; }
+    }
+    if (formError.value || !parsedEntries.length) return;
+    const existingKeys = new Set(proxyPools.value.map((pool) => `${(pool.proxyUrl || "").trim()}|||${(pool.noProxy || "").trim()}`));
+    let created = 0; let skipped = 0; let failed = 0;
+    for (const entry of parsedEntries) {
+      const dedupeKey = `${entry.proxyUrl}|||`;
+      if (existingKeys.has(dedupeKey)) { skipped += 1; continue; }
+      try {
+        const res = await fetch("/api/proxy-pools", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: entry.name, proxyUrl: entry.proxyUrl, noProxy: "", isActive: true }) });
+        if (res.ok) { created += 1; existingKeys.add(dedupeKey); } else failed += 1;
+      } catch { failed += 1; }
+    }
+    await refetchPools();
+    closeBatchImportModal();
+    pageError.value = `Batch import completed: Created ${created}, Skipped ${skipped}, Failed ${failed}`;
+  } catch { pageError.value = "Batch import failed"; }
+  finally { importing.value = false; }
+}
+async function handleDeploy(kind) {
+  if (deploying.value) return;
+  const forms = { vercel: vercelForm, cloudflare: cloudflareForm, deno: denoForm, netlify: netlifyForm };
+  const closers = { vercel: closeVercelModal, cloudflare: closeCloudflareModal, deno: closeDenoModal, netlify: closeNetlifyModal };
+  const form = forms[kind];
+  if (kind === "cloudflare" && !(form.value.accountId?.trim() && form.value.apiToken?.trim())) return;
+  if (kind === "deno" && !form.value.denoToken?.trim()) return;
+  if (kind === "netlify" && !form.value.netlifyToken?.trim()) return;
+  if (kind === "vercel" && !form.value.vercelToken?.trim()) return;
+  deploying.value = true; pageError.value = "";
+  try {
+    const res = await fetch(`/api/proxy-pools/${kind}-deploy`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(form.value) });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { await refetchPools(); closers[kind](); pageError.value = `Deployed: ${data.deployUrl || ""}`; }
+    else pageError.value = data.error || "Deploy failed";
+  } catch { pageError.value = "Deploy failed"; }
+  finally { deploying.value = false; }
+}
 
 const formError = ref("");
 const pageError = ref("");
@@ -161,6 +297,36 @@ function askDeletePool(pool) {
 
 async function handleConfirmDelete() {
   if (deleteBusy.value) return;
+  if (confirmState.value?.bulk) {
+    const targets = [...new Set(selectedIds.value)];
+    confirmState.value = null;
+    selectedPoolIds.value = [];
+    deleteBusy.value = true; bulkBusy.value = true;
+    try {
+      let ok = 0; let failed = 0;
+      for (const tid of targets) {
+        try {
+          const res = await fetch(`/api/proxy-pools/${encodeURIComponent(tid)}`, { method: "DELETE", credentials: "same-origin" });
+          if (res.ok) ok += 1; else failed += 1;
+        } catch { failed += 1; }
+      }
+      await refetchPools();
+      if (failed) pageError.value = `Deleted ${ok}, failed ${failed}`;
+    } finally { deleteBusy.value = false; bulkBusy.value = false; }
+    return;
+  }
+  if (confirmState.value?.deadIds?.length) {
+    const deadIds = [...confirmState.value.deadIds];
+    confirmState.value = null;
+    deleteBusy.value = true; bulkBusy.value = true;
+    try {
+      for (const tid of deadIds) {
+        try { await fetch(`/api/proxy-pools/${encodeURIComponent(tid)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive: false }) }); } catch { /* abaikan */ }
+      }
+      await refetchPools();
+    } finally { deleteBusy.value = false; bulkBusy.value = false; }
+    return;
+  }
   const id = confirmState.value?.id;
   if (!id) return;
   deleteBusy.value = true;
@@ -410,23 +576,22 @@ function closeNetlifyModal() {
           {{ selectedIds.length > 0 ? `${selectedIds.length} selected` : "Visible pools" }}
         </span>
         <div class="ml-auto flex flex-wrap items-center gap-2">
-          <!-- ponytail: tombol API asal dibuat disabled; handler lokal noop terhubung saat endpoint area ini terport. -->
-          <Button
+                    <Button
             size="sm"
             :icon="healthChecking ? 'progress_activity' : 'health_and_safety'"
-            disabled
-            @click="noop"
+            :disabled="healthChecking"
+            @click="handleHealthCheck"
           >
             {{ healthChecking ? `Checking ${healthProgress.current}/${healthProgress.total}` : "Health Check" }}
           </Button>
           <template v-if="selectedIds.length > 0">
-            <Button size="sm" variant="secondary" icon="toggle_on" disabled @click="noop">
+            <Button size="sm" variant="secondary" icon="toggle_on" :disabled="bulkBusy || healthChecking" @click="bulkSetActive(true)">
               Activate
             </Button>
-            <Button size="sm" variant="secondary" icon="toggle_off" disabled @click="noop">
+            <Button size="sm" variant="secondary" icon="toggle_off" :disabled="bulkBusy || healthChecking" @click="bulkSetActive(false)">
               Deactivate
             </Button>
-            <Button size="sm" variant="secondary" icon="delete" disabled @click="noop">
+            <Button size="sm" variant="secondary" icon="delete" :disabled="bulkBusy || healthChecking" @click="askBulkDelete">
               Delete
             </Button>
             <Button size="sm" variant="ghost" @click="clearSelection" :disabled="bulkBusy || healthChecking">
@@ -482,20 +647,19 @@ function closeNetlifyModal() {
           </div>
 
           <div class="flex items-center justify-end gap-1">
-            <!-- ponytail: toggle/test/delete asal memanggil API; di slice statis dibuat disabled/no-op. -->
-            <Toggle
+                        <Toggle
               size="sm"
               :checked="pool.isActive === true"
               :title="pool.isActive ? 'Disable' : 'Enable'"
-              disabled
-              @change="noop"
+              :disabled="bulkBusy || healthChecking"
+              @change="handleTogglePool(pool)"
             />
             <button
               type="button"
               class="p-2 rounded hover:bg-black/5 dark:hover:bg-white/5 text-text-muted hover:text-primary"
               title="Test proxy"
-              disabled
-              @click="noop"
+              :disabled="testingId === pool.id"
+              @click="handleTestPool(pool.id)"
             >
               <span
                 class="material-symbols-outlined text-[18px]"
@@ -545,8 +709,7 @@ function closeNetlifyModal() {
         </div>
 
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <!-- ponytail: tombol API asal dibuat disabled; handler lokal noop terhubung saat endpoint area ini terport. -->
-          <Button fullWidth disabled @click="noop">
+                    <Button fullWidth :disabled="importing || !batchImportText.trim()" @click="handleBatchImport">
             {{ importing ? "Importing..." : "Import" }}
           </Button>
           <Button fullWidth variant="ghost" :disabled="importing" @click="closeBatchImportModal">
@@ -588,11 +751,10 @@ function closeNetlifyModal() {
           hint="Unique name for your Vercel project. Leave empty for auto-generated name."
         />
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <!-- ponytail: tombol API asal dibuat disabled; handler lokal noop terhubung saat endpoint area ini terport. -->
-          <Button
+                    <Button
             fullWidth
-            disabled
-            @click="noop"
+            :disabled="deploying"
+            @click="handleDeploy('vercel')"
           >
             {{ deploying ? "Deploying... (may take ~1 min)" : "Deploy" }}
           </Button>
@@ -650,11 +812,10 @@ function closeNetlifyModal() {
           hint="Unique name for your Cloudflare Worker. Leave empty for auto-generated name."
         />
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <!-- ponytail: tombol API asal dibuat disabled; handler lokal noop terhubung saat endpoint area ini terport. -->
-          <Button
+                    <Button
             fullWidth
-            disabled
-            @click="noop"
+            :disabled="deploying"
+            @click="handleDeploy('cloudflare')"
           >
             {{ deploying ? "Deploying..." : "Deploy Worker" }}
           </Button>
@@ -712,11 +873,10 @@ function closeNetlifyModal() {
           hint="Unique app name. Leave empty for auto-generated name."
         />
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <!-- ponytail: tombol API asal dibuat disabled; handler lokal noop terhubung saat endpoint area ini terport. -->
-          <Button
+                    <Button
             fullWidth
-            disabled
-            @click="noop"
+            :disabled="deploying"
+            @click="handleDeploy('deno')"
           >
             {{ deploying ? "Deploying..." : "Deploy Relay" }}
           </Button>
@@ -767,11 +927,10 @@ function closeNetlifyModal() {
           hint="Unique site name (lowercase letters, numbers, hyphens). Your relay URL will be https://site-name.netlify.app/.netlify/functions/relay"
         />
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <!-- ponytail: tombol API asal dibuat disabled; handler lokal noop terhubung saat endpoint area ini terport. -->
-          <Button
+                    <Button
             fullWidth
-            disabled
-            @click="noop"
+            :disabled="deploying"
+            @click="handleDeploy('netlify')"
           >
             {{ deploying ? "Deploying... (may take ~1 min)" : "Deploy" }}
           </Button>

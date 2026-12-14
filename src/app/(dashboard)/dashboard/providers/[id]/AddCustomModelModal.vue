@@ -53,8 +53,27 @@ function onModelTypeChange(event) {
   transport.value = "";
 }
 
-// ponytail: test/save API asal dibuat no-op visual; tidak ada fetch.
-function noop() {}
+const testing = ref(false);
+const testStatus = ref(null);
+const testError = ref("");
+const saving = ref(false);
+async function handleTest() {
+  if (!cleanId.value || testing.value) return;
+  testing.value = true; testStatus.value = "testing"; testError.value = "";
+  try {
+    const res = await fetch("/api/models/test", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: `${props.providerAlias}/${cleanId.value}`, kind: modelType.value }) });
+    const data = await res.json().catch(() => ({}));
+    testStatus.value = data.ok ? "ok" : "error";
+    testError.value = data.error || (data.ok ? "" : "Model not reachable");
+  } catch (err) { testStatus.value = "error"; testError.value = err?.message || "Network error"; }
+  finally { testing.value = false; }
+}
+async function handleSave() {
+  if (!cleanId.value || saving.value) return;
+  saving.value = true;
+  try { await props.onSave(cleanId.value, modelType.value, modelType.value === "llm" ? caps.value : undefined, modelType.value === "stt" ? transport.value : null); }
+  finally { saving.value = false; }
+}
 </script>
 
 <template>
@@ -87,12 +106,14 @@ function noop() {}
             placeholder="e.g. claude-opus-4-5"
             class="flex-1 px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
             @input="modelId = $event.target.value"
-            @keydown.enter="noop"
+            @keydown.enter="handleTest"
           />
-          <Button variant="secondary" icon="science" disabled>
-            Test
+          <Button variant="secondary" icon="science" :disabled="testing || !cleanId" @click="handleTest">
+            {{ testing ? "Testing..." : "Test" }}
           </Button>
         </div>
+        <p v-if="testStatus === 'ok'" class="text-xs text-green-600 mt-1">Model reachable</p>
+        <p v-else-if="testStatus === 'error'" class="text-xs text-red-500 mt-1 break-words">{{ testError }}</p>
         <p class="text-xs text-text-muted mt-1">
           Sent to provider as: <code class="font-mono bg-sidebar px-1 rounded">{{ cleanId || "model-id" }}</code>
         </p>
@@ -131,8 +152,8 @@ function noop() {}
 
       <div class="flex gap-2 pt-1">
         <Button variant="ghost" full-width size="sm" @click="onClose">Cancel</Button>
-        <Button full-width size="sm" disabled @click="noop">
-          Add Model
+        <Button full-width size="sm" :disabled="saving || !cleanId" @click="handleSave">
+          {{ saving ? "Adding..." : "Add Model" }}
         </Button>
       </div>
     </div>

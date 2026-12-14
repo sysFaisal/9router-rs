@@ -62,8 +62,52 @@ const modelTestResults = ref({});
 
 const canImport = computed(() => (props.connections || []).some((conn) => conn.isActive !== false));
 
-// ponytail: test/add/import asal memanggil API -> no-op visual; status test tetap inert (tidak ada "ok" palsu).
-function noop() {}
+const sectionError = ref("");
+async function handleTest(row) {
+  if (testingModelId.value || !row?.id) return;
+  testingModelId.value = row.id; sectionError.value = "";
+  try {
+    const res = await fetch("/api/models/test", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: `${props.providerStorageAlias}/${row.id}` }) });
+    const data = await res.json().catch(() => ({}));
+    modelTestResults.value = { ...modelTestResults.value, [row.id]: data.ok ? "ok" : "error" };
+    sectionError.value = data.ok ? "" : (data.error || "Model not reachable");
+  } catch { modelTestResults.value = { ...modelTestResults.value, [row.id]: "error" }; sectionError.value = "Network error"; }
+  finally { testingModelId.value = null; }
+}
+async function handleAdd() {
+  const id = newModel.value.trim();
+  if (!id || adding.value) return;
+  adding.value = true; sectionError.value = "";
+  try { await props.onAddCustomModel(id); newModel.value = ""; }
+  catch (err) { sectionError.value = err?.message || "Failed to add model"; }
+  finally { adding.value = false; }
+}
+async function handleImport() {
+  const active = (props.connections || []).find((c) => c.isActive !== false);
+  if (!active || importing.value) return;
+  importing.value = true; sectionError.value = "";
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(active.id)}/models`, { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { sectionError.value = data.error || "Failed to fetch models"; return; }
+    const models = Array.isArray(data.models) ? data.models : [];
+    if (!models.length) { sectionError.value = "No models returned"; return; }
+    let added = 0;
+    for (const m of models) {
+      const id = m?.id || m?.name;
+      if (!id) continue;
+      try { await props.onAddCustomModel(id); added += 1; } catch { /* error shown by parent */ }
+    }
+    if (!added) sectionError.value = "No models added";
+  } catch (err) { sectionError.value = err?.message || "Failed to fetch models"; }
+  finally { importing.value = false; }
+}
+async function handleDelete(row) {
+  try {
+    if (row.source === "custom") await props.onDeleteCustomModel(row.id);
+    else if (row.alias) await props.onDeleteAlias(row.alias);
+  } catch (err) { sectionError.value = err?.message || "Failed to delete model"; }
+}
 </script>
 
 <template>
@@ -82,19 +126,20 @@ function noop() {}
           :placeholder="isAnthropic ? 'claude-3-opus-20240229' : 'gpt-4o'"
           class="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
           @input="newModel = $event.target.value"
-          @keydown.enter="noop"
+          @keydown.enter="handleAdd"
         />
       </div>
       <!-- ponytail: Add asal memanggil API (onAddCustomModel) -> disabled no-op; tidak ada fetch, tidak ada sukses palsu. -->
-      <Button size="sm" icon="add" disabled @click="noop">
+      <Button size="sm" icon="add" :disabled="adding || !newModel.trim()" @click="handleAdd">
         {{ adding ? "Adding..." : "Add" }}
       </Button>
       <!-- ponytail: Import /models asal memanggil API -> disabled no-op visual. -->
-      <Button size="sm" variant="secondary" icon="download" disabled @click="noop">
+      <Button size="sm" variant="secondary" icon="download" :disabled="importing || !canImport" @click="handleImport">
         {{ importing ? "Importing..." : "Import from /models" }}
       </Button>
     </div>
 
+    <p v-if="sectionError" class="text-xs text-red-500 break-words">{{ sectionError }}</p>
     <p v-if="!canImport" class="text-xs text-text-muted">
       Add a connection to enable importing models.
     </p>
@@ -132,9 +177,9 @@ function noop() {}
               <!-- ponytail: test model asal memanggil API -> disabled no-op visual (asal hanya merender tombol test bila connections.length > 0). -->
               <button
                 type="button"
-                disabled
+                :disabled="testingModelId === row.id"
                 class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors"
-                @click="noop"
+                @click="handleTest(row)"
               >
                 <span
                   class="material-symbols-outlined text-sm"
@@ -148,7 +193,7 @@ function noop() {}
           </div>
         </div>
         <!-- ponytail: delete asal memanggil API (onDeleteCustomModel/onDeleteAlias) -> disabled no-op visual. -->
-        <button type="button" class="p-1 hover:bg-red-50 rounded text-red-500" title="Remove model" disabled @click="noop">
+        <button type="button" class="p-1 hover:bg-red-50 rounded text-red-500" title="Remove model" @click="handleDelete(row)">
           <span class="material-symbols-outlined text-sm">delete</span>
         </button>
       </div>
