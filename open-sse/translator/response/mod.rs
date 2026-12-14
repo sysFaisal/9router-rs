@@ -15,3 +15,5 @@ pub mod gemini_to_openai;
 pub mod openai_to_antigravity;
 #[path = "commandcode-to-openai.rs"]
 pub mod commandcode_to_openai;
+#[path = "ollama-to-openai.rs"]
+pub mod ollama_to_openai;

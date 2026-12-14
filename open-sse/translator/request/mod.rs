@@ -14,3 +14,5 @@ pub mod gemini_to_openai;
 pub mod openai_to_gemini;
 #[path = "openai-to-vertex.rs"]
 pub mod openai_to_vertex;
+#[path = "openai-to-ollama.rs"]
+pub mod openai_to_ollama;

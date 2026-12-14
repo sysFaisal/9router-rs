@@ -215,6 +215,8 @@ pub fn init_translators() {
     crate::open_sse_translator::response::gemini_to_openai::register_gemini_openai_response();
     crate::open_sse_translator::response::openai_to_antigravity::register_openai_antigravity_response();
     crate::open_sse_translator::response::commandcode_to_openai::register_commandcode_openai_response();
+    crate::open_sse_translator::request::openai_to_ollama::register_openai_ollama_request();
+    crate::open_sse_translator::response::ollama_to_openai::register_ollama_openai_response();
     register_response_openai_responses();
 }
 
