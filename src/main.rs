@@ -75,6 +75,8 @@ pub mod open_sse_shared_aws_credentials;
 pub mod open_sse_utils_aws_sigv4;
 #[path = "../open-sse/utils/awsEventStream.rs"]
 pub mod open_sse_utils_aws_event_stream;
+#[path = "../open-sse/providers/models/helpers.rs"]
+pub mod open_sse_providers_models_helpers;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
 

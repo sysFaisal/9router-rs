@@ -100,6 +100,16 @@ pub mod bedrock;
 #[path = "trae.rs"]
 pub mod trae;
 
+#[path = "opencode-go.rs"]
+pub mod opencode_go;
+
+#[path = "opencode-zen.rs"]
+pub mod opencode_zen;
+
+// providers/models/helpers.rs terdaftar sekali di crate root (`open_sse_providers_models_helpers`).
+
+
+
 #[path = "windsurf.rs"]
 pub mod windsurf;
 
@@ -134,6 +144,8 @@ pub use zed::ZedExecutor;
 pub use github::GithubExecutor;
 pub use bedrock::BedrockExecutor;
 pub use trae::TraeExecutor;
+pub use opencode_go::OpenCodeGoExecutor;
+pub use opencode_zen::OpenCodeZenExecutor;
 pub use windsurf::WindsurfExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
@@ -172,6 +184,8 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "brx",
     "trae",
     "windsurf",
+    "opencode-go",
+    "opencode-zen",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -239,6 +253,10 @@ pub enum Executor {
     Trae(TraeExecutor),
     /// `new WindsurfExecutor()` (index.js: `windsurf`).
     Windsurf(WindsurfExecutor),
+    /// `new OpenCodeGoExecutor()` (index.js: `opencode-go`).
+    OpenCodeGo(OpenCodeGoExecutor),
+    /// `new OpenCodeZenExecutor()` (index.js: `opencode-zen`).
+    OpenCodeZen(OpenCodeZenExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -275,6 +293,8 @@ impl Executor {
             Executor::BedrockXaiAlias(e) => e.get_provider(),
             Executor::Trae(e) => e.get_provider(),
             Executor::Windsurf(e) => e.get_provider(),
+            Executor::OpenCodeGo(e) => e.get_provider(),
+            Executor::OpenCodeZen(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -314,6 +334,8 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::BedrockXaiAlias(e) => e.execute_streaming(req).await,
             Executor::Trae(e) => e.execute_streaming(req).await,
             Executor::Windsurf(e) => e.execute_streaming(req).await,
+            Executor::OpenCodeGo(e) => e.execute_streaming(req).await,
+            Executor::OpenCodeZen(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -351,6 +373,8 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::BedrockXaiAlias(e) => e.execute_json(req).await,
             Executor::Trae(e) => e.execute_json(req).await,
             Executor::Windsurf(e) => e.execute_json(req).await,
+            Executor::OpenCodeGo(e) => e.execute_json(req).await,
+            Executor::OpenCodeZen(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -390,6 +414,8 @@ pub fn get_executor(provider: &str) -> Executor {
         "brx" => Executor::BedrockXaiAlias(BedrockExecutor::new("bedrock-xai")),
         "trae" => Executor::Trae(TraeExecutor::new()),
         "windsurf" => Executor::Windsurf(WindsurfExecutor::new()),
+        "opencode-go" => Executor::OpenCodeGo(OpenCodeGoExecutor::new()),
+        "opencode-zen" => Executor::OpenCodeZen(OpenCodeZenExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah
