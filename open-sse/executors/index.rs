@@ -90,6 +90,9 @@ pub mod github;
 #[path = "zed.rs"]
 pub mod zed;
 
+#[path = "trae.rs"]
+pub mod trae;
+
 // zedAuth terdaftar sekali di crate root (`open_sse_shared_zed_auth`).
 
 // streamHelpers dan providers/shared terdaftar sekali di crate root
@@ -119,6 +122,7 @@ pub use codebuddy_intl::CodeBuddyIntlExecutor;
 pub use mimo_free::MimoFreeExecutor;
 pub use zed::ZedExecutor;
 pub use github::GithubExecutor;
+pub use trae::TraeExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -150,6 +154,7 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "mmf",
     "github",
     "zed",
+    "trae",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -205,6 +210,8 @@ pub enum Executor {
     Github(GithubExecutor),
     /// `new ZedExecutor()` (index.js: `zed`).
     Zed(ZedExecutor),
+    /// `new TraeExecutor()` (index.js: `trae`).
+    Trae(TraeExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -235,6 +242,7 @@ impl Executor {
             Executor::MimoFreeAlias(e) => e.get_provider(),
             Executor::Github(e) => e.get_provider(),
             Executor::Zed(e) => e.get_provider(),
+            Executor::Trae(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -268,6 +276,11 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::MimoFreeAlias(e) => e.execute_streaming(req).await,
             Executor::Github(e) => e.execute_streaming(req).await,
             Executor::Zed(e) => e.execute_streaming(req).await,
+            Executor::Bedrock(e) => e.execute_streaming(req).await,
+            Executor::BedrockAlias(e) => e.execute_streaming(req).await,
+            Executor::BedrockXai(e) => e.execute_streaming(req).await,
+            Executor::BedrockXaiAlias(e) => e.execute_streaming(req).await,
+            Executor::Trae(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -299,6 +312,11 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::MimoFreeAlias(e) => e.execute_json(req).await,
             Executor::Github(e) => e.execute_json(req).await,
             Executor::Zed(e) => e.execute_json(req).await,
+            Executor::Bedrock(e) => e.execute_json(req).await,
+            Executor::BedrockAlias(e) => e.execute_json(req).await,
+            Executor::BedrockXai(e) => e.execute_json(req).await,
+            Executor::BedrockXaiAlias(e) => e.execute_json(req).await,
+            Executor::Trae(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -332,6 +350,11 @@ pub fn get_executor(provider: &str) -> Executor {
         "mmf" => Executor::MimoFreeAlias(MimoFreeExecutor::new_alias()),
         "github" => Executor::Github(GithubExecutor::new()),
         "zed" => Executor::Zed(ZedExecutor::new()),
+        "bedrock" => Executor::Bedrock(BedrockExecutor::new("bedrock")),
+        "br" => Executor::BedrockAlias(BedrockExecutor::new("bedrock")),
+        "bedrock-xai" => Executor::BedrockXai(BedrockExecutor::new("bedrock-xai")),
+        "brx" => Executor::BedrockXaiAlias(BedrockExecutor::new("bedrock-xai")),
+        "trae" => Executor::Trae(TraeExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah
