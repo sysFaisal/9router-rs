@@ -731,7 +731,7 @@ pub fn McpMarketplaceModal(
                                     let added_now = added_names_store.get_value(); let is_added = added_now.iter().any(|n| n == server.key());
                                     let is_expanded = expanded_url.get().as_deref() == Some(server.url.as_str());
                                     let server_c = server.clone();
-                                    let server_url_sel = server_c.url.clone();
+                                    let server_url_sel = StoredValue::new(server_c.url.clone());
                                     view! {
                                         <div class="rounded border border-transparent hover:border-border">
                                             <div class="flex items-start gap-2 px-2 py-2 hover:bg-black/5 dark:hover:bg-white/5">
@@ -787,15 +787,15 @@ pub fn McpMarketplaceModal(
                                                 <div class="px-3 py-2 bg-surface/40 border-t border-border flex flex-col gap-2">
                                                     <p class="text-[10px] text-amber-600 bg-amber-500/10 px-2 py-1 rounded">"🔐 OAuth required. Add now and authenticate after Apply; tool list will be discovered after first connect."</p>
                                                     {move || {
-                                                        let sel_url = server_url_sel.clone();
+                                                        let sel_url = server_url_sel.get_value();
                                                         let sel = tool_selection.get().get(&sel_url).cloned().unwrap_or_default();
                                                         (sel.is_empty()).then(|| view! {
                                                             <p class="text-[10px] text-text-muted">"No tools advertised by server."</p>
                                                         })
                                                     }}
                                                     {move || {
-                                                        let sel_url = server_url_sel.clone();
-                                                        let sel_url_btn = server_url_sel.clone();
+                                                        let sel_url = server_url_sel.get_value();
+                                                        let sel_url_btn = sel_url.clone();
                                                         let sel = tool_selection.get().get(&sel_url).cloned().unwrap_or_default();
                                                         (!sel.is_empty()).then(move || view! {
                                                             <div class="flex flex-col gap-2">

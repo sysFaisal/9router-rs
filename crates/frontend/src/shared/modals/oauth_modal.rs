@@ -133,14 +133,15 @@ pub fn OAuthModal(
     let (copied, set_copied) = signal(Option::<String>::None);
     let close = on_close;
 
-    let placeholder_url = if is_kimchi {
+    let placeholder_url = StoredValue::new(if is_kimchi {
         "/callback?token=... or copied token".to_string()
     } else if is_xai {
         "http://127.0.0.1:56121/callback?code=... or copied code".to_string()
     } else {
         "/callback?code=...".to_string()
-    };
-    let step_label_provider = provider.clone();
+    });
+    let step_label_provider = StoredValue::new(provider.clone());
+    let name_store = StoredValue::new(name.clone());
     let device_login = device_data
         .as_ref()
         .map(|d| d.login_url().to_string())
@@ -151,8 +152,8 @@ pub fn OAuthModal(
         .unwrap_or_default();
     let has_device = device_data.is_some();
     let paste_store = StoredValue::new(paste.clone());
-    let device_login_for_view = device_login.clone();
-    let device_code_for_view = device_code.clone();
+    let device_login_for_view = StoredValue::new(device_login.clone());
+    let device_code_for_view = StoredValue::new(device_code.clone());
 
     view! {
         <Modal
@@ -259,12 +260,12 @@ pub fn OAuthModal(
                                 </div>
                                 <div>
                                     <p class="text-sm font-medium mb-2">
-                                        {format!("Step 2: Paste the {} here", if step_label_provider == "xai" { "callback URL or copied code" } else if is_kimchi { "callback URL or copied token" } else { "callback URL" })}
+                                        {format!("Step 2: Paste the {} here", if step_label_provider.get_value() == "xai" { "callback URL or copied code" } else if is_kimchi { "callback URL or copied token" } else { "callback URL" })}
                                     </p>
                                     <p class="text-xs text-text-muted mb-2">
-                                        {if step_label_provider == "xai" { "If xAI shows a code instead of redirecting, paste that code here." } else if is_kimchi { "After authorization, copy the full callback URL or token from your browser." } else { "After authorization, copy the full URL from your browser." }}
+                                        {if step_label_provider.get_value() == "xai" { "If xAI shows a code instead of redirecting, paste that code here." } else if is_kimchi { "After authorization, copy the full callback URL or token from your browser." } else { "After authorization, copy the full URL from your browser." }}
                                     </p>
-                                    <Input value=callback_url placeholder=placeholder_url.clone() class="font-mono text-xs".to_string() on_input=Callback::new(move |v: String| set_callback_url.set(v)) />
+                                    <Input value=callback_url placeholder=placeholder_url.get_value() class="font-mono text-xs".to_string() on_input=Callback::new(move |v: String| set_callback_url.set(v)) />
                                 </div>
                             </div>
                             <div class="flex gap-2">
@@ -276,10 +277,10 @@ pub fn OAuthModal(
                     })
                 }}
                 {move || {
-                    let device_login_view = device_login_for_view.clone();
-                    let device_code_view = device_code_for_view.clone();
-                    let device_login_btn = device_login_for_view.clone();
-                    let device_code_btn = device_code_for_view.clone();
+                    let device_login_view = device_login_for_view.get_value();
+                    let device_code_view = device_code_for_view.get_value();
+                    let device_login_btn = device_login_view.clone();
+                    let device_code_btn = device_code_view.clone();
                     (has_device && step.get() == OAuthStep::Waiting).then(move || view! {
                         <div class="flex flex-col gap-4">
                             <div class="text-center py-4">
@@ -321,7 +322,7 @@ pub fn OAuthModal(
                             <span class="material-symbols-outlined text-3xl text-green-600">"check_circle"</span>
                         </div>
                         <h3 class="text-lg font-semibold mb-2">"Connected Successfully!"</h3>
-                        <p class="text-sm text-text-muted mb-4">{format!("Your {} account has been connected.", name.clone())}</p>
+                        <p class="text-sm text-text-muted mb-4">{format!("Your {} account has been connected.", name_store.get_value())}</p>
                         <Button full_width=true onclick=Callback::new(move |_| { if let Some(cb) = close { cb.run(()); } })>"Done"</Button>
                     </div>
                 })}

@@ -195,7 +195,7 @@ pub fn NoAuthProxyCard(
                             value=proxy_pool_id
                             options=pool_options.clone()
                             disabled=is_rotation
-                            hint=(is_rotation.then_some("Pool selector is ignored when rotation is active — all active pools are used.".to_string()))
+                            hint=is_rotation.then_some("Pool selector is ignored when rotation is active — all active pools are used.".to_string()).unwrap_or_default()
                             on_change=handle_pool
                         />
                         <div class="flex flex-col gap-2 mt-4">
@@ -227,13 +227,13 @@ pub fn NoAuthProxyCard(
                             </select>
                             <p class="text-xs text-text-muted">
                                 {if !can_rotate {
-                                    "Need at least 2 active proxy pools for rotation."
+                                    "Need at least 2 active proxy pools for rotation.".to_string()
                                 } else if is_rotation && rotate_strategy.get() == "round-robin" {
-                                    &format!("Rotating through all {} active pools in order. State is in-memory (resets on restart).", pools.len())
+                                    format!("Rotating through all {} active pools in order. State is in-memory (resets on restart).", pools.len())
                                 } else if is_rotation {
-                                    &format!("Picking a random pool from {} active pools each request.", pools.len())
+                                    format!("Picking a random pool from {} active pools each request.", pools.len())
                                 } else {
-                                    "Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools."
+                                    "Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools.".to_string()
                                 }}
                             </p>
                         </div>
@@ -643,7 +643,6 @@ pub fn AzureDeploymentPoolFields(
                     hint="Enter the Azure deployment names separated by commas.".to_string()
                     on_input=Callback::new({
                         let emit = emit;
-                        let base = base.clone();
                         move |v: String| {
                             set_names.set(v.clone());
                             if let Some(cb) = emit {
@@ -1221,10 +1220,10 @@ fn overview_cards(stats: &UsageStatsData) -> impl IntoView {
 
 // ponytail: ProviderTopology/UsageChart/ProviderBarChart/TopModelsChart asal adalah sub-komponen dashboard usage (bukan shared); di port shared ini hanya dirender panel statis setara output preview mereka (topology sederhana + bar statis) — ganti dengan komponen dashboard saat koordinator mengekspor ulang. Fetch/SSE dilarang; semua dari preview/props.
 fn provider_topology_static(
-    providers: &[UsageProviderPreview],
-    active: &[String],
-    last_provider: &str,
-    error_provider: &str,
+    providers: Vec<UsageProviderPreview>,
+    active: Vec<String>,
+    last_provider: String,
+    error_provider: String,
 ) -> impl IntoView {
     view! {
         <Card class="flex min-w-0 flex-col overflow-hidden".to_string() padding=CardPadding::Sm>
@@ -1266,7 +1265,7 @@ fn usage_chart_static() -> impl IntoView {
     }
 }
 
-fn provider_bar_static(by_provider: &[(String, ProviderStat)]) -> impl IntoView {
+fn provider_bar_static(by_provider: Vec<(String, ProviderStat)>) -> impl IntoView {
     let max_cost = by_provider
         .iter()
         .map(|(_, s)| s.cost)
@@ -1295,8 +1294,8 @@ fn provider_bar_static(by_provider: &[(String, ProviderStat)]) -> impl IntoView 
     }
 }
 
-fn top_models_static(by_model: &[ModelStat]) -> impl IntoView {
-    let mut top: Vec<&ModelStat> = by_model.iter().collect();
+fn top_models_static(by_model: Vec<ModelStat>) -> impl IntoView {
+    let mut top: Vec<ModelStat> = by_model;
     top.sort_by(|a, b| {
         b.cost
             .partial_cmp(&a.cost)
@@ -1418,7 +1417,7 @@ pub fn UsageStats(
 
     view! {
         <div class="flex min-w-0 flex-col gap-6">
-            {!hide_period_selector.then(|| view! {
+            {(!hide_period_selector).then(|| view! {
                 <div class="flex w-full items-center gap-2 sm:w-auto sm:self-end">
                     <SegmentedControl
                         value=period_signal
@@ -1433,7 +1432,7 @@ pub fn UsageStats(
             {overview_cards(&stats_data)}
 
             <div class="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
-                {provider_topology_static(&providers_data, &active, &last_provider, &error_provider)}
+                {provider_topology_static(providers_data.clone(), active.clone(), last_provider.clone(), error_provider.clone())}
                 <Card class="flex min-w-0 flex-col overflow-hidden".to_string() padding=CardPadding::Sm>
                     <div class="border-b border-border px-1 py-2 shrink-0" style="height: 480px">
                         <span class="text-xs font-semibold uppercase tracking-wide text-text-muted">"Recent Requests"</span>
@@ -1453,7 +1452,7 @@ pub fn UsageStats(
                                         </tr>
                                     </thead>
                                     <tbody class="divide-y divide-border/50">
-                                        {recent.iter().map(|r| {
+                                        {recent.clone().into_iter().map(|r| {
                                             let ok = r.status.is_empty() || r.status == "ok" || r.status == "success";
                                             view! {
                                                 <tr class="transition-colors hover:bg-surface-2">
@@ -1483,8 +1482,8 @@ pub fn UsageStats(
 
             {(!stats_data.by_provider.is_empty() || !stats_data.by_model.is_empty()).then(|| view! {
                 <div class="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
-                    {provider_bar_static(&stats_data.by_provider)}
-                    {top_models_static(&by_model)}
+                    {provider_bar_static(stats_data.by_provider.clone())}
+                    {top_models_static(by_model.clone())}
                 </div>
             })}
 
@@ -1524,8 +1523,9 @@ pub fn UsageStats(
                     let mode_is_costs = view_mode_sig.get() == "costs";
                     match view.as_str() {
                         "account" => {
-                            let mut rows: Vec<&AccountStat> = by_account.iter().collect();
+                            let mut rows: Vec<AccountStat> = by_account.clone();
                             sort_rows_account(&mut rows, &by, &order);
+                            let rows_empty = rows.is_empty();
                             view! {
                                 <div class="overflow-x-auto rounded-[18px] lg-surface">
                                     <table class="w-full text-sm border-collapse">
@@ -1548,7 +1548,7 @@ pub fn UsageStats(
                                             </tr>
                                         </thead>
                                         <tbody class="divide-y divide-border/50">
-                                            {rows.iter().map(|r| view! {
+                                            {rows.into_iter().map(|r| view! {
                                                 <tr class="hover:bg-primary/5">
                                                     <td class="px-3 py-2.5" title=r.account_name.clone()>{r.account_name.clone()}</td>
                                                     <td class="px-3 py-2.5" title=r.raw_model.clone()>{r.raw_model.clone()}</td>
@@ -1560,14 +1560,15 @@ pub fn UsageStats(
                                             }).collect_view()}
                                         </tbody>
                                     </table>
-                                    {rows.is_empty().then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No account-specific usage recorded yet."</p> })}
+                                    {rows_empty.then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No account-specific usage recorded yet."</p> })}
                                 </div>
                             }
                             .into_any()
                         }
                         "apiKey" => {
-                            let mut rows: Vec<&ApiKeyStat> = by_api_key.iter().collect();
+                            let mut rows: Vec<ApiKeyStat> = by_api_key.clone();
                             sort_rows_apikey(&mut rows, &by, &order);
+                            let rows_empty = rows.is_empty();
                             view! {
                                 <div class="overflow-x-auto rounded-[18px] lg-surface">
                                     <table class="w-full text-sm border-collapse">
@@ -1590,7 +1591,7 @@ pub fn UsageStats(
                                             </tr>
                                         </thead>
                                         <tbody class="divide-y divide-border/50">
-                                            {rows.iter().map(|r| view! {
+                                            {rows.into_iter().map(|r| view! {
                                                 <tr class="hover:bg-primary/5">
                                                     <td class="px-3 py-2.5 font-mono text-xs" title=r.api_key_masked.clone()>{r.api_key_masked.clone()}</td>
                                                     <td class="px-3 py-2.5" title=r.raw_model.clone()>{r.raw_model.clone()}</td>
@@ -1602,14 +1603,15 @@ pub fn UsageStats(
                                             }).collect_view()}
                                         </tbody>
                                     </table>
-                                    {rows.is_empty().then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No API key usage recorded yet."</p> })}
+                                    {rows_empty.then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No API key usage recorded yet."</p> })}
                                 </div>
                             }
                             .into_any()
                         }
                         "endpoint" => {
-                            let mut rows: Vec<&EndpointStat> = by_endpoint.iter().collect();
+                            let mut rows: Vec<EndpointStat> = by_endpoint.clone();
                             sort_rows_endpoint(&mut rows, &by, &order);
+                            let rows_empty = rows.is_empty();
                             view! {
                                 <div class="overflow-x-auto rounded-[18px] lg-surface">
                                     <table class="w-full text-sm border-collapse">
@@ -1632,7 +1634,7 @@ pub fn UsageStats(
                                             </tr>
                                         </thead>
                                         <tbody class="divide-y divide-border/50">
-                                            {rows.iter().map(|r| view! {
+                                            {rows.into_iter().map(|r| view! {
                                                 <tr class="hover:bg-primary/5">
                                                     <td class="px-3 py-2.5 font-mono text-sm" title=r.endpoint.clone()>{r.endpoint.clone()}</td>
                                                     <td class="px-3 py-2.5" title=r.raw_model.clone()>{r.raw_model.clone()}</td>
@@ -1644,14 +1646,15 @@ pub fn UsageStats(
                                             }).collect_view()}
                                         </tbody>
                                     </table>
-                                    {rows.is_empty().then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No endpoint usage recorded yet."</p> })}
+                                    {rows_empty.then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No endpoint usage recorded yet."</p> })}
                                 </div>
                             }
                             .into_any()
                         }
                         _ => {
-                            let mut rows: Vec<&ModelStat> = by_model.iter().collect();
+                            let mut rows: Vec<ModelStat> = by_model.clone();
                             sort_rows_model(&mut rows, &by, &order);
+                            let rows_empty = rows.is_empty();
                             view! {
                                 <div class="overflow-x-auto rounded-[18px] lg-surface">
                                     <table class="w-full text-sm border-collapse">
@@ -1671,7 +1674,7 @@ pub fn UsageStats(
                                             </tr>
                                         </thead>
                                         <tbody class="divide-y divide-border/50">
-                                            {rows.iter().map(|r| view! {
+                                            {rows.into_iter().map(|r| view! {
                                                 <tr class="hover:bg-primary/5">
                                                     <td class="px-3 py-2.5 font-medium" title=r.raw_model.clone()>{r.raw_model.clone()}</td>
                                                     <td class="px-3 py-2.5"><Badge variant=BadgeVariant::Neutral size=BadgeSize::Sm>{r.provider.clone()}</Badge></td>
@@ -1682,7 +1685,7 @@ pub fn UsageStats(
                                             }).collect_view()}
                                         </tbody>
                                     </table>
-                                    {rows.is_empty().then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No usage recorded yet."</p> })}
+                                    {rows_empty.then(|| view! { <p class="p-6 text-center text-sm text-text-muted">"No usage recorded yet."</p> })}
                                 </div>
                             }
                             .into_any()
@@ -1708,7 +1711,7 @@ fn cmp_str(a: &str, b: &str) -> std::cmp::Ordering {
     a.to_lowercase().cmp(&b.to_lowercase())
 }
 
-fn sort_rows_model(rows: &mut [&ModelStat], by: &str, order: &str) {
+fn sort_rows_model(rows: &mut [ModelStat], by: &str, order: &str) {
     let asc = order != "desc";
     rows.sort_by(|a, b| {
         let ord = match by {
@@ -1729,7 +1732,7 @@ fn sort_rows_model(rows: &mut [&ModelStat], by: &str, order: &str) {
     });
 }
 
-fn sort_rows_account(rows: &mut [&AccountStat], by: &str, order: &str) {
+fn sort_rows_account(rows: &mut [AccountStat], by: &str, order: &str) {
     let asc = order != "desc";
     rows.sort_by(|a, b| {
         let ord = match by {
@@ -1751,7 +1754,7 @@ fn sort_rows_account(rows: &mut [&AccountStat], by: &str, order: &str) {
     });
 }
 
-fn sort_rows_apikey(rows: &mut [&ApiKeyStat], by: &str, order: &str) {
+fn sort_rows_apikey(rows: &mut [ApiKeyStat], by: &str, order: &str) {
     let asc = order != "desc";
     rows.sort_by(|a, b| {
         let ord = match by {
@@ -1773,7 +1776,7 @@ fn sort_rows_apikey(rows: &mut [&ApiKeyStat], by: &str, order: &str) {
     });
 }
 
-fn sort_rows_endpoint(rows: &mut [&EndpointStat], by: &str, order: &str) {
+fn sort_rows_endpoint(rows: &mut [EndpointStat], by: &str, order: &str) {
     let asc = order != "desc";
     rows.sort_by(|a, b| {
         let ord = match by {

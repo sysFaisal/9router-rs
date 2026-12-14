@@ -82,7 +82,7 @@ pub fn ThemeToggle(
 fn root_is_dark() -> bool {
     document()
         .document_element()
-        .map(|el| el.class_list().contains("dark").unwrap_or(false))
+        .map(|el| el.class_list().contains("dark"))
         .unwrap_or(false)
 }
 

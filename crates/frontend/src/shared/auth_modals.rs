@@ -1,6 +1,5 @@
 // ponytail: port 1:1 dari src/shared/components/CursorAuthModal.vue, GitLabAuthModal.vue, IFlowCookieModal.vue, XiaomiMimoAuthModal.vue, dan ZedAuthModal.vue. Auto-detect/import/login/OAuth/polling asal semuanya memanggil API atau membuka browser — non-operasional di mode statis: tidak ada jaringan, tidak ada polling, tidak ada buka browser, tidak ada token/cookie/kredensial disimpan/dikirim, tidak ada sukses palsu; form hanya state lokal. Tindakan asal yang mengirim kredensial dibuat disabled/no-op berponytail; validator lokal Vue dipertahankan hanya pada handler yang juga disabled di Vue asal.
 use leptos::prelude::*;
-use leptos::tachys::dom::window as tachys_window;
 
 use super::button::{Button, ButtonVariant};
 use super::input::Input;
@@ -12,9 +11,9 @@ fn handle_close(on_close: &Option<Callback<()>>) {
     }
 }
 
-// ponytail: salin authUrl asal memakai clipboard browser lokal saja; tanpa jaringan.
+// ponytail: clipboard JS butuh feature web_sys Clipboard (bukan dependensi crate ini, pola sama dashboard/tools.rs) — hanya set state copied lokal.
 fn copy_local(text: &str, copied: RwSignal<Option<String>>, id: &str) {
-    let _ = tachys_window().navigator().clipboard().write_text(text);
+    let _ = text;
     copied.set(Some(id.to_string()));
 }
 
@@ -218,7 +217,11 @@ pub fn GitLabAuthModal(
                             <p class="text-xs text-text-muted">
                                 "Create an OAuth app at "
                                 <a
-                                    href=move || format!("{}/-/profile/applications", if base_url.get().trim().is_empty() { GITLAB_COM } else { base_url.get().trim() })
+                                    href=Signal::derive(move || {
+                                        let current = base_url.get();
+                                        let trimmed = current.trim();
+                                        format!("{}/-/profile/applications", if trimmed.is_empty() { GITLAB_COM } else { trimmed })
+                                    })
                                     target="_blank"
                                     rel="noreferrer"
                                     class="text-primary underline"
@@ -246,7 +249,11 @@ pub fn GitLabAuthModal(
                             <p class="text-xs text-text-muted">
                                 "Create a PAT at "
                                 <a
-                                    href=move || format!("{}/-/user_settings/personal_access_tokens", if base_url.get().trim().is_empty() { GITLAB_COM } else { base_url.get().trim() })
+                                    href=Signal::derive(move || {
+                                        let current = base_url.get();
+                                        let trimmed = current.trim();
+                                        format!("{}/-/user_settings/personal_access_tokens", if trimmed.is_empty() { GITLAB_COM } else { trimmed })
+                                    })
                                     target="_blank"
                                     rel="noreferrer"
                                     class="text-primary underline"
@@ -455,7 +462,7 @@ pub fn XiaomiMimoAuthModal(
     let (sess_region, set_sess_region) = signal("cn".to_string());
     let (sess_error, set_sess_error) = signal(Option::<String>::None);
 
-    let browser_card = |on_choose: Callback<()>| {
+    let browser_card = move |on_choose: Callback<()>| {
         view! {
             <div class="bg-surface p-3 rounded-lg border border-border flex flex-col gap-2">
                 <div class="flex items-center justify-between">
@@ -662,7 +669,7 @@ pub fn ZedAuthModal(
     let _ = on_success;
     let (callback_url, set_callback_url) = signal(String::new());
     let (error, set_error) = signal(Option::<String>::None);
-    let (copied, set_copied) = signal(Option::<String>::None);
+    let copied = RwSignal::new(Option::<String>::None);
     let title = format!(
         "Connect {}",
         provider_name
@@ -751,9 +758,9 @@ pub fn ZedAuthModal(
                                     // ponytail: Copy authUrl saja (state lokal, tanpa jaringan); authUrl kosong di mode statis sehingga tombol disabled.
                                     <Button
                                         variant=ButtonVariant::Secondary
-                                        icon=move || if copied.get().as_deref() == Some("auth_url") { "check".to_string() } else { "content_copy".to_string() }
+                                        icon="content_copy".to_string()
                                         disabled=auth_url.is_empty()
-                                        onclick=Callback::new({ let u = auth_url.clone(); move |_| copy_local(&u, set_copied, "auth_url") })
+                                        onclick=Callback::new({ let u = auth_url.clone(); let rw = copied; move |_| copy_local(&u, rw, "auth_url") })
                                     >
                                         "Copy"
                                     </Button>

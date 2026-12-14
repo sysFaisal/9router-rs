@@ -199,8 +199,8 @@ pub fn ModelSelectModal(
                                             {(added_count > 0).then(|| view! { <span class="text-primary font-medium">{format!("({} selected)", added_values_now.len())}</span> })}
                                         </span>
                                         <div class="flex items-center gap-1.5">
-                                            {move || {
-                                                let added_now2 = added_store.get_value(); let unadded: Vec<ModelPreview> = vis.clone().into_iter().filter(|m| !added_now2.iter().any(|a| a == &m.value)).collect();
+                                            {let vis_a = vis.clone(); move || {
+                                                let added_now2 = added_store.get_value(); let unadded: Vec<ModelPreview> = vis_a.clone().into_iter().filter(|m| !added_now2.iter().any(|a| a == &m.value)).collect();
                                                 (!unadded.is_empty()).then(|| view! {
                                                     <button type="button" title="Select all filtered models" class="px-2 py-0.5 rounded text-[11px] font-medium bg-brand-500/10 text-primary hover:bg-brand-500/20 transition-colors cursor-pointer" on:click=move |_| {
                                                         // ponytail: aksi batch asal meneruskan ke callback pemakai — di sini emit lokal saja, tanpa API dan tanpa sukses palsu.

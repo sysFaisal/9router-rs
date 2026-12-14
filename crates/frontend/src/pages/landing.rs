@@ -1,7 +1,7 @@
 // ponytail: landing statis 1:1 dari src/app/landing/page.vue + components (Navigation,
 // HeroSection, Features, HowItWorks, FlowAnimation, GetStarted, Footer, AnimatedBackground)
-// digabung dalam satu file. Navigasi router (/dashboard) dan copy npx dibuat disabled/no-op
-// sampai router terport; tautan eksternal GitHub/NPM/README dipertahankan.
+// digabung dalam satu file. Navigasi kini nyata ke /dashboard; copy npx tetap no-op di tugas ini;
+// tautan eksternal GitHub/NPM/README dipertahankan.
 use leptos::prelude::*;
 
 // ponytail: keyframes float/dash/blob asal inline <style> di page.vue/AnimatedBackground.vue.
@@ -42,9 +42,9 @@ fn Navigation() -> impl IntoView {
     view! {
         <nav class="fixed top-0 z-50 w-full bg-[#1a1a1a]/80 backdrop-blur-md border-b border-[#3a3a3a]">
             <div class="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between">
-                // ponytail: klik logo asal router.push('/'); static preview -> no-op.
-                <button
-                    type="button"
+                // ponytail: navigasi logo kini nyata ke /.
+                <a
+                    href="/"
                     class="flex items-center gap-3 cursor-pointer bg-transparent border-none p-0"
                     aria-label="Navigate to home"
                 >
@@ -52,7 +52,7 @@ fn Navigation() -> impl IntoView {
                         <span class="material-symbols-outlined text-[20px]">"hub"</span>
                     </div>
                     <h2 class="text-white text-xl font-bold tracking-tight">"9Router"</h2>
-                </button>
+                </a>
 
                 <div class="hidden md:flex items-center gap-8">
                     <a class="text-white/70 hover:text-white text-sm font-medium transition-colors" href="#features">"Features"</a>
@@ -65,13 +65,13 @@ fn Navigation() -> impl IntoView {
                 </div>
 
                 <div class="flex items-center gap-4">
-                    // ponytail: asal router.push('/dashboard'); static preview -> disabled no-op.
-                    <button
-                        disabled
+                    // ponytail: navigasi kini nyata ke /dashboard via anchor href.
+                    <a
+                        href="/dashboard"
                         class="hidden sm:flex h-9 items-center justify-center rounded-lg px-4 bg-[#e56a4a] hover:bg-[#c24a2f] transition-all text-white text-sm font-bold shadow-[var(--shadow-soft)] hover:shadow-[var(--shadow-soft)]"
                     >
                         "Get Started"
-                    </button>
+                    </a>
                     <button
                         type="button"
                         class="md:hidden text-white p-2 -mr-2"
@@ -97,10 +97,10 @@ fn Navigation() -> impl IntoView {
                     <a class="text-white/70 hover:text-white text-sm font-medium transition-colors" href="#how-it-works" on:click=move |_| mobile_menu_open.set(false)>"How it Works"</a>
                     <a class="text-white/70 hover:text-white text-sm font-medium transition-colors" href="https://github.com/decolua/9router#readme" target="_blank" rel="noopener noreferrer">"Docs"</a>
                     <a class="text-white/70 hover:text-white text-sm font-medium transition-colors" href="https://github.com/decolua/9router" target="_blank" rel="noopener noreferrer">"GitHub"</a>
-                    // ponytail: asal router.push('/dashboard'); static preview -> disabled no-op.
-                    <button disabled class="h-9 rounded-lg bg-[#e56a4a] hover:bg-[#c24a2f] text-white text-sm font-bold">
+                    // ponytail: navigasi kini nyata ke /dashboard via anchor href.
+                    <a href="/dashboard" class="h-9 rounded-lg bg-[#e56a4a] hover:bg-[#c24a2f] text-white text-sm font-bold">
                         "Get Started"
-                    </button>
+                    </a>
                 </div>
             </div>
         </nav>
@@ -130,14 +130,14 @@ fn HeroSection() -> impl IntoView {
                 </p>
 
                 <div class="flex flex-wrap items-center justify-center gap-4 w-full">
-                    // ponytail: asal router.push('/dashboard'); static preview -> disabled no-op.
-                    <button
-                        disabled
+                    // ponytail: navigasi kini nyata ke /dashboard via anchor href.
+                    <a
+                        href="/dashboard"
                         class="h-12 px-8 rounded-lg bg-[#e56a4a] hover:bg-[#c24a2f] text-white text-base font-bold transition-all shadow-[var(--shadow-soft)] flex items-center gap-2"
                     >
                         <span class="material-symbols-outlined">"rocket_launch"</span>
                         "Get Started"
-                    </button>
+                    </a>
                     <a
                         href="https://github.com/decolua/9router"
                         target="_blank"
@@ -618,8 +618,7 @@ fn Footer() -> impl IntoView {
                     <div class="flex flex-col gap-4">
                         <h4 class="font-bold text-white">"Product"</h4>
                         <a class="text-white/60 hover:text-[#e56a4a] text-sm transition-colors" href="#features">"Features"</a>
-                        // ponytail: asal href /dashboard; static preview -> no-op.
-                        <a class="text-white/60 hover:text-[#e56a4a] text-sm transition-colors" href="#" on:click=move |ev: leptos::ev::MouseEvent| ev.prevent_default()>"Dashboard"</a>
+                        <a class="text-white/60 hover:text-[#e56a4a] text-sm transition-colors" href="/dashboard">"Dashboard"</a>
                         <a class="text-white/60 hover:text-[#e56a4a] text-sm transition-colors" href="https://github.com/decolua/9router" target="_blank" rel="noopener noreferrer">"Changelog"</a>
                     </div>
 
@@ -685,14 +684,14 @@ pub fn LandingPage() -> impl IntoView {
                                 "Join developers who are streamlining their AI integrations with 9Router. Open source and free to start."
                             </p>
                             <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
-                                // ponytail: asal router.push('/dashboard'); static preview -> disabled no-op.
+                                // ponytail: navigasi kini nyata ke /dashboard via anchor href.
                                 // ponytail: asal window.open GitHub readme; static preview -> tautan eksternal dipertahankan.
-                                <button
-                                    disabled
+                                <a
+                                    href="/dashboard"
                                     class="w-full sm:w-auto h-14 px-10 rounded-lg bg-[#e56a4a] hover:bg-[#c24a2f] text-white text-lg font-bold transition-all shadow-[var(--shadow-soft)]"
                                 >
                                     "Start Free"
-                                </button>
+                                </a>
                                 <a
                                     href="https://github.com/decolua/9router#readme"
                                     target="_blank"

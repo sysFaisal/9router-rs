@@ -61,7 +61,7 @@ pub fn ComboFormModal(
             "Create Combo".to_string()
         }
     });
-    let prefix_for_save = force_prefix.clone();
+    let prefix_for_save = StoredValue::new(force_prefix.clone());
     let force_prefix_store = StoredValue::new(force_prefix.clone());
     let validate_prefix = force_prefix.clone();
 
@@ -153,9 +153,6 @@ pub fn ComboFormModal(
                         <div class="flex max-h-[55vh] min-w-0 flex-col gap-1 overflow-y-auto sm:max-h-[350px]">
                             {models.get().into_iter().enumerate().map(|(index, model)| {
                                 let model_clone = model.clone();
-                                let model_clone_blur = model_clone.clone();
-                                let model_clone_key = model_clone.clone();
-                                let model_clone_esc = model_clone.clone();
                                 view! {
                                     <div class="group flex min-w-0 items-center gap-1.5 rounded-md bg-black/[0.02] px-2 py-1 transition-colors hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/5">
                                         <span class="text-[10px] font-medium text-text-muted w-3 text-center shrink-0">{index + 1}</span>
@@ -249,7 +246,7 @@ pub fn ComboFormModal(
                         <span class="material-symbols-outlined text-[16px]">"add"</span>
                         "Add Model"
                     </button>
-                    {model_picker.map(|f| f.run())}
+                    {model_picker.clone().map(|f| f.run())}
                 </div>
 
                 <div class="flex flex-col gap-2 pt-1 sm:flex-row">
@@ -262,7 +259,7 @@ pub fn ComboFormModal(
                             // ponytail: Save asal meneruskan pilihan ke callback pemakai (tanpa jaringan langsung di file ini) — dipertahankan sebagai emit `save` lokal; pemakai statis tidak menyimpan apa pun.
                             if validate.with_value(|f| f(&name.get())) {
                                 if let Some(cb) = save {
-                                    cb.run(ComboFormSave { name: format!("{}{}", prefix_for_save, name.get().trim()), models: models.get() });
+                                    cb.run(ComboFormSave { name: format!("{}{}", prefix_for_save.get_value(), name.get().trim()), models: models.get() });
                                 }
                             }
                         })

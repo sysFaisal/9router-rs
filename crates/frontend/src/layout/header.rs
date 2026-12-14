@@ -1,5 +1,9 @@
 use leptos::prelude::*;
-use leptos_router::{components::A, hooks::use_location};
+use leptos_router::{
+    components::A,
+    hooks::{use_location, use_navigate},
+};
+use serde_json::json;
 
 use crate::layout::auth_layout::PreviewThemeToggle;
 use crate::layout::sidebar::PreviewButton;
@@ -304,14 +308,41 @@ pub fn Header(
 
     let page_info = Memo::new(move |_| get_page_info(&pathname.get()));
 
-    // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-    const PREVIEW_DISPLAY_NAME: &str = "";
-    const PREVIEW_LOGIN_METHOD: &str = "";
-    let display_name = PREVIEW_DISPLAY_NAME;
-    let login_method = PREVIEW_LOGIN_METHOD;
+    // ponytail: display_name/login_method dari GET /api/auth/status nyata; gagal -> tetap kosong.
+    let display_name = RwSignal::new(String::new());
+    let login_method = RwSignal::new(String::new());
+    // ponytail: salinan view (Copy) agar tangkapan spawn tidak merusak Fn pada <Show>.
+    let (v_display_name, v_login_method) = (display_name, login_method);
 
-    // ponytail: logout asal fetch POST /api/auth/logout + redirect -> no-op lokal; tanpa jaringan, tanpa simpan/redirect kredensial.
-    let handle_logout = Callback::new(move |_| {});
+    let status_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if status_fired.get_untracked() {
+            return;
+        }
+        status_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/api/auth/status").await {
+                display_name.set(v["displayName"].as_str().unwrap_or("").to_string());
+                login_method.set(v["loginMethod"].as_str().unwrap_or("").to_string());
+            }
+        });
+    });
+
+    // ponytail: logout POST /api/auth/logout nyata lalu navigasi /login apa pun hasilnya.
+    let navigate = StoredValue::new(use_navigate());
+    let logging_out = RwSignal::new(false);
+    let handle_logout = Callback::new(move |_| {
+        if logging_out.get_untracked() {
+            return;
+        }
+        logging_out.set(true);
+        let navigate = navigate.get_value();
+        leptos::task::spawn_local(async move {
+            let _ = crate::api::post_json("/api/auth/logout", &json!({})).await;
+            logging_out.set(false);
+            let _ = navigate("/login", Default::default());
+        });
+    });
 
     let (donate_open, set_donate_open) = signal(false);
     let (changelog_open, set_changelog_open) = signal(false);
@@ -447,18 +478,19 @@ pub fn Header(
 
             <div class="flex items-center gap-1.5 shrink-0">
                 <Show when=move || {
-                    !display_name.is_empty() && (login_method == "OIDC" || login_method == "SAML")
+                    !v_display_name.get().is_empty()
+                        && (v_login_method.get() == "OIDC" || v_login_method.get() == "SAML")
                 }>
                     <div
                         class="hidden sm:flex h-9 items-center max-w-[220px] px-3 rounded-full lg-inset text-xs text-text-muted truncate"
-                        title=display_name
+                        title=move || v_display_name.get()
                     >
                         <span aria-hidden="true" class="material-symbols-outlined mr-1.5 text-primary" style="font-size: 14px">
                             person
                         </span>
-                        <span class="truncate">{display_name}</span>
+                        <span class="truncate">{move || v_display_name.get()}</span>
                         <span class="ml-2 shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">
-                            {login_method}
+                            {move || v_login_method.get()}
                         </span>
                     </div>
                 </Show>
@@ -640,7 +672,7 @@ pub fn PreviewHeaderLanguage() -> impl IntoView {
 
 /// Stub lokal `HeaderMenu.vue` (grid_view → Change Log / Shutdown / Logout), inert.
 ///
-/// ponytail: shutdown asal fetch POST /api/version/shutdown -> no-op lokal; ConfirmModal dipertahankan tanpa jaringan, tanpa toast sukses palsu. Fokus keyboard (arrow/Home/End) dan close-on-outside asal belum diport — menu tertutup saat item diklik atau tombol trigger diklik lagi.
+/// ponytail: shutdown kini memanggil POST /api/version/shutdown nyata; tanpa toast sukses palsu. Fokus keyboard (arrow/Home/End) dan close-on-outside asal belum diport — menu tertutup saat item diklik atau tombol trigger diklik lagi.
 #[component]
 pub fn PreviewHeaderMenu(
     #[prop(optional, into)] on_logout: Option<Callback<()>>,
@@ -648,12 +680,19 @@ pub fn PreviewHeaderMenu(
 ) -> impl IntoView {
     let (is_open, set_is_open) = signal(false);
     let (shutdown_open, set_shutdown_open) = signal(false);
-    let (is_shutting_down, _set_is_shutting_down) = signal(false);
+    let (is_shutting_down, set_is_shutting_down) = signal(false);
 
     let close = Callback::new(move |_| set_is_open.set(false));
     let handle_shutdown = Callback::new(move |_| {
-        _set_is_shutting_down.set(false);
-        set_shutdown_open.set(false);
+        if is_shutting_down.get_untracked() {
+            return;
+        }
+        set_is_shutting_down.set(true);
+        leptos::task::spawn_local(async move {
+            let _ = crate::api::post_json("/api/version/shutdown", &json!({})).await;
+            set_is_shutting_down.set(false);
+            set_shutdown_open.set(false);
+        });
     });
     let handle_logout = Callback::new(move |_| {
         set_is_open.set(false);

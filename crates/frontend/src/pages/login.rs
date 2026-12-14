@@ -1,8 +1,9 @@
-// ponytail: login statis 1:1 dari src/app/login/page.vue. Asal memakai Card/Button/Input
-// shared; kelas yang sama dipakai langsung di sini sampai komponen shared terport.
-// handleLogin/handleSetNewPassword/handleOidcLogin/handleSamlLogin dibuat disabled/no-op;
-// password hanya signal lokal, tidak dikirim/disimpan. State preview asal dipertahankan.
+// ponytail: login 1:1 dari src/app/login/page.vue, dihubungkan ke /api/auth/*.
+// handleSetNewPassword/handleOidcLogin/handleSamlLogin tetap disabled/no-op;
+// password hanya signal lokal sesaat untuk POST, tidak disimpan JS.
 use leptos::prelude::*;
+use leptos_router::hooks::use_navigate;
+use serde_json::json;
 
 // ponytail: konstanta preview lokal menggantikan ref asal.
 const CARD_CLASS: &str = "lg-surface rounded-[18px] p-6";
@@ -44,26 +45,29 @@ fn PasswordInput(
 
 #[component]
 pub fn LoginPage() -> impl IntoView {
-    // ponytail: state preview asal (ref) dipertahankan sebagai konstanta/signal lokal.
-    let password = RwSignal::new(String::new()); // ponytail: hanya signal lokal, tidak disimpan/dikirim.
+    let password = RwSignal::new(String::new()); // ponytail: hanya signal lokal sesaat, tidak disimpan.
     let new_password = RwSignal::new(String::new()); // ponytail: hanya signal lokal, tidak disimpan/dikirim.
     let error = RwSignal::new(String::new());
     let reset_hint = RwSignal::new(String::new());
     let retry_after = RwSignal::new(0);
-    let loading = RwSignal::new(false);
+    let submitting = RwSignal::new(false);
+    let loading = RwSignal::new(true);
     let must_change = RwSignal::new(false);
-    let has_password = RwSignal::new(true);
+    let has_password = RwSignal::new(false);
     let auth_mode = RwSignal::new("password".to_string());
     let sso_type = RwSignal::new("oidc".to_string());
     let oidc_configured = RwSignal::new(false);
     let saml_configured = RwSignal::new(false);
+    // ponytail: salinan Copy untuk view agar tangkapan spawn/submit tidak merusak Fn pada <Show>.
+    let (v_password, v_new_password, v_error, v_reset_hint, v_retry_after, v_submitting, v_loading, v_must_change, v_has_password, v_auth_mode, v_sso_type, v_oidc_configured, v_saml_configured) =
+        (password, new_password, error, reset_hint, retry_after, submitting, loading, must_change, has_password, auth_mode, sso_type, oidc_configured, saml_configured);
 
     let is_sso_enabled =
-        Signal::derive(move || ["sso", "oidc", "saml", "both"].contains(&auth_mode.get().as_str()));
+        Signal::derive(move || ["sso", "oidc", "saml", "both"].contains(&v_auth_mode.get().as_str()));
     let active_sso_type = Signal::derive(move || {
-        let t = sso_type.get();
+        let t = v_sso_type.get();
         if t.is_empty() {
-            if auth_mode.get() == "saml" {
+            if v_auth_mode.get() == "saml" {
                 "saml".to_string()
             } else {
                 "oidc".to_string()
@@ -73,14 +77,14 @@ pub fn LoginPage() -> impl IntoView {
         }
     });
     let saml_available = Signal::derive(move || {
-        is_sso_enabled.get() && active_sso_type.get() == "saml" && saml_configured.get()
+        is_sso_enabled.get() && active_sso_type.get() == "saml" && v_saml_configured.get()
     });
     let oidc_available = Signal::derive(move || {
-        is_sso_enabled.get() && active_sso_type.get() == "oidc" && oidc_configured.get()
+        is_sso_enabled.get() && active_sso_type.get() == "oidc" && v_oidc_configured.get()
     });
     let sso_available = Signal::derive(move || saml_available.get() || oidc_available.get());
     let password_available = Signal::derive(move || {
-        let mode = auth_mode.get();
+        let mode = v_auth_mode.get();
         mode == "sso" || mode == "both" || !sso_available.get() || mode == "password"
     });
 
@@ -94,19 +98,38 @@ pub fn LoginPage() -> impl IntoView {
         }
     });
 
-    // ponytail: handleLogin/handleSetNewPassword asal memanggil API — disabled/no-op di slice statis.
-    // ponytail: handleOidcLogin/handleSamlLogin asal redirect SSO — no-op di slice statis.
-    let _ = (
-        password,
-        new_password,
-        error,
-        reset_hint,
-        retry_after,
-        loading,
-    );
+    // ponytail: handleSetNewPassword/handleOidcLogin/handleSamlLogin tetap no-op di slice ini.
+    let navigate = StoredValue::new(use_navigate());
+
+    // Mount: ambil status auth nyata; gagal apa pun tetap di form dengan default has_password=false.
+    // ponytail: binding asli hanya untuk spawn; view memakai salinan v_* sehingga <Show> tetap Fn.
+    let mount_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if mount_fired.get_untracked() {
+            return;
+        }
+        mount_fired.set(true);
+        let (hp, am, st, oc, sc, err, ld) =
+            (has_password, auth_mode, sso_type, oidc_configured, saml_configured, error, loading);
+        leptos::task::spawn_local(async move {
+            match crate::api::get_json("/api/auth/status").await {
+                Ok(v) => {
+                    hp.set(v["hasPassword"].as_bool().unwrap_or(false));
+                    am.set(v["authMode"].as_str().unwrap_or("password").to_string());
+                    st.set(v["ssoType"].as_str().unwrap_or("oidc").to_string());
+                    oc.set(v["oidcConfigured"].as_bool().unwrap_or(false));
+                    sc.set(v["samlConfigured"].as_bool().unwrap_or(false));
+                }
+                Err(_) => {
+                    err.set("Tidak dapat terhubung ke server.".to_string());
+                }
+            }
+            ld.set(false);
+        });
+    });
 
     view! {
-        <Show when=move || !has_password.get() fallback=move || view! {
+        <Show when=move || !v_has_password.get() && !v_loading.get() fallback=move || view! {
             <div class="min-h-dvh flex items-center justify-center bg-bg lg-stage lg-app-shell p-4 relative overflow-hidden">
                 <div class="lg-ambient" aria-hidden="true">
                     <span class="lg-blob lg-blob-1" />
@@ -120,7 +143,7 @@ pub fn LoginPage() -> impl IntoView {
                     </div>
 
                     <div class=CARD_CLASS>
-                        <Show when=move || must_change.get() fallback=move || view! {
+                        <Show when=move || v_must_change.get() fallback=move || view! {
                             <div class="flex flex-col gap-4">
                                 // ponytail: tombol SAML asal redirect SSO; static preview -> disabled no-op.
                                 <Show when=move || saml_available.get()>
@@ -149,14 +172,58 @@ pub fn LoginPage() -> impl IntoView {
                                 </Show>
 
                                 <Show when=move || password_available.get() fallback=move || view! {
-                                    <Show when=move || !error.get().is_empty()>
-                                        <p role="alert" class="text-xs text-red-700 dark:text-red-400">{move || error.get()}</p>
+                                    <Show when=move || !v_error.get().is_empty()>
+                                        <p role="alert" class="text-xs text-red-700 dark:text-red-400">{move || v_error.get()}</p>
                                     </Show>
                                 }>
                                     <form
                                         class="flex flex-col gap-4"
-                                        on:submit=move |ev: leptos::ev::SubmitEvent| ev.prevent_default()
+                                        on:submit=move |ev: leptos::ev::SubmitEvent| {
+                                            ev.prevent_default();
+                                            if submitting.get_untracked() {
+                                                return;
+                                            }
+                                            submitting.set(true);
+                                            error.set(String::new());
+                                            let navigate = navigate.get_value();
+                                            leptos::task::spawn_local(async move {
+                                                match crate::api::post_json(
+                                                    "/api/auth/login",
+                                                    &json!({ "password": password.get_untracked() }),
+                                                )
+                                                .await
+                                                {
+                                                    Ok(_) => {
+                                                        let _ = navigate("/dashboard", Default::default());
+                                                    }
+                                                    Err(crate::api::ApiError::Network(_)) => {
+                                                        error.set("Tidak dapat terhubung ke server.".to_string());
+                                                    }
+                                                    Err(crate::api::ApiError::Status(code, body)) => {
+                                                        let parsed: serde_json::Value =
+                                                            serde_json::from_str(&body).unwrap_or(serde_json::json!({}));
+                                                        error.set(
+                                                            parsed["error"]
+                                                                .as_str()
+                                                                .unwrap_or("Login gagal.")
+                                                                .to_string(),
+                                                        );
+                                                        if code == 429 {
+                                                            retry_after
+                                                                .set(parsed["retryAfter"].as_i64().unwrap_or(0));
+                                                        }
+                                                    }
+                                                    Err(e) => {
+                                                        error.set(e.to_string());
+                                                    }
+                                                }
+                                                submitting.set(false);
+                                            });
+                                        }
                                     >
+                                        <Show when=move || !v_error.get().is_empty()>
+                                            <p role="alert" class="text-xs text-red-700 dark:text-red-400">{move || v_error.get()}</p>
+                                        </Show>
                                         <Show when=move || is_sso_enabled.get() && !sso_available.get()>
                                             <p class="text-xs text-amber-700 dark:text-amber-400 text-center">
                                                 {move || if active_sso_type.get() == "saml" { "SAML SSO" } else { "OIDC" }}
@@ -164,7 +231,7 @@ pub fn LoginPage() -> impl IntoView {
                                             </p>
                                         </Show>
 
-                                        <Show when=move || auth_mode.get() == "both" && sso_available.get()>
+                                        <Show when=move || v_auth_mode.get() == "both" && sso_available.get()>
                                             <p class="text-xs text-text-muted text-center">
                                                 "Password and "
                                                 {move || if active_sso_type.get() == "saml" { "SAML SSO" } else { "OIDC" }}
@@ -178,16 +245,16 @@ pub fn LoginPage() -> impl IntoView {
                                                 input_id="login-password"
                                                 autocomplete="current-password"
                                                 placeholder="Enter password"
-                                                value=password
+                                                value=v_password
                                             />
-                                            <Show when=move || retry_after.get() != 0>
+                                            <Show when=move || v_retry_after.get() != 0>
                                                 <p role="status" class="text-xs text-amber-700 dark:text-amber-400">
                                                     "Locked. Retry in "
-                                                    <span class="font-mono">{move || retry_after.get()}"s"</span>
+                                                    <span class="font-mono">{move || v_retry_after.get()}"s"</span>
                                                     "."
                                                 </p>
                                             </Show>
-                                            <Show when=move || !reset_hint.get().is_empty()>
+                                            <Show when=move || !v_reset_hint.get().is_empty()>
                                                 <p class="text-xs text-text-muted">
                                                     "Forgot password? Open "
                                                     <code class="bg-sidebar px-1 rounded">"9router"</code>
@@ -200,16 +267,15 @@ pub fn LoginPage() -> impl IntoView {
                                             </Show>
                                         </div>
 
-                                        // ponytail: Login asal mengirim password lewat API; static preview -> disabled no-op.
-                                        <button type="submit" disabled class=BTN_PRIMARY_CLASS>
-                                            {move || if retry_after.get() > 0 { format!("Wait {}s", retry_after.get()) } else { "Login".to_string() }}
+                                        <button type="submit" disabled=move || v_submitting.get() class=BTN_PRIMARY_CLASS>
+                                            {move || if v_retry_after.get() > 0 { format!("Wait {}s", v_retry_after.get()) } else { "Login".to_string() }}
                                         </button>
 
                                         <p class="text-xs text-center text-text-muted mt-2">
                                             "Default password is "
                                             <code class="bg-sidebar px-1 rounded">"123456"</code>
                                         </p>
-                                        <Show when=move || !has_password.get()>
+                                        <Show when=move || !v_has_password.get()>
                                             <p class="text-xs text-center text-amber-700 dark:text-amber-400">
                                                 "Security risk: no password set. You will be asked to set one when logging in remotely."
                                             </p>
@@ -230,7 +296,7 @@ pub fn LoginPage() -> impl IntoView {
                                     input_id="login-new-password"
                                     autocomplete="new-password"
                                     placeholder="Enter new password"
-                                    value=new_password
+                                    value=v_new_password
                                 />
                                 // ponytail: Set password asal mengirim password baru lewat API; static preview -> disabled no-op.
                                 <button type="submit" disabled class=BTN_PRIMARY_CLASS>

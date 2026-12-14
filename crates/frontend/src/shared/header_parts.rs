@@ -1,5 +1,6 @@
 // ponytail: port 1:1 dari src/shared/components/HeaderMenu.vue, HeaderLanguage.vue, LanguageSwitcher.vue, NineRemoteButton.vue, dan NineRemotePromoModal.vue. Shutdown asal fetch /api/version/shutdown -> no-op lokal (ConfirmModal dipertahankan, tanpa jaringan); pilihan bahasa hanya state lokal/emit (getPreferredLocale hanya baca preferensi lokal, tanpa panggilan jaringan dan tanpa ganti documentElement.lang); CTA Get 9Remote asal membuka https://9remote.cc -> disabled/no-op berponytail (tanpa navigasi browser). Fokus keyboard (arrow/Home/End) dan close-on-outside asal belum diport — menu tertutup saat item diklik atau tombol trigger diklik lagi; Escape/backdrop-focus-trap dari Modal L1 mengikuti batas L1.
 use leptos::prelude::*;
+use leptos::tachys::dom::document;
 
 use super::confirm_modal::ConfirmModal;
 use super::modal::{Modal, ModalSize};
@@ -193,14 +194,18 @@ fn get_preferred_locale() -> String {
 }
 
 fn read_local_pref(key: &str) -> Option<String> {
-    let window = web_sys::window()?;
-    let storage = window.local_storage().ok()??;
-    storage.get_item(key).ok().flatten()
+    // ponytail: web_sys Storage feature tidak aktif di crate ini (leptos::web_sys re-export tanpa feature Storage) — baca lewat js_sys Reflect agar tetap tanpa dependensi baru; ganti panggilan Storage langsung bila feature diaktifkan.
+    let global = leptos::web_sys::window()?;
+    let storage = leptos::web_sys::js_sys::Reflect::get(global.as_ref(), &leptos::web_sys::js_sys::JsString::from("localStorage").into()).ok()?;
+    let value = leptos::web_sys::js_sys::Reflect::get(&storage, &leptos::web_sys::js_sys::JsString::from(key).into()).ok()?;
+    value.as_string()
 }
 
 fn read_cookie(name: &str) -> Option<String> {
-    let doc = leptos::document();
-    let cookie = doc.cookie().ok()?;
+    // ponytail: web_sys Document::cookie feature tidak aktif — baca lewat js_sys Reflect; ganti panggilan langsung bila feature diaktifkan.
+    let doc = document();
+    let value = leptos::web_sys::js_sys::Reflect::get(doc.as_ref(), &leptos::web_sys::js_sys::JsString::from("cookie").into()).ok()?;
+    let cookie = value.as_string()?;
     let prefix = format!("{name}=");
     cookie
         .split(';')
@@ -447,7 +452,7 @@ pub fn LanguageSwitcher(
             close_with_locale(&next);
         }
     };
-    let handle_set_locale = std::rc::Rc::new(handle_set_locale);
+    let handle_set_locale = std::sync::Arc::new(handle_set_locale);
 
     let trigger_click = {
         let on_update_cb = on_update_open;
@@ -467,7 +472,7 @@ pub fn LanguageSwitcher(
 
     view! {
         <div class=class.unwrap_or_default()>
-            {!hide_trigger.then(|| {
+            {(!hide_trigger).then(|| {
                 let handle = handle_set_locale.clone();
                 let _ = handle;
                 view! {
@@ -576,7 +581,7 @@ pub fn HeaderLanguage(
             hide_trigger=true
             open=open
             locale=current.get_untracked()
-            on_change=on_change
+            on_change=on_change.unwrap_or_else(|| Callback::new(|_| {}))
             on_close=Callback::new(move |next: String| {
                 set_open.set(false);
                 set_current.set(next);
