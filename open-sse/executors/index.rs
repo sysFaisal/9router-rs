@@ -69,6 +69,16 @@ pub mod kimchi;
 #[path = "minimax-code.rs"]
 pub mod minimax_code;
 
+#[path = "vertex.rs"]
+pub mod vertex;
+
+#[path = "commandcode.rs"]
+pub mod commandcode;
+
+// proxyFetch, tokenRefresh, dan commandCodeHeaders terdaftar sekali
+// di crate root (`open_sse_utils_proxy_fetch`,
+// `open_sse_services_token_refresh`, `open_sse_shared_command_code_headers`).
+
 pub use base::BaseExecutor;
 pub use default_executor::DefaultExecutor;
 pub use ollama_local::OllamaLocalExecutor;
@@ -82,6 +92,8 @@ pub use chatgpt::ChatGptExecutor;
 pub use iflow::IFlowExecutor;
 pub use kimchi::KimchiExecutor;
 pub use minimax_code::MinimaxCodeExecutor;
+pub use vertex::VertexExecutor;
+pub use commandcode::CommandCodeExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -104,6 +116,9 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "kimchi",
     "minimax-code",
     "minimax-code-global",
+    "vertex",
+    "vertex-partner",
+    "commandcode",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -141,6 +156,12 @@ pub enum Executor {
     MinimaxCode(MinimaxCodeExecutor),
     /// `new MinimaxCodeExecutor("minimax-code-global")` (index.js).
     MinimaxCodeGlobal(MinimaxCodeExecutor),
+    /// `new VertexExecutor("vertex")` (index.js).
+    Vertex(VertexExecutor),
+    /// `new VertexExecutor("vertex-partner")` (index.js).
+    VertexPartner(VertexExecutor),
+    /// `new CommandCodeExecutor()` (index.js).
+    CommandCode(CommandCodeExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -162,6 +183,9 @@ impl Executor {
             Executor::Kimchi(e) => e.get_provider(),
             Executor::MinimaxCode(e) => e.get_provider(),
             Executor::MinimaxCodeGlobal(e) => e.get_provider(),
+            Executor::Vertex(e) => e.get_provider(),
+            Executor::VertexPartner(e) => e.get_provider(),
+            Executor::CommandCode(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -186,6 +210,9 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Kimchi(e) => e.execute_streaming(req).await,
             Executor::MinimaxCode(e) => e.execute_streaming(req).await,
             Executor::MinimaxCodeGlobal(e) => e.execute_streaming(req).await,
+            Executor::Vertex(e) => e.execute_streaming(req).await,
+            Executor::VertexPartner(e) => e.execute_streaming(req).await,
+            Executor::CommandCode(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -208,6 +235,9 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Kimchi(e) => e.execute_json(req).await,
             Executor::MinimaxCode(e) => e.execute_json(req).await,
             Executor::MinimaxCodeGlobal(e) => e.execute_json(req).await,
+            Executor::Vertex(e) => e.execute_json(req).await,
+            Executor::VertexPartner(e) => e.execute_json(req).await,
+            Executor::CommandCode(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -232,6 +262,9 @@ pub fn get_executor(provider: &str) -> Executor {
         "kimchi" => Executor::Kimchi(KimchiExecutor::new()),
         "minimax-code" => Executor::MinimaxCode(MinimaxCodeExecutor::new("minimax-code")),
         "minimax-code-global" => Executor::MinimaxCodeGlobal(MinimaxCodeExecutor::new("minimax-code-global")),
+        "vertex" => Executor::Vertex(VertexExecutor::new("vertex")),
+        "vertex-partner" => Executor::VertexPartner(VertexExecutor::new("vertex-partner")),
+        "commandcode" => Executor::CommandCode(CommandCodeExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah
