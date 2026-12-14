@@ -65,6 +65,8 @@ pub mod open_sse_utils_codebuddy_stream;
 pub mod open_sse_utils_stream_helpers;
 #[path = "../open-sse/providers/shared.rs"]
 pub mod open_sse_providers_shared;
+#[path = "../open-sse/shared/zedAuth.rs"]
+pub mod open_sse_shared_zed_auth;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
 
