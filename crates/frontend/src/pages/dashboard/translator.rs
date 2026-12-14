@@ -171,6 +171,10 @@ pub fn TranslatorPage() -> impl IntoView {
                 let id_copy = id_str.clone();
                 let id_fmt = id_str.clone();
                 let id_tgl = id_str.clone();
+                let id_tgl_aria = id_tgl.clone();
+                let id_tgl_icon = id_tgl.clone();
+                let id_key_btn = id_str.clone();
+                let id_key_panel = id_str.clone();
                 let action = get_action(step.id);
                 let data_lang = if step.lang == "text" { "plaintext" } else { "json" };
                 view! {
@@ -179,7 +183,7 @@ pub fn TranslatorPage() -> impl IntoView {
                             <div class="flex items-center justify-between">
                                 <button
                                     type="button"
-                                    aria-expanded=move || expanded.with(|e| e.contains(&id_tgl))
+                                    aria-expanded=move || expanded.with(|e| e.contains(&id_tgl_aria))
                                     class="flex items-center gap-2 flex-1 text-left group"
                                     on:click={
                                         let id_tgl2 = id_tgl.clone();
@@ -195,7 +199,7 @@ pub fn TranslatorPage() -> impl IntoView {
                                     }
                                 >
                                     <span class="material-symbols-outlined text-[20px] text-text-muted group-hover:text-primary transition-colors">
-                                        {move || if expanded.with(|e| e.contains(&id_tgl)) { "expand_more" } else { "chevron_right" }}
+                                        {move || if expanded.with(|e| e.contains(&id_tgl_icon)) { "expand_more" } else { "chevron_right" }}
                                     </span>
                                     <span class="text-xs font-mono text-text-muted w-4">{step.id.to_string()}</span>
                                     <h3 class="text-sm font-semibold text-text-main">{step.label}</h3>
@@ -209,7 +213,7 @@ pub fn TranslatorPage() -> impl IntoView {
                                 </button>
                                 <div class="flex gap-1 shrink-0">
                                     {move || {
-                                        if expanded.with(|e| e.contains(&id_key)) {
+                                        if expanded.with(|e| e.contains(&id_key_btn)) {
                                             None
                                         } else {
                                             let mut v = Vec::new();
@@ -228,13 +232,13 @@ pub fn TranslatorPage() -> impl IntoView {
                             </div>
 
                             {move || {
-                                if !expanded.with(|e| e.contains(&id_key.clone())) {
+                                if !expanded.with(|e| e.contains(&id_key_panel.clone())) {
                                     None
                                 } else {
-                                    let id_k = id_key.clone();
+                                    let id_k = id_key_panel.clone();
                                     let id_c = id_copy.clone();
                                     let id_f = id_fmt.clone();
-                                    let content = content_of(&id_key);
+                                    let content = content_of(&id_key_panel);
                                     let lines = line_numbers(&content);
                                     let action_btn = action.map(|(label, icon)| {
                                         view! { <Btn size=BtnSize::Sm icon=icon.to_string() disabled=true>{label}</Btn> }

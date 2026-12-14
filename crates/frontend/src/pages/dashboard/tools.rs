@@ -105,7 +105,7 @@ pub(crate) fn ToolImage(
     let alt2 = alt.clone();
     view! {
         <Show when=move || !failed.get() fallback=|| view! { <span class="material-symbols-outlined text-[28px] text-primary">"terminal"</span> }>
-            <img src=src2 alt=alt2 width=size height=size class=cls2 loading="lazy" decoding="async" on:error=move |_| set_failed.set(true) />
+            <img src=src2.clone() alt=alt2.clone() width=size height=size class=cls2.clone() loading="lazy" decoding="async" on:error=move |_| set_failed.set(true) />
         </Show>
     }
 }

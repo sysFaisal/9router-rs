@@ -8,18 +8,47 @@
 
 use leptos::prelude::*;
 
+pub mod basic_chat;
+pub mod cli_tools;
 pub mod combos;
+pub mod console_log;
+pub mod endpoint;
+pub mod media_providers;
+pub mod mitm;
 pub mod overview;
+pub mod profile;
 pub mod provider_detail;
 pub mod provider_new;
 pub mod providers;
+pub mod proxy_pools;
+pub mod pxpipe;
+pub mod quota;
+pub mod settings;
+pub mod skills;
+pub mod token_saver;
+pub mod tools;
+pub mod translator;
 pub mod usage;
 
+pub use basic_chat::BasicChatPage;
+pub use cli_tools::{CliToolDetailPage, CliToolsPage};
 pub use combos::CombosPage;
+pub use console_log::ConsoleLogPage;
+pub use endpoint::EndpointPage;
+pub use media_providers::{MediaComboPage, MediaProviderDetailPage, MediaProvidersPage};
+pub use mitm::MitmPage;
 pub use overview::DashboardOverviewPage;
+pub use profile::ProfilePage;
 pub use provider_detail::ProviderDetailPage;
 pub use provider_new::ProviderNewPage;
 pub use providers::ProvidersPage;
+pub use proxy_pools::ProxyPoolsPage;
+pub use pxpipe::PxpipePage;
+pub use quota::QuotaPage;
+pub use settings::{PricingPage, SettingsPage};
+pub use skills::SkillsPage;
+pub use token_saver::TokenSaverPage;
+pub use translator::TranslatorPage;
 pub use usage::UsagePage;
 
 // ---------------------------------------------------------------------------
@@ -3487,6 +3516,8 @@ pub(crate) fn ProviderCard(
     #[prop(default = false)] all_disabled: bool,
     #[prop(default = false)] show_toggle: bool,
     #[prop(default = String::new(), into)] badge_label: String,
+    #[prop(default = Vec::new())] conn_ids: Vec<String>,
+    #[prop(default = Callback::new(|_| {}))] on_toggle_success: Callback<()>,
 ) -> impl IntoView {
     let bg = icon_bg(entry.color);
     let fb = entry.text_icon.to_string();
@@ -3501,7 +3532,7 @@ pub(crate) fn ProviderCard(
     } else {
         String::new()
     };
-    let (checked, _set_checked) = signal(!all_disabled);
+    let (checked, set_checked) = signal(!all_disabled);
     let has_badge = !badge_label.is_empty();
     let badge_txt = badge_label.clone();
     view! {
@@ -3547,8 +3578,25 @@ pub(crate) fn ProviderCard(
             </a>
             {show_toggle.then(|| view! {
                 <div class="absolute right-3 top-1/2 z-10 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                    // ponytail: toggle provider asal memanggil API; static preview -> state lokal saja.
-                    <ToggleBtn checked=checked small=true title=if all_disabled { "Enable provider".to_string() } else { "Disable provider".to_string() } />
+                    // ponytail: toggle kartu kini nyata per connection dengan rollback checked.
+                    <ToggleBtn checked=checked small=true title=if all_disabled { "Enable provider".to_string() } else { "Disable provider".to_string() } on_change=Callback::new(move |v: bool| {
+                        let old = checked.get_untracked();
+                        set_checked.set(v);
+                        if conn_ids.is_empty() {
+                            return;
+                        }
+                        let ids = conn_ids.clone();
+                        leptos::task::spawn_local(async move {
+                            for id in &ids {
+                                let result = crate::api::put_json(&format!("/api/connections/{id}"), &serde_json::json!({"isActive": v})).await;
+                                if result.is_err() {
+                                    set_checked.set(old);
+                                    return;
+                                }
+                            }
+                            on_toggle_success.run(());
+                        });
+                    }) />
                 </div>
             })}
         </div>
