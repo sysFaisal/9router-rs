@@ -10,3 +10,5 @@ pub mod claude_to_openai;
 pub mod openai_to_claude;
 #[path = "gemini-to-openai.rs"]
 pub mod gemini_to_openai;
+#[path = "openai-to-gemini.rs"]
+pub mod openai_to_gemini;
