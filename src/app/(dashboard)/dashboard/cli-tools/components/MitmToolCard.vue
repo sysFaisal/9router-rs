@@ -1,8 +1,10 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/MitmToolCard.js. Status MITM statis Server off / DNS off; Start/Stop DNS asal memanggil API + menulis hosts — dibuat disabled/no-op di slice statis (jangan spawn, jangan sukses palsu). TOOL_HOSTS disalin lokal dari shared/constants/mitmToolHosts.js asal. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/MitmToolCard.js. Mappings GET|PUT /api/cli-tools/antigravity-mitm/alias nyata; DNS PATCH /api/cli-tools/antigravity-mitm nyata (error server ditampilkan). TOOL_HOSTS disalin lokal dari shared/constants/mitmToolHosts.js asal. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Badge from "@/shared/components/Badge.vue";
+import Button from "@/shared/components/Button.vue";
+import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 
@@ -45,28 +47,112 @@ const props = defineProps({
   cloudEnabled: { type: Boolean, default: false },
 });
 
-defineEmits(["toggle", "dnsChange"]);
+const emit = defineEmits(["toggle", "dnsChange"]);
 
 const modelMappings = ref({});
 const modalOpen = ref(false);
 const currentEditingAlias = ref("");
+const loading = ref(false);
+const warning = ref(null);
+const showPasswordModal = ref(false);
+const sudoPassword = ref("");
+const pendingDnsAction = ref(null);
+const modalError = ref(null);
 
 const mitmHosts = computed(() => TOOL_HOSTS[props.tool.id] || []);
 const catalogModelCount = computed(() => previewModels.length);
+const canRunWithoutPassword = computed(() => props.isWin || props.hasCachedPassword || props.needsSudoPassword === false);
 
-// ponytail: Start/Stop DNS asal memanggil API + menulis /etc/hosts — disabled/no-op di slice statis.
-function noopServerAction() {}
+async function loadSavedMappings() {
+  try {
+    const res = await fetch(`/api/cli-tools/antigravity-mitm/alias?tool=${props.tool.id}`, { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Object.keys(data.aliases || {}).length > 0) modelMappings.value = data.aliases;
+  } catch { /* ignore seperti asal */ }
+}
+
+async function saveMappings(mappings) {
+  try {
+    await fetch("/api/cli-tools/antigravity-mitm/alias", {
+      method: "PUT", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: props.tool.id, mappings }),
+    });
+  } catch { /* ignore seperti asal */ }
+}
+
+watch(() => props.isExpanded, (open) => { if (open) loadSavedMappings(); });
 
 function openModelPicker(alias) {
   currentEditingAlias.value = alias;
   modalOpen.value = true;
 }
 function pickPreviewModel(model) {
-  if (currentEditingAlias.value) modelMappings.value = { ...modelMappings.value, [currentEditingAlias.value]: model.value };
+  if (!currentEditingAlias.value) return;
+  const updated = { ...modelMappings.value, [currentEditingAlias.value]: model.value };
+  modelMappings.value = updated;
+  saveMappings(updated);
   modalOpen.value = false;
 }
 function setMapping(alias, value) {
   modelMappings.value = { ...modelMappings.value, [alias]: value };
+}
+function handleMappingBlur(alias, value) {
+  saveMappings({ ...modelMappings.value, [alias]: value });
+}
+function clearMapping(alias) {
+  setMapping(alias, "");
+  saveMappings({ ...modelMappings.value, [alias]: "" });
+}
+
+async function doDnsAction(action, password) {
+  loading.value = true;
+  warning.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/antigravity-mitm", {
+      method: "PATCH", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: props.tool.id, action, sudoPassword: password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Failed to toggle DNS");
+    if (action === "enable") warning.value = `Restart ${props.tool.name} to apply changes`;
+    showPasswordModal.value = false;
+    sudoPassword.value = "";
+    emit("dnsChange", data);
+  } catch (e) {
+    warning.value = e?.message || "Failed to toggle DNS";
+  } finally {
+    loading.value = false;
+    pendingDnsAction.value = null;
+  }
+}
+
+function handleDnsToggle() {
+  if (!props.serverRunning) return;
+  const action = props.dnsActive ? "disable" : "enable";
+  if (canRunWithoutPassword.value) {
+    doDnsAction(action, "");
+  } else {
+    pendingDnsAction.value = action;
+    showPasswordModal.value = true;
+    modalError.value = null;
+  }
+}
+
+function handleConfirmPassword() {
+  if (!sudoPassword.value.trim()) {
+    modalError.value = "Sudo password is required";
+    return;
+  }
+  doDnsAction(pendingDnsAction.value, sudoPassword.value);
+}
+
+function closePasswordModal() {
+  showPasswordModal.value = false;
+  sudoPassword.value = "";
+  modalError.value = null;
 }
 </script>
 
@@ -117,17 +203,17 @@ function setMapping(alias, value) {
               type="text"
               :value="modelMappings[model.alias] || ''"
               placeholder="provider/model-id"
-              disabled
-              :class="`h-9 w-full min-w-0 rounded-full pl-3 pr-8 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 ${!dnsActive ? 'opacity-50 cursor-not-allowed' : ''}`"
+              :disabled="!props.dnsActive"
+              :class="`h-9 w-full min-w-0 rounded-full pl-3 pr-8 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 ${!props.dnsActive ? 'opacity-50 cursor-not-allowed' : ''}`"
               @input="setMapping(model.alias, $event.target.value)"
+              @blur="handleMappingBlur(model.alias, $event.target.value)"
             />
-            <button v-if="modelMappings[model.alias]" type="button" class="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500" title="Clear" @click="setMapping(model.alias, '')"><span class="material-symbols-outlined" style="font-size: 14px">close</span></button>
+            <button v-if="modelMappings[model.alias]" type="button" class="absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-red-500/10 hover:text-red-500" title="Clear" @click="clearMapping(model.alias)"><span class="material-symbols-outlined" style="font-size: 14px">close</span></button>
           </div>
           <button
             type="button"
-            disabled
-            title="Aktifkan DNS dulu untuk mengedit mapping (non-operasional di preview statis)"
-            class="h-9 rounded-full px-3 text-xs transition-colors opacity-50 cursor-not-allowed border-border"
+            :disabled="!props.hasActiveProviders || !props.dnsActive"
+            :class="`h-9 rounded-full px-3 text-xs transition-colors ${props.hasActiveProviders && props.dnsActive ? 'lg-inset hover:border-primary cursor-pointer' : 'opacity-50 cursor-not-allowed border-border'}`"
             @click="openModelPicker(model.alias)"
           >
             Select
@@ -138,14 +224,51 @@ function setMapping(alias, value) {
       <p v-else-if="tool.defaultModels && tool.defaultModels.length === 0" class="text-xs text-text-muted px-1">Model mappings will be available soon.</p>
 
       <div class="flex flex-col gap-2 sm:items-start">
-        <!-- ponytail: Start DNS asal memanggil API + menulis hosts — disabled di slice statis. -->
-        <button type="button" disabled title="MITM DNS belum tersedia di preview statis" class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:py-1.5" @click="noopServerAction">
+        <button
+          v-if="props.dnsActive"
+          type="button"
+          :disabled="!props.serverRunning || loading"
+          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-500 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:py-1.5"
+          @click="handleDnsToggle"
+        >
+          <span class="material-symbols-outlined text-[16px]">stop_circle</span>
+          Stop DNS
+        </button>
+        <button
+          v-else
+          type="button"
+          :disabled="!props.serverRunning || loading"
+          class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto sm:py-1.5"
+          @click="handleDnsToggle"
+        >
           <span class="material-symbols-outlined text-[16px]">play_circle</span>
           Start DNS
         </button>
+        <div v-if="warning" class="flex items-center gap-2 px-2 py-1.5 rounded text-xs text-amber-500">
+          <span class="material-symbols-outlined text-[14px]">warning</span>
+          <span>{{ warning }}</span>
+        </div>
       </div>
     </div>
   </Card>
+
+  <Modal :is-open="showPasswordModal" title="Sudo Password Required" size="sm" @close="closePasswordModal">
+    <template #footer>
+      <Button variant="ghost" size="sm" :disabled="loading" @click="closePasswordModal">Cancel</Button>
+      <Button variant="primary" size="sm" :disabled="loading" @click="handleConfirmPassword">Confirm</Button>
+    </template>
+    <div class="flex flex-col gap-4">
+      <div class="flex items-start gap-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-[12px]">
+        <span aria-hidden="true" class="material-symbols-outlined text-amber-700 dark:text-amber-400 text-[20px]">warning</span>
+        <p class="text-xs text-text-muted">Required to modify DNS entries</p>
+      </div>
+      <Input v-model="sudoPassword" label="Sudo password" type="password" autocomplete="current-password" placeholder="Enter sudo password" @keydown.enter="handleConfirmPassword" />
+      <div v-if="modalError" role="alert" class="flex items-center gap-2 px-2 py-1.5 rounded text-xs bg-red-500/10 text-red-700 dark:text-red-400">
+        <span aria-hidden="true" class="material-symbols-outlined text-[14px]">error</span>
+        <span>{{ modalError }}</span>
+      </div>
+    </div>
+  </Modal>
 
   <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modalOpen" :title="`Select model for ${currentEditingAlias}`" size="lg" @close="modalOpen = false">

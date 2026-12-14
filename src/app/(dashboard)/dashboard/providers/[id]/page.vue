@@ -510,6 +510,27 @@ function triggerOAuthConnection() {
   showAddApiKeyModal.value = true;
 }
 function triggerApiKeyConnection() { addConnectionError.value = ""; showAddApiKeyModal.value = true; }
+// ponytail: handleSaveApiKey asal — POST /api/providers {provider, ...formData}; sukses refetch + tutup, gagal tampilkan error server.
+async function handleSaveApiKey(data) {
+  addConnectionError.value = "";
+  try {
+    const res = await fetch("/api/providers", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider: providerId.value, ...data }),
+    });
+    const body = await res.json().catch(() => null);
+    if (res.ok) {
+      await fetchDetailConnections();
+      showAddApiKeyModal.value = false;
+      return;
+    }
+    addConnectionError.value = body?.error || "Failed to save connection";
+  } catch {
+    addConnectionError.value = "Failed to save connection";
+  }
+}
 function triggerAddConnection() {
   if (isOAuth.value) { triggerOAuthConnection(); return; }
   triggerApiKeyConnection();
@@ -1120,8 +1141,8 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
       :proxy-pools="proxyPools"
       :error="addConnectionError"
       :existing-names="connections.map((c) => c.name).filter(Boolean)"
-      :on-save="noop"
-      :on-bulk-done="noop"
+      :on-save="handleSaveApiKey"
+      :on-bulk-done="fetchDetailConnections"
       :on-close="() => { addConnectionError = ''; showAddApiKeyModal = false; }"
     />
 

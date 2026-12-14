@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/AddCompatibleModal.js. Create kini POST /api/provider-nodes nyata (body top-level, pola providers.rs Leptos); Check tetap disabled no-op karena tidak ada endpoint validate. Modal tetap bisa dibuka/ditutup dan form diisi. Select shared dipakai langsung. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/AddCompatibleModal.js. Create POST /api/provider-nodes nyata; Check POST /api/provider-nodes/validate nyata (badan persis asal). apiKey hanya dikirim ke route validate lokal, tidak di-log. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -83,8 +83,28 @@ watch(
 
 const creating = ref(false);
 const createError = ref("");
-// ponytail: Check tetap no-op — tidak ada endpoint validate di backend.
-function noop() {}
+const validating = ref(false);
+async function handleValidate() {
+  validating.value = true;
+  try {
+    const res = await fetch("/api/provider-nodes/validate", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: formData.value.baseUrl,
+        apiKey: checkKey.value,
+        type: config.value.type,
+        modelId: checkModelId.value.trim() || undefined,
+      }),
+    });
+    validationResult.value = await res.json().catch(() => ({ valid: false, error: "Network error" }));
+  } catch {
+    validationResult.value = { valid: false, error: "Network error" };
+  } finally {
+    validating.value = false;
+  }
+}
 async function handleCreate() {
   if (creating.value) return;
   const name = String(formData.value.name || "").trim();
@@ -167,8 +187,7 @@ async function handleCreate() {
         @update:model-value="checkModelId = $event"
       />
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <!-- ponytail: Check asal memanggil API validate; static preview -> disabled no-op. -->
-        <Button variant="secondary" class-name="w-full sm:w-auto" disabled @click="noop">
+        <Button variant="secondary" class-name="w-full sm:w-auto" :loading="validating" :disabled="validating" @click="handleValidate">
           Check
         </Button>
         <template v-if="validationResult">

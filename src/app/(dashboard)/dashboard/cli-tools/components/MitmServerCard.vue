@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router cli-tools/components/MitmServerCard.js. baseUrl dari GET /api/settings nyata (fallback preview); apiKey tetap preview (settings tak punya field key aman). Status MITM hardcoded stopped (backend belum punya route MITM). Tombol Start/Stop/Trust Cert, konfirmasi sudo, dan Kill & Start fail-closed disabled/no-op (jangan spawn, jangan sukses palsu), sama seperti Leptos mitm.rs. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/MitmServerCard.js. Status/aksi nyata ke GET|POST|DELETE|PATCH /api/cli-tools/antigravity-mitm (backend branch); start tetap bisa gagal eksplisit dari manager (transport TLS belum ada) dan error ditampilkan apa adanya. apiKey tidak pernah di-log; sudoPassword hanya dikirim ke route MITM lokal. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -31,21 +31,21 @@ const actionError = ref(null);
 const mitmRouterBaseUrl = ref(DEFAULT_MITM_ROUTER_BASE);
 const port443Conflict = ref(null);
 
-// ponytail: state preview lokal inert pengganti polling/fetchStatus asal; status dibaca dari previewStatus sekali.
-status.value = { ...previewStatus };
-if (previewStatus.mitmRouterBaseUrl) mitmRouterBaseUrl.value = previewStatus.mitmRouterBaseUrl;
-emit("statusChange", status.value);
-
-// ponytail: baseUrl dari GET /api/settings nyata; field key tidak diambil (tak ada di settings) — apiKey tetap preview.
-onMounted(async () => {
+async function fetchStatus() {
   try {
-    const res = await fetch("/api/settings", { credentials: "same-origin" });
-    if (!res.ok) return;
+    const res = await fetch("/api/cli-tools/antigravity-mitm", { credentials: "same-origin" });
+    if (!res.ok) throw new Error("status");
     const data = await res.json();
-    const base = typeof data?.mitmRouterBaseUrl === "string" ? data.mitmRouterBaseUrl : "";
-    if (base) mitmRouterBaseUrl.value = base;
-  } catch { /* pertahankan preview */ }
-});
+    status.value = data;
+    if (data.mitmRouterBaseUrl) mitmRouterBaseUrl.value = data.mitmRouterBaseUrl;
+    emit("statusChange", data);
+  } catch {
+    status.value = { running: false, certExists: false, certTrusted: false, isWin: false, isAdmin: true, needsSudoPassword: true, hasCachedPassword: false, dnsStatus: {}, mitmRouterBaseUrl: "" };
+    emit("statusChange", status.value);
+  }
+}
+
+onMounted(fetchStatus);
 
 watch(
   () => props.apiKeys,
@@ -69,33 +69,80 @@ const headerSteps = computed(() => [
 
 const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
 
-// ponytail: aksi MITM asal memanggil API + modal sudo (start/stop/trust-cert) — handler lokal no-op di slice statis.
-function noopServerAction() {}
-
-// ponytail: handler asal membuka modal sudo bila perlu kata sandi — di slice statis tidak membuka modal dan tidak memicu API.
-function handleAction(action) {
+async function doAction(action, password, forceKillPort443 = false) {
+  loading.value = true;
   actionError.value = null;
-  if (!status.value) return;
-  pendingAction.value = action;
-  if (canRunWithoutPassword.value || noPrivilege.value) {
-    noopServerAction();
-  } else {
-    noopServerAction();
+  try {
+    let res;
+    if (action === "trust-cert") {
+      res = await fetch("/api/cli-tools/antigravity-mitm", {
+        method: "PATCH", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "trust-cert", sudoPassword: password }),
+      });
+    } else if (action === "start") {
+      const keyToUse = selectedApiKey.value?.trim() || props.apiKeys?.[0]?.key || (!props.cloudEnabled ? "sk_9router" : null);
+      res = await fetch("/api/cli-tools/antigravity-mitm", {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          apiKey: keyToUse,
+          sudoPassword: password,
+          mitmRouterBaseUrl: mitmRouterBaseUrl.value.trim() || DEFAULT_MITM_ROUTER_BASE,
+          forceKillPort443,
+        }),
+      });
+    } else {
+      res = await fetch("/api/cli-tools/antigravity-mitm", {
+        method: "DELETE", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sudoPassword: password }),
+      });
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (data.code === "PORT_443_BUSY" && data.portOwner) {
+        showPasswordModal.value = false;
+        port443Conflict.value = { owner: data.portOwner, password };
+        return;
+      }
+      actionError.value = data.error || `Failed to ${action} MITM server`;
+      return;
+    }
+    showPasswordModal.value = false;
+    sudoPassword.value = "";
+    port443Conflict.value = null;
+    await fetchStatus();
+  } catch (e) {
+    actionError.value = e?.message || "Network error";
+  } finally {
+    loading.value = false;
+    pendingAction.value = null;
   }
 }
 
-// ponytail: konfirmasi sudo asal memanggil API MITM — disabled/no-op di slice statis.
+function handleAction(action) {
+  actionError.value = null;
+  if (!status.value) return;
+  if (canRunWithoutPassword.value) {
+    doAction(action, "");
+  } else {
+    pendingAction.value = action;
+    showPasswordModal.value = true;
+    modalError.value = null;
+  }
+}
+
 function handleConfirmPassword() {
   if (!sudoPassword.value.trim()) {
     modalError.value = "Sudo password is required";
     return;
   }
-  noopServerAction();
+  doAction(pendingAction.value, sudoPassword.value);
 }
 
-// ponytail: Kill & Start port 443 asal memanggil API MITM — disabled/no-op di slice statis.
 function handleKillAndStart() {
-  noopServerAction();
+  doAction("start", port443Conflict.value?.password || "", true);
 }
 
 function closePasswordModal() {
@@ -170,33 +217,30 @@ function onPasswordKeydown(event) {
       </div>
 
       <div class="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center" data-i18n-skip="true">
-        <!-- ponytail: Trust Cert asal memanggil API MITM — disabled/no-op di slice statis. -->
         <button
           v-if="status?.certExists && !status?.certTrusted"
           type="button"
-          disabled
+          :disabled="loading"
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-4 py-2 text-xs font-medium text-yellow-700 transition-colors hover:bg-yellow-500/20 disabled:opacity-50 sm:w-auto sm:py-1.5"
-          @click="noopServerAction"
+          @click="handleAction('trust-cert')"
         >
           <span class="material-symbols-outlined text-[16px]">verified_user</span>
           Trust Cert
         </button>
-        <!-- ponytail: Stop Server asal memanggil API MITM + sudo — disabled/no-op di slice statis. -->
         <button
           v-if="isRunning"
           type="button"
-          disabled
+          :disabled="loading"
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-500 transition-colors hover:bg-red-500/20 disabled:opacity-50 sm:w-auto sm:py-1.5"
-          @click="noopServerAction"
+          @click="handleAction('stop')"
         >
           <span class="material-symbols-outlined text-[16px]">stop_circle</span>
           Stop Server
         </button>
-        <!-- ponytail: Start Server asal memanggil API MITM + sudo — disabled/no-op di slice statis. -->
         <button
           v-else
           type="button"
-          disabled
+          :disabled="loading"
           :title="serverIsWindows && !isAdmin ? 'Administrator required' : undefined"
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-4 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/20 disabled:opacity-50 sm:w-auto sm:py-1.5"
           @click="handleAction('start')"
@@ -220,10 +264,9 @@ function onPasswordKeydown(event) {
   </Card>
 
   <Modal :is-open="showPasswordModal" title="Sudo Password Required" size="sm" @close="closePasswordModal">
-    <!-- ponytail: Modal sudo asal (Modal shared); Confirm asal memanggil API MITM — disabled/no-op di slice statis. -->
     <template #footer>
-      <Button variant="ghost" size="sm" disabled @click="closePasswordModal">Cancel</Button>
-      <Button variant="primary" size="sm" disabled @click="handleConfirmPassword">Confirm</Button>
+      <Button variant="ghost" size="sm" :disabled="loading" @click="closePasswordModal">Cancel</Button>
+      <Button variant="primary" size="sm" :disabled="loading" @click="handleConfirmPassword">Confirm</Button>
     </template>
     <div class="flex flex-col gap-4">
       <div class="flex items-start gap-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-[12px]">
@@ -246,10 +289,9 @@ function onPasswordKeydown(event) {
   </Modal>
 
   <Modal :is-open="Boolean(port443Conflict)" title="Port 443 Already In Use" size="md" @close="closePortConflict">
-    <!-- ponytail: Modal konflik port 443 asal (Modal shared); Kill & Start asal memanggil API MITM — disabled/no-op di slice statis. -->
     <template #footer>
-      <Button variant="ghost" size="sm" disabled @click="closePortConflict">Cancel</Button>
-      <Button variant="primary" size="sm" disabled @click="handleKillAndStart">Kill &amp; Start</Button>
+      <Button variant="ghost" size="sm" :disabled="loading" @click="closePortConflict">Cancel</Button>
+      <Button variant="primary" size="sm" :disabled="loading" @click="handleKillAndStart">Kill &amp; Start</Button>
     </template>
     <div class="flex items-start gap-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-[12px]">
       <span aria-hidden="true" class="material-symbols-outlined text-amber-700 dark:text-amber-400 text-[20px]">warning</span>
