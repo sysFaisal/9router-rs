@@ -75,6 +75,15 @@ pub mod vertex;
 #[path = "commandcode.rs"]
 pub mod commandcode;
 
+#[path = "codebuddy-cn.rs"]
+pub mod codebuddy_cn;
+
+#[path = "codebuddy-intl.rs"]
+pub mod codebuddy_intl;
+
+#[path = "mimo-free.rs"]
+pub mod mimo_free;
+
 // proxyFetch, tokenRefresh, dan commandCodeHeaders terdaftar sekali
 // di crate root (`open_sse_utils_proxy_fetch`,
 // `open_sse_services_token_refresh`, `open_sse_shared_command_code_headers`).
@@ -94,6 +103,9 @@ pub use kimchi::KimchiExecutor;
 pub use minimax_code::MinimaxCodeExecutor;
 pub use vertex::VertexExecutor;
 pub use commandcode::CommandCodeExecutor;
+pub use codebuddy_cn::CodeBuddyExecutor;
+pub use codebuddy_intl::CodeBuddyIntlExecutor;
+pub use mimo_free::MimoFreeExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -119,6 +131,10 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "vertex",
     "vertex-partner",
     "commandcode",
+    "codebuddy-cn",
+    "codebuddy-intl",
+    "mimo-free",
+    "mmf",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -162,6 +178,14 @@ pub enum Executor {
     VertexPartner(VertexExecutor),
     /// `new CommandCodeExecutor()` (index.js).
     CommandCode(CommandCodeExecutor),
+    /// `new CodeBuddyExecutor()` (index.js: `codebuddy-cn`).
+    CodeBuddyCn(CodeBuddyExecutor),
+    /// `new CodeBuddyIntlExecutor()` (index.js: `codebuddy-intl`).
+    CodeBuddyIntl(CodeBuddyIntlExecutor),
+    /// `new MimoFreeExecutor()` (index.js: `mimo-free`).
+    MimoFree(MimoFreeExecutor),
+    /// `new MimoFreeExecutor()` (index.js: alias `mmf`).
+    MimoFreeAlias(MimoFreeExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -186,6 +210,10 @@ impl Executor {
             Executor::Vertex(e) => e.get_provider(),
             Executor::VertexPartner(e) => e.get_provider(),
             Executor::CommandCode(e) => e.get_provider(),
+            Executor::CodeBuddyCn(e) => e.get_provider(),
+            Executor::CodeBuddyIntl(e) => e.get_provider(),
+            Executor::MimoFree(e) => e.get_provider(),
+            Executor::MimoFreeAlias(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -213,6 +241,10 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Vertex(e) => e.execute_streaming(req).await,
             Executor::VertexPartner(e) => e.execute_streaming(req).await,
             Executor::CommandCode(e) => e.execute_streaming(req).await,
+            Executor::CodeBuddyCn(e) => e.execute_streaming(req).await,
+            Executor::CodeBuddyIntl(e) => e.execute_streaming(req).await,
+            Executor::MimoFree(e) => e.execute_streaming(req).await,
+            Executor::MimoFreeAlias(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -238,6 +270,10 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Vertex(e) => e.execute_json(req).await,
             Executor::VertexPartner(e) => e.execute_json(req).await,
             Executor::CommandCode(e) => e.execute_json(req).await,
+            Executor::CodeBuddyCn(e) => e.execute_json(req).await,
+            Executor::CodeBuddyIntl(e) => e.execute_json(req).await,
+            Executor::MimoFree(e) => e.execute_json(req).await,
+            Executor::MimoFreeAlias(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -265,6 +301,10 @@ pub fn get_executor(provider: &str) -> Executor {
         "vertex" => Executor::Vertex(VertexExecutor::new("vertex")),
         "vertex-partner" => Executor::VertexPartner(VertexExecutor::new("vertex-partner")),
         "commandcode" => Executor::CommandCode(CommandCodeExecutor::new()),
+        "codebuddy-cn" => Executor::CodeBuddyCn(CodeBuddyExecutor::new()),
+        "codebuddy-intl" => Executor::CodeBuddyIntl(CodeBuddyIntlExecutor::new()),
+        "mimo-free" => Executor::MimoFree(MimoFreeExecutor::new()),
+        "mmf" => Executor::MimoFreeAlias(MimoFreeExecutor::new_alias()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah
