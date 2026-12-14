@@ -1,12 +1,10 @@
-//! Port statis 1:1 dari `basic-chat/BasicChatPageClient.vue`.
+//! Model testing workspace berbasis `basic-chat/BasicChatPageClient.vue`.
 //!
-//! ponytail: kirim pesan asal selalu POST streaming ke
-//! /api/dashboard/chat/completions — di slice statis tombol kirim dibuat
-//! disabled (tidak memanggil API apa pun, tidak menampilkan respons model
-//! palsu). Composer/draft lokal boleh diketik; model & history dari konstanta
-//! lokal previewProviders/previewSessions (asal: localStorage + /api/providers).
-//! Attach gambar lokal dilewati (file input tetap dirender, tanpa FileReader
-//! jaringan). Enter-to-send dibuat no-op karena send non-operasional.
+//! ponytail: mode tampilan saja. Pengguna dapat memilih model dari katalog
+//! lokal dan menulis pesan uji; pesan hanya menjadi bubble lokal dan status
+//! yang menyertainya menyatakan request belum dikirim. Tidak ada POST,
+//! streaming, respons model palsu, atau persistensi. Attach tetap visual.
+//! Upgrade: sambungkan pengiriman ke endpoint chat saat kontraknya tersedia.
 
 use leptos::prelude::*;
 
@@ -127,6 +125,14 @@ fn find_model(id: &str) -> Option<ChatModel> {
         .cloned()
 }
 
+#[derive(Clone)]
+struct TestTurn {
+    prompt: String,
+    model_name: String,
+    request_model: String,
+    provider_name: String,
+}
+
 /// Port dari `basic-chat/BasicChatPageClient.vue`.
 #[component]
 #[allow(non_snake_case)]
@@ -136,11 +142,10 @@ pub fn BasicChatPage() -> impl IntoView {
     let (active_model_id, set_active_model_id) = signal("cc/claude-sonnet-4-5".to_string());
     let (active_session, set_active_session) = signal("session-preview-1".to_string());
     let (draft, set_draft) = signal(String::new());
+    let (test_turns, set_test_turns) = signal(Vec::<TestTurn>::new());
     let sessions = signal(PREVIEW_SESSIONS.to_vec()).0;
     let _ = sessions;
-    // ponytail: state loading/streaming/error asal — selalu inert di slice statis (tanpa pemanggilan API/stream).
     let load_error = "";
-    let is_sending = false;
 
     let active_model = move || find_model(&active_model_id.get());
     let model_label = move || {
@@ -202,6 +207,26 @@ pub fn BasicChatPage() -> impl IntoView {
             })
             .collect_view()
     };
+
+    let send_test_prompt = Callback::new(move |_: leptos::ev::MouseEvent| {
+        let prompt = draft.get_untracked().trim().to_string();
+        if prompt.is_empty() {
+            return;
+        }
+        let Some(model) = find_model(&active_model_id.get_untracked()) else {
+            return;
+        };
+        set_test_turns.update(|turns| {
+            turns.push(TestTurn {
+                prompt,
+                model_name: model.name.to_string(),
+                request_model: model.request_model.to_string(),
+                provider_name: model.provider_name.to_string(),
+            });
+        });
+        set_draft.set(String::new());
+    });
+    let draft_has_text = Signal::derive(move || !draft.get().trim().is_empty());
 
     let history_div = {
         let set_active_session = set_active_session;
@@ -279,22 +304,79 @@ pub fn BasicChatPage() -> impl IntoView {
 
                 <div class="flex flex-1 flex-col min-h-0">
                     <div class="flex-1 overflow-y-auto py-4 custom-scrollbar">
-                        <div class="flex min-h-[50vh] items-center justify-center px-4 text-center">
-                            <div class="max-w-xl space-y-4">
-                                <div class="mx-auto flex size-16 items-center justify-center rounded-[20px] border border-border bg-surface-2 text-text-main">
-                                    <span class="material-symbols-outlined text-[30px]">"chat"</span>
-                                </div>
-                                <div class="space-y-2">
-                                    <h2 class="text-2xl font-semibold text-text-main">"Start a conversation"</h2>
-                                    <p class="text-sm leading-6 text-text-main/60">"Simple chat interface to interact with any AI model from connected providers. Select a model and start chatting!"</p>
-                                </div>
-                            </div>
-                        </div>
+                        {move || {
+                            if test_turns.get().is_empty() {
+                                view! {
+                                    <div class="flex min-h-[50vh] items-center justify-center px-4">
+                                        <div class="w-full max-w-2xl space-y-4">
+                                            <div class="rounded-[22px] border border-border bg-surface-2 px-5 py-5">
+                                                <div class="flex flex-wrap items-center gap-2">
+                                                    <span class="material-symbols-outlined text-[20px] text-text-muted">"science"</span>
+                                                    <h2 class="text-xl font-semibold text-text-main">"Model testing"</h2>
+                                                    <Badge variant=BadgeVariant::Default>"Preview only"</Badge>
+                                                </div>
+                                                <p class="mt-2 text-sm leading-6 text-text-muted">
+                                                    "Pilih model, tulis prompt, lalu simpan sebagai percobaan lokal. Mode ini hanya untuk menata tampilan dan belum mengirim request."
+                                                </p>
+                                                <div class="mt-4 grid gap-2 sm:grid-cols-2">
+                                                    <div class="rounded-[16px] border border-border bg-surface px-3 py-3">
+                                                        <p class="text-[11px] uppercase tracking-[0.16em] text-text-muted">"Model terpilih"</p>
+                                                        <p class="mt-1 truncate text-sm font-semibold text-text-main">{model_label}</p>
+                                                        <p class="truncate text-xs text-text-muted">{model_sub}</p>
+                                                    </div>
+                                                    <div class="rounded-[16px] border border-border bg-surface px-3 py-3">
+                                                        <p class="text-[11px] uppercase tracking-[0.16em] text-text-muted">"Tujuan"</p>
+                                                        <p class="mt-1 text-sm font-semibold text-text-main">"Coba prompt pada katalog model"</p>
+                                                        <p class="text-xs text-text-muted">"Belum ada panggilan API di mode tampilan."</p>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                            <div class="grid gap-2 sm:grid-cols-3">
+                                                <div class="flex items-center gap-2 rounded-[16px] border border-border px-3 py-3 text-xs text-text-muted">
+                                                    <span class="material-symbols-outlined text-[17px]">"checklist"</span>"1. Pilih model"
+                                                </div>
+                                                <div class="flex items-center gap-2 rounded-[16px] border border-border px-3 py-3 text-xs text-text-muted">
+                                                    <span class="material-symbols-outlined text-[17px]">"edit_note"</span>"2. Tulis prompt uji"
+                                                </div>
+                                                <div class="flex items-center gap-2 rounded-[16px] border border-border px-3 py-3 text-xs text-text-muted">
+                                                    <span class="material-symbols-outlined text-[17px]">"send"</span>"3. Simpan percobaan lokal"
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                }.into_any()
+                            } else {
+                                view! {
+                                    <div class="mx-auto w-full max-w-3xl space-y-5 px-4">
+                                        {move || test_turns.get().into_iter().map(|turn| view! {
+                                            <div class="flex justify-end">
+                                                <div class="max-w-[85%] rounded-[22px] rounded-br-md bg-primary px-4 py-3 text-primary-foreground shadow-sm">
+                                                    <p class="whitespace-pre-wrap break-words text-sm leading-6">{turn.prompt.clone()}</p>
+                                                </div>
+                                            </div>
+                                            <div class="flex items-start gap-3">
+                                                <div class="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface-2 text-text-muted">
+                                                    <span class="material-symbols-outlined text-[18px]">"smart_toy"</span>
+                                                </div>
+                                                <div class="min-w-0 flex-1 rounded-[20px] rounded-tl-md border border-dashed border-border bg-surface-2 px-4 py-3">
+                                                    <div class="flex flex-wrap items-center gap-2">
+                                                        <p class="text-sm font-semibold text-text-main">{turn.model_name.clone()}</p>
+                                                        <Badge variant=BadgeVariant::Default>"Not sent"</Badge>
+                                                    </div>
+                                                    <p class="mt-1 break-all text-xs text-text-muted">{format!("{} · {}", turn.provider_name.clone(), turn.request_model.clone())}</p>
+                                                    <p class="mt-2 text-sm leading-6 text-text-muted">"Preview tampilan: percobaan ini belum dikirim ke model."</p>
+                                                </div>
+                                            </div>
+                                        }).collect_view()}
+                                    </div>
+                                }.into_any()
+                            }
+                        }}
                     </div>
                     <div class="shrink-0 pt-2">
                         <div class="mx-auto w-full max-w-3xl px-4 pb-2">
                             <div class="rounded-[26px] bg-surface-2 px-3 pt-3 pb-2 shadow-[var(--lg-shadow)] ring-1 ring-border">
-                                <textarea prop:value=move || draft.get() on:input=move |ev| set_draft.set(event_target_value(&ev)) placeholder="Message AI" rows="1" class="w-full resize-none bg-transparent px-2 text-[15px] leading-6 text-text-main outline-none placeholder:text-text-muted custom-scrollbar max-h-[25vh] overflow-y-auto"></textarea>
+                                <textarea prop:value=move || draft.get() on:input=move |ev| set_draft.set(event_target_value(&ev)) placeholder="Tulis prompt untuk testing model..." rows="1" class="w-full resize-none bg-transparent px-2 text-[15px] leading-6 text-text-main outline-none placeholder:text-text-muted custom-scrollbar max-h-[25vh] overflow-y-auto"></textarea>
                                 <div class="mt-2 flex items-center justify-between gap-3">
                                     <div class="flex items-center gap-2">
                                         // ponytail: attach asal membaca FileReader lokal; slice statis tombol attach tetap dirender tanpa membaca file (tidak ada jaringan).
@@ -305,21 +387,22 @@ pub fn BasicChatPage() -> impl IntoView {
                                         <span class="text-xs font-medium text-text-muted truncate max-w-[120px]">{active_name}</span>
                                     </div>
                                     <div class="flex items-center gap-2">
-                                        {is_sending.then(|| view! {
-                                            <button type="button" aria-label="Stop generating" disabled class="p-2 text-text-main bg-surface-2 hover:bg-surface-3 transition rounded-full h-8 w-8 flex items-center justify-center">
-                                                <span class="material-symbols-outlined text-[16px]">"stop"</span>
-                                            </button>
-                                        })}
-                                        // ponytail: kirim asal selalu memanggil API streaming — disabled/no-op di slice statis, tanpa respons palsu.
-                                        <button type="button" aria-label="Send message" disabled title="Kirim pesan belum tersedia di preview statis" class="h-8 w-8 rounded-full flex items-center justify-center transition bg-surface-2 text-text-muted cursor-not-allowed">
-                                            <span class="material-symbols-outlined text-[16px]">"arrow_upward"</span>
+                                        <button
+                                            type="button"
+                                            aria-label="Save test prompt"
+                                            title="Simpan prompt sebagai percobaan lokal"
+                                            disabled=move || !draft_has_text.get()
+                                            class=move || format!("h-8 w-8 rounded-full flex items-center justify-center transition {}", if draft_has_text.get() { "bg-primary text-primary-foreground hover:opacity-90" } else { "bg-surface-2 text-text-muted cursor-not-allowed" })
+                                            on:click=move |ev| send_test_prompt.run(ev)
+                                        >
+                                            <span class="material-symbols-outlined text-[18px]">"arrow_upward"</span>
                                         </button>
                                     </div>
                                 </div>
                             </div>
                         </div>
                     </div>
-                    <p class="mx-auto mt-2 max-w-3xl px-4 pb-4 text-center text-[11px] text-text-muted">"Model list is filtered from connected providers."</p>
+                    <p class="mx-auto mt-2 max-w-3xl px-4 pb-4 text-center text-[11px] text-text-muted">"Mode tampilan: prompt hanya disimpan lokal dan belum dikirim ke model. Pilih model untuk mencoba tampilan workspace."</p>
                 </div>
             </div>
         </div>
