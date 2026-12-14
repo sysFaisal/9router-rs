@@ -100,6 +100,9 @@ pub mod bedrock;
 #[path = "trae.rs"]
 pub mod trae;
 
+#[path = "windsurf.rs"]
+pub mod windsurf;
+
 // zedAuth terdaftar sekali di crate root (`open_sse_shared_zed_auth`).
 
 // streamHelpers dan providers/shared terdaftar sekali di crate root
@@ -131,6 +134,7 @@ pub use zed::ZedExecutor;
 pub use github::GithubExecutor;
 pub use bedrock::BedrockExecutor;
 pub use trae::TraeExecutor;
+pub use windsurf::WindsurfExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -167,6 +171,7 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "bedrock-xai",
     "brx",
     "trae",
+    "windsurf",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -232,6 +237,8 @@ pub enum Executor {
     BedrockXaiAlias(BedrockExecutor),
     /// `new TraeExecutor()` (index.js: `trae`).
     Trae(TraeExecutor),
+    /// `new WindsurfExecutor()` (index.js: `windsurf`).
+    Windsurf(WindsurfExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -267,6 +274,7 @@ impl Executor {
             Executor::BedrockXai(e) => e.get_provider(),
             Executor::BedrockXaiAlias(e) => e.get_provider(),
             Executor::Trae(e) => e.get_provider(),
+            Executor::Windsurf(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -305,6 +313,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::BedrockXai(e) => e.execute_streaming(req).await,
             Executor::BedrockXaiAlias(e) => e.execute_streaming(req).await,
             Executor::Trae(e) => e.execute_streaming(req).await,
+            Executor::Windsurf(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -341,6 +350,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::BedrockXai(e) => e.execute_json(req).await,
             Executor::BedrockXaiAlias(e) => e.execute_json(req).await,
             Executor::Trae(e) => e.execute_json(req).await,
+            Executor::Windsurf(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -379,6 +389,7 @@ pub fn get_executor(provider: &str) -> Executor {
         "bedrock-xai" => Executor::BedrockXai(BedrockExecutor::new("bedrock-xai")),
         "brx" => Executor::BedrockXaiAlias(BedrockExecutor::new("bedrock-xai")),
         "trae" => Executor::Trae(TraeExecutor::new()),
+        "windsurf" => Executor::Windsurf(WindsurfExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah
