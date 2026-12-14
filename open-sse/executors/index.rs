@@ -45,11 +45,43 @@ pub mod azure;
 #[path = "claude.rs"]
 pub mod claude;
 
+#[path = "mistral.rs"]
+pub mod mistral;
+
+#[path = "kimi.rs"]
+pub mod kimi;
+
+#[path = "xiaomi-tokenplan.rs"]
+pub mod xiaomi_tokenplan;
+
+#[path = "gemini-cli.rs"]
+pub mod gemini_cli_executor;
+
+#[path = "chatgpt.rs"]
+pub mod chatgpt;
+
+#[path = "iflow.rs"]
+pub mod iflow;
+
+#[path = "kimchi.rs"]
+pub mod kimchi;
+
+#[path = "minimax-code.rs"]
+pub mod minimax_code;
+
 pub use base::BaseExecutor;
 pub use default_executor::DefaultExecutor;
 pub use ollama_local::OllamaLocalExecutor;
 pub use azure::AzureExecutor;
 pub use claude::ClaudeExecutor;
+pub use mistral::MistralExecutor;
+pub use kimi::KimiExecutor;
+pub use xiaomi_tokenplan::XiaomiTokenplanExecutor;
+pub use gemini_cli_executor::GeminiCliExecutor;
+pub use chatgpt::ChatGptExecutor;
+pub use iflow::IFlowExecutor;
+pub use kimchi::KimchiExecutor;
+pub use minimax_code::MinimaxCodeExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -59,7 +91,20 @@ pub use default_executor as default;
 /// (index.js baris 46, 47, 78). Tambahkan entri lain saat executornya diport.
 ///
 /// ponytail: isi bertahap mengikuti executor yang terport (kiro/cursor/dll. Fase 4+).
-pub const SPECIALIZED_PROVIDERS: &[&str] = &["azure", "claude", "ollama-local"];
+pub const SPECIALIZED_PROVIDERS: &[&str] = &[
+    "azure",
+    "claude",
+    "ollama-local",
+    "mistral",
+    "kimi",
+    "xiaomi-tokenplan",
+    "gemini-cli",
+    "chatgpt",
+    "iflow",
+    "kimchi",
+    "minimax-code",
+    "minimax-code-global",
+];
 
 /// `hasSpecializedExecutor(provider)`.
 pub fn has_specialized_executor(provider: &str) -> bool {
@@ -78,6 +123,24 @@ pub enum Executor {
     Azure(AzureExecutor),
     /// `new ClaudeExecutor()` (index.js: `claude`).
     Claude(ClaudeExecutor),
+    /// `new MistralExecutor()` (index.js: `mistral`).
+    Mistral(MistralExecutor),
+    /// `new KimiExecutor()` (index.js: `kimi`).
+    Kimi(KimiExecutor),
+    /// `new XiaomiTokenplanExecutor()` (index.js: `xiaomi-tokenplan`).
+    XiaomiTokenplan(XiaomiTokenplanExecutor),
+    /// `new GeminiCLIExecutor()` (index.js: `gemini-cli`).
+    GeminiCli(GeminiCliExecutor),
+    /// `new ChatGptExecutor()` (index.js: `chatgpt`).
+    ChatGpt(ChatGptExecutor),
+    /// `new IFlowExecutor()` (index.js: `iflow`).
+    Iflow(IFlowExecutor),
+    /// `new KimchiExecutor()` (index.js: `kimchi`).
+    Kimchi(KimchiExecutor),
+    /// `new MinimaxCodeExecutor("minimax-code")` (index.js).
+    MinimaxCode(MinimaxCodeExecutor),
+    /// `new MinimaxCodeExecutor("minimax-code-global")` (index.js).
+    MinimaxCodeGlobal(MinimaxCodeExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -90,6 +153,15 @@ impl Executor {
             Executor::OllamaLocal(e) => e.get_provider(),
             Executor::Azure(e) => e.get_provider(),
             Executor::Claude(e) => e.get_provider(),
+            Executor::Mistral(e) => e.get_provider(),
+            Executor::Kimi(e) => e.get_provider(),
+            Executor::XiaomiTokenplan(e) => e.get_provider(),
+            Executor::GeminiCli(e) => e.get_provider(),
+            Executor::ChatGpt(e) => e.get_provider(),
+            Executor::Iflow(e) => e.get_provider(),
+            Executor::Kimchi(e) => e.get_provider(),
+            Executor::MinimaxCode(e) => e.get_provider(),
+            Executor::MinimaxCodeGlobal(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -105,6 +177,15 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::OllamaLocal(e) => e.execute_streaming(req).await,
             Executor::Azure(e) => e.execute_streaming(req).await,
             Executor::Claude(e) => e.execute_streaming(req).await,
+            Executor::Mistral(e) => e.execute_streaming(req).await,
+            Executor::Kimi(e) => e.execute_streaming(req).await,
+            Executor::XiaomiTokenplan(e) => e.execute_streaming(req).await,
+            Executor::GeminiCli(e) => e.execute_streaming(req).await,
+            Executor::ChatGpt(e) => e.execute_streaming(req).await,
+            Executor::Iflow(e) => e.execute_streaming(req).await,
+            Executor::Kimchi(e) => e.execute_streaming(req).await,
+            Executor::MinimaxCode(e) => e.execute_streaming(req).await,
+            Executor::MinimaxCodeGlobal(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -118,6 +199,15 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::OllamaLocal(e) => e.execute_json(req).await,
             Executor::Azure(e) => e.execute_json(req).await,
             Executor::Claude(e) => e.execute_json(req).await,
+            Executor::Mistral(e) => e.execute_json(req).await,
+            Executor::Kimi(e) => e.execute_json(req).await,
+            Executor::XiaomiTokenplan(e) => e.execute_json(req).await,
+            Executor::GeminiCli(e) => e.execute_json(req).await,
+            Executor::ChatGpt(e) => e.execute_json(req).await,
+            Executor::Iflow(e) => e.execute_json(req).await,
+            Executor::Kimchi(e) => e.execute_json(req).await,
+            Executor::MinimaxCode(e) => e.execute_json(req).await,
+            Executor::MinimaxCodeGlobal(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -133,6 +223,15 @@ pub fn get_executor(provider: &str) -> Executor {
         "ollama-local" => Executor::OllamaLocal(OllamaLocalExecutor::new()),
         "azure" => Executor::Azure(AzureExecutor::new()),
         "claude" => Executor::Claude(ClaudeExecutor::new()),
+        "mistral" => Executor::Mistral(MistralExecutor::new()),
+        "kimi" => Executor::Kimi(KimiExecutor::new()),
+        "xiaomi-tokenplan" => Executor::XiaomiTokenplan(XiaomiTokenplanExecutor::new()),
+        "gemini-cli" => Executor::GeminiCli(GeminiCliExecutor::new()),
+        "chatgpt" => Executor::ChatGpt(ChatGptExecutor::new()),
+        "iflow" => Executor::Iflow(IFlowExecutor::new()),
+        "kimchi" => Executor::Kimchi(KimchiExecutor::new()),
+        "minimax-code" => Executor::MinimaxCode(MinimaxCodeExecutor::new("minimax-code")),
+        "minimax-code-global" => Executor::MinimaxCodeGlobal(MinimaxCodeExecutor::new("minimax-code-global")),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah
