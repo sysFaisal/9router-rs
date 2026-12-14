@@ -29,12 +29,81 @@ use crate::open_sse_translator::concerns_prefetch::prefetch_remote_images;
 use crate::open_sse_translator::concerns_thinking_unified::strip_thinking_suffix;
 use crate::open_sse_translator::formats::claude::normalize_claude_passthrough;
 use crate::open_sse_translator::formats::FORMATS;
+use crate::open_sse_rtk::caveman::injectCaveman;
+use crate::open_sse_rtk::customPrompt::injectCustomPrompt;
+use crate::open_sse_rtk::headroom::{
+    compressWithHeadroom, formatHeadroomLog, formatHeadroomSizeLog, isHeadroomPhantomSavings,
+    HeadroomDiagnostics, HeadroomOptions,
+};
+use crate::open_sse_rtk::ponytail::injectPonytail;
+use crate::open_sse_rtk::pxpipe::{compressWithPxpipe, PxpipeOptions, PxpipeTransformResult};
+use crate::open_sse_translator::concerns_system_prompt::apply_rea_allow;
 use crate::open_sse_translator::{
     init_state as translator_init_state, init_translators, translate_request, translate_response,
     TranslateRequestParams, TranslatorState,
 };
 
 // clientDetector terdaftar sekali di crate root (`open_sse_utils_client_detector`).
+
+/// Opsi token-saver asal (`rtkEnabled` dst. di `handleChatCore` JS; settings
+/// diisi pemanggil SSE). Default = semua off = jalur non-saver sekarang.
+#[derive(Debug, Clone)]
+pub struct TokenSaverOptions {
+    pub rtk_enabled: bool,
+    pub headroom_enabled: bool,
+    pub headroom_url: Option<String>,
+    pub headroom_compress_user_messages: bool,
+    pub headroom_timeout_ms: Option<u64>,
+    pub caveman_enabled: bool,
+    pub caveman_level: Option<String>,
+    pub ponytail_enabled: bool,
+    pub ponytail_level: Option<String>,
+    pub custom_prompt_enabled: bool,
+    pub custom_prompt: Option<String>,
+    pub rea_allow_enabled: bool,
+    pub pxpipe_enabled: bool,
+    pub pxpipe_min_chars: Option<usize>,
+    pub pxpipe_timeout_ms: Option<u64>,
+}
+
+impl Default for TokenSaverOptions {
+    fn default() -> Self {
+        Self {
+            rtk_enabled: true,
+            headroom_enabled: false,
+            headroom_url: None,
+            headroom_compress_user_messages: false,
+            headroom_timeout_ms: None,
+            caveman_enabled: false,
+            caveman_level: None,
+            ponytail_enabled: false,
+            ponytail_level: None,
+            custom_prompt_enabled: false,
+            custom_prompt: None,
+            rea_allow_enabled: false,
+            pxpipe_enabled: false,
+            pxpipe_min_chars: None,
+            pxpipe_timeout_ms: None,
+        }
+    }
+}
+
+/// `TOKEN_SAVER_HEADER` (`config/runtimeConfig.js` asal).
+const TOKEN_SAVER_HEADER: &str = "x-9router-token-saver";
+
+/// `clientRawRequest.headers[TOKEN_SAVER_HEADER]?.toLowerCase() !== "off"` —
+/// key header case-insensitive (`rawHeaders` tinggal di `credentials`).
+fn token_saver_enabled(credentials: &JsonValue) -> bool {
+    let raw = credentials.get("rawHeaders").and_then(JsonValue::as_object);
+    match raw.and_then(|h| {
+        h.iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(TOKEN_SAVER_HEADER))
+            .and_then(|(_, v)| v.as_str())
+    }) {
+        Some(v) => v.to_lowercase() != "off",
+        None => true,
+    }
+}
 
 /// Satu panggilan upstream ke executor (mirror argumen `executor.execute()` JS).
 #[derive(Debug, Clone)]
@@ -632,8 +701,10 @@ fn translate_sse_stream(
 /// chatCore.js:186-200): bila bukan passthrough, modality strip dan
 /// `prefetch_remote_images` jalan sebelum `translate_request`; bila
 /// passthrough, body diteruskan tanpa translator (model = strip suffix).
-/// ponytail: SKIP eksplisit (belum diport, jangan setengah jalan) —
-/// RTK/headroom/caveman/ponytail/pxpipe token savers, retry + token refresh
+/// Token savers terwiring (urutan persis asal: RTK pre-translate khusus
+/// `cursor`, lalu post-translate RTK/headroom/REA/caveman/ponytail/custom/
+/// pxpipe, semua fail-open). ponytail: SKIP eksplisit (belum diport, jangan
+/// setengah jalan) — retry + token refresh
 /// saat 401/403, bypass naming, request logging/usage detail,
 /// forced-SSE-to-JSON untuk provider forceStream (handler terpisah di asal),
 /// fallback family OpenCode (`opencodeFamilyFormats`/`isMuseSparkModel`
@@ -650,6 +721,7 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     mut body: JsonValue,
     mut credentials: JsonValue,
     endpoint: &str,
+    saver: TokenSaverOptions,
 ) -> Result<Response> {
     init_translators();
     let source_format = detect_format(endpoint, &body);
@@ -661,7 +733,7 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     }
     // Native passthrough + modality/prefetch — urutan persis asal
     // (chatCore.js:179-196). Headers dibaca dari `credentials.rawHeaders`
-    // (asal menaruhnya di sana; signature handler tidak berubah di slice ini).
+    // (asal menaruhnya di sana; pemanggil SSE wajib mengisinya).
     let raw_headers: Map<String, JsonValue> = credentials
         .get("rawHeaders")
         .and_then(JsonValue::as_object)
@@ -669,6 +741,24 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         .unwrap_or_default();
     let client_tool = crate::open_sse_utils_client_detector::detect_client_tool(&raw_headers, &body);
     let passthrough = crate::open_sse_utils_client_detector::is_native_passthrough(client_tool, provider);
+    // RTK pre-translate khusus `cursor` (asal: translator-nya menulis ulang
+    // tool_result jadi user text). Lainnya post-translate di bawah.
+    let token_saver_enabled = token_saver_enabled(&credentials);
+    let upstream_model = crate::open_sse_executors::provider_models::get_model_upstream_id(
+        provider,
+        model,
+        Some(&body),
+    );
+    let mut pre_translate_rtk: Option<crate::open_sse_rtk::RtkStats> = None;
+    if provider == "cursor" {
+        pre_translate_rtk = crate::open_sse_rtk::compressMessages(
+            &mut body,
+            token_saver_enabled && saver.rtk_enabled,
+        );
+        if let Some(line) = pre_translate_rtk.as_ref().and_then(crate::open_sse_rtk::formatRtkLog) {
+            tracing::info!("{line}");
+        }
+    }
     if !passthrough {
         // Auto-strip media blocks the model can't read (vision/audio/pdf) before translation.
         let caps = crate::providers_capabilities::get_capabilities_for_model(Some(provider), model);
@@ -748,6 +838,95 @@ pub async fn handle_chat_core<E: ChatExecutor>(
             obj.insert("stream".to_string(), JsonValue::Bool(stream));
         }
         strip_continuity_fields(&mut translated);
+    }
+    // Token savers post-translate (asal chatCore.js:288-341): RTK (kecuali
+    // sudah pre-translate), headroom, REA, caveman, ponytail, custom, pxpipe.
+    // Fail-open: semua saver tidak pernah menggagalkan request.
+    let final_format = if passthrough { source_format.to_string() } else { target_format.clone() };
+    let mut rtk_stats = pre_translate_rtk;
+    if rtk_stats.is_none() {
+        rtk_stats =
+            crate::open_sse_rtk::compressMessages(&mut translated, token_saver_enabled && saver.rtk_enabled);
+    }
+    if let Some(line) = rtk_stats.as_ref().and_then(crate::open_sse_rtk::formatRtkLog) {
+        tracing::info!("{line}");
+    }
+    let mut headroom_diagnostics = HeadroomDiagnostics::default();
+    let headroom_stats = compressWithHeadroom(
+        &mut translated,
+        HeadroomOptions {
+            enabled: token_saver_enabled && saver.headroom_enabled,
+            url: saver.headroom_url.clone(),
+            model: Some(upstream_model.clone()),
+            format: Some(final_format.clone()),
+            compress_user_messages: Some(saver.headroom_compress_user_messages),
+            timeout_ms: saver.headroom_timeout_ms,
+        },
+        Some(&mut headroom_diagnostics),
+    )
+    .await;
+    if let Some(line) = headroom_stats.as_ref().and_then(formatHeadroomLog) {
+        let size_line = formatHeadroomSizeLog(&headroom_diagnostics);
+        tracing::info!("[HEADROOM] {line}{}", if size_line.is_empty() { String::new() } else { format!(" | {size_line}") });
+        if isHeadroomPhantomSavings(headroom_stats.as_ref(), &headroom_diagnostics, None) {
+            tracing::warn!("[HEADROOM] reported token delta, but messages and outbound JSON shrank <5% | {}", formatHeadroomSizeLog(&headroom_diagnostics));
+        }
+    } else if token_saver_enabled && saver.headroom_enabled {
+        tracing::warn!("[HEADROOM] skipped: {}{}", headroom_diagnostics.reason.as_deref().unwrap_or("compression unavailable"), headroom_diagnostics.endpoint.as_deref().map(|e| format!(" ({e})")).unwrap_or_default());
+    }
+    let mut xf: Vec<String> = Vec::new();
+    if let Some(stats) = &rtk_stats {
+        if !stats.hits.is_empty() {
+            xf.push(format!("RTK:{}", stats.hits.len()));
+        }
+    }
+    if saver.rea_allow_enabled && apply_rea_allow(&mut translated, &final_format) {
+        xf.push("REAALLOW".to_string());
+    }
+    if token_saver_enabled && saver.caveman_enabled {
+        if let Some(level) = &saver.caveman_level {
+            injectCaveman(&mut translated, &final_format, level);
+            xf.push(format!("CAVEMAN:{level}"));
+        }
+    }
+    if token_saver_enabled && saver.ponytail_enabled {
+        if let Some(level) = &saver.ponytail_level {
+            injectPonytail(&mut translated, &final_format, level);
+            xf.push(format!("PONYTAIL:{level}"));
+        }
+    }
+    if saver.custom_prompt_enabled
+        && injectCustomPrompt(&mut translated, &final_format, saver.custom_prompt.as_deref())
+    {
+        let n = saver.custom_prompt.as_deref().unwrap_or("").trim().chars().count();
+        xf.push(format!("CUSTOMPROMPT:{n}c"));
+    }
+    if saver.pxpipe_enabled {
+        // ponytail: transform host npm `transformAnthropicMessages`
+        // (`src/lib/pxpipe/loader.js`) belum diport; None = fail-open
+        // `not_installed` persis jalur asal bila pxpipe absen. Tambah loader
+        // Rust saat host pxpipe diprioritaskan.
+        let outcome = compressWithPxpipe::<std::future::Ready<Result<PxpipeTransformResult, String>>>(
+            &translated,
+            PxpipeOptions {
+                enabled: true,
+                format: final_format.clone(),
+                model: upstream_model.clone(),
+                min_chars: saver.pxpipe_min_chars,
+                timeout_ms: saver.pxpipe_timeout_ms,
+                transform: None,
+            },
+        )
+        .await;
+        if outcome.summary.get("applied").and_then(JsonValue::as_bool) == Some(true) {
+            xf.push(format!("PXPIPE:{}img", outcome.summary.get("imageCount").and_then(JsonValue::as_u64).unwrap_or(0)));
+        }
+        if let Some(new_body) = outcome.body {
+            translated = new_body;
+        }
+    }
+    if !xf.is_empty() {
+        tracing::info!("[SAVERS] {}", xf.join(" · "));
     }
     let req = ExecutorRequest {
         provider: provider.to_string(),
