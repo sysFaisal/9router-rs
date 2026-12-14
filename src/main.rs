@@ -89,6 +89,40 @@ pub mod open_sse_shared_qoder_attachments;
 pub mod open_sse_shared_qoder_sse;
 #[path = "../open-sse/rtk/index.rs"]
 pub mod open_sse_rtk;
+#[path = "../open-sse/index.rs"]
+pub mod open_sse_index;
+#[path = "../open-sse/lib/deepseek-pow-hash.rs"]
+pub mod open_sse_lib_deepseek_pow_hash;
+#[path = "../open-sse/lib/deepseek-pow.rs"]
+pub mod open_sse_lib_deepseek_pow;
+#[path = "../open-sse/lib/deepseek-pow-worker.rs"]
+pub mod open_sse_lib_deepseek_pow_worker;
+#[path = "../open-sse/patternSearch.rs"]
+pub mod pattern_search_simple;
+#[path = "../open-sse/providers/REGISTRY_TEMPLATE.rs"]
+pub mod open_sse_providers_registry_template;
+#[path = "../open-sse/providers/azureDeployment.rs"]
+pub mod open_sse_providers_azure_deployment;
+#[path = "../open-sse/providers/catalogOverride.rs"]
+pub mod open_sse_providers_catalog_override;
+#[path = "../open-sse/providers/customCapsOverride.rs"]
+pub mod open_sse_providers_custom_caps_override;
+#[path = "../open-sse/providers/index.rs"]
+pub mod open_sse_providers_index;
+#[path = "../open-sse/providers/schema.rs"]
+pub mod open_sse_providers_schema;
+#[path = "../open-sse/providers/models/schema.rs"]
+pub mod open_sse_providers_models_schema;
+#[path = "../open-sse/providers/models/namePatterns.rs"]
+pub mod open_sse_providers_models_name_patterns;
+#[path = "../open-sse/utils/claudeToolTypeSelfCheck.rs"]
+pub mod open_sse_utils_claude_tool_type_self_check;
+#[path = "store/settingsStore.rs"]
+pub mod store_settings;
+#[path = "store/themeStore.rs"]
+pub mod store_theme;
+#[path = "store/userStore.rs"]
+pub mod store_user;
 #[path = "../open-sse/handlers/embeddingProviders/_base.rs"]
 pub mod open_sse_handlers_embedding_providers_base;
 #[path = "../open-sse/handlers/embeddingProviders/gemini.rs"]
@@ -439,13 +473,13 @@ pub mod open_sse_utils_kiro_session_replay;
 #[path = "dashboardGuard.rs"]
 mod stub_dashboardGuard;
 #[path = "i18n/RuntimeI18nProvider.rs"]
-mod stub_i18n_RuntimeI18nProvider;
+pub mod i18n_runtime_provider;
 #[path = "i18n/config.rs"]
-mod stub_i18n_config;
+pub mod i18n_config;
 #[path = "i18n/preference.rs"]
-mod stub_i18n_preference;
+pub mod i18n_preference;
 #[path = "i18n/runtime.rs"]
-mod stub_i18n_runtime;
+pub mod i18n_runtime;
 #[path = "instrumentation.rs"]
 mod stub_instrumentation;
 #[path = "lib/appUpdater.rs"]
@@ -784,12 +818,6 @@ mod stub_store_index;
 mod stub_store_notificationStore;
 #[path = "store/providerStore.rs"]
 mod stub_store_providerStore;
-#[path = "store/settingsStore.rs"]
-mod stub_store_settingsStore;
-#[path = "store/themeStore.rs"]
-mod stub_store_themeStore;
-#[path = "store/userStore.rs"]
-mod stub_store_userStore;
 // --- end generated stub declarations ---
 
 #[derive(Clone)]
@@ -880,6 +908,9 @@ async fn main() -> anyhow::Result<()> {
         .context("open sqlite database")?;
     crate::db::init_db(&db).await.context("initialize database schema")?;
     open_sse_services_thought_signature_store::set_db_pool(db.clone());
+    // Batch 5: isi seam pool customCapsOverride + hook dashboardGuard.
+    open_sse_providers_custom_caps_override::set_custom_caps_db_pool(db.clone());
+    proxy::init_dashboard_guard(db.clone());
 
     let state = AppState {
         db,

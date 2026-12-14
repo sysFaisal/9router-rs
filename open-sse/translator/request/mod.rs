@@ -24,3 +24,6 @@ pub mod antigravity_to_openai;
 pub mod claude_to_kiro;
 #[path = "openai-to-kiro.rs"]
 pub mod openai_to_kiro;
+
+#[path = "openai-to-commandcode.rs"]
+pub mod openai_to_commandcode;

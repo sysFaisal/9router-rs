@@ -89,9 +89,9 @@ impl ImageGenerationResult {
 pub struct ImageOptions<'a> {
     pub stream_to_client: bool,
     pub binary_output: bool,
-    pub on_credentials_refreshed: Option<&'a dyn Fn(&JsonValue)>,
-    pub on_request_success: Option<&'a dyn Fn()>,
-    pub on_usage: Option<&'a dyn Fn(&JsonValue)>,
+    pub on_credentials_refreshed: Option<&'a (dyn Fn(&JsonValue) + Send + Sync)>,
+    pub on_request_success: Option<&'a (dyn Fn() + Send + Sync)>,
+    pub on_usage: Option<&'a (dyn Fn(&JsonValue) + Send + Sync)>,
 }
 
 /// Badan request yang siap dikirim (`serializeRequestBody` asal).

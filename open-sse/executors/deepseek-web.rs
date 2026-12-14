@@ -7,17 +7,12 @@
 //! dari localStorage DeepSeek yang ditukar menjadi access token
 //! short-lived via `/users/current`.
 //!
-//! ponytail (tool contract seam): `translator/deepseekWebTools.js`
-//! (`serializeDeepSeekToolPrompt`/`buildToolConversationPrompt`/
-//! `parseDeepSeekToolCalls`/dua guard malformed) BELUM terport di Rust
-//! (`translator/deepseekWebTools.rs` masih stub — di luar file owner
-//! batch ini). Requests dengan `tools` non-kosong berhenti di seam
-//! fail-closed eksplisit di `execute` (errorResponse 400 dengan pesan
-//! persis cabang `!userToken`? — tidak: pesan khusus seam di bawah),
-//! TIDAK diteruskan ke `messages_to_prompt` diam-diam dan tidak pernah
-//! sukses palsu. Upgrade path: saat translator diport, ganti badan
-//! `deepseek_tools_seam_error` + cabang tool di `execute` dengan
-//! pemanggilan translator persis asal (termasuk retry repair DSML).
+//! Tool contract (tersambung batch 5): `translator/deepseekWebTools.js`
+//! sudah terport (`crate::open_sse_translator::deepseek_web_tools` +
+//! `deepseek_web_tool_binding`). `execute` menerjemahkan `tools[]` ke
+//! kontrak `<tool>` (serialize/build prompt), mem-parse balasan ke
+//! OpenAI `tool_calls`, dan melakukan retry repair sekali untuk envelope
+//! malformed persis asal — tidak ada lagi seam 400.
 //!
 //! ponytail (PoW solver): JS memakai worker pool (`lib/deepseek-pow.js`).
 //! Di port ini solver sinkron dipakai langsung (lihat
@@ -84,6 +79,8 @@ const DEFAULT_AUTO_HISTORY_WINDOW: usize = 20;
 const CACHE_MAX_SIZE: usize = 100;
 
 /// Pesan seam tool-contract (translator DeepSeek belum terport — lihat header).
+/// Pesan seam lama dipertahankan sebagai konstanta untuk kompatibilitas
+/// pemakai yang mengimpornya; cabang tool kini berjalan penuh via translator.
 pub const DEEPSEEK_TOOLS_SEAM_MESSAGE: &str =
     "DeepSeek Web tool calling is not available in this build (translator/deepseekWebTools is not ported yet)";
 
@@ -1168,17 +1165,19 @@ async fn get_pow_challenge(access_token: &str) -> Result<JsonValue, String> {
 
 // --- tool-aware result (tanpa tool_calls; dipakai cabang non-tool) ----------
 
-/// `buildToolAwareOpenAIResult(opts)` asal untuk `toolCalls` kosong/None —
-/// bentuk persis; cabang dengan tool calls berhenti di seam translator
-/// (lihat header modul), jadi jalur ini hanya pernah dipanggil tanpa calls.
+/// `buildToolAwareOpenAIResult(opts)` asal — kini menerima `tool_calls`
+/// hasil `parseDeepSeekToolCalls` (None/kosong = jalur plain persis asal).
+#[allow(clippy::too_many_arguments)]
 fn build_tool_aware_open_ai_result(
     stream: bool,
     client_model: &str,
     content: &str,
     reasoning_content: &str,
+    tool_calls: Option<&[JsonValue]>,
     req_headers: &Headers,
     request_payload: &JsonValue,
 ) -> ExecuteResultOut {
+    let has_calls = tool_calls.is_some_and(|c| !c.is_empty());
     let id = format!("chatcmpl-{}", now_ms());
     let created = now_sec();
     if stream {
@@ -1193,7 +1192,26 @@ fn build_tool_aware_open_ai_result(
         if !content.is_empty() {
             emit(&mut out, json!({"content": content}), None);
         }
-        emit(&mut out, json!({}), Some("stop"));
+        if has_calls {
+            let calls: Vec<JsonValue> = tool_calls
+                .unwrap()
+                .iter()
+                .enumerate()
+                .map(|(idx, tc)| {
+                    json!({
+                        "index": idx,
+                        "id": tc.get("id").cloned().unwrap_or(JsonValue::Null),
+                        "type": "function",
+                        "function": {
+                            "name": tc.get("function").and_then(|f| f.get("name")).cloned().unwrap_or(JsonValue::Null),
+                            "arguments": tc.get("function").and_then(|f| f.get("arguments")).cloned().unwrap_or(JsonValue::Null),
+                        },
+                    })
+                })
+                .collect();
+            emit(&mut out, json!({"tool_calls": calls}), None);
+        }
+        emit(&mut out, json!({}), Some(if has_calls { "tool_calls" } else { "stop" }));
         out.push_str(SSE_DONE);
         let mut builder = axum::http::Response::builder().status(200);
         for (k, v) in SSE_HEADERS_NO_BUFFER {
@@ -1211,12 +1229,18 @@ fn build_tool_aware_open_ai_result(
     if !reasoning_content.is_empty() {
         message["reasoning_content"] = JsonValue::String(reasoning_content.to_string());
     }
+    if has_calls {
+        message["tool_calls"] = JsonValue::Array(tool_calls.unwrap().to_vec());
+        if content.is_empty() {
+            message["content"] = JsonValue::Null;
+        }
+    }
     let body = json!({
         "id": id,
         "object": "chat.completion",
         "created": created,
         "model": client_model,
-        "choices": [{"index": 0, "message": message, "finish_reason": "stop", "logprobs": JsonValue::Null}],
+        "choices": [{"index": 0, "message": message, "finish_reason": if has_calls { "tool_calls" } else { "stop" }, "logprobs": JsonValue::Null}],
         "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
     });
     ExecuteResultOut {
@@ -1297,23 +1321,22 @@ impl DeepSeekWebExecutor {
         credentials: &JsonValue,
     ) -> ExecuteResultOut {
         let body_obj = body.clone();
-        let requested_tools = body_obj.get("tools").cloned().unwrap_or(JsonValue::Null);
-        let has_tools = requested_tools
-            .as_array()
-            .map(|a| !a.is_empty())
-            .unwrap_or(false);
-
-        // ponytail (tool seam fail-closed): translator/deepseekWebTools
-        // belum terport; tool requests ditolak eksplisit, tidak pernah
-        // diteruskan diam-diam ke prompt datar.
-        if has_tools {
-            return result_out(
-                error_response(400, DEEPSEEK_TOOLS_SEAM_MESSAGE, None),
-                COMPLETION_URL,
-                Headers::new(),
-                body,
-            );
-        }
+        let requested_tools: Vec<JsonValue> = body_obj
+            .get("tools")
+            .and_then(JsonValue::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let has_tools = !requested_tools.is_empty();
+        // Kontrak tool asal (`serializeDeepSeekToolPrompt`) — kosong bila
+        // tanpa tools; dipakai untuk prompt + parsing balasan di bawah.
+        let tool_system_prompt = if has_tools {
+            crate::open_sse_translator::deepseek_web_tools::serialize_deepseek_tool_prompt(
+                Some(&requested_tools),
+            )
+        } else {
+            String::new()
+        };
+        let requested_tools_for_inner = requested_tools.clone();
 
         let messages: Vec<JsonValue> = body_obj
             .get("messages")
@@ -1357,6 +1380,8 @@ impl DeepSeekWebExecutor {
                 &opts,
                 &user_token,
                 stream,
+                has_tools.then_some(&requested_tools_for_inner),
+                &tool_system_prompt,
             )
             .await
         {
@@ -1394,12 +1419,24 @@ impl DeepSeekWebExecutor {
         opts: &ModelOptions,
         user_token: &str,
         stream: bool,
+        requested_tools: Option<&[JsonValue]>,
+        tool_system_prompt: &str,
     ) -> Result<ExecuteResultOut, String> {
         let t0 = now_ms();
         let access_token = acquire_access_token(user_token).await?;
         tracing::info!(target: "DEEPSEEK-WEB", "Token acquired in {}ms", now_ms() - t0);
 
-        let prompt = messages_to_prompt(messages, history_window);
+        // Tool (agentic): replay seluruh trajectory incl. tool results;
+        // plain chat mempertahankan perilaku legacy window.
+        let prompt = if let Some(tools) = requested_tools {
+            let _ = tools;
+            crate::open_sse_translator::deepseek_web_tools::build_tool_conversation_prompt(
+                messages,
+                tool_system_prompt,
+            )
+        } else {
+            messages_to_prompt(messages, history_window)
+        };
         tracing::info!(
             target: "DEEPSEEK-WEB",
             "model_type={}, thinking={}, search={}, stream={}, persist={}, window={}",
@@ -1612,6 +1649,90 @@ impl DeepSeekWebExecutor {
             model.trim()
         };
 
+        // Cabang tool (persis asal): buffer balasan penuh, parse menjadi
+        // OpenAI tool_calls; envelope malformed -> repair sekali di sesi
+        // fresh, kegagalan kedua -> 502 eksplisit.
+        if let Some(tools) = requested_tools {
+            let binding =
+                crate::open_sse_translator::deepseek_web_tool_binding::module_name();
+            let _ = binding;
+            let (mut content, reasoning_content) =
+                collect_sse_content(resp, client_model).await?;
+            let id_seed = format!("call-{}", now_ms());
+            let mut parsed =
+                crate::open_sse_translator::deepseek_web_tools::parse_deepseek_tool_calls(
+                    Some(&content),
+                    &id_seed,
+                    Some(tools),
+                );
+            if crate::open_sse_translator::deepseek_web_tool_binding::has_malformed_deepseek_tool_intent(
+                &parsed.content,
+                tools,
+            ) {
+                tracing::warn!(target: "DEEPSEEK-WEB", "Malformed tool envelope — retrying once with nonce binding");
+                delete_session(user_token);
+                delete_session_on_deepseek(&access_token, &session_id).await;
+                session_id = create_session(&access_token).await?;
+                if persist_session {
+                    store_session(user_token, session_id.clone());
+                }
+                let repair_prompt = format!(
+                    "{prompt}\n\nYour previous response used an invalid tool envelope and was rejected.\n\nRetry the requested next action from scratch. Follow the client tool contract exactly, including its _nonce binding and argument schema. Do not emit bare JSON or unbound DSML."
+                );
+                let r = perform(
+                    access_token.clone(),
+                    session_id.clone(),
+                    repair_prompt,
+                    opts.clone(),
+                    ref_file_ids.clone(),
+                    tz_offset,
+                )
+                .await?;
+                resp = r.0;
+                req_headers = r.1;
+                request_payload = r.2;
+                if !resp.status().is_success() {
+                    cleanup(access_token.clone(), session_id.clone(), persist_session).await;
+                    return Ok(result_out(
+                        error_response(502, "DeepSeek tool-call repair request failed.", None),
+                        COMPLETION_URL,
+                        req_headers,
+                        &request_payload,
+                    ));
+                }
+                (content, _) = collect_sse_content(resp, client_model).await?;
+                let id_seed2 = format!("call-{}", now_ms());
+                parsed =
+                    crate::open_sse_translator::deepseek_web_tools::parse_deepseek_tool_calls(
+                        Some(&content),
+                        &id_seed2,
+                        Some(tools),
+                    );
+                if crate::open_sse_translator::deepseek_web_tool_binding::has_malformed_deepseek_tool_markup(
+                    &parsed.content,
+                ) {
+                    cleanup(access_token.clone(), session_id.clone(), persist_session).await;
+                    return Ok(result_out(
+                        error_response(502, "DeepSeek emitted an invalid tool call after repair.", None),
+                        COMPLETION_URL,
+                        req_headers,
+                        &request_payload,
+                    ));
+                }
+            }
+            cleanup(access_token.clone(), session_id.clone(), persist_session).await;
+            let _ = reused_session;
+            return Ok(build_tool_aware_open_ai_result(
+                stream,
+                client_model,
+                &parsed.content,
+                &reasoning_content,
+                parsed.tool_calls.as_deref(),
+                &req_headers,
+                &request_payload,
+            ));
+        }
+
         if stream {
             let body_sse = transform_sse(resp, client_model).await;
             cleanup(access_token.clone(), session_id.clone(), persist_session).await;
@@ -1636,6 +1757,7 @@ impl DeepSeekWebExecutor {
             client_model,
             &content,
             &reasoning_content,
+            None,
             &req_headers,
             &request_payload,
         ))
@@ -1759,7 +1881,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn missing_token_400_and_tools_seam() {
+    async fn missing_token_400_and_tools_route() {
         let exec = DeepSeekWebExecutor::new();
         let out = exec
             .execute("deepseek-chat", &json!({"messages": [{"role": "user", "content": "hi"}]}), false, &json!({}))
@@ -1768,16 +1890,22 @@ mod tests {
         let text = out.response.text().await.unwrap();
         assert!(text.contains("Missing userToken"), "{text}");
 
+        // Dengan tools + token: cabang kini berjalan via translator
+        // (koordinator batch 5). Tanpa upstream DeepSeek nyata di test,
+        // hasil berupa error transport 502 dari performCompletion —
+        // yang penting BUKAN lagi seam 400 "tool calling is not available".
         let out = exec
             .execute(
                 "deepseek-chat",
-                &json!({"tools": [{"type": "function"}], "messages": [{"role": "user", "content": "hi"}]}),
+                &json!({"tools": [{"type": "function", "function": {"name": "search", "parameters": {"type": "object"}}}], "messages": [{"role": "user", "content": "hi"}]}),
                 false,
                 &json!({"apiKey": "t"}),
             )
             .await;
-        assert_eq!(out.response.status().as_u16(), 400);
         let text = out.response.text().await.unwrap();
-        assert!(text.contains("tool calling is not available"), "{text}");
+        assert!(
+            !text.contains("tool calling is not available"),
+            "seam lama masih aktif: {text}"
+        );
     }
 }

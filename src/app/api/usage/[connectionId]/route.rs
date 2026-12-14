@@ -298,15 +298,25 @@ pub async fn release_rate_limit_from_usage(
     true
 }
 
-/// `GET /api/usage/{connectionId}`
-pub async fn get(
-    State(state): State<crate::AppState>,
-    AxumPath(connection_id): AxumPath<String>,
-    Query(query): Query<HashMap<String, String>>,
+/// `handleConnectionUsage(db, connectionId, query)` — badan GET diekstrak
+/// agar lokal non-Send dari cabang refresh tidak masuk future handler axum
+/// (handler tetap Send; state tetap hidup selama delegasi sinkron).
+async fn handle_connection_usage(
+    db: &crate::db::driver::DbPool,
+    connection_id: String,
+    query: HashMap<String, String>,
+) -> Response {
+    get_inner(db, &connection_id, query).await
+}
+
+async fn get_inner(
+    db: &crate::db::driver::DbPool,
+    connection_id: &str,
+    query: HashMap<String, String>,
 ) -> Response {
     let force_q = query.get("force").map(|s| s == "1").unwrap_or(false);
 
-    let mut connection = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(&state.db, &connection_id).await {
+    let mut connection = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, &connection_id).await {
         Ok(Some(c)) => c,
         _ => {
             return (StatusCode::NOT_FOUND, Json(json!({ "error": "Connection not found" }))).into_response();
@@ -324,10 +334,10 @@ pub async fn get(
         return Json(json!({ "message": "Usage not available for this connection" })).into_response();
     }
 
-    let proxy_options = build_proxy_options(&state.db, &connection).await;
+    let proxy_options = build_proxy_options(db, &connection).await;
 
     if is_oauth {
-        match refresh_and_update_credentials(&state.db, connection.clone(), false, &proxy_options).await {
+        match refresh_and_update_credentials(db, connection.clone(), false, &proxy_options).await {
             Ok(result) => {
                 connection = result.get("connection").cloned().unwrap_or(connection);
             }
@@ -345,7 +355,7 @@ pub async fn get(
     let mut usage = crate::open_sse_services_usage::get_usage_for_provider(&connection, Some(&proxy_options), read_force).await;
 
     if is_oauth && is_auth_expired_message(&usage) && str_field(&connection, "refreshToken").is_some_and(|s| !s.is_empty()) {
-        match refresh_and_update_credentials(&state.db, connection.clone(), true, &proxy_options).await {
+        match refresh_and_update_credentials(db, connection.clone(), true, &proxy_options).await {
             Ok(result) => {
                 connection = result.get("connection").cloned().unwrap_or(connection);
                 usage = crate::open_sse_services_usage::get_usage_for_provider(&connection, Some(&proxy_options), read_force).await;
@@ -358,7 +368,7 @@ pub async fn get(
 
     if is_rate_limited {
         let conn_id = str_field(&connection, "id").unwrap_or("").to_string();
-        let _ = release_rate_limit_from_usage(&state.db, &conn_id, &usage, read_started_at).await;
+        let _ = release_rate_limit_from_usage(db, &conn_id, &usage, read_started_at).await;
     }
 
     Json(usage).into_response()
@@ -382,4 +392,13 @@ mod tests {
         assert!(!has_quota_capacity(Some(&json!({ "a": { "remainingPercentage": 0.0 } }))));
         assert!(!has_quota_capacity(Some(&json!({ "a": { "unlimited": true } }))));
     }
+}
+
+/// `GET /api/usage/{connectionId}` (handler axum tipis Send).
+pub async fn get(
+    State(state): State<crate::AppState>,
+    AxumPath(connection_id): AxumPath<String>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    handle_connection_usage(&state.db, connection_id, query).await
 }

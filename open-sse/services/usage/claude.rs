@@ -180,15 +180,14 @@ pub async fn get_claude_usage(
 async fn fetch_claude_usage_raw(access_token: Option<&str>, proxy_options: Option<&ProxyOptions>) -> JsonValue {
     let token = access_token.unwrap_or("");
     let cfg = claude_config();
-    // Cooldown check
-    {
+    // Cooldown check — guard di-scope agar tidak terbawa lintas .await
+    // (future pemanggil harus Send).
+    let cooldown_hit = {
         let cooldown = oauth_cooldown().lock().unwrap();
-        if let Some(until) = cooldown.get(token) {
-            if now_ms() < *until {
-                drop(cooldown);
-                return get_claude_usage_legacy(access_token, proxy_options).await;
-            }
-        }
+        cooldown.get(token).is_some_and(|until| now_ms() < *until)
+    };
+    if cooldown_hit {
+        return get_claude_usage_legacy(access_token, proxy_options).await;
     }
     let mut headers = Headers::new();
     headers.set("Authorization", &format!("Bearer {token}"));

@@ -99,7 +99,7 @@ impl VideoProxyResult {
 /// Opsi pemanggil asal (`onCredentialsRefreshed`).
 #[derive(Default)]
 pub struct VideoOptions<'a> {
-    pub on_credentials_refreshed: Option<&'a dyn Fn(&JsonValue)>,
+    pub on_credentials_refreshed: Option<&'a (dyn Fn(&JsonValue) + Send + Sync)>,
 }
 
 /// `sanitizeSecrets(text, credentials)` asal — strip bearer tokens /
