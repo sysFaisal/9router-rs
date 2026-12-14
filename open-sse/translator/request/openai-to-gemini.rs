@@ -27,34 +27,23 @@
 //! `openai-to-claude.rs` sebagai
 //! `open_ai_to_claude_request_for_antigravity`.
 //!
+//! Dependensi penuh (terport, dipanggil apa adanya — bukan shim lokal):
+//! - `deriveSessionId` / `toNumericSessionId` dari
+//!   `open-sse/utils/sessionManager.js` terport penuh sebagai
+//!   `crate::open_sse_utils_session_manager::{derive_session_id, to_numeric_session_id}`
+//!   (`open-sse/utils/sessionManager.rs`).
+//! - `getGeminiThoughtSignatureSync` dari
+//!   `open-sse/services/thoughtSignatureStore.js` terport penuh sebagai
+//!   `crate::open_sse_services_thought_signature_store::get_gemini_thought_signature_sync`
+//!   (`open-sse/services/thoughtSignatureStore.rs`): hit RAM mengembalikan
+//!   signature tersimpan; miss tetap `None` lalu caller fallback ke
+//!   signature default (`cachedSig || signature`) seperti asal.
+//!
 //! ponytail (dependensi belum terport — lokal minimal, menunjuk file asal):
 //! - `DEFAULT_THINKING_AG_SIGNATURE` / `DEFAULT_THINKING_GEMINI_CLI_SIGNATURE`
 //!   dari `open-sse/config/defaultThinkingSignature.js:4,8` — nilai persis
 //!   inline sebagai konstanta lokal; file config utuh tidak diport di slice
 //!   ini. Upgrade path: tambahkan modul config itu lalu impor dari sana.
-//! - `deriveSessionId` / `toNumericSessionId` dari
-//!   `open-sse/utils/sessionManager.js:45-66,252-259` — port 1:1 lokal
-//!   (fn `derive_session_id` / `to_numeric_session_id` di bawah): store
-//!   in-memory `Mutex<HashMap>` per connectionId, cap 1000 (evict tertua),
-//!   `generateBinaryStyleId` = UUIDv4 + ms timestamp; TTL eviction 2 jam
-//!   (`MEMORY_CONFIG.sessionTtlMs`, `config/runtimeConfig.js:28`) hanya
-//!   dipangkas saat deriveSessionId dipanggil (tidak ada interval cleanup
-//!   seperti asal). `toNumericSessionId`: normalisasi trim/len<=256, id
-//!   numerik passthrough, sisanya `-<u64>` BE dari SHA-256(v) & 2^63-1.
-//!   Upgrade path: pindahkan ke `open-sse/utils/sessionManager.rs` saat
-//!   diport penuh lalu impor dari sana.
-//! - `getGeminiThoughtSignatureSync` dari
-//!   `open-sse/services/thoughtSignatureStore.js` — store file itu di 9road
-//!   (`open-sse/services/thoughtSignatureStore.rs`) masih stub Fase 0 dan
-//!   worker paralelnya belum mendarat sebagai port penuh. Karena itu di
-//!   sini dipakai tiruan lokal minimal in-memory
-//!   (`get_gemini_thought_signature_sync`): selalu `None` (tidak ada
-//!   signature yang pernah disimpan). Akibat 1:1 untuk kondisi saat ini:
-//!   fallback ke signature default asal persis sama (caller memakai
-//!   `cachedSig || signature`). Upgrade path: ganti pemanggilan dengan
-//!   `crate::open_sse_services::thought_signature_store::get_gemini_thought_signature_sync`
-//!   saat port penuh layanan itu terdaftar; dua titik pemanggilan di file
-//!   ini (`openai_to_gemini_base`, `wrap_in_cloud_code_envelope_for_claude`).
 //!
 //! Perbedaan yang dipaksa bahasa (JS `undefined` tidak punya beda di
 //! `serde_json::Value`): field yang bernilai `tc.id` / `tc.function?.name` /
@@ -69,8 +58,6 @@
 //! `preserve_order` di crate root).
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Map, Value};
 
@@ -122,123 +109,9 @@ fn type_is(v: &Value, expected: &str) -> bool {
     str_field(v, "type") == Some(expected)
 }
 
-fn now_ms() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0)
-}
-
 /// `crypto.randomUUID()` (generateUUID lokal asal).
 fn generate_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
-}
-
-/// `generateBinaryStyleId()` (`utils/sessionManager.js:74-76` asal):
-/// `crypto.randomUUID() + Date.now().toString()`.
-fn generate_binary_style_id() -> String {
-    format!("{}{}", generate_uuid(), now_ms())
-}
-
-// ---------------------------------------------------------------------------
-// ponytail: `deriveSessionId`/`toNumericSessionId` dari
-// `open-sse/utils/sessionManager.js` (lihat header file).
-// ---------------------------------------------------------------------------
-
-struct SessionEntry {
-    session_id: String,
-    last_used: u128,
-}
-
-fn session_store() -> &'static Mutex<HashMap<String, SessionEntry>> {
-    static STORE: OnceLock<Mutex<HashMap<String, SessionEntry>>> = OnceLock::new();
-    STORE.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-const MAX_SESSIONS: usize = 1000;
-// `MEMORY_CONFIG.sessionTtlMs` = 2 * 60 * 60 * 1000 (`config/runtimeConfig.js:28`).
-const SESSION_TTL_MS: u128 = 2 * 60 * 60 * 1000;
-
-/// `normalizeSessionId(value)` lokal (`sessionManager.js:104-109` asal):
-/// trim, tolak kosong dan panjang > 256.
-fn normalize_session_id(value: Option<&Value>) -> Option<String> {
-    let Value::String(s) = value? else { return None };
-    let v = s.trim();
-    if v.is_empty() || v.chars().count() > 256 {
-        return None;
-    }
-    Some(v.to_string())
-}
-
-/// `deriveSessionId(connectionId)` — port 1:1 (lihat header file).
-/// JS: falsy connectionId -> generateBinaryStyleId() baru tiap call
-/// (tidak disimpan). Di sini `None` mewakili falsy (null/undefined/""),
-/// dan string kosong juga dianggap falsy (truthiness JS).
-fn derive_session_id(connection_id: Option<&str>) -> String {
-    let Some(connection_id) = connection_id.filter(|s| !s.is_empty()) else {
-        return generate_binary_style_id();
-    };
-    let mut store = session_store()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    let now = now_ms();
-    // TTL eviction lokal (asal: interval cleanup 30 menit) — dipangkas di
-    // sini agar hasil derive identik tanpa background thread.
-    store.retain(|_, entry| now.saturating_sub(entry.last_used) <= SESSION_TTL_MS);
-    if let Some(existing) = store.get_mut(connection_id) {
-        existing.last_used = now;
-        return existing.session_id.clone();
-    }
-    if store.len() >= MAX_SESSIONS {
-        // Evict entri tertua (JS: key pertama dalam urutan insert Map;
-        // HashMap tidak berurutan — ambil lastUsed terkecil sebagai
-        // padanan terdekat).
-        let oldest = store
-            .iter()
-            .min_by_key(|(_, e)| e.last_used)
-            .map(|(k, _)| k.clone());
-        if let Some(oldest) = oldest {
-            store.remove(&oldest);
-        }
-    }
-    let session_id = generate_binary_style_id();
-    store.insert(
-        connection_id.to_string(),
-        SessionEntry {
-            session_id: session_id.clone(),
-            last_used: now,
-        },
-    );
-    session_id
-}
-
-/// `toNumericSessionId(sessionId)` — port 1:1 (`sessionManager.js:252-259`).
-/// Sudah numerik (`/^-?\d+$/`) lolos apa adanya; selain itu
-/// `-<BigInt64BE(sha256(v)[0..8]) & 0x7fffffffffffffff>`.
-fn to_numeric_session_id(session_id: Option<&Value>) -> Option<String> {
-    let v = normalize_session_id(session_id)?;
-    let numeric = {
-        let t = v.strip_prefix('-').unwrap_or(&v);
-        !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit())
-    };
-    if numeric {
-        return Some(v);
-    }
-    use sha2::Digest;
-    let digest = sha2::Sha256::digest(v.as_bytes());
-    let head: u64 = u64::from_be_bytes(digest[0..8].try_into().unwrap());
-    Some(format!("-{}", head & 0x7fff_ffff_ffff_ffffu64))
-}
-
-// ---------------------------------------------------------------------------
-// ponytail: `getGeminiThoughtSignatureSync` dari
-// `open-sse/services/thoughtSignatureStore.js` (lihat header file).
-// ---------------------------------------------------------------------------
-
-/// Tiruan lokal minimal: store penuh belum terport, selalu tidak ada
-/// signature tersimpan (caller jatuh ke signature default asal persis).
-fn get_gemini_thought_signature_sync(_tool_call_id: &str, _session_id: Option<&str>, _model: &str) -> Option<String> {
-    None
 }
 
 /// `credentials?._clientSessionId` (string; Value lain di-stringify
@@ -488,10 +361,10 @@ fn openai_to_gemini_base(
                         let args = try_parse_json(&args_input);
                         let tc_id_str = tc.get("id").and_then(|v| v.as_str());
                         let cached_sig = if js_truthy_opt(tc.get("id")) {
-                            get_gemini_thought_signature_sync(
+                            crate::open_sse_services_thought_signature_store::get_gemini_thought_signature_sync(
                                 tc_id_str.unwrap_or(""),
                                 session_id,
-                                model,
+                                Some(model),
                             )
                         } else {
                             None
@@ -781,10 +654,10 @@ fn wrap_in_cloud_code_envelope(
         None => generate_project_id(),
     };
 
-    let numeric_or_derived = to_numeric_session_id(credentials.and_then(|c| c.get("_clientSessionId")));
+    let numeric_or_derived = crate::open_sse_utils_session_manager::to_numeric_session_id(credentials.and_then(|c| c.get("_clientSessionId")));
     let session_id = match numeric_or_derived {
         Some(s) if !s.is_empty() => s,
-        _ if is_antigravity => derive_session_id(
+        _ if is_antigravity => crate::open_sse_utils_session_manager::derive_session_id(
             credential_str(credentials, "email").or_else(|| credential_str(credentials, "connectionId")),
         ),
         _ => generate_session_id(),
@@ -861,10 +734,10 @@ fn wrap_in_cloud_code_envelope_for_claude(
         .map(|s| s.to_string())
         .unwrap_or_default();
 
-    let numeric_or_derived = to_numeric_session_id(credentials.and_then(|c| c.get("_clientSessionId")));
+    let numeric_or_derived = crate::open_sse_utils_session_manager::to_numeric_session_id(credentials.and_then(|c| c.get("_clientSessionId")));
     let session_id = match numeric_or_derived {
         Some(s) if !s.is_empty() => s,
-        _ => derive_session_id(
+        _ => crate::open_sse_utils_session_manager::derive_session_id(
             credential_str(credentials, "email").or_else(|| credential_str(credentials, "connectionId")),
         ),
     };
@@ -920,10 +793,10 @@ fn wrap_in_cloud_code_envelope_for_claude(
                         } else if type_is(block, CLAUDE_BLOCK::TOOL_USE) {
                             let block_id_str = block.get("id").and_then(|v| v.as_str()).unwrap_or("");
                             let cached_sig = if js_truthy_opt(block.get("id")) {
-                                get_gemini_thought_signature_sync(
+                                crate::open_sse_services_thought_signature_store::get_gemini_thought_signature_sync(
                                     block_id_str,
                                     client_session_id(credentials).as_deref(),
-                                    model,
+                                    Some(model),
                                 )
                             } else {
                                 None
