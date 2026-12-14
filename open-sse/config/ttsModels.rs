@@ -1,6 +1,6 @@
 //! port dari 9router `open-sse/config/ttsModels.js` — 1:1.
 
-use crate::config::googleTtsLanguages::google_tts_languages as google_tts_languages;
+use crate::open_sse_config_google_tts_languages::google_tts_languages as google_tts_languages;
 
 // ── Voice definitions (DRY — reused across providers) ──────────────────────
 /// Single voice entry used across all TTS providers.
@@ -137,7 +137,7 @@ pub const PHONON_DEFAULT_VOICE: Voice = Voice {
     id: "default",
     name: "Default",
     type_: "tts",
-];
+};
 
 // ── TTS Config (config-driven, single source of truth) ─────────────────────
 // Voice IDs advertised by OpenRouter's speech models API.
@@ -159,7 +159,7 @@ pub struct TtsModel {
 }
 
 /// Full configuration for a TTS provider.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 pub struct TtsModelConfig {
     /// List of available models
     pub models: &'static [TtsModel],
@@ -238,10 +238,17 @@ pub const TTS_MODELS_CONFIG: TtsModelsConfig = TtsModelsConfig {
 
 /// Get voices for a specific model from a provider.
 pub fn get_tts_voices_for_model(provider: &str, model_id: &str) -> Option<&'static [Voice]> {
-    let cfg = TTS_MODELS_CONFIG.entries.iter().find(|(id, _)| *id == provider);
-    cfg.map(|(_, config)| {
-        config.models.iter().find(|m| m.id == model_id).map(|_| config.voices).unwrap_or(&[])
-    }).unwrap_or(None).unwrap_or(&[])
+    let (_, cfg) = TTS_MODELS_CONFIG.entries.iter().find(|(id, _)| *id == provider)?;
+    // JS: `cfg.voices[modelId] || cfg.allVoices || null` — port ini menyimpan
+    // satu slice voices per provider (tanpa per-model map), jadi ekuivalennya
+    // `cfg.voices` bila model dikenal, selain itu `cfg.all_voices`.
+    if cfg.models.iter().any(|m| m.id == model_id) {
+        Some(cfg.voices)
+    } else if !cfg.all_voices.is_empty() {
+        Some(cfg.all_voices)
+    } else {
+        None
+    }
 }
 
 /// Build flat entries for PROVIDER_MODELS backward compat
@@ -274,7 +281,7 @@ mod tests {
     #[test]
     fn test_openrouter_elevenlabs_voices_not_empty() {
         assert!(!OPENROUTER_ELEVENLABS_VOICES.is_empty());
-        assert_eq!(OPENROUTER_ELEVENLABS_VOICES.len(), 20);
+        assert_eq!(OPENROUTER_ELEVENLABS_VOICES.len(), 21);
     }
 
     #[test]

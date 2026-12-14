@@ -1,7 +1,7 @@
 //! port dari 9router `open-sse/config/models.js` — 1:1.
 
 const default_model_info: ModelInfo = ModelInfo {
-    type: ["chat"],
+    type_: &["chat"],
     context_window: 200000,
 };
 
@@ -15,7 +15,7 @@ pub fn get_model_info(model_id: &str) -> ModelInfo {
 
 #[derive(Clone)]
 pub struct ModelInfo {
-    pub type_: Vec<&'static str>,
+    pub type_: &'static [&'static str],
     pub context_window: usize,
 }
 
@@ -30,7 +30,7 @@ mod tests {
     #[test]
     fn test_default_model_info() {
         let info = get_model_info("some-model");
-        assert_eq!(info.type_, vec!["chat"]);
+        assert_eq!(info.type_, &["chat"]);
         assert_eq!(info.context_window, 200000);
     }
 }

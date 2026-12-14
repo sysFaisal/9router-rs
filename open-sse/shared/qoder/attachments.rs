@@ -56,11 +56,11 @@ use crate::open_sse_translator::concerns_image::parse_data_uri;
 use crate::open_sse_translator::schema::blocks::{CLAUDE_BLOCK as cb, OPENAI_BLOCK as ob};
 use crate::open_sse_utils_proxy_fetch::ProxyOptions;
 
-use super::constants::{
+use crate::open_sse_shared_qoder_constants::{
     qoder_inference_base, QODER_IMAGE_UPLOAD_SIG_PATH, QODER_INLINE_FALLBACK_MAX_BYTES,
     QODER_MAX_PAYLOAD_BYTES,
 };
-use super::cosy::{build_cosy_headers, CosyCredentials, CosyOptions};
+use crate::open_sse_shared_qoder_cosy::{build_cosy_headers, CosyCredentials, CosyOptions};
 
 fn is_image_mime(mime: &str) -> bool {
     // /^image\//i asal
