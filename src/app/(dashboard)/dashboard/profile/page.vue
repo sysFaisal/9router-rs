@@ -1,29 +1,33 @@
-<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Fetch asal (/api/settings, password, proxy, OIDC/SAML, DB backup, shutdown, logout) diganti state preview lokal; semua save/test/export/import/shutdown/logout dibuat no-op visual tanpa fetch dan tanpa sukses palsu. Theme memakai store/pin yang sudah ada (useTheme) — itu state lokal, bukan fetch. LanguageSwitcher shared belum terport Vue -> modal bahasa lokal setara. Upload IdP metadata/cert asal membaca file lokal via FileReader; dipertahankan sebagai baca file lokal saja (tidak ada jaringan). -->
+<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Respons API asal diganti previewSettings lokal; semua save/test/export/import/shutdown/logout no-op visual tanpa panggilan jaringan dan tanpa sukses palsu. LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal (tanpa jaringan). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
 import ConfirmModal from "@/shared/components/ConfirmModal.vue";
+import LanguageSwitcher from "@/shared/components/LanguageSwitcher.vue";
 import { useTheme } from "@/shared/hooks/useTheme.js";
 import { cn } from "@/shared/utils/cn.js";
+import { getPreferredLocale } from "@/i18n/preference.js";
 
 const { theme, setTheme } = useTheme();
 
 const LOCALE_FLAGS = {
   en: "🇺🇸", vi: "🇻🇳", "zh-CN": "🇨🇳", "zh-TW": "🇹🇼", ja: "🇯🇵", "pt-BR": "🇧🇷", "pt-PT": "🇵🇹", ko: "🇰🇷", es: "🇪🇸", de: "🇩🇪", fr: "🇫🇷", he: "🇮🇱", ar: "🇸🇦", ru: "🇷🇺", pl: "🇵🇱", cs: "🇨🇿", nl: "🇳🇱", tr: "🇹🇷", uk: "🇺🇦", tl: "🇵🇭", id: "🇮🇩", th: "🇹🇭", km: "🇰🇭", hi: "🇮🇳", bn: "🇧🇩", ur: "🇵🇰", ro: "🇷🇴", sv: "🇸🇪", it: "🇮🇹", el: "🇬🇷", hu: "🇭🇺", fi: "🇫🇮", da: "🇩🇰", no: "🇳🇴", fa: "🇮🇷",
 };
-const previewLocales = Object.keys(LOCALE_FLAGS).map((code) => ({ code, flag: LOCALE_FLAGS[code] }));
+const LOCALE_NAMES = { "en": "English","vi": "Tiếng Việt","zh-CN": "简体中文","zh-TW": "繁體中文","ja": "日本語","pt-BR": "Português (Brasil)","pt-PT": "Português (Portugal)","ko": "한국어","es": "Español","de": "Deutsch","fr": "Français","he": "עברית","ar": "العربية","ru": "Русский","pl": "Polski","cs": "Čeština","nl": "Nederlands","tr": "Türkçe","uk": "Українська","tl": "Tagalog","id": "Indonesia","th": "ไทย","km": "ខ្មែរ","hi": "हिन्दी","bn": "বাংলা","ur": "اردو","ro": "Română","sv": "Svenska","it": "Italiano","el": "Ελληνικά","hu": "Magyar","fi": "Suomi","da": "Dansk","no": "Norsk","fa": "فارسی" };
+const previewLocales = Object.keys(LOCALE_FLAGS).map((code) => ({ code, flag: LOCALE_FLAGS[code], name: LOCALE_NAMES[code] || code }));
 
 const locale = ref("en");
+onMounted(() => { locale.value = getPreferredLocale(); document.documentElement.lang = locale.value; });
 const langOpen = ref(false);
 const shutdownOpen = ref(false);
 const isShuttingDown = ref(false);
 
 // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const settings = ref({
+const previewSettings = ref({
   fallbackStrategy: "fill-first",
   comboStrategy: "fallback",
   stickyRoundRobinLimit: 3,
@@ -35,7 +39,9 @@ const settings = ref({
   ssoType: "saml",
   outboundProxyEnabled: false,
 });
+const settings = previewSettings;
 const loading = ref(false);
+const passLoading = ref(false);
 const passwords = ref({ current: "", new: "", confirm: "" });
 const passStatus = ref({ type: "", message: "" });
 
@@ -54,6 +60,8 @@ const oidcClientSecret = ref("");
 const oidcStatus = ref({ type: "", message: "" });
 const oidcTestStatus = ref({ type: "", message: "" });
 const oidcExpanded = ref(false);
+const oidcLoading = ref(false);
+const oidcTestLoading = ref(false);
 
 const origin = typeof window !== "undefined" ? window.location.origin : "";
 const oidcRedirectUri = origin ? `${origin}/api/auth/oidc/callback` : "/api/auth/oidc/callback";
@@ -72,6 +80,8 @@ const samlForm = ref({
 const samlStatus = ref({ type: "", message: "" });
 const samlTestStatus = ref({ type: "", message: "" });
 const showSamlGuide = ref(false);
+const samlLoading = ref(false);
+const samlTestLoading = ref(false);
 const idpMetadataFileRef = ref(null);
 const certFileRef = ref(null);
 const importFileRef = ref(null);
@@ -86,7 +96,7 @@ const observabilityEnabled = computed(() => settings.value.enableObservability =
 const APP_NAME = "9Router Proxy";
 const APP_VERSION = "0.1.0";
 
-// ponytail: semua handler server di bawah no-op visual di slice statis (tanpa fetch, tanpa toast sukses palsu).
+// ponytail: semua handler server di bawah no-op visual di slice statis (tanpa panggilan jaringan, tanpa toast sukses palsu).
 function noop() {}
 
 function onPasswordSubmit(event) {
@@ -192,8 +202,13 @@ function copyText(text, statusRef, message) {
 
 function pickLocale(code) {
   locale.value = code;
+  document.documentElement.lang = code;
   langOpen.value = false;
   // ponytail: ganti bahasa hanya state lokal slice statis; i18n runtime belum terport.
+}
+function onLangClose(code) {
+  if (code) pickLocale(code);
+  else langOpen.value = false;
 }
 </script>
 
@@ -253,7 +268,7 @@ function pickLocale(code) {
           </div>
           <h3 class="text-base sm:text-lg font-semibold">Language</h3>
         </div>
-        <!-- ponytail: LanguageSwitcher shared belum terport — tombol + modal lokal setara di bawah. -->
+        <!-- ponytail: LanguageSwitcher shared belum dipakai untuk trigger — trigger pill shared (ikon+nama+flag) berbeda dari tombol full-width profile; modal memakai LanguageSwitcher shared tercontrolled. -->
         <button type="button" data-i18n-skip="true" class="flex items-center justify-between w-full p-3 rounded-lg bg-bg border border-border hover:border-brand-500/50 transition-colors" @click="langOpen = true">
           <span class="text-sm text-text-muted">Display language</span>
           <span class="text-2xl">{{ LOCALE_FLAGS[locale] || '🌐' }}</span>
@@ -294,7 +309,7 @@ function pickLocale(code) {
             </div>
             <p v-if="passStatus.message" :class="`text-xs sm:text-sm ${passStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ passStatus.message }}</p>
             <div class="pt-2">
-              <Button type="submit" variant="primary" class-name="w-full sm:w-auto">{{ settings.hasPassword ? 'Update Password' : 'Set Password' }}</Button>
+              <Button type="submit" variant="primary" :loading="passLoading" class-name="w-full sm:w-auto">{{ settings.hasPassword ? 'Update Password' : 'Set Password' }}</Button>
             </div>
           </form>
         </div>
@@ -352,7 +367,7 @@ function pickLocale(code) {
                     ? 'border-brand-500 bg-brand-500/5'
                     : 'border-border bg-bg hover:bg-black/5 dark:hover:bg-white/5',
                 )"
-                :disabled="loading"
+                :disabled="loading || oidcLoading || samlLoading"
                 @click="updateOidcForm('authMode', option.value)"
               >
                 <p class="font-medium text-sm sm:text-base">{{ option.title }}</p>
@@ -439,11 +454,11 @@ function pickLocale(code) {
             <div class="grid grid-cols-1 gap-4">
               <div class="flex flex-col gap-2">
                 <label class="font-medium text-sm sm:text-base">Single Sign-On Service URL (samlEntryPoint)</label>
-                <Input :model-value="samlForm.samlEntryPoint" placeholder="https://idp.example.com/app/saml/sso/..." @input="updateSamlForm('samlEntryPoint', $event.target.value)" />
+                <Input :model-value="samlForm.samlEntryPoint" placeholder="https://idp.example.com/app/saml/sso/..." :disabled="loading || samlLoading" @input="updateSamlForm('samlEntryPoint', $event.target.value)" />
               </div>
               <div class="flex flex-col gap-2">
                 <label class="font-medium text-sm sm:text-base">SP Entity ID / Audience (samlIssuer)</label>
-                <Input :model-value="samlForm.samlIssuer" placeholder="urn:9router:sp" @input="updateSamlForm('samlIssuer', $event.target.value)" />
+                <Input :model-value="samlForm.samlIssuer" placeholder="urn:9router:sp" :disabled="loading || samlLoading" @input="updateSamlForm('samlIssuer', $event.target.value)" />
               </div>
               <div class="flex flex-col gap-2">
                 <div class="flex items-center justify-between">
@@ -456,21 +471,22 @@ function pickLocale(code) {
                   rows="4"
                   placeholder="-----BEGIN CERTIFICATE-----&#10;MIIC...&#10;-----END CERTIFICATE-----"
                   class="w-full p-2.5 rounded-lg border border-border bg-bg text-xs font-mono text-text-main focus:outline-none focus:border-primary"
+                  :disabled="loading || samlLoading"
                 />
                 <p class="text-xs text-text-muted">Paste raw Base64 certificate or PEM block.</p>
               </div>
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div class="flex flex-col gap-2">
                   <label class="font-medium text-sm sm:text-base">Login Button Label</label>
-                  <Input :model-value="samlForm.samlLoginLabel" placeholder="Sign in with SAML SSO" @input="updateSamlForm('samlLoginLabel', $event.target.value)" />
+                  <Input :model-value="samlForm.samlLoginLabel" placeholder="Sign in with SAML SSO" :disabled="loading || samlLoading" @input="updateSamlForm('samlLoginLabel', $event.target.value)" />
                 </div>
                 <div class="flex flex-col gap-2">
                   <label class="font-medium text-sm sm:text-base">Email Claim Attribute</label>
-                  <Input :model-value="samlForm.samlAttributeEmail" placeholder="email" @input="updateSamlForm('samlAttributeEmail', $event.target.value)" />
+                  <Input :model-value="samlForm.samlAttributeEmail" placeholder="email" :disabled="loading || samlLoading" @input="updateSamlForm('samlAttributeEmail', $event.target.value)" />
                 </div>
                 <div class="flex flex-col gap-2">
                   <label class="font-medium text-sm sm:text-base">Display Name Claim</label>
-                  <Input :model-value="samlForm.samlAttributeName" placeholder="name" @input="updateSamlForm('samlAttributeName', $event.target.value)" />
+                  <Input :model-value="samlForm.samlAttributeName" placeholder="name" :disabled="loading || samlLoading" @input="updateSamlForm('samlAttributeName', $event.target.value)" />
                 </div>
               </div>
             </div>
@@ -497,8 +513,8 @@ function pickLocale(code) {
 
             <div class="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border/50">
               <!-- ponytail: save/test SAML non-operasional. -->
-              <Button type="button" variant="primary" class-name="w-full sm:w-auto" @click="noop">Save SAML settings</Button>
-              <Button type="button" variant="outline" class-name="w-full sm:w-auto" @click="noop">Test SAML settings</Button>
+              <Button type="button" variant="primary" :loading="samlLoading" class-name="w-full sm:w-auto" @click="noop">Save SAML settings</Button>
+              <Button type="button" variant="outline" :loading="samlTestLoading" class-name="w-full sm:w-auto" @click="noop">Test SAML settings</Button>
             </div>
             <p v-if="samlTestStatus.message" :class="`text-xs sm:text-sm ${samlTestStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ samlTestStatus.message }}</p>
             <p v-if="samlStatus.message" :class="`text-xs sm:text-sm ${samlStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ samlStatus.message }}</p>
@@ -509,24 +525,24 @@ function pickLocale(code) {
             <div class="grid grid-cols-1 gap-4">
               <div class="flex flex-col gap-2">
                 <label class="font-medium text-sm sm:text-base">Issuer URL</label>
-                <Input :model-value="oidcForm.oidcIssuerUrl" placeholder="https://auth.example.com/application/o/9router/" @input="updateOidcForm('oidcIssuerUrl', $event.target.value)" />
+                <Input :model-value="oidcForm.oidcIssuerUrl" placeholder="https://auth.example.com/application/o/9router/" :disabled="loading || oidcLoading" @input="updateOidcForm('oidcIssuerUrl', $event.target.value)" />
               </div>
               <div class="flex flex-col gap-2">
                 <label class="font-medium text-sm sm:text-base">Client ID</label>
-                <Input :model-value="oidcForm.oidcClientId" placeholder="9router-dashboard" @input="updateOidcForm('oidcClientId', $event.target.value)" />
+                <Input :model-value="oidcForm.oidcClientId" placeholder="9router-dashboard" :disabled="loading || oidcLoading" @input="updateOidcForm('oidcClientId', $event.target.value)" />
               </div>
               <div class="flex flex-col gap-2">
                 <label class="font-medium text-sm sm:text-base">Client Secret</label>
-                <Input v-model="oidcClientSecret" type="password" placeholder="Leave blank to keep existing secret" />
+                <Input v-model="oidcClientSecret" type="password" placeholder="Leave blank to keep existing secret" :disabled="loading || oidcLoading" />
                 <p class="text-xs sm:text-sm text-text-muted">This value is write-only after saving.</p>
               </div>
               <div class="flex flex-col gap-2">
                 <label class="font-medium text-sm sm:text-base">Scopes</label>
-                <Input :model-value="oidcForm.oidcScopes" placeholder="openid profile email" @input="updateOidcForm('oidcScopes', $event.target.value)" />
+                <Input :model-value="oidcForm.oidcScopes" placeholder="openid profile email" :disabled="loading || oidcLoading" @input="updateOidcForm('oidcScopes', $event.target.value)" />
               </div>
               <div class="flex flex-col gap-2">
                 <label class="font-medium text-sm sm:text-base">Login Button Label</label>
-                <Input :model-value="oidcForm.oidcLoginLabel" placeholder="Sign in with OIDC" @input="updateOidcForm('oidcLoginLabel', $event.target.value)" />
+                <Input :model-value="oidcForm.oidcLoginLabel" placeholder="Sign in with OIDC" :disabled="loading || oidcLoading" @input="updateOidcForm('oidcLoginLabel', $event.target.value)" />
               </div>
             </div>
             <div class="rounded-lg border border-border bg-bg p-3 text-xs sm:text-sm text-text-muted">
@@ -535,8 +551,8 @@ function pickLocale(code) {
             </div>
             <div class="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border/50">
               <!-- ponytail: save/test OIDC non-operasional. -->
-              <Button type="button" variant="primary" class-name="w-full sm:w-auto" @click="noop">Save OIDC settings</Button>
-              <Button type="button" variant="outline" class-name="w-full sm:w-auto" @click="noop">Test connection</Button>
+              <Button type="button" variant="primary" :loading="oidcLoading" class-name="w-full sm:w-auto" @click="noop">Save OIDC settings</Button>
+              <Button type="button" variant="outline" :loading="oidcTestLoading" class-name="w-full sm:w-auto" @click="noop">Test connection</Button>
             </div>
             <p v-if="oidcTestStatus.message" :class="`text-xs sm:text-sm ${oidcTestStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ oidcTestStatus.message }}</p>
             <p v-if="oidcStatus.message" :class="`text-xs sm:text-sm ${oidcStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ oidcStatus.message }}</p>
@@ -566,28 +582,28 @@ function pickLocale(code) {
               <p class="text-xs sm:text-sm text-text-muted">Cycle through accounts to distribute load</p>
             </div>
             <!-- ponytail: toggle routing hanya state lokal preview. -->
-            <Toggle :checked="settings.fallbackStrategy === 'round-robin'" @change="settings.fallbackStrategy = $event ? 'round-robin' : 'fill-first'" />
+            <Toggle :checked="settings.fallbackStrategy === 'round-robin'" :disabled="loading" @change="settings.fallbackStrategy = $event ? 'round-robin' : 'fill-first'" />
           </div>
           <div v-if="settings.fallbackStrategy === 'round-robin'" class="flex items-start sm:items-center justify-between gap-4 pt-2 border-t border-border/50">
             <div class="flex-1 min-w-0">
               <p class="font-medium text-sm sm:text-base">Sticky Limit</p>
               <p class="text-xs sm:text-sm text-text-muted">Calls per account before switching</p>
             </div>
-            <Input v-model="settings.stickyRoundRobinLimit" type="number" min="1" max="10" class-name="w-16 sm:w-20 text-center shrink-0" />
+            <Input v-model="settings.stickyRoundRobinLimit" type="number" min="1" max="10" :disabled="loading" class-name="w-16 sm:w-20 text-center shrink-0" />
           </div>
           <div class="flex items-start sm:items-center justify-between gap-4 pt-4 border-t border-border/50">
             <div class="flex-1 min-w-0">
               <p class="font-medium text-sm sm:text-base">Combo Round Robin</p>
               <p class="text-xs sm:text-sm text-text-muted">Cycle through providers in combos instead of always starting with first</p>
             </div>
-            <Toggle :checked="settings.comboStrategy === 'round-robin'" @change="settings.comboStrategy = $event ? 'round-robin' : 'fallback'" />
+            <Toggle :checked="settings.comboStrategy === 'round-robin'" :disabled="loading" @change="settings.comboStrategy = $event ? 'round-robin' : 'fallback'" />
           </div>
           <div v-if="settings.comboStrategy === 'round-robin'" class="flex items-center justify-between pt-2 border-t border-border/50">
             <div>
               <p class="font-medium">Combo Sticky Limit</p>
               <p class="text-sm text-text-muted">Calls per combo model before switching</p>
             </div>
-            <Input v-model="settings.comboStickyRoundRobinLimit" type="number" min="1" max="100" class-name="w-20 text-center" />
+            <Input v-model="settings.comboStickyRoundRobinLimit" type="number" min="1" max="100" :disabled="loading" class-name="w-20 text-center" />
           </div>
           <p class="text-xs text-text-muted italic pt-2 border-t border-border/50">
             {{ settings.fallbackStrategy === 'round-robin' ? `Currently distributing requests across all available accounts with ${settings.stickyRoundRobinLimit || 3} calls per account.` : 'Currently using accounts in priority order (Fill First).' }}{{ settings.comboStrategy === 'round-robin' ? ` Combos rotate after ${settings.comboStickyRoundRobinLimit || 1} call${(settings.comboStickyRoundRobinLimit || 1) === 1 ? '' : 's'} per model.` : ' Combos always start with their first model.' }}
@@ -609,22 +625,22 @@ function pickLocale(code) {
               <p class="font-medium text-sm sm:text-base">Outbound Proxy</p>
               <p class="text-xs sm:text-sm text-text-muted">Enable proxy for OAuth + provider outbound requests.</p>
             </div>
-            <Toggle :checked="settings.outboundProxyEnabled === true" :disabled="proxyLoading" @change="settings.outboundProxyEnabled = $event; proxyForm.outboundProxyEnabled = $event" />
+            <Toggle :checked="settings.outboundProxyEnabled === true" :disabled="loading || proxyLoading" @change="settings.outboundProxyEnabled = $event; proxyForm.outboundProxyEnabled = $event" />
           </div>
           <form v-if="settings.outboundProxyEnabled === true" class="flex flex-col gap-4 pt-2 border-t border-border/50" @submit="onProxySubmit">
             <div class="flex flex-col gap-2">
               <label class="font-medium text-sm sm:text-base">Proxy URL</label>
-              <Input v-model="proxyForm.outboundProxyUrl" placeholder="http://127.0.0.1:7897" />
+              <Input v-model="proxyForm.outboundProxyUrl" placeholder="http://127.0.0.1:7897" :disabled="loading || proxyLoading" />
               <p class="text-xs sm:text-sm text-text-muted">Leave empty to inherit existing env proxy (if any).</p>
             </div>
             <div class="flex flex-col gap-2 pt-2 border-t border-border/50">
               <label class="font-medium text-sm sm:text-base">No Proxy</label>
-              <Input v-model="proxyForm.outboundNoProxy" placeholder="localhost,127.0.0.1" />
+              <Input v-model="proxyForm.outboundNoProxy" placeholder="localhost,127.0.0.1" :disabled="loading || proxyLoading" />
               <p class="text-xs sm:text-sm text-text-muted">Comma-separated hostnames/domains to bypass the proxy.</p>
             </div>
             <div class="pt-2 border-t border-border/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
               <!-- ponytail: test/apply proxy non-operasional. -->
-              <Button type="button" variant="secondary" :loading="proxyTestLoading" :disabled="proxyLoading" class-name="w-full sm:w-auto" @click="noop">Test proxy URL</Button>
+              <Button type="button" variant="secondary" :loading="proxyTestLoading" :disabled="loading || proxyLoading" class-name="w-full sm:w-auto" @click="noop">Test proxy URL</Button>
               <Button type="submit" variant="primary" :loading="proxyLoading" class-name="w-full sm:w-auto">Apply</Button>
             </div>
           </form>
@@ -645,7 +661,7 @@ function pickLocale(code) {
             <p class="font-medium text-sm sm:text-base">Enable Observability</p>
             <p class="text-xs sm:text-sm text-text-muted">Record request details for inspection in the logs view</p>
           </div>
-          <Toggle :checked="observabilityEnabled" @change="settings.enableObservability = $event" />
+          <Toggle :checked="observabilityEnabled" :disabled="loading" @change="settings.enableObservability = $event" />
         </div>
       </Card>
 
@@ -661,21 +677,7 @@ function pickLocale(code) {
       </div>
     </div>
 
-    <!-- ponytail: LanguageSwitcher shared belum terport — modal bahasa lokal setara. -->
-    <Modal :is-open="langOpen" title="Language" @close="langOpen = false">
-      <div class="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-[60vh] overflow-y-auto">
-        <button
-          v-for="loc in previewLocales"
-          :key="loc.code"
-          type="button"
-          :class="cn('flex flex-col items-center gap-1 rounded-lg border p-3 text-center transition-colors', locale === loc.code ? 'border-brand-500 bg-brand-500/5' : 'border-border hover:bg-black/5 dark:hover:bg-white/5')"
-          @click="pickLocale(loc.code)"
-        >
-          <span class="text-2xl">{{ loc.flag }}</span>
-          <span class="text-[11px] font-mono text-text-muted">{{ loc.code }}</span>
-        </button>
-      </div>
-    </Modal>
+    <LanguageSwitcher hide-trigger :is-open="langOpen" @close="onLangClose" />
 
     <ConfirmModal
       :is-open="shutdownOpen"
@@ -691,7 +693,7 @@ function pickLocale(code) {
 
     <Modal :is-open="dbAuth.open" title="Confirm Password" size="sm" @close="dbAuth = { open: false, mode: '', password: '' }">
       <p class="text-text-muted mb-3 text-sm">Enter your current password to {{ dbAuth.mode === 'export' ? 'export' : 'import' }} the database.</p>
-      <Input v-model="dbAuth.password" type="password" placeholder="Current password" @keydown.enter="dbAuth.password && handleDbAuthConfirm()" />
+      <Input v-model="dbAuth.password" type="password" placeholder="Current password" autofocus @keydown.enter="dbAuth.password && handleDbAuthConfirm()" />
       <template #footer>
         <Button variant="ghost" :disabled="dbLoading" @click="dbAuth = { open: false, mode: '', password: '' }">Cancel</Button>
         <Button variant="primary" :loading="dbLoading" :disabled="!dbAuth.password" @click="handleDbAuthConfirm">Confirm</Button>

@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/ConnectionsCard.js (+ CooldownTimer/ConnectionRow/AddApiKeyModal inline asal). Fetch connections/proxy/settings asal diganti preview lokal; swap/toggle/proxy/delete/save/strategy asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada sukses palsu). EditConnectionModal shared belum terport Vue -> modal edit lokal setara di file ini. Select shared belum terport Vue -> <select> lokal setara. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/ConnectionsCard.js (+ CooldownTimer/ConnectionRow/AddApiKeyModal inline asal). Fetch connections/proxy/settings asal diganti preview lokal; swap/toggle/proxy/delete/save/strategy asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada sukses palsu). EditConnectionModal/Select shared dipakai langsung; modal Add lokal dipertahankan karena asal adalah AddApiKeyModal inline file ini (bukan shared), hanya <select> proxynya kini Select shared. -->
 <script setup>
 import { computed, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -8,6 +8,8 @@ import ConfirmModal from "@/shared/components/ConfirmModal.vue";
 import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
 import Toggle from "@/shared/components/Toggle.vue";
+import Select from "@/shared/components/Select.vue";
+import EditConnectionModal from "@/shared/components/EditConnectionModal.vue";
 import WebLoginButton from "./WebLoginButton.vue";
 import CooldownTimer from "../[id]/CooldownTimer.vue";
 
@@ -87,6 +89,7 @@ function openEdit(conn) {
   showEditModal.value = true;
 }
 // ponytail: delete/save/strategy asal memanggil API -> lokal no-op visual (confirm tetap tampil, tidak ada fetch).
+function noop() {}
 function handleDelete(id) {
   confirmState.value = {
     title: "Delete Connection",
@@ -225,19 +228,7 @@ void hasProxyPools;
         </div>
       </div>
       <Input label="Priority" type="number" :model-value="addForm.priority" @update:model-value="addForm.priority = Number.parseInt($event) || 1" />
-      <div class="flex flex-col gap-1.5">
-        <label for="connections-card-add-proxy" class="text-sm font-medium text-text-main">Proxy Pool</label>
-        <!-- ponytail: Select shared belum terport — <select> lokal setara. -->
-        <select
-          id="connections-card-add-proxy"
-          :value="addForm.proxyPoolId"
-          class="w-full py-2.5 px-3.5 text-sm text-text-main rounded-[14px] lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40"
-          @change="addForm.proxyPoolId = $event.target.value"
-        >
-          <option value="__none__">None</option>
-          <option v-for="pool in proxyPools" :key="pool.id" :value="pool.id">{{ pool.name }}</option>
-        </select>
-      </div>
+      <Select id="connections-card-add-proxy" label="Proxy Pool" :value="addForm.proxyPoolId" :options="[{ value: '__none__', label: 'None' }, ...proxyPools.map((pool) => ({ value: pool.id, label: pool.name }))]" @change="(v) => (addForm.proxyPoolId = v)" />
       <div class="flex gap-2">
         <Button full-width disabled>Save</Button>
         <Button variant="ghost" full-width @click="showAddModal = false">Cancel</Button>
@@ -245,31 +236,7 @@ void hasProxyPools;
     </div>
   </Modal>
 
-  <!-- ponytail: EditConnectionModal shared belum terport Vue — modal edit lokal setara di file ini. -->
-  <Modal :is-open="showEditModal" title="Edit Connection" @close="showEditModal = false">
-    <div class="flex flex-col gap-4">
-      <Input label="Name" :model-value="editForm.name" @update:model-value="editForm.name = $event" />
-      <Input label="API Key" type="password" :model-value="editForm.apiKey" @update:model-value="editForm.apiKey = $event" />
-      <Input label="Priority" type="number" :model-value="editForm.priority" @update:model-value="editForm.priority = Number.parseInt($event) || 1" />
-      <div class="flex flex-col gap-1.5">
-        <label for="connections-card-edit-proxy" class="text-sm font-medium text-text-main">Proxy Pool</label>
-        <select
-          id="connections-card-edit-proxy"
-          :value="editForm.proxyPoolId"
-          class="w-full py-2.5 px-3.5 text-sm text-text-main rounded-[14px] lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40"
-          @change="editForm.proxyPoolId = $event.target.value"
-        >
-          <option value="__none__">None</option>
-          <option v-for="pool in proxyPools" :key="pool.id" :value="pool.id">{{ pool.name }}</option>
-        </select>
-      </div>
-      <div class="flex gap-2">
-        <!-- ponytail: Save asal memperbarui connection via API; static preview -> disabled no-op. -->
-        <Button full-width disabled>Save</Button>
-        <Button variant="ghost" full-width @click="showEditModal = false">Cancel</Button>
-      </div>
-    </div>
-  </Modal>
+  <EditConnectionModal :is-open="showEditModal" :connection="selectedConnection" :proxy-pools="proxyPools" :on-save="noop" :on-close="() => (showEditModal = false)" @close="showEditModal = false" @update:is-open="(v) => (showEditModal = v)" />
 
   <ConfirmModal
     :is-open="!!confirmState"

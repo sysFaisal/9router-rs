@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Kirim pesan asal selalu POST streaming ke /api/dashboard/chat/completions — di slice statis tombol kirim dibuat disabled (tidak memanggil API apa pun, tidak menampilkan respons model palsu). Composer/draft/attach lokal boleh diketik; model & history dari konstanta lokal previewProviders/previewSessions (asal: localStorage + /api/providers). Attach gambar lokal (FileReader, tanpa jaringan) dipertahankan. Enter-to-send dibuat no-op karena send non-operasional. -->
+<!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Kirim pesan asal selalu POST streaming ke /api/dashboard/chat/completions — di slice statis tombol kirim dibuat disabled (tidak memanggil API apa pun, tidak menampilkan respons model palsu). Composer/draft/attach lokal boleh diketik; model & history dari konstanta lokal previewProviders/previewSessions (asal: localStorage + /api/providers). Attach gambar lokal (FileReader, tanpa jaringan) dipertahankan. Enter-to-send dibuat no-op karena send non-operasional. Banner loadError, tombol Stop, dan kursor streaming asal dirender sebagai kondisi inert (selalu false/kosong di slice statis). -->
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
@@ -65,6 +65,10 @@ const historyOpen = ref(false);
 const fileInputRef = ref(null);
 const modelMenuRef = ref(null);
 const historyMenuRef = ref(null);
+// ponytail: state loading/streaming/error asal — selalu inert di slice statis (tanpa pemanggilan API/stream).
+const loadingData = ref(false);
+const isSending = ref(false);
+const loadError = ref("");
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -114,6 +118,7 @@ function formatRelativeTime(value) {
 }
 
 function ensureSessionForModel(model) {
+  if (!model) return null;
   return {
     id: createId(),
     title: "New chat",
@@ -220,6 +225,15 @@ function textValue(value) {
   if (typeof value === "string") return value;
   if (value == null) return "";
   if (Array.isArray(value)) return value.map(textValue).filter(Boolean).join(" ");
+  if (typeof value === "object") {
+    if (typeof value.message === "string") return value.message;
+    if (typeof value.error === "string") return value.error;
+    try {
+      return JSON.stringify(value);
+    } catch {
+      return String(value);
+    }
+  }
   return String(value);
 }
 
@@ -231,6 +245,9 @@ function getLatestText(session) {
 // ponytail: send asal POST streaming ke API — dibuat no-op/disabled di slice statis; jangan tampilkan respons model palsu.
 function noopSend() {}
 
+// ponytail: stop asal abort stream — no-op di slice statis (isSending selalu false).
+function noopStop() {}
+
 function handleKeyDown(event) {
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
@@ -238,18 +255,16 @@ function handleKeyDown(event) {
   }
 }
 
-onMounted(() => {
-  function handleClickOutside(event) {
-    if (modelMenuRef.value && !modelMenuRef.value.contains(event.target)) {
-      modelMenuOpen.value = false;
-    }
-    if (historyMenuRef.value && !historyMenuRef.value.contains(event.target)) {
-      historyOpen.value = false;
-    }
+function handleClickOutside(event) {
+  if (modelMenuRef.value && !modelMenuRef.value.contains(event.target)) {
+    modelMenuOpen.value = false;
   }
-  document.addEventListener("mousedown", handleClickOutside);
-  return () => document.removeEventListener("mousedown", handleClickOutside);
-});
+  if (historyMenuRef.value && !historyMenuRef.value.contains(event.target)) {
+    historyOpen.value = false;
+  }
+}
+onMounted(() => document.addEventListener("mousedown", handleClickOutside));
+onUnmounted(() => document.removeEventListener("mousedown", handleClickOutside));
 </script>
 
 <template>
@@ -332,10 +347,10 @@ onMounted(() => {
           <div v-if="sessionItems.length === 0" class="rounded-[16px] border border-dashed border-border bg-surface-2 p-4 text-sm text-text-muted">
             No conversations yet.
           </div>
-          <button
-            v-for="session in sessionItems"
-            v-else
-            :key="session.id"
+          <template v-else>
+            <button
+              v-for="session in sessionItems"
+              :key="session.id"
             type="button"
             :class="`w-full rounded-[16px] border px-3 py-3 text-left transition ${session.id === activeSessionId ? 'border-primary/40 bg-primary/10' : 'border-border bg-surface-2 hover:bg-surface-2'}`"
             @click="handleSelectSession(session.id)"
@@ -347,7 +362,15 @@ onMounted(() => {
               </div>
               <span class="text-[10px] text-text-muted shrink-0">{{ formatRelativeTime(session.updatedAt) }}</span>
             </div>
-          </button>
+            </button>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="loadError" class="mt-4 rounded-[18px] border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-rose-100">
+        <div class="flex items-start gap-3">
+          <span class="material-symbols-outlined text-[20px]">error</span>
+          <p class="text-sm leading-6">{{ loadError }}</p>
         </div>
       </div>
 
@@ -378,7 +401,7 @@ onMounted(() => {
                     <img :src="attachment.dataUrl" :alt="attachment.name" class="h-28 w-full object-cover" loading="lazy" decoding="async" />
                   </a>
                 </div>
-                <div class="whitespace-pre-wrap break-words text-[15px] leading-7">{{ message.content }}</div>
+                <div class="whitespace-pre-wrap break-words text-[15px] leading-7">{{ textValue(message.content) }}<span v-if="message.role === 'assistant' && message.status === 'streaming' && !textValue(message.content)" class="inline-block animate-pulse">▋</span></div>
               </div>
             </div>
           </div>
@@ -406,7 +429,7 @@ onMounted(() => {
 
               <div class="mt-2 flex items-center justify-between gap-3">
                 <div class="flex items-center gap-2">
-                  <button type="button" aria-label="Attach files" class="p-2 text-text-muted hover:text-text-main transition rounded-full hover:bg-surface-2" @click="fileInputRef?.click()">
+                  <button type="button" aria-label="Attach files" :disabled="!activeModel || loadingData" class="p-2 text-text-muted hover:text-text-main transition rounded-full hover:bg-surface-2" @click="fileInputRef?.click()">
                     <span class="material-symbols-outlined text-[20px]">attach_file</span>
                   </button>
                   <input ref="fileInputRef" type="file" accept="image/*" multiple class="hidden" @change="handleAttachFiles" />
@@ -414,6 +437,10 @@ onMounted(() => {
                 </div>
 
                 <div class="flex items-center gap-2">
+                  <!-- ponytail: stop asal abort stream — hanya tampil saat isSending (selalu false di slice statis). -->
+                  <button v-if="isSending" type="button" aria-label="Stop generating" disabled class="p-2 text-text-main bg-surface-2 hover:bg-surface-3 transition rounded-full h-8 w-8 flex items-center justify-center" @click="noopStop">
+                    <span class="material-symbols-outlined text-[16px]">stop</span>
+                  </button>
                   <!-- ponytail: kirim asal selalu memanggil API streaming — disabled/no-op di slice statis, tanpa respons palsu. -->
                   <button type="button" aria-label="Send message" disabled title="Kirim pesan belum tersedia di preview statis" class="h-8 w-8 rounded-full flex items-center justify-center transition bg-surface-2 text-text-muted cursor-not-allowed" @click="noopSend">
                     <span class="material-symbols-outlined text-[16px]">arrow_upward</span>

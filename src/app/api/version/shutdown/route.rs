@@ -49,7 +49,9 @@ pub async fn post() -> Response {
     let _ = crate::stub_lib_appUpdater::kill_app_processes().await;
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-        std::process::exit(0);
+        // Graceful: picu oneshot di main (axum::serve graceful shutdown)
+        // alih-alih hard exit; handler leptos memakai pola yang sama.
+        crate::trigger_graceful_shutdown();
     });
     (StatusCode::OK, Json(json!({ "success": true, "message": "Shutting down for manual update..." }))).into_response()
 }

@@ -1,15 +1,14 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/WebLoginButton.js. Start/cancel/poll asal memanggil API web-login -> lokal no-op visual (tidak ada fetch/polling, tidak ada cookie disimpan, tidak ada sukses palsu); modal profil tetap bisa dibuka/dipilih lokal. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/WebLoginButton.js. Start/cancel/poll asal memanggil API web-login -> disabled/no-op lokal (tidak ada fetch/polling, tidak ada cookie/localStorage disimpan, tidak ada sukses palsu); modal profil tetap bisa dibuka/dipilih lokal. WEB_LOGIN_PROVIDERS asal diekspor ulang via blok script biasa di file ini (pola Card.vue). -->
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 
-const props = defineProps({
+defineProps({
   providerId: { type: String, required: true },
   onConnected: { type: Function, default: undefined },
   size: { type: String, default: "sm" },
 });
-void props.onConnected;
 
 const PROFILE_ICON_BY_NAME = {
   default: "person",
@@ -33,10 +32,16 @@ const STAGES = [
 const open = ref(false);
 const phase = ref("idle");
 const message = ref("");
-const profiles = ref(["default"]);
+
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewProfiles = ref(["default", "work", "personal"]);
+const profiles = computed(() => previewProfiles.value);
 const profile = ref("default");
 
 const busy = computed(() => phase.value === "opening" || phase.value === "waiting");
+const activeStage = computed(() =>
+  phase.value === "opening" ? 0 : phase.value === "waiting" ? 1 : phase.value === "success" ? 2 : -1,
+);
 
 function handleClose() {
   if (busy.value) return;
@@ -47,6 +52,7 @@ function handleClose() {
   }
 }
 function pickProfile(value) {
+  // ponytail: simpan profil asal ke localStorage -> lokal saja (tidak ada penyimpanan token/cookie).
   profile.value = value;
 }
 function handleNewProfile() {
@@ -54,22 +60,35 @@ function handleNewProfile() {
   if (!name) return;
   const cleaned = name.trim().replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40);
   if (!cleaned) return;
-  if (!profiles.value.includes(cleaned)) profiles.value = [...profiles.value, cleaned];
+  if (!previewProfiles.value.includes(cleaned)) previewProfiles.value = [...previewProfiles.value, cleaned];
   pickProfile(cleaned);
 }
 // ponytail: start/cancel/poll API asal dibuat no-op visual; tidak ada fetch, tidak ada polling.
 function noop() {}
 </script>
 
+<script>
+// Client mirror of open-sse/services/webLoginConfig.js keys — the server list
+// stays authoritative (POST rejects anything not configured there).
+export const WEB_LOGIN_PROVIDERS = new Set([
+  "grok-web",
+  "chatgpt-web",
+  "gemini-web",
+  "muse-web",
+  "deepseek-web",
+  "uc-web",
+]);
+</script>
+
 <template>
   <Button
     :size="size"
-    icon="language"
+    :icon="phase === 'success' ? 'check_circle' : 'language'"
     variant="secondary"
     title="Open a browser window, log in by hand — the cookie is captured automatically"
     @click="phase = 'idle'; message = ''; open = true"
   >
-    Login via Browser
+    {{ phase === "success" ? "Connected" : "Login via Browser" }}
   </Button>
 
   <Modal :is-open="open" title="Login via Browser" size="sm" @close="handleClose">
@@ -123,10 +142,10 @@ function noop() {}
           <li
             v-for="(stage, index) in STAGES"
             :key="stage.key"
-            :class="`flex items-center gap-2 text-sm ${index < (phase === 'opening' ? 0 : 1) ? 'text-green-600 dark:text-green-400' : phase === 'opening' ? (index === 0 ? 'text-primary' : 'text-text-muted opacity-50') : index === 1 ? 'text-primary' : 'text-text-muted opacity-50'}`"
+            :class="`flex items-center gap-2 text-sm ${index < activeStage ? 'text-green-600 dark:text-green-400' : index === activeStage ? 'text-primary' : 'text-text-muted opacity-50'}`"
           >
-            <span :class="`material-symbols-outlined text-[18px] ${index === (phase === 'opening' ? 0 : 1) ? 'animate-pulse' : ''}`">
-              {{ index < (phase === "opening" ? 0 : 1) ? "check_circle" : stage.icon }}
+            <span :class="`material-symbols-outlined text-[18px] ${index === activeStage ? 'animate-pulse' : ''}`">
+              {{ index < activeStage ? "check_circle" : stage.icon }}
             </span>
             {{ stage.label }}
           </li>
@@ -135,13 +154,8 @@ function noop() {}
       </div>
 
       <div class="flex gap-2">
-        <template v-if="phase === 'success'">
-          <Button full-width @click="handleClose">Done</Button>
-        </template>
-        <template v-else-if="busy">
-          <!-- ponytail: Cancel asal memanggil API web-login; static preview -> no-op lokal. -->
-          <Button variant="ghost" full-width @click="noop">Cancel</Button>
-        </template>
+        <Button v-if="phase === 'success'" full-width @click="handleClose">Done</Button>
+        <Button v-else-if="busy" variant="ghost" full-width disabled @click="noop">Cancel</Button>
         <template v-else>
           <!-- ponytail: Open Browser & Login asal membuka browser + polling API; static preview -> disabled no-op. -->
           <Button full-width disabled @click="noop">

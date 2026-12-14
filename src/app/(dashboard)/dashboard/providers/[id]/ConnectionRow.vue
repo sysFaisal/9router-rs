@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/ConnectionRow.js. Tooltip shared belum terport Vue -> title lokal pada tombol Auto-ping. Portal dropdown proxy diganti dropdown absolut lokal (visual setara, tanpa portal). onUpdateProxy/onEdit/onDelete/test action: lokal no-op di caller preview; baris ini hanya emit event. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/ConnectionRow.js. Tooltip shared belum terport Vue -> render lokal setara di file ini (portal + fixed, penunjuk komponen asal Tooltip). onUpdateProxy/onEdit/onDelete/test action: lokal no-op di caller preview; baris ini hanya emit event. -->
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 import CooldownTimer from "./CooldownTimer.vue";
@@ -24,7 +24,12 @@ const props = defineProps({
 const showProxyDropdown = ref(false);
 const updatingProxy = ref(false);
 const isCooldown = ref(false);
-const proxyWrapRef = ref(null);
+const proxyDropdownRef = ref(null);
+const proxyBtnRef = ref(null);
+const proxyDropdownStyle = ref(null);
+const tooltipRef = ref(null);
+const tooltipStyle = ref(null);
+let tooltipTimer = null;
 
 const proxyPoolMap = computed(() => new Map((props.proxyPools || []).map((pool) => [pool.id, pool])));
 const boundProxyPoolId = computed(() => props.connection.providerSpecificData?.proxyPoolId || null);
@@ -77,18 +82,74 @@ function checkCooldown() {
 }
 
 let cooldownTimer = null;
+watch(modelLockUntil, (until) => {
+  if (cooldownTimer) clearInterval(cooldownTimer);
+  checkCooldown();
+  cooldownTimer = until ? setInterval(checkCooldown, 1000) : null;
+});
+
+function closeProxyDropdown() { showProxyDropdown.value = false; }
 onMounted(() => {
   checkCooldown();
   if (modelLockUntil.value) cooldownTimer = setInterval(checkCooldown, 1000);
-  document.addEventListener("mousedown", onDocMouseDown);
 });
 onBeforeUnmount(() => {
   if (cooldownTimer) clearInterval(cooldownTimer);
-  document.removeEventListener("mousedown", onDocMouseDown);
+  if (tooltipTimer) clearTimeout(tooltipTimer);
+});
+watch(showProxyDropdown, (open) => {
+  if (!open) return;
+  document.addEventListener("mousedown", onDocMouseDown);
+  window.addEventListener("resize", closeProxyDropdown);
+  document.addEventListener("scroll", closeProxyDropdown, true);
+  return () => {
+    document.removeEventListener("mousedown", onDocMouseDown);
+    window.removeEventListener("resize", closeProxyDropdown);
+    document.removeEventListener("scroll", closeProxyDropdown, true);
+  };
 });
 
 function onDocMouseDown(e) {
-  if (proxyWrapRef.value && !proxyWrapRef.value.contains(e.target)) showProxyDropdown.value = false;
+  if (proxyDropdownRef.value?.contains(e.target) || proxyBtnRef.value?.contains(e.target)) return;
+  showProxyDropdown.value = false;
+}
+
+function toggleProxyDropdown() {
+  if (showProxyDropdown.value) { showProxyDropdown.value = false; return; }
+  const rect = proxyBtnRef.value?.getBoundingClientRect();
+  if (!rect) { showProxyDropdown.value = true; return; }
+  const estimatedHeight = ((props.proxyPools?.length || 0) + 1) * 34 + 8;
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const flipUp = spaceBelow < estimatedHeight && rect.top > spaceBelow;
+  proxyDropdownStyle.value = {
+    position: "fixed",
+    right: `${window.innerWidth - rect.right}px`,
+    ...(flipUp
+      ? { bottom: `${window.innerHeight - rect.top + 4}px`, maxHeight: `${Math.max(rect.top - 8, 120)}px` }
+      : { top: `${rect.bottom + 4}px`, maxHeight: `${Math.max(spaceBelow - 8, 120)}px` }),
+  };
+  showProxyDropdown.value = true;
+}
+
+// ponytail: Tooltip shared belum terport Vue — render lokal setara komponen asal Tooltip di file ini.
+function showTooltip() {
+  const rect = tooltipRef.value?.getBoundingClientRect();
+  if (!rect) return;
+  const midX = rect.left + rect.width / 2;
+  tooltipStyle.value = {
+    position: "fixed",
+    bottom: `${window.innerHeight - rect.top + 6}px`,
+    left: `${midX}px`,
+    transform: "translateX(-50%)",
+  };
+}
+function scheduleTooltip() {
+  if (tooltipTimer) clearTimeout(tooltipTimer);
+  tooltipTimer = setTimeout(showTooltip, 500);
+}
+function hideTooltip() {
+  if (tooltipTimer) clearTimeout(tooltipTimer);
+  tooltipStyle.value = null;
 }
 
 const effectiveStatus = computed(() =>
@@ -200,7 +261,7 @@ async function handleSelectProxy(poolId) {
           </Badge>
           <Badge variant="default" size="sm">{{ authLabel }}</Badge>
           <Badge v-if="hasAnyProxy" :variant="proxyBadgeVariant" size="sm">Proxy</Badge>
-          <CooldownTimer v-if="isCooldown && connection.isActive !== false && modelLockUntil" :until="modelLockUntil" />
+          <CooldownTimer v-if="isCooldown && connection.isActive !== false" :until="modelLockUntil" />
           <span
             v-if="connection.lastError && connection.isActive !== false"
             class="max-w-full truncate text-xs text-red-500 sm:max-w-[300px]"
@@ -219,53 +280,74 @@ async function handleSelectProxy(poolId) {
     </div>
     <div class="flex w-full items-center gap-2 sm:w-auto sm:justify-end">
       <div :class="`grid flex-1 gap-1 sm:flex sm:flex-none ${actionCount === 4 ? 'grid-cols-4' : actionCount === 3 ? 'grid-cols-3' : 'grid-cols-2'}`">
-        <div v-if="(proxyPools || []).length > 0" ref="proxyWrapRef" class="relative">
-          <!-- ponytail: Tooltip shared belum terport — title lokal setara. -->
+        <div v-if="(proxyPools || []).length > 0">
           <button
+            ref="proxyBtnRef"
             type="button"
-            aria-expanded="showProxyDropdown"
             :aria-expanded="showProxyDropdown"
             aria-haspopup="menu"
             aria-controls="row-proxy-menu"
             :class="`flex w-full flex-col items-center rounded px-1.5 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${hasAnyProxy ? 'text-primary' : 'text-text-muted hover:text-primary'}`"
             :disabled="updatingProxy"
-            @click="showProxyDropdown = !showProxyDropdown"
+            @click="toggleProxyDropdown"
           >
             <span class="material-symbols-outlined text-[18px]">{{ updatingProxy ? "progress_activity" : "lan" }}</span>
             <span class="text-[10px] leading-tight whitespace-nowrap">Proxy</span>
           </button>
-          <div
-            v-if="showProxyDropdown"
-            id="row-proxy-menu"
-            role="menu"
-            class="absolute right-0 top-full mt-1 z-50 max-w-[78vw] min-w-[160px] overflow-y-auto rounded-[16px] lg-menu p-1.5"
-          >
-            <button
-              type="button"
-              role="menuitem"
-              :class="`w-full text-left px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 ${!boundProxyPoolId ? 'text-primary font-medium' : 'text-text-main'}`"
-              @click="handleSelectProxy('__none__')"
-            >None</button>
-            <button
-              v-for="pool in proxyPools"
-              :key="pool.id"
-              type="button"
-              role="menuitem"
-              :class="`w-full text-left px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 ${boundProxyPoolId === pool.id ? 'text-primary font-medium' : 'text-text-main'}`"
-              @click="handleSelectProxy(pool.id)"
-            >{{ pool.name }}</button>
-          </div>
+          <Teleport to="body">
+            <div
+              v-if="showProxyDropdown"
+              ref="proxyDropdownRef"
+              :style="proxyDropdownStyle"
+              id="row-proxy-menu"
+              role="menu"
+              class="z-50 max-w-[78vw] min-w-[160px] overflow-y-auto rounded-[16px] lg-menu p-1.5"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                :class="`w-full text-left px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 ${!boundProxyPoolId ? 'text-primary font-medium' : 'text-text-main'}`"
+                @click="handleSelectProxy('__none__')"
+              >None</button>
+              <button
+                v-for="pool in proxyPools"
+                :key="pool.id"
+                type="button"
+                role="menuitem"
+                :class="`w-full text-left px-3 py-1.5 text-sm hover:bg-black/5 dark:hover:bg-white/5 ${boundProxyPoolId === pool.id ? 'text-primary font-medium' : 'text-text-main'}`"
+                @click="handleSelectProxy(pool.id)"
+              >{{ pool.name }}</button>
+            </div>
+          </Teleport>
         </div>
-        <button
+        <div
           v-if="autoPing"
-          type="button"
-          :title="autoPingTooltip"
-          :class="`flex w-full flex-col items-center rounded px-1.5 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${autoPing.isActive ? 'text-primary' : 'text-text-muted hover:text-primary'}`"
-          @click="autoPing.onConfigure"
+          ref="tooltipRef"
+          class="relative inline-flex"
+          @mouseenter="scheduleTooltip"
+          @mouseleave="hideTooltip"
+          @focusin="showTooltip"
+          @focusout="hideTooltip"
         >
-          <span class="material-symbols-outlined text-[18px]">bolt</span>
-          <span class="text-[10px] leading-tight whitespace-nowrap">Auto-ping</span>
-        </button>
+          <button
+            type="button"
+            :class="`flex w-full flex-col items-center rounded px-1.5 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5 ${autoPing.isActive ? 'text-primary' : 'text-text-muted hover:text-primary'}`"
+            @click="autoPing.onConfigure"
+          >
+            <span class="material-symbols-outlined text-[18px]">bolt</span>
+            <span class="text-[10px] leading-tight whitespace-nowrap">Auto-ping</span>
+          </button>
+          <Teleport to="body">
+            <div
+              v-if="tooltipStyle"
+              role="tooltip"
+              :style="tooltipStyle"
+              class="pointer-events-none z-50 w-max max-w-56 rounded-[10px] border border-white/15 px-2.5 py-1.5 text-[11px] leading-snug text-white whitespace-normal backdrop-blur-xl shadow-[0_10px_30px_-10px_rgba(0,0,0,0.55)] lg-materialize bg-neutral-900/85"
+            >
+              {{ autoPingTooltip }}
+            </div>
+          </Teleport>
+        </div>
         <button type="button" class="flex flex-col items-center rounded px-1.5 py-1 text-text-muted hover:bg-black/5 hover:text-primary dark:hover:bg-white/5" @click="onEdit">
           <span class="material-symbols-outlined text-[18px]">edit</span>
           <span class="text-[10px] leading-tight whitespace-nowrap">Edit</span>

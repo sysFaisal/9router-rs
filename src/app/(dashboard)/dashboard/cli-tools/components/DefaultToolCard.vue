@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/DefaultToolCard.js. Copy lokal + replaceVars {{baseUrl}}/{{apiKey}}/{{model}} dipertahankan; ModelSelectModal Vue belum terport -> dirender lokal setara. -->
+<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/DefaultToolCard.js. Copy lokal + replaceVars {{baseUrl}}/{{apiKey}}/{{model}} dipertahankan; -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -164,7 +164,7 @@ function canShowGuide() {
     </div>
   </Card>
 
-  <!-- Model picker (padanan lokal ModelSelectModal asal; daftar dari previewProviders/previewModels lokal) -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="showModelModal" title="Select Model" size="lg" @close="showModelModal = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">

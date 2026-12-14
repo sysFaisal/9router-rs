@@ -5,10 +5,9 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
-import Input from "@/shared/components/Input.vue";
-import Modal from "@/shared/components/Modal.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import Toggle from "@/shared/components/Toggle.vue";
+import AddCustomEmbeddingModal from "@/shared/components/AddCustomEmbeddingModal.vue";
 
 // Media provider kinds — salin dari 9router src/shared/constants/providers.js:75-86
 const MEDIA_PROVIDER_KINDS = [
@@ -60,10 +59,6 @@ const customNodes = ref([]);
 const combos = ref([]);
 const showAddCustomEmbedding = ref(false);
 
-const DEFAULT_BASE_URL = "https://api.openai.com/v1";
-const customForm = ref({ name: "", prefix: "", baseUrl: DEFAULT_BASE_URL });
-const checkKey = ref("");
-const checkModelId = ref("");
 
 // ponytail: logika getProvidersByKind asal diterapkan ke konstanta lokal previewProviders (pengganti katalog AI_PROVIDERS asal).
 function getProvidersByKind(kindVal) {
@@ -115,9 +110,6 @@ function handleToggleProvider(providerId, newActive) {
 function noop() {}
 
 function openCustomEmbedding() {
-  customForm.value = { name: "", prefix: "", baseUrl: DEFAULT_BASE_URL };
-  checkKey.value = "";
-  checkModelId.value = "";
   showAddCustomEmbedding.value = true;
 }
 function closeCustomEmbedding() {
@@ -258,44 +250,6 @@ const allProviders = computed(() => [
       </div>
     </div>
 
-    <!-- ponytail: AddCustomEmbeddingModal shared belum terport Vue (masih stub .rs); struktur modal lokal di bawah meniru asal src/shared/components/AddCustomEmbeddingModal.js memakai Modal/Input/Button/Badge terport. -->
-    <Modal v-if="isEmbedding" :is-open="showAddCustomEmbedding" title="Add Custom Embedding" @close="closeCustomEmbedding">
-      <div class="flex flex-col gap-4">
-        <Input
-          v-model="customForm.name"
-          label="Name"
-          placeholder="Voyage AI"
-          hint="Required. A friendly label for this embedding provider."
-        />
-        <Input
-          v-model="customForm.prefix"
-          label="Prefix"
-          placeholder="voyage"
-          hint="Required. Used as the provider prefix for model IDs (e.g. voyage/voyage-3)."
-        />
-        <Input
-          v-model="customForm.baseUrl"
-          label="Base URL"
-          placeholder="https://api.voyageai.com/v1"
-          hint="Most embedding APIs are OpenAI-compatible: Voyage, Cohere, Jina, Mistral, Together..."
-        />
-        <Input v-model="checkKey" label="API Key (for Check)" type="password" />
-        <Input
-          v-model="checkModelId"
-          label="Model ID (for Check)"
-          placeholder="e.g. voyage-3, embed-english-v3.0, text-embedding-3-small"
-          hint="Required for validation. Will send a test embeddings request."
-        />
-        <div class="flex items-center gap-3">
-          <!-- ponytail: Check asal memanggil API validasi; static preview -> tombol Check disabled no-op. -->
-          <Button variant="secondary" disabled @click="noop">Check</Button>
-        </div>
-        <div class="flex gap-2">
-          <!-- ponytail: Create asal memanggil API provider-nodes; static preview -> tombol Create disabled no-op, tidak menampilkan sukses palsu. -->
-          <Button full-width disabled @click="noop">Create</Button>
-          <Button variant="ghost" full-width @click="closeCustomEmbedding">Cancel</Button>
-        </div>
-      </div>
-    </Modal>
+    <AddCustomEmbeddingModal v-if="isEmbedding" :is-open="showAddCustomEmbedding" @close="closeCustomEmbedding" @update:is-open="(v) => (showAddCustomEmbedding = v)" />
   </div>
 </template>
