@@ -101,7 +101,13 @@ pub async fn patch(State(state): State<crate::AppState>, Json(body): Json<Value>
                 }
                 _ => {
                     if let Some(current) = obj.get("currentPassword").and_then(Value::as_str) {
-                        if !current.is_empty() && current != "123456" {
+                        // Belum ada hash tersimpan: kredensial saat ini adalah
+                        // INITIAL_PASSWORD env (atau default 123456), sama
+                        // seperti verify_dashboard_password asal. Tanpa ini
+                        // password baru tak bisa diset bila server dijalankan
+                        // dengan INITIAL_PASSWORD kustom.
+                        let initial = std::env::var("INITIAL_PASSWORD").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "123456".to_string());
+                        if !current.is_empty() && current != initial.as_str() {
                             return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Invalid current password" }))).into_response();
                         }
                     }

@@ -97,11 +97,12 @@ pub mod connections_api;
 // custom-server.js di JS men-stamp header dari socket TCP. Di binary Rust
 // tidak ada wrapper eksternal, jadi stamp dilakukan di middleware dari
 // ConnectInfo peer addr (axum serve dengan into_make_service_with_connect_info).
-// x-9r-real-ip HANYA ditambah bila peer token cocok (env NINEROUTER_PEER_TOKEN
-// vs header x-9r-peer-token) — pola trustedPeer persis. SECURITY: header
-// x-9r-real-ip / x-9r-peer-token / x-9r-via-proxy dari klien SELALU di-strip
-// kecuali peer token valid; kemudian di-stamp ulang dari socket. Dengan cara
-// ini is_local_request di dashboardGuard tidak bisa dipalsukan klien.
+// x-9r-real-ip di-stamp dari socket TCP dan dibuktikan dengan token proses
+// NINEROUTER_PEER_TOKEN — pola trustedPeer persis. SECURITY: header
+// x-9r-real-ip / x-9r-peer-token / x-9r-via-proxy / x-forwarded-for / x-real-ip
+// dari klien SELALU di-strip; x-forwarded-for/x-real-ip yang terdeteksi hanya
+// menjadi flag x-9r-via-proxy (is_local_request menolaknya). Dengan cara ini
+// is_local_request di dashboardGuard tidak bisa dipalsukan klien.
 
 fn peer_ip_is_loopback(ip: &std::net::IpAddr) -> bool {
     match ip {
@@ -109,6 +110,21 @@ fn peer_ip_is_loopback(ip: &std::net::IpAddr) -> bool {
         std::net::IpAddr::V6(v6) => v6.is_loopback()
             || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
     }
+}
+
+fn peer_token() -> &'static str {
+    static TOKEN: OnceLock<String> = OnceLock::new();
+    TOKEN.get_or_init(|| {
+        // Sekali per proses seperti PEER_TOKEN custom-server.js asal; nilai
+        // env yang sudah ada dihormati, selain itu generate 24 byte hex.
+        match std::env::var("NINEROUTER_PEER_TOKEN") {
+            Ok(t) if !t.is_empty() => t,
+            _ => crate::auth::dashboardSession::random_bytes_for_test(24)
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect(),
+        }
+    })
 }
 
 /// Stamp/replace peer headers from TCP socket peer (setara custom-server.js).
@@ -119,26 +135,27 @@ async fn stamp_peer_headers(
 ) -> Response {
     {
         let h = req.headers_mut();
+        let via_proxy = h.contains_key("x-forwarded-for") || h.contains_key("x-real-ip");
         h.remove("x-9r-real-ip");
         h.remove("x-9r-peer-token");
         h.remove("x-9r-via-proxy");
-        // Token hanya diteruskan bila cocok dengan env proses (trustedPeer).
-        // Bila cocok, stamp real-ip dari socket (buukan dari klien).
-        let env_token_ok = std::env::var("NINEROUTER_PEER_TOKEN")
-            .map(|t| !t.is_empty())
-            .unwrap_or(false);
-        if env_token_ok {
-            if let Ok(v) = axum::http::HeaderValue::from_str(&peer.ip().to_string()) {
-                h.insert("x-9r-real-ip", v);
-            }
-            // Echo token wrapper agar has_trusted_peer_headers() lolos.
-            if let Ok(tok) = std::env::var("NINEROUTER_PEER_TOKEN") {
-                if let Ok(v) = axum::http::HeaderValue::from_str(&tok) {
-                    h.insert("x-9r-peer-token", v);
-                }
+        h.remove("x-forwarded-for");
+        h.remove("x-real-ip");
+        // Forwarding headers dari klien tidak pernah dipercaya: IP yang
+        // di-stamp selalu dari socket TCP; keberadaan forwarding hanya
+        // menjadi flag via-proxy yang ditolak is_local_request.
+        let _ = peer_ip_is_loopback(&peer.ip());
+        if let Ok(v) = axum::http::HeaderValue::from_str(&peer.ip().to_string()) {
+            h.insert("x-9r-real-ip", v);
+        }
+        if let Ok(v) = axum::http::HeaderValue::from_str(peer_token()) {
+            h.insert("x-9r-peer-token", v);
+        }
+        if via_proxy {
+            if let Ok(v) = axum::http::HeaderValue::from_str("1") {
+                h.insert("x-9r-via-proxy", v);
             }
         }
-        let _ = peer_ip_is_loopback(&peer.ip());
     }
     next.run(req).await
 }
