@@ -108,8 +108,13 @@ pub mod opencode_zen;
 
 // providers/models/helpers.rs terdaftar sekali di crate root (`open_sse_providers_models_helpers`).
 
+
+
 #[path = "windsurf.rs"]
 pub mod windsurf;
+
+#[path = "uc-web.rs"]
+pub mod uc_web;
 
 #[path = "veoaifree-web.rs"]
 pub mod veoaifree_web;
@@ -148,6 +153,7 @@ pub use trae::TraeExecutor;
 pub use opencode_go::OpenCodeGoExecutor;
 pub use opencode_zen::OpenCodeZenExecutor;
 pub use windsurf::WindsurfExecutor;
+pub use uc_web::UcWebExecutor;
 pub use veoaifree_web::VeoAiFreeWebExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
@@ -189,6 +195,7 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "opencode-go",
     "opencode-zen",
     "veoaifree-web",
+    "uc-web",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -260,6 +267,8 @@ pub enum Executor {
     OpenCodeGo(OpenCodeGoExecutor),
     /// `new OpenCodeZenExecutor()` (index.js: `opencode-zen`).
     OpenCodeZen(OpenCodeZenExecutor),
+    /// `new UcWebExecutor()` (index.js: `uc-web`).
+    UcWeb(UcWebExecutor),
     /// `new VeoAiFreeWebExecutor()` (index.js: `veoaifree-web`).
     VeoAiFreeWeb(VeoAiFreeWebExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
@@ -300,6 +309,7 @@ impl Executor {
             Executor::Windsurf(e) => e.get_provider(),
             Executor::OpenCodeGo(e) => e.get_provider(),
             Executor::OpenCodeZen(e) => e.get_provider(),
+            Executor::UcWeb(e) => e.get_provider(),
             Executor::VeoAiFreeWeb(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
@@ -342,6 +352,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Windsurf(e) => e.execute_streaming(req).await,
             Executor::OpenCodeGo(e) => e.execute_streaming(req).await,
             Executor::OpenCodeZen(e) => e.execute_streaming(req).await,
+            Executor::UcWeb(e) => e.execute_streaming(req).await,
             Executor::VeoAiFreeWeb(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
@@ -382,6 +393,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Windsurf(e) => e.execute_json(req).await,
             Executor::OpenCodeGo(e) => e.execute_json(req).await,
             Executor::OpenCodeZen(e) => e.execute_json(req).await,
+            Executor::UcWeb(e) => e.execute_json(req).await,
             Executor::VeoAiFreeWeb(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
@@ -424,6 +436,7 @@ pub fn get_executor(provider: &str) -> Executor {
         "windsurf" => Executor::Windsurf(WindsurfExecutor::new()),
         "opencode-go" => Executor::OpenCodeGo(OpenCodeGoExecutor::new()),
         "opencode-zen" => Executor::OpenCodeZen(OpenCodeZenExecutor::new()),
+        "uc-web" => Executor::UcWeb(UcWebExecutor::new()),
         "veoaifree-web" => Executor::VeoAiFreeWeb(VeoAiFreeWebExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
