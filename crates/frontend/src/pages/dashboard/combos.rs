@@ -312,7 +312,7 @@ pub fn CombosPage() -> impl IntoView {
     let refetch_combos = move || {
         let set_combos = set_combos;
         leptos::task::spawn_local(async move {
-            if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/combos").await {
+            if let Ok(items) = crate::api::get_array("/api/combos", "combos").await {
                 set_combos.set(items.iter().filter_map(combo_from_api).collect());
             }
         });
@@ -326,9 +326,7 @@ pub fn CombosPage() -> impl IntoView {
         }
         combos_fired.set(true);
         leptos::task::spawn_local(async move {
-            if let Ok(serde_json::Value::Array(items)) =
-                crate::api::get_json("/api/combos").await
-            {
+            if let Ok(items) = crate::api::get_array("/api/combos", "combos").await {
                 set_combos.set(items.iter().filter_map(combo_from_api).collect());
             }
         });

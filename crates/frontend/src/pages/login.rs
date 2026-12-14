@@ -129,191 +129,197 @@ pub fn LoginPage() -> impl IntoView {
     });
 
     view! {
-        <Show when=move || !v_has_password.get() && !v_loading.get() fallback=move || view! {
-            <div class="min-h-dvh flex items-center justify-center bg-bg lg-stage lg-app-shell p-4 relative overflow-hidden">
-                <div class="lg-ambient" aria-hidden="true">
-                    <span class="lg-blob lg-blob-1" />
-                    <span class="lg-blob lg-blob-2" />
-                    <span class="lg-blob lg-blob-3" />
-                </div>
-                <div class="relative z-10 w-full max-w-md">
-                    <div class="text-center mb-8">
-                        <h1 class="text-3xl font-bold text-primary mb-2">"9Router"</h1>
-                        <p class="text-text-muted">{move || headline.get()}</p>
-                    </div>
+        {move || {
+            if !v_has_password.get() && !v_loading.get() {
+                view! {
+                    <div class="min-h-dvh flex items-center justify-center bg-bg lg-stage lg-app-shell p-4 relative overflow-hidden">
+                        <div class="lg-ambient" aria-hidden="true">
+                            <span class="lg-blob lg-blob-1" />
+                            <span class="lg-blob lg-blob-2" />
+                            <span class="lg-blob lg-blob-3" />
+                        </div>
+                        <div class="relative z-10 w-full max-w-md">
+                            <div class="text-center mb-8">
+                                <h1 class="text-3xl font-bold text-primary mb-2">"9Router"</h1>
+                                <p class="text-text-muted">{move || headline.get()}</p>
+                            </div>
 
-                    <div class=CARD_CLASS>
-                        <Show when=move || v_must_change.get() fallback=move || view! {
-                            <div class="flex flex-col gap-4">
-                                // ponytail: tombol SAML asal redirect SSO; static preview -> disabled no-op.
-                                <Show when=move || saml_available.get()>
-                                    <button
-                                        type="button"
-                                        disabled
-                                        class=BTN_SECONDARY_CLASS
-                                    >
-                                        "Sign in with SAML SSO"
-                                    </button>
-                                </Show>
+                            <div class=CARD_CLASS>
+                                <Show when=move || v_must_change.get() fallback=move || view! {
+                                    <div class="flex flex-col gap-4">
+                                        // ponytail: tombol SAML asal redirect SSO; static preview -> disabled no-op.
+                                        <Show when=move || saml_available.get()>
+                                            <button
+                                                type="button"
+                                                disabled
+                                                class=BTN_SECONDARY_CLASS
+                                            >
+                                                "Sign in with SAML SSO"
+                                            </button>
+                                        </Show>
 
-                                // ponytail: tombol OIDC asal redirect SSO; static preview -> disabled no-op.
-                                <Show when=move || oidc_available.get()>
-                                    <button
-                                        type="button"
-                                        disabled
-                                        class=BTN_SECONDARY_CLASS
-                                    >
-                                        "Sign in with OIDC"
-                                    </button>
-                                </Show>
+                                        // ponytail: tombol OIDC asal redirect SSO; static preview -> disabled no-op.
+                                        <Show when=move || oidc_available.get()>
+                                            <button
+                                                type="button"
+                                                disabled
+                                                class=BTN_SECONDARY_CLASS
+                                            >
+                                                "Sign in with OIDC"
+                                            </button>
+                                        </Show>
 
-                                <Show when=move || sso_available.get() && password_available.get()>
-                                    <div class="h-px bg-border/60" />
-                                </Show>
+                                        <Show when=move || sso_available.get() && password_available.get()>
+                                            <div class="h-px bg-border/60" />
+                                        </Show>
 
-                                <Show when=move || password_available.get() fallback=move || view! {
-                                    <Show when=move || !v_error.get().is_empty()>
-                                        <p role="alert" class="text-xs text-red-700 dark:text-red-400">{move || v_error.get()}</p>
-                                    </Show>
+                                        <Show when=move || password_available.get() fallback=move || view! {
+                                            <Show when=move || !v_error.get().is_empty()>
+                                                <p role="alert" class="text-xs text-red-700 dark:text-red-400">{move || v_error.get()}</p>
+                                            </Show>
+                                        }>
+                                            <form
+                                                class="flex flex-col gap-4"
+                                                on:submit=move |ev: leptos::ev::SubmitEvent| {
+                                                    ev.prevent_default();
+                                                    if submitting.get_untracked() {
+                                                        return;
+                                                    }
+                                                    submitting.set(true);
+                                                    error.set(String::new());
+                                                    let navigate = navigate.get_value();
+                                                    leptos::task::spawn_local(async move {
+                                                        match crate::api::post_json(
+                                                            "/api/auth/login",
+                                                            &json!({ "password": password.get_untracked() }),
+                                                        )
+                                                        .await
+                                                        {
+                                                            Ok(_) => {
+                                                                let _ = navigate("/dashboard", Default::default());
+                                                            }
+                                                            Err(crate::api::ApiError::Network(_)) => {
+                                                                error.set("Tidak dapat terhubung ke server.".to_string());
+                                                            }
+                                                            Err(crate::api::ApiError::Status(code, body)) => {
+                                                                let parsed: serde_json::Value =
+                                                                    serde_json::from_str(&body).unwrap_or(serde_json::json!({}));
+                                                                error.set(
+                                                                    parsed["error"]
+                                                                        .as_str()
+                                                                        .unwrap_or("Login gagal.")
+                                                                        .to_string(),
+                                                                );
+                                                                if code == 429 {
+                                                                    retry_after
+                                                                        .set(parsed["retryAfter"].as_i64().unwrap_or(0));
+                                                                }
+                                                            }
+                                                            Err(e) => {
+                                                                error.set(e.to_string());
+                                                            }
+                                                        }
+                                                        submitting.set(false);
+                                                    });
+                                                }
+                                            >
+                                                <Show when=move || !v_error.get().is_empty()>
+                                                    <p role="alert" class="text-xs text-red-700 dark:text-red-400">{move || v_error.get()}</p>
+                                                </Show>
+                                                <Show when=move || is_sso_enabled.get() && !sso_available.get()>
+                                                    <p class="text-xs text-amber-700 dark:text-amber-400 text-center">
+                                                        {move || if active_sso_type.get() == "saml" { "SAML SSO" } else { "OIDC" }}
+                                                        " login is enabled, but configuration is incomplete. Password login is still available for recovery."
+                                                    </p>
+                                                </Show>
+
+                                                <Show when=move || v_auth_mode.get() == "both" && sso_available.get()>
+                                                    <p class="text-xs text-text-muted text-center">
+                                                        "Password and "
+                                                        {move || if active_sso_type.get() == "saml" { "SAML SSO" } else { "OIDC" }}
+                                                        " login are both enabled."
+                                                    </p>
+                                                </Show>
+
+                                                <div class="flex flex-col gap-2">
+                                                    <PasswordInput
+                                                        label="Password"
+                                                        input_id="login-password"
+                                                        autocomplete="current-password"
+                                                        placeholder="Enter password"
+                                                        value=v_password
+                                                    />
+                                                    <Show when=move || v_retry_after.get() != 0>
+                                                        <p role="status" class="text-xs text-amber-700 dark:text-amber-400">
+                                                            "Locked. Retry in "
+                                                            <span class="font-mono">{move || v_retry_after.get()}"s"</span>
+                                                            "."
+                                                        </p>
+                                                    </Show>
+                                                    <Show when=move || !v_reset_hint.get().is_empty()>
+                                                        <p class="text-xs text-text-muted">
+                                                            "Forgot password? Open "
+                                                            <code class="bg-sidebar px-1 rounded">"9router"</code>
+                                                            " CLI on the host → "
+                                                            <b>"Settings"</b>
+                                                            " → "
+                                                            <b>"Reset Password to Default"</b>
+                                                            "."
+                                                        </p>
+                                                    </Show>
+                                                </div>
+
+                                                <button type="submit" disabled=move || v_submitting.get() class=BTN_PRIMARY_CLASS>
+                                                    {move || if v_retry_after.get() > 0 { format!("Wait {}s", v_retry_after.get()) } else { "Login".to_string() }}
+                                                </button>
+
+                                                <p class="text-xs text-center text-text-muted mt-2">
+                                                    "Default password is "
+                                                    <code class="bg-sidebar px-1 rounded">"123456"</code>
+                                                </p>
+                                                <Show when=move || !v_has_password.get()>
+                                                    <p class="text-xs text-center text-amber-700 dark:text-amber-400">
+                                                        "Security risk: no password set. You will be asked to set one when logging in remotely."
+                                                    </p>
+                                                </Show>
+                                            </form>
+                                        </Show>
+                                    </div>
                                 }>
                                     <form
                                         class="flex flex-col gap-4"
-                                        on:submit=move |ev: leptos::ev::SubmitEvent| {
-                                            ev.prevent_default();
-                                            if submitting.get_untracked() {
-                                                return;
-                                            }
-                                            submitting.set(true);
-                                            error.set(String::new());
-                                            let navigate = navigate.get_value();
-                                            leptos::task::spawn_local(async move {
-                                                match crate::api::post_json(
-                                                    "/api/auth/login",
-                                                    &json!({ "password": password.get_untracked() }),
-                                                )
-                                                .await
-                                                {
-                                                    Ok(_) => {
-                                                        let _ = navigate("/dashboard", Default::default());
-                                                    }
-                                                    Err(crate::api::ApiError::Network(_)) => {
-                                                        error.set("Tidak dapat terhubung ke server.".to_string());
-                                                    }
-                                                    Err(crate::api::ApiError::Status(code, body)) => {
-                                                        let parsed: serde_json::Value =
-                                                            serde_json::from_str(&body).unwrap_or(serde_json::json!({}));
-                                                        error.set(
-                                                            parsed["error"]
-                                                                .as_str()
-                                                                .unwrap_or("Login gagal.")
-                                                                .to_string(),
-                                                        );
-                                                        if code == 429 {
-                                                            retry_after
-                                                                .set(parsed["retryAfter"].as_i64().unwrap_or(0));
-                                                        }
-                                                    }
-                                                    Err(e) => {
-                                                        error.set(e.to_string());
-                                                    }
-                                                }
-                                                submitting.set(false);
-                                            });
-                                        }
+                                        on:submit=move |ev: leptos::ev::SubmitEvent| ev.prevent_default()
                                     >
-                                        <Show when=move || !v_error.get().is_empty()>
-                                            <p role="alert" class="text-xs text-red-700 dark:text-red-400">{move || v_error.get()}</p>
-                                        </Show>
-                                        <Show when=move || is_sso_enabled.get() && !sso_available.get()>
-                                            <p class="text-xs text-amber-700 dark:text-amber-400 text-center">
-                                                {move || if active_sso_type.get() == "saml" { "SAML SSO" } else { "OIDC" }}
-                                                " login is enabled, but configuration is incomplete. Password login is still available for recovery."
-                                            </p>
-                                        </Show>
-
-                                        <Show when=move || v_auth_mode.get() == "both" && sso_available.get()>
-                                            <p class="text-xs text-text-muted text-center">
-                                                "Password and "
-                                                {move || if active_sso_type.get() == "saml" { "SAML SSO" } else { "OIDC" }}
-                                                " login are both enabled."
-                                            </p>
-                                        </Show>
-
-                                        <div class="flex flex-col gap-2">
-                                            <PasswordInput
-                                                label="Password"
-                                                input_id="login-password"
-                                                autocomplete="current-password"
-                                                placeholder="Enter password"
-                                                value=v_password
-                                            />
-                                            <Show when=move || v_retry_after.get() != 0>
-                                                <p role="status" class="text-xs text-amber-700 dark:text-amber-400">
-                                                    "Locked. Retry in "
-                                                    <span class="font-mono">{move || v_retry_after.get()}"s"</span>
-                                                    "."
-                                                </p>
-                                            </Show>
-                                            <Show when=move || !v_reset_hint.get().is_empty()>
-                                                <p class="text-xs text-text-muted">
-                                                    "Forgot password? Open "
-                                                    <code class="bg-sidebar px-1 rounded">"9router"</code>
-                                                    " CLI on the host → "
-                                                    <b>"Settings"</b>
-                                                    " → "
-                                                    <b>"Reset Password to Default"</b>
-                                                    "."
-                                                </p>
-                                            </Show>
-                                        </div>
-
-                                        <button type="submit" disabled=move || v_submitting.get() class=BTN_PRIMARY_CLASS>
-                                            {move || if v_retry_after.get() > 0 { format!("Wait {}s", v_retry_after.get()) } else { "Login".to_string() }}
-                                        </button>
-
-                                        <p class="text-xs text-center text-text-muted mt-2">
-                                            "Default password is "
-                                            <code class="bg-sidebar px-1 rounded">"123456"</code>
+                                        <p class="text-sm text-amber-700 dark:text-amber-400 text-center">
+                                            "Set a new password before accessing the dashboard remotely."
                                         </p>
-                                        <Show when=move || !v_has_password.get()>
-                                            <p class="text-xs text-center text-amber-700 dark:text-amber-400">
-                                                "Security risk: no password set. You will be asked to set one when logging in remotely."
-                                            </p>
-                                        </Show>
+                                        <PasswordInput
+                                            label="New password"
+                                            input_id="login-new-password"
+                                            autocomplete="new-password"
+                                            placeholder="Enter new password"
+                                            value=v_new_password
+                                        />
+                                        // ponytail: Set password asal mengirim password baru lewat API; static preview -> disabled no-op.
+                                        <button type="submit" disabled class=BTN_PRIMARY_CLASS>
+                                            "Set password"
+                                        </button>
                                     </form>
                                 </Show>
                             </div>
-                        }>
-                            <form
-                                class="flex flex-col gap-4"
-                                on:submit=move |ev: leptos::ev::SubmitEvent| ev.prevent_default()
-                            >
-                                <p class="text-sm text-amber-700 dark:text-amber-400 text-center">
-                                    "Set a new password before accessing the dashboard remotely."
-                                </p>
-                                <PasswordInput
-                                    label="New password"
-                                    input_id="login-new-password"
-                                    autocomplete="new-password"
-                                    placeholder="Enter new password"
-                                    value=v_new_password
-                                />
-                                // ponytail: Set password asal mengirim password baru lewat API; static preview -> disabled no-op.
-                                <button type="submit" disabled class=BTN_PRIMARY_CLASS>
-                                    "Set password"
-                                </button>
-                            </form>
-                        </Show>
+                        </div>
                     </div>
-                </div>
-            </div>
-        }>
-            <div class="min-h-dvh flex items-center justify-center bg-bg lg-app-shell p-4">
-                <div class="text-center">
-                    <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
-                    <p class="text-text-muted mt-4">"Loading..."</p>
-                </div>
-            </div>
-        </Show>
+                }.into_any()
+            } else {
+                view! {
+                    <div class="min-h-dvh flex items-center justify-center bg-bg lg-app-shell p-4">
+                        <div class="text-center">
+                            <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary" />
+                            <p class="text-text-muted mt-4">"Loading..."</p>
+                        </div>
+                    </div>
+                }.into_any()
+            }
+        }}
     }
 }

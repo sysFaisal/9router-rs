@@ -114,7 +114,7 @@ pub fn ProxyPoolsPage() -> impl IntoView {
     let refetch_pools = move || {
         let set_pools = set_pools;
         leptos::task::spawn_local(async move {
-            if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/proxy-pools").await {
+            if let Ok(items) = crate::api::get_array("/api/proxy-pools", "proxyPools").await {
                 set_pools.set(items.iter().filter_map(pool_from_api).collect());
             }
         });
@@ -127,7 +127,7 @@ pub fn ProxyPoolsPage() -> impl IntoView {
         }
         pools_fired.set(true);
         leptos::task::spawn_local(async move {
-            if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/proxy-pools").await {
+            if let Ok(items) = crate::api::get_array("/api/proxy-pools", "proxyPools").await {
                 set_pools.set(items.iter().filter_map(pool_from_api).collect());
             }
         });

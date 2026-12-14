@@ -332,9 +332,7 @@ pub fn ProvidersPage() -> impl IntoView {
     let load_custom_nodes = move || {
         let set_custom_nodes = set_custom_nodes;
         leptos::task::spawn_local(async move {
-            if let Ok(serde_json::Value::Array(items)) =
-                crate::api::get_json("/api/provider-nodes").await
-            {
+            if let Ok(items) = crate::api::get_array("/api/provider-nodes", "nodes").await {
                 let nodes: Vec<CustomNode> = items.iter().filter_map(custom_node_from_api).collect();
                 if !nodes.is_empty() {
                     set_custom_nodes.set(nodes);

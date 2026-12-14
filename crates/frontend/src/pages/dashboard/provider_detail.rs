@@ -334,7 +334,7 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                     let filter = serde_json::json!({ "provider": route_for_query }).to_string();
                     let path = format!("/api/connections?filter={}", leptos::web_sys::js_sys::encode_uri_component(&filter));
                     leptos::task::spawn_local(async move {
-                        if let Ok(serde_json::Value::Array(items)) = crate::api::get_json(&path).await {
+                        if let Ok(items) = crate::api::get_array(&path, "").await {
                             set_conns.set(items.iter().enumerate().filter_map(|(i, v)| conn_from_api(v, i)).collect());
                         }
                     });
@@ -351,7 +351,7 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                     // ponytail: pola encode yang sama dengan connections di atas (leptos::web_sys::js_sys).
                     let path = format!("/api/models/disabled?providerAlias={}", leptos::web_sys::js_sys::encode_uri_component(&alias_for_disabled));
                     leptos::task::spawn_local(async move {
-                        if let Ok(serde_json::Value::Array(items)) = crate::api::get_json(&path).await {
+                        if let Ok(items) = crate::api::get_array(&path, "ids").await {
                             set_disabled_models.set(items.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect());
                         }
                     });
