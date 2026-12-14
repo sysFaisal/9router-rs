@@ -53,6 +53,12 @@ pub mod open_sse_utils_client_detector;
 pub mod open_sse_services_kimi;
 #[path = "../open-sse/services/kimchiModels.rs"]
 pub mod open_sse_services_kimchi_models;
+#[path = "../open-sse/utils/proxyFetch.rs"]
+pub mod open_sse_utils_proxy_fetch;
+#[path = "../open-sse/services/tokenRefresh.rs"]
+pub mod open_sse_services_token_refresh;
+#[path = "../open-sse/shared/commandCodeHeaders.rs"]
+pub mod open_sse_shared_command_code_headers;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
 
