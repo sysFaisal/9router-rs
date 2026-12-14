@@ -22,6 +22,16 @@ const routes = [
         component: () => import('../app/(dashboard)/dashboard/providers/page.vue'),
       },
       {
+        path: 'providers/new',
+        name: 'dashboard-providers-new',
+        component: () => import('../app/(dashboard)/dashboard/providers/new/page.vue'),
+      },
+      {
+        path: 'providers/:id',
+        name: 'dashboard-providers-detail',
+        component: () => import('../app/(dashboard)/dashboard/providers/[id]/page.vue'),
+      },
+      {
         path: 'usage',
         name: 'dashboard-usage',
         component: () => import('../app/(dashboard)/dashboard/usage/page.vue'),
@@ -32,8 +42,98 @@ const routes = [
         component: () => import('../app/(dashboard)/dashboard/combos/page.vue'),
       },
       {
+        path: 'console-log',
+        name: 'dashboard-console-log',
+        component: () => import('../app/(dashboard)/dashboard/console-log/page.vue'),
+      },
+      {
+        path: 'basic-chat',
+        name: 'dashboard-basic-chat',
+        component: () => import('../app/(dashboard)/dashboard/basic-chat/page.vue'),
+      },
+      {
+        path: 'endpoint',
+        name: 'dashboard-endpoint',
+        component: () => import('../app/(dashboard)/dashboard/endpoint/page.vue'),
+      },
+      {
+        path: 'quota',
+        name: 'dashboard-quota',
+        component: () => import('../app/(dashboard)/dashboard/quota/page.vue'),
+      },
+      {
+        path: 'token-saver',
+        name: 'dashboard-token-saver',
+        component: () => import('../app/(dashboard)/dashboard/token-saver/page.vue'),
+      },
+      {
+        path: 'translator',
+        name: 'dashboard-translator',
+        component: () => import('../app/(dashboard)/dashboard/translator/page.vue'),
+      },
+      {
+        path: 'proxy-pools',
+        name: 'dashboard-proxy-pools',
+        component: () => import('../app/(dashboard)/dashboard/proxy-pools/page.vue'),
+      },
+      {
+        path: 'cli-tools',
+        name: 'dashboard-cli-tools',
+        component: () => import('../app/(dashboard)/dashboard/cli-tools/page.vue'),
+      },
+      {
+        path: 'cli-tools/:toolId',
+        name: 'dashboard-cli-tools-detail',
+        component: () => import('../app/(dashboard)/dashboard/cli-tools/[toolId]/page.vue'),
+      },
+      {
+        path: 'media-providers/web',
+        name: 'dashboard-media-providers-web',
+        component: () => import('../app/(dashboard)/dashboard/media-providers/web/page.vue'),
+      },
+      {
+        path: 'media-providers/combo/:id',
+        name: 'dashboard-media-providers-combo-detail',
+        component: () => import('../app/(dashboard)/dashboard/media-providers/combo/[id]/page.vue'),
+      },
+      {
+        path: 'media-providers/:kind/:id',
+        name: 'dashboard-media-providers-detail',
+        component: () => import('../app/(dashboard)/dashboard/media-providers/[kind]/[id]/page.vue'),
+      },
+      {
+        path: 'media-providers/:kind',
+        name: 'dashboard-media-providers-kind',
+        component: () => import('../app/(dashboard)/dashboard/media-providers/[kind]/page.vue'),
+      },
+      {
+        path: 'mitm',
+        name: 'dashboard-mitm',
+        component: () => import('../app/(dashboard)/dashboard/mitm/page.vue'),
+      },
+      {
+        path: 'pxpipe',
+        name: 'dashboard-pxpipe',
+        component: () => import('../app/(dashboard)/dashboard/pxpipe/page.vue'),
+      },
+      {
+        path: 'skills',
+        name: 'dashboard-skills',
+        component: () => import('../app/(dashboard)/dashboard/skills/page.vue'),
+      },
+      {
+        path: 'profile',
+        name: 'dashboard-profile',
+        component: () => import('../app/(dashboard)/dashboard/profile/page.vue'),
+      },
+      {
         path: 'settings',
         name: 'dashboard-settings',
+        component: () => import('../app/(dashboard)/dashboard/settings/pricing/page.vue'),
+      },
+      {
+        path: 'settings/pricing',
+        name: 'dashboard-settings-pricing',
         component: () => import('../app/(dashboard)/dashboard/settings/pricing/page.vue'),
       },
     ],
