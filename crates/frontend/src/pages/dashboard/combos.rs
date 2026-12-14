@@ -1,8 +1,6 @@
 //! Port statis 1:1 dari `combos/page.vue`.
 //!
-//! ponytail: fetch asal (combos/providers/settings/presets) diganti preview lokal;
-//! create/edit/delete/bulk/strategy/capacity-adapter save dibuat lokal no-op
-//! (tidak ada fetch, tidak ada sukses palsu). Model picker lokal dipertahankan
+//! ponytail: create/edit/delete kini nyata via /api/combos; bulk delete nyata sekuensial, strategy/capacity tetap lokal. Model picker lokal dipertahankan
 //! (katalog penuh buildModelGroups berbeda dari 9 model preview); SmartPolicyModal
 //! digabung lokal setara. Drag dnd-kit asal diganti tombol move up/down yang
 //! sudah ada di asal (handle visual dipertahankan).
@@ -188,6 +186,40 @@ struct Combo {
     models: Vec<String>,
 }
 
+fn api_error_message(e: &crate::api::ApiError) -> String {
+    match e {
+        crate::api::ApiError::Network(_) => "Tidak dapat terhubung ke server.".to_string(),
+        crate::api::ApiError::Status(_, body) => serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| {
+                v.get("error")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|s| s.to_string())
+            })
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Permintaan gagal. Silakan coba lagi.".to_string()),
+        _ => e.to_string(),
+    }
+}
+
+fn combo_from_api(v: &serde_json::Value) -> Option<Combo> {
+    let obj = v.as_object()?;
+    let id = obj.get("id").and_then(serde_json::Value::as_str)?;
+    Some(Combo {
+        id: id.to_string(),
+        name: obj["name"].as_str().unwrap_or("").to_string(),
+        models: obj["models"]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    })
+}
+
 #[derive(Clone, Default)]
 struct Strategy {
     fallback: String,
@@ -277,6 +309,31 @@ pub fn CombosPage() -> impl IntoView {
         },
     ];
     let (combos, set_combos) = signal(combos_data);
+    let refetch_combos = move || {
+        let set_combos = set_combos;
+        leptos::task::spawn_local(async move {
+            if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/combos").await {
+                set_combos.set(items.iter().filter_map(combo_from_api).collect());
+            }
+        });
+    };
+    let refetch_combos = StoredValue::new(refetch_combos);
+    // ponytail: preview lokal tampil selama loading; diganti GET /api/combos bila sukses array.
+    let combos_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if combos_fired.get_untracked() {
+            return;
+        }
+        combos_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(serde_json::Value::Array(items)) =
+                crate::api::get_json("/api/combos").await
+            {
+                set_combos.set(items.iter().filter_map(combo_from_api).collect());
+            }
+        });
+    });
+
     let (search_query, set_search_query) = signal(String::new());
     let (selected_ids, set_selected_ids) = signal(Vec::<String>::new());
     let mut strategies_init: std::collections::HashMap<String, Strategy> =
@@ -298,7 +355,9 @@ pub fn CombosPage() -> impl IntoView {
         },
     );
     let (strategies, set_strategies) = signal(strategies_init);
-    let (bulk_busy, _) = signal(false);
+    let (bulk_busy, set_bulk_busy) = signal(false);
+    let saving = RwSignal::new(false);
+    let deleting = RwSignal::new(false);
     let (show_create, set_show_create) = signal(false);
     let (editing_id, set_editing_id) = signal(String::new());
     let (form_name, set_form_name) = signal(String::new());
@@ -306,6 +365,8 @@ pub fn CombosPage() -> impl IntoView {
     let (name_error, set_name_error) = signal(String::new());
     let (edit_idx, set_edit_idx) = signal(-1i64);
     let (edit_draft, set_edit_draft) = signal(String::new());
+    let (page_error, set_page_error) = signal(String::new());
+    let (delete_id, set_delete_id) = signal(String::new());
     let (confirm_msg, set_confirm_msg) = signal(String::new());
     let (confirm_title, set_confirm_title) = signal("Confirm".to_string());
     let (confirm_text, set_confirm_text) = signal("Confirm".to_string());
@@ -414,8 +475,117 @@ pub fn CombosPage() -> impl IntoView {
     let cap_entry =
         move |key: &str| -> CapEntry { cap_adapter.get().get(key).cloned().unwrap_or_default() };
 
+    let handle_save_combo = Callback::new(move |_| {
+        if saving.get_untracked() {
+            return;
+        }
+        if form_name.get_untracked().trim().is_empty() {
+            set_name_error.set("Name is required".into());
+            return;
+        }
+        if !valid_name(&form_name.get_untracked()) {
+            set_name_error.set("Only letters, numbers, -, _ and . allowed".into());
+            return;
+        }
+        let editing = editing_id.get_untracked();
+        let body = serde_json::json!({
+            "name": form_name.get_untracked(),
+            "models": form_models.get_untracked(),
+        });
+        saving.set(true);
+        leptos::task::spawn_local(async move {
+            let result = if editing.trim().is_empty() {
+                crate::api::post_json("/api/combos", &body).await
+            } else {
+                crate::api::put_json(&format!("/api/combos/{editing}"), &body).await
+            };
+            saving.set(false);
+            match result {
+                Ok(_) => {
+                    set_editing_id.set(String::new());
+                    set_show_create.set(false);
+                    refetch_combos.get_value()();
+                }
+                Err(e) => set_name_error.set(api_error_message(&e)),
+            }
+        });
+    });
+
+    let handle_confirm_delete = Callback::new(move |_| {
+        if deleting.get_untracked() {
+            return;
+        }
+        let one_id = delete_id.get_untracked();
+        let bulk_ids = if one_id.trim().is_empty() {
+            selected_ids.get_untracked()
+        } else {
+            Vec::new()
+        };
+        if one_id.trim().is_empty() && bulk_ids.is_empty() {
+            set_confirm_msg.set(String::new());
+            return;
+        }
+        deleting.set(true);
+        set_bulk_busy.set(true);
+        set_page_error.set(String::new());
+        leptos::task::spawn_local(async move {
+            if !one_id.trim().is_empty() {
+                let result =
+                    crate::api::delete_json(&format!("/api/combos/{one_id}")).await;
+                deleting.set(false);
+                set_bulk_busy.set(false);
+                set_confirm_msg.set(String::new());
+                set_delete_id.set(String::new());
+                match result {
+                    Ok(_) => refetch_combos.get_value()(),
+                    Err(e) => set_page_error.set(api_error_message(&e)),
+                }
+                return;
+            }
+            let mut failed = 0usize;
+            let mut first_error: Option<String> = None;
+            for id in &bulk_ids {
+                match crate::api::delete_json(&format!("/api/combos/{id}")).await {
+                    Ok(_) => {}
+                    Err(e) => {
+                        failed += 1;
+                        if first_error.is_none() {
+                            first_error = Some(api_error_message(&e));
+                        }
+                    }
+                }
+            }
+            deleting.set(false);
+            set_bulk_busy.set(false);
+            set_confirm_msg.set(String::new());
+            set_delete_id.set(String::new());
+            if failed == 0 {
+                set_selected_ids.set(Vec::new());
+                set_page_error.set(String::new());
+            } else if failed == bulk_ids.len() {
+                set_page_error.set(first_error.unwrap_or_else(|| {
+                    "Permintaan gagal. Silakan coba lagi.".to_string()
+                }));
+            } else {
+                set_page_error.set(format!(
+                    "Sebagian penghapusan gagal: {} dari {} gagal. {}",
+                    failed,
+                    bulk_ids.len(),
+                    first_error.unwrap_or_default()
+                ));
+            }
+            refetch_combos.get_value()();
+        });
+    });
+
     view! {
         <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+            {move || {
+                let msg = page_error.get();
+                (!msg.trim().is_empty()).then(|| view! {
+                    <p role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{msg}</p>
+                })
+            }}
             <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div class="min-w-0">
                     <p class="text-sm text-text-muted">"Group models under one name, then pick a strategy per combo."</p>
@@ -530,6 +700,8 @@ pub fn CombosPage() -> impl IntoView {
                                 <Btn variant=BtnVariant::Danger size=BtnSize::Sm icon="delete".to_string() disabled=Signal::derive(move || bulk_busy.get()) class="whitespace-nowrap"
                                     on_click=Callback::new(move |_| {
                                         let n = selected_ids.get().len();
+                                        set_page_error.set(String::new());
+                                        set_delete_id.set(String::new());
                                         set_confirm_title.set("Delete Selected Combos".into());
                                         set_confirm_msg.set(format!("Delete {} {}? This cannot be undone.", n, if n == 1 { "selected combo" } else { "selected combos" }));
                                         set_confirm_text.set("Delete".into());
@@ -570,6 +742,7 @@ pub fn CombosPage() -> impl IntoView {
                             let cid_copy = cid.clone();
                             let cid_icon = cid.clone();
                             let cid_edit = cid.clone();
+                            let cid_delete = cid.clone();
                             let cname_delete = cname.clone();
                             view! {
                                 <Card pad=Pad::Sm class=format!("group {}", if sel { "ring-1 ring-primary/40 bg-primary/[0.03]" } else { "" })>
@@ -706,6 +879,8 @@ pub fn CombosPage() -> impl IntoView {
                                                 </button>
                                                 <button type="button" class="flex flex-col items-center rounded px-2 py-1 text-red-500 transition-colors hover:bg-red-500/10" title="Delete"
                                                     on:click=move |_| {
+                                                        set_page_error.set(String::new());
+                                                        set_delete_id.set(cid_delete.clone());
                                                         set_confirm_title.set("Delete Combo".into());
                                                         set_confirm_msg.set(format!("Delete combo \"{}\"?", cname_delete));
                                                         set_confirm_text.set("Confirm".into());
@@ -929,19 +1104,8 @@ pub fn CombosPage() -> impl IntoView {
                     </div>
                     <div class="flex flex-col gap-2 pt-1 sm:flex-row">
                         <Btn variant=BtnVariant::Ghost size=BtnSize::Sm class="w-full flex-1" on_click=Callback::new(move |_| { set_editing_id.set(String::new()); set_show_create.set(false); })>"Cancel"</Btn>
-                        <Btn size=BtnSize::Sm class="w-full flex-1" disabled=Signal::derive(move || form_name.get().trim().is_empty() || !name_error.get().is_empty())
-                            on_click=Callback::new(move |_| {
-                                if form_name.get().trim().is_empty() { set_name_error.set("Name is required".into()); return; }
-                                if !valid_name(&form_name.get()) { set_name_error.set("Only letters, numbers, -, _ and . allowed".into()); return; }
-                                // ponytail: create/update combo non-operasional — tidak ada fetch, preview tidak diubah.
-                                set_combos.update(|cs| {
-                                    let nm = form_name.get(); let ms = form_models.get(); let eid = editing_id.get();
-                                    if eid.is_empty() {
-                                        cs.push(Combo { id: format!("combo-new-{}", cs.len() + 1), name: nm, models: ms });
-                                    } else if let Some(c) = cs.iter_mut().find(|c| c.id == eid) { c.name = nm; c.models = ms; }
-                                });
-                                set_editing_id.set(String::new()); set_show_create.set(false);
-                            })>{move || if editing_id.get().is_empty() { "Create".to_string() } else { "Save".to_string() }}</Btn>
+                        <Btn size=BtnSize::Sm class="w-full flex-1" disabled=Signal::derive(move || saving.get() || form_name.get().trim().is_empty() || !name_error.get().is_empty())
+                            on_click=handle_save_combo>{move || if editing_id.get().is_empty() { "Create".to_string() } else { "Save".to_string() }}</Btn>
                     </div>
                 </div>
             </Modal>
@@ -1098,11 +1262,11 @@ pub fn CombosPage() -> impl IntoView {
                 message=confirm_msg
                 confirm_text=confirm_text
                 variant=BadgeVariant::Error
-                on_close=Callback::new(move |_| set_confirm_msg.set(String::new()))
-                on_confirm=Callback::new(move |_| {
-                    // ponytail: delete/bulk-delete combo non-operasional — tidak ada fetch (state tidak diubah).
+                on_close=Callback::new(move |_| {
                     set_confirm_msg.set(String::new());
-                }) />
+                    set_delete_id.set(String::new());
+                })
+                on_confirm=handle_confirm_delete />
         </div>
     }
 }

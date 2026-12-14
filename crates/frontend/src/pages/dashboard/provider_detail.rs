@@ -1,7 +1,6 @@
 //! Port statis 1:1 dari `providers/[id]/page.vue`.
 //!
-//! ponytail: fetch connections/nodes/proxy/settings/models/aliases/custom/test asal
-//! diganti preview lokal kecil; semua save/delete/test/import/thinking/strategy/
+//! ponytail: connections kini dari GET /api/connections nyata dengan fallback preview; models/disabled kini nyata GET+POST+DELETE dengan rollback snapshot; fetch nodes/proxy/settings/aliases/custom/test tetap preview lokal kecil, semua save/delete/test/import/thinking/strategy/
 //! autoping action asal memanggil API -> lokal no-op atau state lokal saja (tidak
 //! ada fetch, tidak ada sukses palsu, tidak ada token tersimpan). Shared
 //! OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/
@@ -18,16 +17,68 @@ use leptos::prelude::*;
 
 use super::{
     provider_by_id, Badge, BadgeVariant, Btn, BtnSize, BtnVariant, Card, ConfirmModal, Modal,
-    ModalSize, Pad, ProviderIconImg, TextInput, ToggleBtn,
+    ModalSize, Pad, ProviderIconImg, ToggleBtn,
 };
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Conn {
-    id: &'static str,
-    name: &'static str,
-    auth: &'static str,
+    id: String,
+    name: String,
+    auth: String,
     active: bool,
     priority: i64,
+}
+
+fn preview_conns(is_oauth: bool) -> Vec<Conn> {
+    let (first_name, second_name, auth) = if is_oauth {
+        ("work@example.com", "personal@example.com", "oauth")
+    } else {
+        ("Production Key", "Dev Key", "apikey")
+    };
+    vec![
+        Conn {
+            id: "conn-1".to_string(),
+            name: first_name.to_string(),
+            auth: auth.to_string(),
+            active: true,
+            priority: 1,
+        },
+        Conn {
+            id: "conn-2".to_string(),
+            name: second_name.to_string(),
+            auth: auth.to_string(),
+            active: true,
+            priority: 2,
+        },
+    ]
+}
+
+fn conn_from_api(v: &serde_json::Value, index: usize) -> Option<Conn> {
+    let id = v.get("id")?.as_str()?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    let name = v
+        .get("name")
+        .and_then(serde_json::Value::as_str)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .or_else(|| v.get("email").and_then(serde_json::Value::as_str).map(|s| s.trim()).filter(|s| !s.is_empty()))
+        .unwrap_or("")
+        .to_string();
+    Some(Conn {
+        id: id.to_string(),
+        name,
+        auth: v
+            .get("authType")
+            .and_then(serde_json::Value::as_str)
+            .map(|s| s.trim().to_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_default(),
+        // ponytail: isActive hilang mengikuti upsert (Some(false) saja yang mati).
+        active: v.get("isActive").and_then(serde_json::Value::as_bool).unwrap_or(true),
+        priority: v.get("priority").and_then(serde_json::Value::as_i64).unwrap_or(index as i64 + 1),
+    })
 }
 
 fn caps_for(model: &str) -> (bool, bool) {
@@ -85,6 +136,7 @@ fn apikey_label(id: &str) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 const RECONNECT_UNSUPPORTED: &[&str] = &[
     "kiro",
     "cursor",
@@ -233,7 +285,6 @@ fn CustomConfigCardView() -> impl IntoView {
 pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -> impl IntoView {
     // ponytail: route param [id] asal dari vue-router; static preview -> props atau "claude" default.
     let route_id = provider_id.unwrap_or_else(|| "claude".to_string());
-    let route_id_view = route_id.clone();
     let entry = provider_by_id(&route_id);
     let is_compatible =
         route_id.starts_with("openai-compatible-") || route_id.starts_with("anthropic-compatible-");
@@ -263,18 +314,49 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                 let e = entry.unwrap();
                 (e.name.to_string(), e.color.to_string(), e.text_icon.to_string(), e.alias.to_string(), e.oauth, e.apikey, e.no_auth, e.models.to_vec())
             };
+            let alias_store = StoredValue::new(alias.clone());
             let dual = !is_compatible && is_oauth && supports_apikey;
-            let conns: Vec<Conn> = if no_auth {
-                Vec::new()
-            } else if route_id.is_empty() {
+            let initial_conns: Vec<Conn> = if no_auth || route_id.is_empty() {
                 Vec::new()
             } else {
-                vec![
-                    Conn { id: "conn-1", name: if is_oauth { "work@example.com" } else { "Production Key" }, auth: if is_oauth { "oauth" } else { "apikey" }, active: true, priority: 1 },
-                    Conn { id: "conn-2", name: if is_oauth { "personal@example.com" } else { "Dev Key" }, auth: if is_oauth { "oauth" } else { "apikey" }, active: true, priority: 2 },
-                ]
+                preview_conns(is_oauth)
             };
-            let conn_count = conns.len();
+            let (conns, set_conns) = signal(initial_conns);
+            let conns_fired = RwSignal::new(false);
+            if !no_auth && !route_id.is_empty() {
+                let route_for_query = route_id.clone();
+                Effect::new(move |_| {
+                    if conns_fired.get_untracked() {
+                        return;
+                    }
+                    conns_fired.set(true);
+                    // ponytail: codebase tidak punya helper encode URL; pola header_parts memakai leptos::web_sys::js_sys.
+                    let filter = serde_json::json!({ "provider": route_for_query }).to_string();
+                    let path = format!("/api/connections?filter={}", leptos::web_sys::js_sys::encode_uri_component(&filter));
+                    leptos::task::spawn_local(async move {
+                        if let Ok(serde_json::Value::Array(items)) = crate::api::get_json(&path).await {
+                            set_conns.set(items.iter().enumerate().filter_map(|(i, v)| conn_from_api(v, i)).collect());
+                        }
+                    });
+                });
+            }
+            if !is_compatible && !alias.is_empty() {
+                let alias_for_disabled = alias_store.get_value();
+                let disabled_fired = RwSignal::new(false);
+                Effect::new(move |_| {
+                    if disabled_fired.get_untracked() {
+                        return;
+                    }
+                    disabled_fired.set(true);
+                    // ponytail: pola encode yang sama dengan connections di atas (leptos::web_sys::js_sys).
+                    let path = format!("/api/models/disabled?providerAlias={}", leptos::web_sys::js_sys::encode_uri_component(&alias_for_disabled));
+                    leptos::task::spawn_local(async move {
+                        if let Ok(serde_json::Value::Array(items)) = crate::api::get_json(&path).await {
+                            set_disabled_models.set(items.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect());
+                        }
+                    });
+                });
+            }
             let header_fb = if text_icon.is_empty() { route_id.chars().take(2).collect::<String>().to_uppercase() } else { text_icon.clone() };
             let header_src = super::provider_icon_path(provider_by_id(&route_id).unwrap_or(&super::PREVIEW_PROVIDERS[0]));
             let model_ids: Vec<String> = models.iter().map(|(id, _)| id.to_string()).collect();
@@ -314,7 +396,7 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                 <div class="flex items-center gap-3 flex-wrap">
                                     <h1 class="truncate text-2xl font-semibold tracking-tight sm:text-3xl">{name.clone()}</h1>
                                 </div>
-                                <p class="text-text-muted">{format!("{} connection{}", conn_count, if conn_count == 1 { "" } else { "s" })}</p>
+                                <p class="text-text-muted">{move || { let n = conns.get().len(); format!("{} connection{}", n, if n == 1 { "" } else { "s" }) }}</p>
                             </div>
                         </div>
                     </div>
@@ -350,10 +432,10 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                             <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                 <h2 class="text-lg font-semibold">"Connections"</h2>
                                 <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
-                                    {(conn_count > 0).then(|| view! {
+                                    {move || (!conns.get().is_empty()).then(|| view! {
                                         <Btn variant=BtnVariant::Secondary size=BtnSize::Sm icon="lan".to_string() on_click=Callback::new(move |_| set_show_bulk_proxy.set(true))>"Apply Proxy"</Btn>
                                     })}
-                                    {(conn_count > 0).then(|| view! {
+                                    {move || (!conns.get().is_empty()).then(|| view! {
                                         // ponytail: Test One-by-One asal memanggil API test per connection; static preview -> disabled no-op (tidak ada hasil palsu).
                                         <Btn variant=BtnVariant::Secondary size=BtnSize::Sm icon="sync".to_string() disabled=true>"Test One-by-One"</Btn>
                                     })}
@@ -370,7 +452,7 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                 </div>
                             </div>
 
-                            {(conn_count == 0).then(|| view! {
+                            {move || conns.get().is_empty().then(|| view! {
                                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                                     <div class="flex items-center gap-3">
                                         <div class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
@@ -378,13 +460,13 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                         </div>
                                         <div class="min-w-0">
                                             <p class="text-sm text-text-muted">"No connections yet"</p>
-                                            {dual.then(|| view! { <p class="text-xs text-text-muted">{format!("Choose {} or {}.", oauth_txt.clone(), apikey_txt.clone())}</p> })}
+                                            {dual.then(|| view! { <p class="text-xs text-text-muted">{format!("Choose {} or {}.", oauth_txt, apikey_txt)}</p> })}
                                         </div>
                                     </div>
                                     <div class="flex flex-wrap gap-2">
                                         {dual.then(|| view! {
-                                            <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="lock".to_string() disabled=true>{oauth_txt.clone()}</Btn>
-                                            <Btn size=BtnSize::Sm icon="key".to_string() disabled=true>{apikey_txt.clone()}</Btn>
+                                            <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="lock".to_string() disabled=true>{oauth_txt}</Btn>
+                                            <Btn size=BtnSize::Sm icon="key".to_string() disabled=true>{apikey_txt}</Btn>
                                         })}
                                         {(!dual).then(|| view! {
                                             {show_web_login.then(|| view! { <Btn size=BtnSize::Sm variant=BtnVariant::Secondary disabled=true>"Web Login"</Btn> })}
@@ -395,9 +477,9 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                 </div>
                             })}
 
-                            {(conn_count > 0).then(|| view! {
+                            {move || (!conns.get().is_empty()).then(|| view! {
                                 <div class="flex min-w-0 flex-col divide-y divide-black/[0.03] dark:divide-white/[0.03] max-h-[500px] overflow-y-auto pr-1">
-                                    {conns.iter().map(|c| {
+                                    {conns.get().into_iter().map(|c| {
                                         let (act, set_act) = signal(c.active);
                                         view! {
                                             <div class="flex min-w-0 items-stretch">
@@ -405,7 +487,7 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                                     <input type="checkbox" class="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary" />
                                                 </div>
                                                 <div class="flex-1 min-w-0">
-                                                    <ConnectionRowView name=c.name.to_string() auth_label=if c.auth == "oauth" { "OAuth".to_string() } else { "API Key".to_string() } priority=c.priority active=act is_oauth=c.auth == "oauth" on_toggle=Callback::new(move |v: bool| set_act.set(v)) />
+                                                    <ConnectionRowView name=c.name.clone() auth_label=if c.auth == "oauth" { "OAuth".to_string() } else { "API Key".to_string() } priority=c.priority active=act is_oauth=c.auth == "oauth" on_toggle=Callback::new(move |v: bool| set_act.set(v)) />
                                                 </div>
                                             </div>
                                         }
@@ -416,8 +498,8 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                         {show_web_login.then(|| view! { <Btn size=BtnSize::Sm variant=BtnVariant::Secondary disabled=true>"Web Login"</Btn> })}
                                         {show_bulk_add.then(|| view! { <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="playlist_add".to_string() disabled=true>"Bulk Add"</Btn> })}
                                         {dual.then(|| view! {
-                                            <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="lock".to_string() disabled=true>{oauth_txt.clone()}</Btn>
-                                            <Btn size=BtnSize::Sm icon="key".to_string() disabled=true>{apikey_txt.clone()}</Btn>
+                                            <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="lock".to_string() disabled=true>{oauth_txt}</Btn>
+                                            <Btn size=BtnSize::Sm icon="key".to_string() disabled=true>{apikey_txt}</Btn>
                                         })}
                                         {(!dual).then(|| view! { <Btn size=BtnSize::Sm icon="add".to_string() disabled=true>"Add"</Btn> })}
                                     </div>
@@ -450,7 +532,20 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                             {(!is_compatible).then(|| view! {
                                 <div class="flex gap-2">
                                     {(!disabled_models.get().is_empty()).then(|| view! {
-                                        <Btn variant=BtnVariant::Secondary size=BtnSize::Sm icon="restart_alt".to_string() on_click=Callback::new(move |_| set_disabled_models.set(Vec::new()))>"Active All"</Btn>
+                                        <Btn variant=BtnVariant::Secondary size=BtnSize::Sm icon="restart_alt".to_string() on_click=Callback::new({
+                                            let alias_active_all = alias_store.get_value();
+                                            move |_| {
+                                                let snapshot = disabled_models.get_untracked();
+                                                if snapshot.is_empty() { return; } set_disabled_models.set(Vec::new());
+                                                let ids_json = serde_json::to_string(&snapshot).unwrap_or_default();
+                                                let path = format!("/api/models/disabled?providerAlias={}&ids={}", leptos::web_sys::js_sys::encode_uri_component(&alias_active_all), leptos::web_sys::js_sys::encode_uri_component(&ids_json));
+                                                leptos::task::spawn_local(async move {
+                                                    if crate::api::delete_json(&path).await.is_err() {
+                                                        set_disabled_models.set(snapshot);
+                                                    }
+                                                });
+                                            }
+                                        })>"Active All"</Btn>
                                     })}
                                     {(!model_ids.is_empty()).then(|| view! {
                                         <Btn variant=BtnVariant::Secondary size=BtnSize::Sm icon="block".to_string() on_click=Callback::new(move |_| set_confirm_msg.set(format!("Disable all {} model(s)?", model_ids.len())) )>"Disable All"</Btn>
@@ -468,7 +563,7 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                             <div class="flex flex-wrap gap-3">
                                 {models.iter().filter(|(id, _)| !disabled_models.get().contains(&id.to_string())).map(|(mid, mname)| {
                                     let mid_s = (*mid).to_string();
-                                    let full = format!("{}/{}", alias, mid);
+                                    let full = format!("{}/{}", alias_store.get_value(), mid);
                                     view! {
                                         <ModelRowView
                                             model_id=mid_s.clone()
@@ -477,7 +572,18 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                             is_free=false
                                             on_disable=Callback::new({
                                                 let mid_c = mid_s.clone();
-                                                move |_| set_disabled_models.update(|v: &mut Vec<String>| if !v.contains(&mid_c) { v.push(mid_c.clone()); })
+                                                let alias_disable = alias_store.get_value();
+                                                move |_| {
+                                                    let snapshot = disabled_models.get_untracked();
+                                                    set_disabled_models.update(|v: &mut Vec<String>| if !v.contains(&mid_c) { v.push(mid_c.clone()); });
+                                                    let mid_post = mid_c.clone();
+                                                    let alias_post = alias_disable.clone();
+                                                    leptos::task::spawn_local(async move {
+                                                        if crate::api::post_json("/api/models/disabled", &serde_json::json!({ "providerAlias": alias_post, "ids": [mid_post] })).await.is_err() {
+                                                            set_disabled_models.set(snapshot);
+                                                        }
+                                                    });
+                                                }
                                             })
                                         />
                                     }
@@ -502,7 +608,17 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                                             {move || disabled_models.get().into_iter().map(|mid| view! {
                                                 <button type="button" class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-dashed border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors" title="Restore model" on:click={
                                                     let mid2 = mid.clone();
-                                                    move |_| set_disabled_models.update(|v: &mut Vec<String>| v.retain(|x| x != &mid2))
+                                                    let alias_chip = alias_store.get_value();
+                                                    move |_| {
+                                                        let snapshot = disabled_models.get_untracked();
+                                                        set_disabled_models.update(|v: &mut Vec<String>| v.retain(|x| x != &mid2));
+                                                        let path = format!("/api/models/disabled?providerAlias={}&id={}", leptos::web_sys::js_sys::encode_uri_component(&alias_chip), leptos::web_sys::js_sys::encode_uri_component(&mid2));
+                                                        leptos::task::spawn_local(async move {
+                                                            if crate::api::delete_json(&path).await.is_err() {
+                                                                set_disabled_models.set(snapshot);
+                                                            }
+                                                        });
+                                                    }
                                                 }>
                                                     <span class="material-symbols-outlined text-[13px]">"add"</span>{mid.clone()}
                                                 </button>
@@ -514,7 +630,7 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                         })}
                     </Card>
 
-                    <Modal open=show_bulk_proxy title=format!("Apply Proxy ({} connections)", conn_count) size=ModalSize::Md on_close=Callback::new(move |_| set_show_bulk_proxy.set(false))>
+                    <Modal open=show_bulk_proxy title=move || format!("Apply Proxy ({} connections)", conns.get().len()) size=ModalSize::Md on_close=Callback::new(move |_| set_show_bulk_proxy.set(false))>
                         <div class="flex flex-col gap-3">
                             <button type="button" disabled=true class="flex items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors disabled:opacity-50">
                                 <span class="material-symbols-outlined text-text-muted text-[18px]">"sync_alt"</span>
@@ -535,7 +651,21 @@ pub fn ProviderDetailPage(#[prop(into, optional)] provider_id: Option<String>) -
                         confirm_text="Confirm".to_string()
                         variant=BadgeVariant::Error
                         on_close=Callback::new(move |_| set_confirm_msg.set(String::new()))
-                        on_confirm=Callback::new(move |_| { set_disabled_models.set(model_ids_confirm.clone()); set_confirm_msg.set(String::new()); })
+                        on_confirm=Callback::new({
+                            let alias_confirm = alias_store.get_value();
+                            move |_| {
+                                let snapshot = disabled_models.get_untracked();
+                                set_disabled_models.set(model_ids_confirm.clone());
+                                set_confirm_msg.set(String::new());
+                                let ids_post = model_ids_confirm.clone();
+                                let alias_post = alias_confirm.clone();
+                                leptos::task::spawn_local(async move {
+                                    if crate::api::post_json("/api/models/disabled", &serde_json::json!({ "providerAlias": alias_post, "ids": ids_post })).await.is_err() {
+                                        set_disabled_models.set(snapshot);
+                                    }
+                                });
+                            }
+                        })
                     />
                 </div>
             }.into_any()

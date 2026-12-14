@@ -1,9 +1,9 @@
 //! Port statis 1:1 dari `providers/new/page.vue`.
 //!
-//! ponytail: submit/OAuth asal memanggil API/router -> lokal no-op (tidak ada fetch,
-//! tidak ada navigasi sukses palsu); form tetap bisa diisi.
+//! ponytail: Create kini memanggil POST /api/providers nyata untuk node; OAuth tetap no-op.
 
 use leptos::prelude::*;
+use leptos_router::hooks::use_navigate;
 
 use super::{Btn, BtnVariant, Card, SelectInput, TextInput, ToggleBtn};
 
@@ -25,6 +25,8 @@ pub fn ProviderNewPage() -> impl IntoView {
     let (is_active, set_is_active) = signal(true);
     let (err_provider, set_err_provider) = signal(String::new());
     let (err_key, set_err_key) = signal(String::new());
+    let creating = RwSignal::new(false);
+    let navigate = StoredValue::new(use_navigate());
 
     let options: Vec<(String, String)> = PREVIEW_PROVIDERS
         .iter()
@@ -52,9 +54,45 @@ pub fn ProviderNewPage() -> impl IntoView {
                     class="flex flex-col gap-6"
                     on:submit=move |ev| {
                         ev.prevent_default();
-                        // ponytail: submit asal memanggil API + navigasi; static preview -> hanya validasi lokal.
-                        set_err_provider.set(if provider.get().is_empty() { "Please select a provider".to_string() } else { String::new() });
-                        set_err_key.set(if auth_method.get() == "api_key" && api_key.get().is_empty() { "API Key is required".to_string() } else { String::new() });
+                        let provider_value = provider.get();
+                        let auth_value = auth_method.get();
+                        let provider_error = if provider_value.is_empty() { "Please select a provider".to_string() } else { String::new() };
+                        let key_error = if auth_value == "api_key" && api_key.get().is_empty() { "API Key is required".to_string() } else { String::new() };
+                        set_err_provider.set(provider_error.clone());
+                        set_err_key.set(key_error.clone());
+                        if !provider_error.is_empty() || !key_error.is_empty() {
+                            return;
+                        }
+                        // ponytail: mode oauth2 tetap validasi lokal saja; tidak memanggil API node.
+                        if auth_value != "api_key" || creating.get_untracked() {
+                            return;
+                        }
+                        creating.set(true);
+                        let display_value = display_name.get();
+                        let body = serde_json::json!({
+                            "type": provider_value,
+                            "name": if display_value.trim().is_empty() { provider_value.clone() } else { display_value },
+                            "prefix": provider_value,
+                        });
+                        let navigate = navigate.get_value();
+                        leptos::task::spawn_local(async move {
+                            match crate::api::post_json("/api/providers", &body).await {
+                                Ok(_) => {
+                                    let _ = navigate("/dashboard/providers", Default::default());
+                                }
+                                Err(crate::api::ApiError::Network(_)) => {
+                                    set_err_provider.set("Tidak dapat terhubung ke server.".to_string());
+                                }
+                                Err(crate::api::ApiError::Status(_, body)) => {
+                                    let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or(serde_json::json!({}));
+                                    set_err_provider.set(parsed["error"].as_str().unwrap_or("Gagal membuat provider.").to_string());
+                                }
+                                Err(e) => {
+                                    set_err_provider.set(e.to_string());
+                                }
+                            }
+                            creating.set(false);
+                        });
                     }
                 >
                     <SelectInput
@@ -133,8 +171,8 @@ pub fn ProviderNewPage() -> impl IntoView {
                         <a href="/dashboard/providers" class="flex-1">
                             <Btn variant=BtnVariant::Ghost class="w-full">"Cancel"</Btn>
                         </a>
-                        // ponytail: Create asal memanggil API provider; static preview -> disabled no-op.
-                        <Btn class="flex-1" disabled=true>"Create Provider"</Btn>
+                        // ponytail: Create kini memanggil POST /api/providers nyata; disabled hanya selama request.
+                        <Btn class="flex-1" disabled=move || creating.get()>"Create Provider"</Btn>
                     </div>
                 </form>
             </Card>
