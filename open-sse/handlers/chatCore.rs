@@ -118,8 +118,14 @@ pub struct ExecutorRequest {
 /// Batas dispatch executor. Lihat doc modul.
 #[allow(async_fn_in_trait)]
 pub trait ChatExecutor: Send + Sync {
-    async fn execute_streaming(&self, req: ExecutorRequest) -> Result<reqwest::Response, String>;
-    async fn execute_json(&self, req: ExecutorRequest) -> Result<reqwest::Response, String>;
+    fn execute_streaming(
+        &self,
+        req: ExecutorRequest,
+    ) -> impl std::future::Future<Output = Result<reqwest::Response, String>> + Send + '_;
+    fn execute_json(
+        &self,
+        req: ExecutorRequest,
+    ) -> impl std::future::Future<Output = Result<reqwest::Response, String>> + Send + '_;
 }
 
 /// DefaultExecutor MVP: OpenAI-compatible saja (registry transport + reqwest).
