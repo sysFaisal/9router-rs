@@ -117,13 +117,19 @@ fn peer_token() -> &'static str {
     TOKEN.get_or_init(|| {
         // Sekali per proses seperti PEER_TOKEN custom-server.js asal; nilai
         // env yang sudah ada dihormati, selain itu generate 24 byte hex.
-        match std::env::var("NINEROUTER_PEER_TOKEN") {
+        // Nilai hasil generate WAJIB ditulis balik ke env proses karena
+        // has_trusted_peer_headers() membandingkan header terhadap env
+        // NINEROUTER_PEER_TOKEN (trustedPeer.js: process.env.PEER_TOKEN).
+        // Tanpa set_var ini, header yang di-stamp tidak pernah cocok.
+        let token = match std::env::var("NINEROUTER_PEER_TOKEN") {
             Ok(t) if !t.is_empty() => t,
             _ => crate::auth::dashboardSession::random_bytes_for_test(24)
                 .iter()
                 .map(|b| format!("{:02x}", b))
                 .collect(),
-        }
+        };
+        std::env::set_var("NINEROUTER_PEER_TOKEN", &token);
+        token
     })
 }
 
