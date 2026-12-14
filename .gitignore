@@ -1,0 +1,6 @@
+/dist/
+node_modules/
+package-lock.json
+crates/frontend/dist/
+crates/frontend/target/
+target/
