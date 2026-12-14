@@ -24,6 +24,8 @@
 //! - `handleChatSearch` dipanggil lewat
 //!   [`crate::open_sse_handlers_search_chat_search::handle_chat_search`]
 //!   (file saudara di scope ini, terport penuh).
+//!   Wiring koordinator: modul datar crate root
+//!   `open_sse_handlers_search_{index,callers,chat_search,normalizers}`.
 
 #![allow(dead_code)]
 
