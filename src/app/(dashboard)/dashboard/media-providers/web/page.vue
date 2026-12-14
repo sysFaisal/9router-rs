@@ -1,151 +1,185 @@
+<!-- ponytail: port dari 9router media-providers/web/page.js mengikuti Leptos media_providers.rs web_mode. Katalog provider tetap konstanta lokal setara (webSearch/webFetch + exa/firecrawl); statistik koneksi dari GET /api/connections nyata dengan fallback konstanta; toggle PUT /api/connections/{id} nyata per connection dengan rollback bila gagal; Create Combo tetap disabled no-op mengikuti Leptos. -->
 <script setup>
+import { computed, onMounted, ref } from "vue";
+import { RouterLink } from "vue-router";
+import Badge from "@/shared/components/Badge.vue";
+import Button from "@/shared/components/Button.vue";
+import Card from "@/shared/components/Card.vue";
+import ProviderIcon from "@/shared/components/ProviderIcon.vue";
+import Toggle from "@/shared/components/Toggle.vue";
+
+const previewProviders = [
+  { id: "openai", name: "OpenAI", color: "#10A37F", textIcon: "OA", serviceKinds: ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"] },
+  { id: "gemini", name: "Gemini", color: "#4285F4", textIcon: "GE", serviceKinds: ["llm", "embedding", "image", "imageToText", "webSearch", "tts", "stt"] },
+  { id: "exa", name: "Exa", color: "#2563EB", textIcon: "EX", serviceKinds: ["webSearch"] },
+  { id: "firecrawl", name: "Firecrawl", color: "#F59E0B", textIcon: "FC", serviceKinds: ["webFetch"] },
+  { id: "xai", name: "xAI (Grok)", color: "#1DA1F2", textIcon: "XA", serviceKinds: ["llm", "imageToText", "webSearch", "image", "video", "stt", "tts"] },
+];
+
+const disabledIds = ref([]);
+const connMap = ref(new Map());
+
+function isNonEmptyValue(v) {
+  if (v === null || v === undefined) return false;
+  if (typeof v === "string") return v.trim() !== "";
+  if (typeof v === "boolean") return v;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "object") return Object.keys(v).length > 0;
+  return true;
+}
+
+const searchProviders = computed(() => previewProviders.filter((p) => p.serviceKinds.includes("webSearch") || p.id === "exa"));
+const fetchProviders = computed(() => previewProviders.filter((p) => p.serviceKinds.includes("webFetch") || p.id === "firecrawl"));
+
+function statsFor(providerId) {
+  const api = connMap.value.get(providerId) || [];
+  let connected = 0;
+  let error = 0;
+  for (const c of api) {
+    if (c.status === "active" || c.status === "success") connected += 1;
+    if (c.status === "error" || c.status === "expired" || c.status === "unavailable") error += 1;
+  }
+  const allDisabled = api.length > 0 && api.every((c) => c.active === false || disabledIds.value.includes(c.id));
+  return { connected, error, total: api.length, allDisabled };
+}
+
+function iconBg(provider) {
+  return provider.color?.length > 7 ? provider.color : `${provider.color ?? "#888"}15`;
+}
+
+async function loadConnections() {
+  try {
+    const res = await fetch("/api/connections", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!Array.isArray(data)) return;
+    const map = new Map();
+    for (const v of data) {
+      const provider = typeof v?.provider === "string" ? v.provider.trim() : "";
+      const id = typeof v?.id === "string" ? v.id.trim() : "";
+      if (!provider || !id) continue;
+      const ts = typeof v.testStatus === "string" ? v.testStatus.toLowerCase() : "";
+      const status = isNonEmptyValue(v.lastError) || isNonEmptyValue(v.errorCode) || ts === "error" || ts === "expired" || ts === "unavailable" ? "error" : "active";
+      if (!map.has(provider)) map.set(provider, []);
+      map.get(provider).push({ id, status, active: v.isActive !== false });
+    }
+    connMap.value = map;
+  } catch { /* ponytail: konstanta lokal tetap */ }
+}
+onMounted(loadConnections);
+
+// ponytail: toggle kini PUT nyata per connection bila data dari API dengan rollback (Leptos).
+async function handleToggle(provider, newActive) {
+  const snapshot = [...disabledIds.value];
+  const ids = (connMap.value.get(provider.id) || []).map((c) => c.id);
+  const next = new Set(disabledIds.value);
+  for (const id of ids) {
+    if (newActive) next.delete(id);
+    else next.add(id);
+  }
+  disabledIds.value = [...next];
+  if (ids.length === 0) return;
+  try {
+    for (const id of ids) {
+      const res = await fetch(`/api/connections/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: newActive }),
+      });
+      if (!res.ok) throw new Error("gagal");
+    }
+    await loadConnections();
+  } catch {
+    disabledIds.value = snapshot;
+  }
+}
+
+function noop() {}
 </script>
 
 <template>
-<div class="p-8 space-y-8">
-  <!-- ponytail: port dari 9router media-providers/web/page.js -->
-  <div class="flex flex-col gap-8">
-    <!-- Web Search Section -->
-    <div class="mb-8">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="material-symbols-outlined text-primary">search</span>
-          <h2 class="text-base font-semibold">Web Search</h2>
-          <span class="text-xs text-text-muted">(2 providers · 0 combos)</span>
-        </div>
-        <Button size="sm" variant="secondary" icon="add">Create Combo</Button>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        <!-- Provider Card 1 -->
-        <div class="group relative">
-          <a href="/dashboard/media-providers/web/anthropic-claude-3-opus" class="block">
-            <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
-              <div class="flex min-w-0 items-center gap-3 pr-12">
-                <div
-                  class="size-8 rounded-lg flex items-center justify-center shrink-0"
-                  style="background-color: #88815"
-                >
-                  <span class="material-symbols-outlined text-primary" style="font-size:30px">flash</span>
-                </div>
-                <div>
-                  <h3 class="font-semibold text-sm">Anthropic Claude 3 Opus</h3>
-                  <div class="flex items-center gap-2 mt-0.5 flex-wrap">
-                    <Badge variant="success" size="sm" dot>0 Connected</Badge>
-                  </div>
-                </div>
-              </div>
-            </Card>
-          </a>
-          <div class="absolute right-3 top-1/2 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-            <Toggle
-              size="sm"
-              :checked="false"
-              title="Enable provider"
-            />
+  <div class="p-8 space-y-8">
+    <div class="flex flex-col gap-8">
+      <div class="mb-8">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="material-symbols-outlined text-primary">search</span>
+            <h2 class="text-base font-semibold">Web Search</h2>
+            <span class="text-xs text-text-muted">({{ searchProviders.length }} providers · 0 combos)</span>
           </div>
+          <Button size="sm" variant="secondary" icon="add" disabled @click="noop">Create Combo</Button>
         </div>
-        <!-- Provider Card 2 -->
-        <div class="group relative">
-          <a href="/dashboard/media-providers/web/openai-gpt-4o" class="block">
-            <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
-              <div class="flex min-w-0 items-center gap-3 pr-12">
-                <div
-                  class="size-8 rounded-lg flex items-center justify-center shrink-0"
-                  style="background-color: #88815"
-                >
-                  <span class="material-symbols-outlined text-primary" style="font-size:30px">flash</span>
-                </div>
-                <div>
-                  <h3 class="font-semibold text-sm">OpenAI GPT-4o</h3>
-                  <div class="flex items-center gap-2 mt-0.5 flex-wrap">
-                    <Badge variant="success" size="sm" dot>0 Connected</Badge>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div v-for="provider in searchProviders" :key="provider.id" class="group relative">
+            <RouterLink :to="`/dashboard/media-providers/webSearch/${provider.id}`" class="block">
+              <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(provider.id).allDisabled ? 'opacity-50' : ''}`">
+                <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
+                  <div class="flex min-w-0 items-center gap-3">
+                    <div class="size-8 rounded-lg flex items-center justify-center shrink-0" :style="{ backgroundColor: iconBg(provider) }">
+                      <ProviderIcon :src="`/providers/${provider.id}.png`" :alt="provider.name" :size="30" class-name="object-contain rounded-lg max-w-[30px] max-h-[30px]" :fallback-text="provider.textIcon || provider.id.slice(0, 2).toUpperCase()" :fallback-color="provider.color" />
+                    </div>
+                    <div class="min-w-0">
+                      <h3 class="font-semibold text-sm">{{ provider.name }}</h3>
+                      <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span v-if="statsFor(provider.id).total === 0" class="text-xs text-text-muted">No connections</span>
+                        <template v-else>
+                          <Badge v-if="statsFor(provider.id).connected > 0" variant="success" size="sm" dot>{{ statsFor(provider.id).connected }} Connected</Badge>
+                          <Badge v-if="statsFor(provider.id).error > 0" variant="error" size="sm" dot>{{ statsFor(provider.id).error }} Error</Badge>
+                          <Badge v-if="statsFor(provider.id).connected === 0 && statsFor(provider.id).error === 0" variant="default" size="sm">{{ statsFor(provider.id).total }} Added</Badge>
+                        </template>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </Card>
-          </a>
-          <div class="absolute right-3 top-1/2 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-            <Toggle
-              size="sm"
-              :checked="false"
-              title="Enable provider"
-            />
+              </Card>
+            </RouterLink>
+            <div v-if="statsFor(provider.id).total > 0" class="absolute right-3 top-1/2 z-10 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+              <Toggle size="sm" :checked="!statsFor(provider.id).allDisabled" :title="statsFor(provider.id).allDisabled ? 'Enable provider' : 'Disable provider'" @change="handleToggle(provider, statsFor(provider.id).allDisabled)" />
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- Web Fetch Section -->
-    <div class="mb-8">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="material-symbols-outlined text-primary">travel_explore</span>
-          <h2 class="text-base font-semibold">Web Fetch</h2>
-          <span class="text-xs text-text-muted">(2 providers · 0 combos)</span>
-        </div>
-        <Button size="sm" variant="secondary" icon="add">Create Combo</Button>
-      </div>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        <!-- Provider Card 1 -->
-        <div class="group relative">
-          <a href="/dashboard/media-providers/web/anthropic-claude-3-opus" class="block">
-            <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
-              <div class="flex min-w-0 items-center gap-3 pr-12">
-                <div
-                  class="size-8 rounded-lg flex items-center justify-center shrink-0"
-                  style="background-color: #88815"
-                >
-                  <span class="material-symbols-outlined text-primary" style="font-size:30px">flash</span>
-                </div>
-                <div>
-                  <h3 class="font-semibold text-sm">Anthropic Claude 3 Opus</h3>
-                  <div class="flex items-center gap-2 mt-0.5 flex-wrap">
-                    <Badge variant="success" size="sm" dot>0 Connected</Badge>
-                  </div>
-                </div>
-              </div>
-            </Card>
-          </a>
-          <div class="absolute right-3 top-1/2 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-            <Toggle
-              size="sm"
-              :checked="false"
-              title="Enable provider"
-            />
+      <div class="mb-8">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="material-symbols-outlined text-primary">language</span>
+            <h2 class="text-base font-semibold">Web Fetch</h2>
+            <span class="text-xs text-text-muted">({{ fetchProviders.length }} providers · 0 combos)</span>
           </div>
+          <Button size="sm" variant="secondary" icon="add" disabled @click="noop">Create Combo</Button>
         </div>
-        <!-- Provider Card 2 -->
-        <div class="group relative">
-          <a href="/dashboard/media-providers/web/openai-gpt-4o" class="block">
-            <Card padding="xs" class="h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer">
-              <div class="flex min-w-0 items-center gap-3 pr-12">
-                <div
-                  class="size-8 rounded-lg flex items-center justify-center shrink-0"
-                  style="background-color: #88815"
-                >
-                  <span class="material-symbols-outlined text-primary" style="font-size:30px">flash</span>
-                </div>
-                <div>
-                  <h3 class="font-semibold text-sm">OpenAI GPT-4o</h3>
-                  <div class="flex items-center gap-2 mt-0.5 flex-wrap">
-                    <Badge variant="success" size="sm" dot>0 Connected</Badge>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div v-for="provider in fetchProviders" :key="provider.id" class="group relative">
+            <RouterLink :to="`/dashboard/media-providers/webFetch/${provider.id}`" class="block">
+              <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(provider.id).allDisabled ? 'opacity-50' : ''}`">
+                <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
+                  <div class="flex min-w-0 items-center gap-3">
+                    <div class="size-8 rounded-lg flex items-center justify-center shrink-0" :style="{ backgroundColor: iconBg(provider) }">
+                      <ProviderIcon :src="`/providers/${provider.id}.png`" :alt="provider.name" :size="30" class-name="object-contain rounded-lg max-w-[30px] max-h-[30px]" :fallback-text="provider.textIcon || provider.id.slice(0, 2).toUpperCase()" :fallback-color="provider.color" />
+                    </div>
+                    <div class="min-w-0">
+                      <h3 class="font-semibold text-sm">{{ provider.name }}</h3>
+                      <div class="flex items-center gap-2 mt-0.5 flex-wrap">
+                        <span v-if="statsFor(provider.id).total === 0" class="text-xs text-text-muted">No connections</span>
+                        <template v-else>
+                          <Badge v-if="statsFor(provider.id).connected > 0" variant="success" size="sm" dot>{{ statsFor(provider.id).connected }} Connected</Badge>
+                          <Badge v-if="statsFor(provider.id).error > 0" variant="error" size="sm" dot>{{ statsFor(provider.id).error }} Error</Badge>
+                          <Badge v-if="statsFor(provider.id).connected === 0 && statsFor(provider.id).error === 0" variant="default" size="sm">{{ statsFor(provider.id).total }} Added</Badge>
+                        </template>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-            </Card>
-          </a>
-          <div class="absolute right-3 top-1/2 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-            <Toggle
-              size="sm"
-              :checked="false"
-              title="Enable provider"
-            />
+              </Card>
+            </RouterLink>
+            <div v-if="statsFor(provider.id).total > 0" class="absolute right-3 top-1/2 z-10 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
+              <Toggle size="sm" :checked="!statsFor(provider.id).allDisabled" :title="statsFor(provider.id).allDisabled ? 'Enable provider' : 'Disable provider'" @change="handleToggle(provider, statsFor(provider.id).allDisabled)" />
+            </div>
           </div>
         </div>
       </div>
     </div>
   </div>
-</div>
 </template>

@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router src/app/(dashboard)/dashboard/media-providers/[kind]/page.js. Static display only: connections/combos/custom nodes dari konstanta lokal; toggle hanya state lokal; tombol API disabled no-op. -->
+<!-- ponytail: port visual 1:1 dari 9router src/app/(dashboard)/dashboard/media-providers/[kind]/page.js. Connections dari GET /api/connections nyata (fallback preview lokal), toggle provider PUT /api/connections/{id} nyata per connection dengan rollback signal lokal bila gagal; custom nodes dari GET /api/provider-nodes (fallback []); combos tetap lokal [] (backend /api/combos ada tapi Leptos referensi tidak memuatnya di halaman ini); Create Combo tetap disabled no-op mengikuti Leptos. -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
@@ -101,9 +101,74 @@ function comboInfo(entry) {
   return previewProviders.find((p) => p.id === pid) || {};
 }
 
-// ponytail: toggle provider asal memperbarui isActive lewat API; static preview -> hanya state lokal connections.
-function handleToggleProvider(providerId, newActive) {
+function isNonEmptyValue(v) {
+  if (v === null || v === undefined) return false;
+  if (typeof v === "string") return v.trim() !== "";
+  if (typeof v === "boolean") return v;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "object") return Object.keys(v).length > 0;
+  return true;
+}
+
+// ponytail: status diturunkan persis seperti Leptos conn_map_from_api dari testStatus/lastError/errorCode.
+function connStatusFromApi(v) {
+  const ts = typeof v.testStatus === "string" ? v.testStatus.toLowerCase() : "";
+  if (isNonEmptyValue(v.lastError) || isNonEmptyValue(v.errorCode) || ts === "error" || ts === "expired" || ts === "unavailable") return "error";
+  return "active";
+}
+
+async function loadConnections() {
+  try {
+    const res = await fetch("/api/connections", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!Array.isArray(data)) return;
+    const mapped = [];
+    for (const v of data) {
+      const provider = typeof v?.provider === "string" ? v.provider.trim() : "";
+      const id = typeof v?.id === "string" ? v.id.trim() : "";
+      if (!provider || !id) continue;
+      mapped.push({ id, provider, testStatus: connStatusFromApi(v), isActive: v.isActive !== false, fromApi: true });
+    }
+    connections.value = mapped;
+  } catch {
+    // ponytail: preview lokal tetap tampil.
+  }
+}
+
+async function loadCustomNodes() {
+  try {
+    const res = await fetch("/api/provider-nodes", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data?.nodes)) customNodes.value = data.nodes;
+  } catch {
+    // ponytail: kosong tetap.
+  }
+}
+onMounted(() => { loadConnections(); loadCustomNodes(); });
+
+// ponytail: toggle provider kini PUT nyata per connection bila data dari API dengan rollback; fallback konstanta tetap lokal (Leptos).
+async function handleToggleProvider(providerId, newActive) {
+  const snapshot = connections.value;
+  const mine = connections.value.filter((c) => c.provider === providerId);
+  const fromApi = mine.some((c) => c.fromApi === true);
   connections.value = connections.value.map((c) => (c.provider === providerId ? { ...c, isActive: newActive } : c));
+  if (!fromApi) return;
+  try {
+    for (const c of mine) {
+      const res = await fetch(`/api/connections/${encodeURIComponent(c.id)}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: newActive }),
+      });
+      if (!res.ok) throw new Error("gagal");
+    }
+    await loadConnections();
+  } catch {
+    connections.value = snapshot;
+  }
 }
 
 // ponytail: Create Combo asal membuat combo lewat API lalu membuka detailnya; static preview -> tombol disabled no-op, tidak ada navigasi atau sukses palsu.

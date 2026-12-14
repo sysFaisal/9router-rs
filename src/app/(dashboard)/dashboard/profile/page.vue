@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Respons API asal diganti previewSettings lokal; semua save/test/export/import/shutdown/logout no-op visual tanpa panggilan jaringan dan tanpa sukses palsu. LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal (tanpa jaringan). -->
+<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Settings dibaca GET /api/settings nyata (fallback previewSettings); requireLogin=POST /api/settings/require-login (rollback bila gagal), proxy/observability/sticky=PATCH /api/settings, password=PATCH /api/settings (backend kini menolak newPassword 500 fail-closed sampai bcrypt hash diekspor; error server ditampilkan apa adanya, tanpa sukses palsu), export/import database=GET/POST /api/settings/database, shutdown=POST /api/version/shutdown, logout=POST /api/auth/logout, test proxy=POST /api/settings/proxy-test. Save/Test SAML+OIDC tetap no-op disabled mengikuti Leptos referensi (backend punya /api/auth/{oidc,saml}/test tapi Leptos tidak memakainya). LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -96,23 +96,178 @@ const observabilityEnabled = computed(() => settings.value.enableObservability =
 const APP_NAME = "9Router Proxy";
 const APP_VERSION = "0.1.0";
 
-// ponytail: semua handler server di bawah no-op visual di slice statis (tanpa panggilan jaringan, tanpa toast sukses palsu).
+// ponytail: save/test SAML+OIDC tetap no-op mengikuti Leptos referensi profile.rs.
 function noop() {}
 
-function onPasswordSubmit(event) {
+function apiErrorMessage(err, body, fallback) {
+  if (body && typeof body.error === "string" && body.error.trim()) return body.error;
+  return fallback;
+}
+
+let pendingImportFile = null;
+
+// Settings nyata per field; gagal request semua preview lama. oidcClientSecret/samlCert tak pernah diisi ke DOM.
+async function loadSettings() {
+  try {
+    const res = await fetch("/api/settings", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (!v || typeof v !== "object" || Array.isArray(v)) return;
+    if (typeof v.requireLogin === "boolean") settings.value.requireLogin = v.requireLogin;
+    if (typeof v.hasPassword === "boolean") settings.value.hasPassword = v.hasPassword;
+    if (typeof v.authMode === "string") { settings.value.authMode = v.authMode; oidcForm.value.authMode = v.authMode; }
+    if (typeof v.ssoType === "string") settings.value.ssoType = v.ssoType;
+    if (typeof v.fallbackStrategy === "string") settings.value.fallbackStrategy = v.fallbackStrategy;
+    if (typeof v.comboStrategy === "string") settings.value.comboStrategy = v.comboStrategy;
+    if (Number.isFinite(v.stickyRoundRobinLimit)) settings.value.stickyRoundRobinLimit = v.stickyRoundRobinLimit;
+    if (Number.isFinite(v.comboStickyRoundRobinLimit)) settings.value.comboStickyRoundRobinLimit = v.comboStickyRoundRobinLimit;
+    if (typeof v.enableObservability === "boolean") settings.value.enableObservability = v.enableObservability;
+    if (typeof v.outboundProxyEnabled === "boolean") { settings.value.outboundProxyEnabled = v.outboundProxyEnabled; proxyForm.value.outboundProxyEnabled = v.outboundProxyEnabled; }
+    if (typeof v.outboundProxyUrl === "string") proxyForm.value.outboundProxyUrl = v.outboundProxyUrl;
+    if (typeof v.outboundNoProxy === "string") proxyForm.value.outboundNoProxy = v.outboundNoProxy;
+    if (typeof v.samlEntryPoint === "string") samlForm.value.samlEntryPoint = v.samlEntryPoint;
+    if (typeof v.samlLoginLabel === "string") samlForm.value.samlLoginLabel = v.samlLoginLabel;
+    if (typeof v.samlAttributeEmail === "string") samlForm.value.samlAttributeEmail = v.samlAttributeEmail;
+    if (typeof v.samlAttributeName === "string") samlForm.value.samlAttributeName = v.samlAttributeName;
+    if (typeof v.oidcIssuerUrl === "string") oidcForm.value.oidcIssuerUrl = v.oidcIssuerUrl;
+    if (typeof v.oidcClientId === "string") oidcForm.value.oidcClientId = v.oidcClientId;
+    if (typeof v.oidcScopes === "string") oidcForm.value.oidcScopes = v.oidcScopes;
+    if (typeof v.oidcLoginLabel === "string") oidcForm.value.oidcLoginLabel = v.oidcLoginLabel;
+  } catch {
+    // ponytail: preview lokal tetap tampil.
+  }
+}
+onMounted(loadSettings);
+
+async function patchSettings(body) {
+  const res = await fetch("/api/settings", {
+    method: "PATCH",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const parsed = await res.json().catch(() => null);
+    throw new Error(apiErrorMessage(null, parsed, "Permintaan gagal. Silakan coba lagi."));
+  }
+  return res;
+}
+
+async function onRequireLoginChange(value) {
+  const old = settings.value.requireLogin === true;
+  settings.value.requireLogin = value;
+  try {
+    const res = await fetch("/api/settings/require-login", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ requireLogin: value }),
+    });
+    if (!res.ok) throw new Error("gagal");
+  } catch {
+    settings.value.requireLogin = old;
+  }
+}
+
+async function onObservabilityChange(value) {
+  const old = settings.value.enableObservability === true;
+  settings.value.enableObservability = value;
+  try {
+    await patchSettings({ enableObservability: value });
+  } catch {
+    settings.value.enableObservability = old;
+  }
+}
+
+async function onProxyEnabledChange(value) {
+  const old = settings.value.outboundProxyEnabled === true;
+  settings.value.outboundProxyEnabled = value;
+  proxyForm.value.outboundProxyEnabled = value;
+  try {
+    await patchSettings({ outboundProxyEnabled: value });
+  } catch {
+    settings.value.outboundProxyEnabled = old;
+    proxyForm.value.outboundProxyEnabled = old;
+  }
+}
+
+async function onFallbackStrategyChange(value) {
+  settings.value.fallbackStrategy = value ? "round-robin" : "fill-first";
+  if (value) {
+    const n = Number.parseInt(String(settings.value.stickyRoundRobinLimit), 10);
+    if (Number.isInteger(n) && n > 0) {
+      try { await patchSettings({ stickyRoundRobinLimit: n }); } catch { /* abaikan mengikuti Leptos */ }
+    }
+  }
+}
+
+async function onComboStrategyChange(value) {
+  settings.value.comboStrategy = value ? "round-robin" : "fallback";
+  if (value) {
+    const n = Number.parseInt(String(settings.value.comboStickyRoundRobinLimit), 10);
+    if (Number.isInteger(n) && n > 0) {
+      try { await patchSettings({ comboStickyRoundRobinLimit: n }); } catch { /* abaikan mengikuti Leptos */ }
+    }
+  }
+}
+
+async function onPasswordSubmit(event) {
   event.preventDefault();
   if (passwords.value.new !== passwords.value.confirm) {
     passStatus.value = { type: "error", message: "Passwords do not match" };
     return;
   }
   passStatus.value = { type: "", message: "" };
-  // ponytail: update password non-operasional.
+  passLoading.value = true;
+  try {
+    await patchSettings({ currentPassword: passwords.value.current, newPassword: passwords.value.new });
+    passStatus.value = { type: "success", message: "Password updated" };
+    passwords.value = { current: "", new: "", confirm: "" };
+  } catch (err) {
+    passStatus.value = { type: "error", message: err.message || "Permintaan gagal. Silakan coba lagi." };
+  } finally {
+    passLoading.value = false;
+  }
 }
-function onProxySubmit(event) {
+
+async function onProxySubmit(event) {
   event.preventDefault();
   if (settings.value.outboundProxyEnabled !== true) return;
   proxyStatus.value = { type: "", message: "" };
-  // ponytail: apply proxy non-operasional.
+  proxyLoading.value = true;
+  try {
+    await patchSettings({
+      outboundProxyEnabled: proxyForm.value.outboundProxyEnabled === true,
+      outboundProxyUrl: proxyForm.value.outboundProxyUrl,
+      outboundNoProxy: proxyForm.value.outboundNoProxy,
+    });
+    proxyStatus.value = { type: "success", message: "Proxy settings applied" };
+  } catch (err) {
+    proxyStatus.value = { type: "error", message: err.message || "Permintaan gagal. Silakan coba lagi." };
+  } finally {
+    proxyLoading.value = false;
+  }
+}
+
+async function onProxyTest() {
+  if (proxyTestLoading.value) return;
+  proxyStatus.value = { type: "", message: "" };
+  proxyTestLoading.value = true;
+  try {
+    const res = await fetch("/api/settings/proxy-test", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ proxyUrl: proxyForm.value.outboundProxyUrl || undefined }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || data?.ok === false) throw new Error(apiErrorMessage(null, data, "Proxy test failed"));
+    proxyStatus.value = { type: "success", message: `Proxy OK (${data?.elapsedMs ?? "?"} ms)` };
+  } catch (err) {
+    proxyStatus.value = { type: "error", message: err.message || "Proxy test failed" };
+  } finally {
+    proxyTestLoading.value = false;
+  }
 }
 function updateOidcForm(field, value) {
   oidcForm.value = { ...oidcForm.value, [field]: value };
@@ -184,13 +339,90 @@ function handleImportDatabaseFile(event) {
   const file = event.target.files?.[0];
   if (importFileRef.value) importFileRef.value.value = "";
   if (!file) return;
+  pendingImportFile = file;
   dbStatus.value = { type: "", message: "" };
   dbAuth.value = { open: true, mode: "import", password: "" };
 }
 
-function handleDbAuthConfirm() {
+// Password hanya dikirim sebagai header/body ke endpoint database; tidak disimpan/ditampilkan.
+async function handleExportDatabase(password) {
+  dbLoading.value = true;
+  dbStatus.value = { type: "", message: "" };
+  try {
+    const res = await fetch("/api/settings/database", {
+      credentials: "same-origin",
+      headers: { "x-9r-password": password },
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(apiErrorMessage(null, payload, "Failed to export database"));
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    const stamp = new Date().toISOString().replace(/[.:]/g, "-");
+    anchor.href = url;
+    anchor.download = `9router-backup-${stamp}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    dbStatus.value = { type: "success", message: "Database backup downloaded" };
+  } catch (err) {
+    dbStatus.value = { type: "error", message: err.message || "Failed to export database" };
+  } finally {
+    dbLoading.value = false;
+  }
+}
+
+async function runImportDatabase(password) {
+  const file = pendingImportFile;
+  if (!file) return;
+  dbLoading.value = true;
+  try {
+    const payload = JSON.parse(await file.text());
+    const res = await fetch("/api/settings/database", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(apiErrorMessage(null, data, "Failed to import database"));
+    await loadSettings();
+    dbStatus.value = { type: "success", message: "Database imported successfully" };
+  } catch (err) {
+    dbStatus.value = { type: "error", message: err.message || "Invalid backup file" };
+  } finally {
+    pendingImportFile = null;
+    dbLoading.value = false;
+  }
+}
+
+async function handleDbAuthConfirm() {
+  const { mode, password } = dbAuth.value;
   dbAuth.value = { open: false, mode: "", password: "" };
-  // ponytail: export/import database non-operasional.
+  if (mode === "export") await handleExportDatabase(password);
+  else if (mode === "import") await runImportDatabase(password);
+}
+
+async function handleShutdown() {
+  isShuttingDown.value = true;
+  try {
+    await fetch("/api/version/shutdown", { method: "POST", credentials: "same-origin" });
+  } catch {
+    // ponytail: kegagalan wajar saat server mati; abaikan mengikuti asal.
+  } finally {
+    isShuttingDown.value = false;
+    shutdownOpen.value = false;
+  }
+}
+
+async function handleLogout() {
+  try {
+    const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    if (res.ok) window.location.assign("/login");
+  } catch {
+    // ponytail: diam mengikuti asal.
+  }
 }
 
 function copyText(text, statusRef, message) {
@@ -289,8 +521,7 @@ function onLangClose(code) {
               <p class="font-medium text-sm sm:text-base">Require login</p>
               <p class="text-xs sm:text-sm text-text-muted">When ON, dashboard requires password. When OFF, access without login.</p>
             </div>
-            <!-- ponytail: toggle requireLogin hanya state lokal preview. -->
-            <Toggle :checked="settings.requireLogin === true" :disabled="loading" @change="settings.requireLogin = $event" />
+            <Toggle :checked="settings.requireLogin === true" :disabled="loading" @change="onRequireLoginChange($event)" />
           </div>
           <form v-if="settings.requireLogin === true" class="flex flex-col gap-4 pt-4 border-t border-border/50" @submit="onPasswordSubmit">
             <div v-if="settings.hasPassword" class="flex flex-col gap-2">
@@ -581,8 +812,7 @@ function onLangClose(code) {
               <p class="font-medium text-sm sm:text-base">Round Robin</p>
               <p class="text-xs sm:text-sm text-text-muted">Cycle through accounts to distribute load</p>
             </div>
-            <!-- ponytail: toggle routing hanya state lokal preview. -->
-            <Toggle :checked="settings.fallbackStrategy === 'round-robin'" :disabled="loading" @change="settings.fallbackStrategy = $event ? 'round-robin' : 'fill-first'" />
+            <Toggle :checked="settings.fallbackStrategy === 'round-robin'" :disabled="loading" @change="onFallbackStrategyChange($event)" />
           </div>
           <div v-if="settings.fallbackStrategy === 'round-robin'" class="flex items-start sm:items-center justify-between gap-4 pt-2 border-t border-border/50">
             <div class="flex-1 min-w-0">
@@ -596,7 +826,7 @@ function onLangClose(code) {
               <p class="font-medium text-sm sm:text-base">Combo Round Robin</p>
               <p class="text-xs sm:text-sm text-text-muted">Cycle through providers in combos instead of always starting with first</p>
             </div>
-            <Toggle :checked="settings.comboStrategy === 'round-robin'" :disabled="loading" @change="settings.comboStrategy = $event ? 'round-robin' : 'fallback'" />
+            <Toggle :checked="settings.comboStrategy === 'round-robin'" :disabled="loading" @change="onComboStrategyChange($event)" />
           </div>
           <div v-if="settings.comboStrategy === 'round-robin'" class="flex items-center justify-between pt-2 border-t border-border/50">
             <div>
@@ -625,7 +855,7 @@ function onLangClose(code) {
               <p class="font-medium text-sm sm:text-base">Outbound Proxy</p>
               <p class="text-xs sm:text-sm text-text-muted">Enable proxy for OAuth + provider outbound requests.</p>
             </div>
-            <Toggle :checked="settings.outboundProxyEnabled === true" :disabled="loading || proxyLoading" @change="settings.outboundProxyEnabled = $event; proxyForm.outboundProxyEnabled = $event" />
+            <Toggle :checked="settings.outboundProxyEnabled === true" :disabled="loading || proxyLoading" @change="onProxyEnabledChange($event)" />
           </div>
           <form v-if="settings.outboundProxyEnabled === true" class="flex flex-col gap-4 pt-2 border-t border-border/50" @submit="onProxySubmit">
             <div class="flex flex-col gap-2">
@@ -639,8 +869,7 @@ function onLangClose(code) {
               <p class="text-xs sm:text-sm text-text-muted">Comma-separated hostnames/domains to bypass the proxy.</p>
             </div>
             <div class="pt-2 border-t border-border/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-              <!-- ponytail: test/apply proxy non-operasional. -->
-              <Button type="button" variant="secondary" :loading="proxyTestLoading" :disabled="loading || proxyLoading" class-name="w-full sm:w-auto" @click="noop">Test proxy URL</Button>
+              <Button type="button" variant="secondary" :loading="proxyTestLoading" :disabled="loading || proxyLoading" class-name="w-full sm:w-auto" @click="onProxyTest">Test proxy URL</Button>
               <Button type="submit" variant="primary" :loading="proxyLoading" class-name="w-full sm:w-auto">Apply</Button>
             </div>
           </form>
@@ -661,14 +890,13 @@ function onLangClose(code) {
             <p class="font-medium text-sm sm:text-base">Enable Observability</p>
             <p class="text-xs sm:text-sm text-text-muted">Record request details for inspection in the logs view</p>
           </div>
-          <Toggle :checked="observabilityEnabled" :disabled="loading" @change="settings.enableObservability = $event" />
+          <Toggle :checked="observabilityEnabled" :disabled="loading" @change="onObservabilityChange($event)" />
         </div>
       </Card>
 
       <div class="flex flex-col sm:flex-row gap-2">
-        <!-- ponytail: shutdown/logout non-operasional di slice statis (modal konfirmasi visual saja). -->
         <Button variant="outline" full-width icon="power_settings_new" class-name="text-red-500 border-red-200 hover:bg-red-50 hover:border-red-300" @click="shutdownOpen = true">Shutdown</Button>
-        <Button variant="outline" full-width icon="logout" @click="noop">Logout</Button>
+        <Button variant="outline" full-width icon="logout" @click="handleLogout">Logout</Button>
       </div>
 
       <div class="text-center text-xs sm:text-sm text-text-muted py-4">
@@ -688,7 +916,7 @@ function onLangClose(code) {
       variant="danger"
       :loading="isShuttingDown"
       @close="shutdownOpen = false"
-      @confirm="shutdownOpen = false"
+      @confirm="handleShutdown"
     />
 
     <Modal :is-open="dbAuth.open" title="Confirm Password" size="sm" @close="dbAuth = { open: false, mode: '', password: '' }">
