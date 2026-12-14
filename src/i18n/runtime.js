@@ -8,20 +8,9 @@ let translationMap = {};
 let currentLocale = DEFAULT_LOCALE;
 let reloadCallbacks = [];
 
-// Load translation map
-async function loadTranslations(locale) {
-  if (locale === "en") {
-    translationMap = {};
-    return;
-  }
-
-  try {
-    const response = await fetch(`/i18n/literals/${locale}.json`);
-    translationMap = await response.json();
-  } catch (err) {
-    console.error("Failed to load translations:", err);
-    translationMap = {};
-  }
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+async function loadTranslations() {
+  translationMap = {};
 }
 
 // Attributes translated in place; text nodes alone miss tooltips, placeholders

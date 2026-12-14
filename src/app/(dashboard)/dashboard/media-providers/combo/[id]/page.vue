@@ -126,20 +126,7 @@
     <p class="text-xs text-text-muted italic">No usage yet.</p>
   </Card>
 
-  <!-- Model Picker - static display only -->
-  <div v-if="false">
-    <ModelSelectModal
-      :isOpen="false"
-      @close="onClose"
-      @select="onSelect"
-      @deselect="onDeselect"
-      title="Add Web Fetch Model"
-      kindFilter="webFetch"
-      :addedModelValues="[]"
-      :modelAliases="modelAliases"
-      :closeOnSelect="false"
-    />
-  </div>
+  <!-- ponytail: ModelSelectModal shared Vue dibangun dari katalog buildModelGroups penuh (activeProviders/kindFilter webFetch); blok modal statis lama dihapus karena halaman preview ini tidak memiliki state picker/provider aktif untuk mengisinya tanpa mengubah tampilan — Add Provider tetap no-op di atas. -->
 </div>
 </template>
 

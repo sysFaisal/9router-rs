@@ -1,9 +1,10 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status CLI lokal, Apply/Reset, profil, dan alias model asal memanggil API — di slice statis ini diganti state preview lokal; tombol Apply/Reset/Add profil disabled/no-op agar tidak pura-pura sukses. Manual Config + copy clipboard lokal dipertahankan. Shared ModelSelectModal/ManualConfigModal belum ada versi Vue -> dirender lokal setara di file ini. -->
+<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status CLI lokal, Apply/Reset, profil, dan alias model asal memanggil API — di slice statis ini diganti state preview lokal; tombol Apply/Reset/Add profil disabled/no-op agar tidak pura-pura sukses. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
+import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
@@ -63,7 +64,6 @@ const emit = defineEmits(["toggle"]);
 const codexStatus = ref(props.initialStatus || previewStatus);
 const showInstallGuide = ref(false);
 const showManual = ref(false);
-const manualCopied = ref(null);
 const modelModalOpen = ref(false);
 const modelModalTitle = ref("Select Model for Codex");
 const modelTarget = ref("model");
@@ -157,11 +157,6 @@ function copyCommand(cmd) {
   copy(cmd, "command");
   copiedCommand.value = cmd;
   setTimeout(() => { copiedCommand.value = ""; }, 2000);
-}
-function copyManual(text, index) {
-  copy(text, `manual-${index}`);
-  manualCopied.value = index;
-  setTimeout(() => { manualCopied.value = null; }, 2000);
 }
 function deleteProfileLocal(name) {
   profiles.value = profiles.value.filter((p) => p.name !== name);
@@ -404,22 +399,9 @@ default_subagent_model = "${effectiveSubagentModel}"
   </Card>
 
   <!-- Manual Config (padanan lokal ManualConfigModal asal) -->
-  <Modal :is-open="showManual" title="Codex CLI - Manual Configuration" size="xl" @close="showManual = false">
-    <div class="flex flex-col gap-4">
-      <div v-for="(cfg, i) in manualConfigs" :key="i" class="flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-text-main">{{ cfg.filename }}</span>
-          <Button variant="ghost" size="sm" @click="copyManual(cfg.content, i)">
-            <span class="material-symbols-outlined text-[14px] mr-1">{{ manualCopied === i ? "check" : "content_copy" }}</span>
-            {{ manualCopied === i ? "Copied!" : "Copy" }}
-          </Button>
-        </div>
-        <pre class="px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs overflow-x-auto whitespace-pre-wrap break-all max-h-60 overflow-y-auto border border-border">{{ cfg.content }}</pre>
-      </div>
-    </div>
-  </Modal>
+  <ManualConfigModal :is-open="showManual" title="Codex CLI - Manual Configuration" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- Model picker (padanan lokal ModelSelectModal asal; daftar dari previewProviders/previewModels lokal) -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelModalOpen" :title="modelModalTitle" size="lg" @close="modelModalOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">

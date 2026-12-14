@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/new/page.js. Submit/OAuth asal memanggil API/router -> lokal no-op (tidak ada fetch, tidak ada navigasi sukses palsu); form tetap bisa diisi. Select shared belum terport Vue -> <select> lokal setara. -->
+<!-- ponytail: port 1:1 dari 9router providers/new/page.js. Submit/OAuth asal memanggil API/router -> lokal no-op (tidak ada fetch, tidak ada navigasi sukses palsu); form tetap bisa diisi. Select shared dipakai langsung. -->
 <script setup>
 import { computed, ref } from "vue";
 import { RouterLink } from "vue-router";
@@ -6,6 +6,7 @@ import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
 import Input from "@/shared/components/Input.vue";
 import Toggle from "@/shared/components/Toggle.vue";
+import Select from "@/shared/components/Select.vue";
 
 // ponytail: static preview; ganti dengan katalog provider asal saat endpoint area ini terport.
 const previewProviders = [
@@ -61,24 +62,7 @@ function handleSubmit(event) {
 
     <Card>
       <form class="flex flex-col gap-6" @submit="handleSubmit">
-        <div class="flex flex-col gap-1.5">
-          <label for="new-provider-select" class="text-sm font-medium text-text-main">
-            Provider<span class="text-red-500 ml-1">*</span>
-          </label>
-          <!-- ponytail: Select shared belum terport — <select> lokal setara. -->
-          <select
-            id="new-provider-select"
-            :value="formData.provider"
-            class="w-full py-2.5 px-3.5 text-sm text-text-main rounded-[14px] lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40"
-            @change="handleChange('provider', $event.target.value)"
-          >
-            <option value="" disabled>Select a provider</option>
-            <option v-for="o in providerOptions" :key="o.value" :value="o.value">{{ o.label }}</option>
-          </select>
-          <p v-if="errors.provider" role="alert" class="text-xs text-red-500 flex items-center gap-1">
-            <span aria-hidden="true" class="material-symbols-outlined text-[14px]">error</span>{{ errors.provider }}
-          </p>
-        </div>
+        <Select id="new-provider-select" label="Provider" required :options="providerOptions" :value="formData.provider" placeholder="Select a provider" :error="errors.provider || undefined" @change="(v) => handleChange('provider', v)" />
 
         <div v-if="selectedProvider" class="flex items-center gap-3 p-4 rounded-[14px] lg-inset">
           <div class="size-10 rounded-lg flex items-center justify-center bg-bg border border-border">

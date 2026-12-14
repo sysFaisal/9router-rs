@@ -1,10 +1,11 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/AddCompatibleModal.js. Check/Create asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada sukses palsu); modal tetap bisa dibuka/ditutup dan form diisi. Select shared belum terport Vue -> <select> lokal setara. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/AddCompatibleModal.js. Check/Create asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada sukses palsu); modal tetap bisa dibuka/ditutup dan form diisi. Select shared dipakai langsung. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
+import Select from "@/shared/components/Select.vue";
 
 const props = defineProps({
   variant: { type: String, required: true },
@@ -101,18 +102,7 @@ function noop() {}
         hint="Required. Used as the provider prefix for model IDs."
         @update:model-value="formData.prefix = $event"
       />
-      <div v-if="config.hasApiType" class="flex flex-col gap-1.5">
-        <label for="add-compatible-api-type" class="text-sm font-medium text-text-main">API Type</label>
-        <!-- ponytail: Select shared belum terport — <select> lokal setara. -->
-        <select
-          id="add-compatible-api-type"
-          :value="formData.apiType"
-          class="w-full py-2.5 px-3.5 text-sm text-text-main rounded-[14px] lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40"
-          @change="formData.apiType = $event.target.value"
-        >
-          <option v-for="o in API_TYPE_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-        </select>
-      </div>
+      <Select v-if="config.hasApiType" id="add-compatible-api-type" label="API Type" :options="API_TYPE_OPTIONS" :value="formData.apiType" @change="(v) => (formData.apiType = v)" />
       <Input
         label="Base URL"
         :model-value="formData.baseUrl"

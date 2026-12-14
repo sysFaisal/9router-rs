@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Respons API asal diganti previewSettings lokal; semua save/test/export/import/shutdown/logout no-op visual tanpa panggilan jaringan dan tanpa sukses palsu. LanguageSwitcher shared belum terport Vue -> modal bahasa lokal setara LanguageSwitcher.js asal. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal (tanpa jaringan). -->
+<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Respons API asal diganti previewSettings lokal; semua save/test/export/import/shutdown/logout no-op visual tanpa panggilan jaringan dan tanpa sukses palsu. LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal (tanpa jaringan). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -7,6 +7,7 @@ import Toggle from "@/shared/components/Toggle.vue";
 import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
 import ConfirmModal from "@/shared/components/ConfirmModal.vue";
+import LanguageSwitcher from "@/shared/components/LanguageSwitcher.vue";
 import { useTheme } from "@/shared/hooks/useTheme.js";
 import { cn } from "@/shared/utils/cn.js";
 import { getPreferredLocale } from "@/i18n/preference.js";
@@ -205,6 +206,10 @@ function pickLocale(code) {
   langOpen.value = false;
   // ponytail: ganti bahasa hanya state lokal slice statis; i18n runtime belum terport.
 }
+function onLangClose(code) {
+  if (code) pickLocale(code);
+  else langOpen.value = false;
+}
 </script>
 
 <template>
@@ -263,7 +268,7 @@ function pickLocale(code) {
           </div>
           <h3 class="text-base sm:text-lg font-semibold">Language</h3>
         </div>
-        <!-- ponytail: LanguageSwitcher shared belum terport — tombol + modal lokal setara di bawah. -->
+        <!-- ponytail: LanguageSwitcher shared belum dipakai untuk trigger — trigger pill shared (ikon+nama+flag) berbeda dari tombol full-width profile; modal memakai LanguageSwitcher shared tercontrolled. -->
         <button type="button" data-i18n-skip="true" class="flex items-center justify-between w-full p-3 rounded-lg bg-bg border border-border hover:border-brand-500/50 transition-colors" @click="langOpen = true">
           <span class="text-sm text-text-muted">Display language</span>
           <span class="text-2xl">{{ LOCALE_FLAGS[locale] || '🌐' }}</span>
@@ -672,24 +677,7 @@ function pickLocale(code) {
       </div>
     </div>
 
-    <!-- ponytail: LanguageSwitcher shared belum terport Vue -> modal bahasa lokal setara LanguageSwitcher.js asal (Select Language, nama + flag + check). -->
-    <Modal :is-open="langOpen" title="Select Language" size="xl" @close="langOpen = false">
-      <div class="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2">
-        <button
-          v-for="loc in previewLocales"
-          :key="loc.code"
-          type="button"
-          :aria-pressed="locale === loc.code"
-          :class="cn('flex flex-col items-center justify-start gap-1 px-2 py-3 rounded-lg text-xs font-medium transition-colors w-full', locale === loc.code ? 'bg-primary/15 text-primary ring-2 ring-primary' : 'text-text-main hover:bg-black/5 dark:hover:bg-white/5')"
-          :title="loc.name"
-          @click="pickLocale(loc.code)"
-        >
-          <span class="text-2xl">{{ loc.flag }}</span>
-          <span class="text-center leading-tight line-clamp-2 h-8 flex items-center">{{ loc.name }}</span>
-          <span v-if="locale === loc.code" class="material-symbols-outlined text-sm">check</span>
-        </button>
-      </div>
-    </Modal>
+    <LanguageSwitcher hide-trigger :is-open="langOpen" @close="onLangClose" />
 
     <ConfirmModal
       :is-open="shutdownOpen"

@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Static display only: provider/koneksi asal dari konstanta/API diganti preview lokal kecil bernama preview*; tombol Edit/Delete asal memanggil API -> disabled no-op; AddCustomEmbeddingModal shared belum terport Vue -> tombol Edit disabled no-op berponytail (tidak dirender sebagai blok placeholder). ProviderInfoCard/NoAuthProxyCard shared belum terport Vue -> dirender lokal setara di file ini meniru asal src/shared/components/ProviderInfoCard.js dan NoAuthProxyCard.js. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Static display only: provider/koneksi asal dari konstanta/API diganti preview lokal kecil bernama preview*; tombol Edit/Delete asal memanggil API -> disabled no-op; AddCustomEmbeddingModal/ProviderInfoCard/NoAuthProxyCard shared dipakai langsung; save asal via API -> hanya state lokal/no-op di slice statis. -->
 <script setup>
 import { computed, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
@@ -6,6 +6,9 @@ import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
+import NoAuthProxyCard from "@/shared/components/NoAuthProxyCard.vue";
+import ProviderInfoCard from "@/shared/components/ProviderInfoCard.vue";
+import AddCustomEmbeddingModal from "@/shared/components/AddCustomEmbeddingModal.vue";
 import ConnectionsCard from "../../../providers/components/ConnectionsCard.vue";
 import ModelsCard from "../../../providers/components/ModelsCard.vue";
 import { KIND_EXAMPLE_CONFIG } from "./components/exampleShared.vue";
@@ -69,25 +72,7 @@ const previewProxyPools = [
 // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
 const previewSearchViaChatConfig = { mode: "chat-completions", defaultModel: "claude-3-opus", pricingUrl: "https://anthropic.com", freeTier: "available" };
 
-const FIELD_SCHEMA = {
-  mode: { label: "Mode", format: (v) => v },
-  defaultModel: { label: "Model", format: (v) => v, mono: true },
-  baseUrl: { label: "Endpoint", format: (v) => v, isLink: true, mono: true },
-  costPerQuery: { label: "Cost / call", format: (v) => (v === 0 ? "Free" : `$${Number(v).toFixed(4)}`) },
-  pricingUrl: { label: "Pricing", format: () => "View pricing", isLink: true },
-  freeTier: { label: "Free tier", format: (v) => v },
-  freeMonthlyQuota: { label: "Free quota", format: (v) => (v === 0 ? "—" : v >= 999999 ? "Unlimited" : `${Number(v).toLocaleString()} / mo`) },
-  searchTypes: { label: "Types", format: (v) => v.join(", ") },
-  formats: { label: "Formats", format: (v) => v.join(", ") },
-  maxMaxResults: { label: "Max results", format: (v) => v },
-  maxCharacters: { label: "Max chars", format: (v) => Number(v).toLocaleString() },
-};
 const NONE_PROXY_POOL_VALUE = "__none__";
-const STRATEGIES = [
-  { value: "none", label: "None (single pool)" },
-  { value: "round-robin", label: "Round-robin" },
-  { value: "random", label: "Random" },
-];
 
 const route = useRoute();
 // ponytail: routing dinamis kind/id dibaca dari route params Vue (pola halaman tetangga [kind]/page.vue useRoute); penyederhanaan preview: provider tak dikenal -> fallback provider pertama yang cocok dengan kind bila ada, bukan notFound asal.
@@ -122,25 +107,13 @@ const providerInfoConfig = computed(() => {
 });
 // ponytail: kondisi asal menampilkan ProviderInfoCard hanya bila ada config; static preview menampilkan kartu untuk semua provider non-custom memakai previewSearchViaChatConfig sebagai fallback config.
 const showProviderInfo = computed(() => !isCustom.value);
-const providerInfoRows = computed(() => {
-  const cfg = providerInfoConfig.value || {};
-  return Object.entries(FIELD_SCHEMA)
-    .filter(([key]) => cfg[key] !== undefined && cfg[key] !== null && cfg[key] !== "")
-    .map(([key, schema]) => ({ key, label: schema.label, value: schema.format(cfg[key]), isLink: schema.isLink, mono: schema.mono, raw: cfg[key] }));
-});
-const signupUrl = computed(() => provider.value.notice?.apiKeyUrl || provider.value.website);
 
-// NoAuthProxyCard lokal — asal menyimpan via API settings; static preview -> hanya state lokal.
+// NoAuthProxyCard shared dipakai langsung (di bawah); asal menyimpan via API settings; static preview -> hanya state lokal proxyPoolId/rotateStrategy.
+const showEditCustomEmbedding = ref(false);
 const proxyPoolId = ref(NONE_PROXY_POOL_VALUE);
 const rotateStrategy = ref("none");
-const canRotate = computed(() => previewProxyPools.length >= 2);
-const isRotation = computed(() => rotateStrategy.value !== "none");
-const proxyPoolOptions = computed(() => [
-  { value: NONE_PROXY_POOL_VALUE, label: "None (direct)" },
-  ...previewProxyPools.map((pool) => ({ value: pool.id, label: pool.name })),
-]);
 
-// ponytail: Edit/Delete tombol header asal membuka AddCustomEmbeddingModal / memanggil API delete -> disabled no-op pada static preview.
+// ponytail: tombol Edit header membuka AddCustomEmbeddingModal shared (di bawah); tombol Delete asal memanggil API provider-nodes -> disabled no-op pada static preview.
 function noopAction() {}
 </script>
 
@@ -186,8 +159,7 @@ function noopAction() {}
           </div>
         </div>
         <div v-if="isCustom" class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
-          <!-- ponytail: tombol Edit asal membuka AddCustomEmbeddingModal (shared belum terport Vue) -> disabled no-op pada static preview. -->
-          <Button size="sm" variant="secondary" icon="edit" disabled @click="noopAction">Edit</Button>
+          <Button size="sm" variant="secondary" icon="edit" @click="showEditCustomEmbedding = true">Edit</Button>
           <!-- ponytail: tombol Delete asal memanggil API provider-nodes -> disabled no-op pada static preview. -->
           <Button size="sm" variant="secondary" icon="delete" disabled @click="noopAction">Delete</Button>
         </div>
@@ -219,44 +191,7 @@ function noopAction() {}
       </a>
     </div>
 
-    <!-- ponytail: NoAuthProxyCard shared belum terport Vue — dirender lokal setara di file ini; simpan asal via API settings -> hanya state lokal pada static preview. -->
-    <Card v-if="!isCustom && provider.noAuth">
-      <div class="flex items-center gap-3 mb-4">
-        <div class="inline-flex items-center justify-center w-10 h-10 rounded-full bg-green-500/10 text-green-500">
-          <span class="material-symbols-outlined text-[20px]">lock_open</span>
-        </div>
-        <div class="flex-1">
-          <p class="text-sm font-medium">No authentication required</p>
-          <p class="text-xs text-text-muted">This provider is ready to use. Optionally route requests through a proxy pool to bypass IP-based limits.</p>
-        </div>
-      </div>
-      <label class="flex min-w-0 flex-col gap-1.5">
-        <span class="text-sm font-medium text-text-main">Proxy Pool</span>
-        <select
-          v-model="proxyPoolId"
-          :disabled="isRotation"
-          class="py-2 px-3 text-sm text-text-main bg-white dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-md focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-all disabled:opacity-50"
-        >
-          <option v-for="opt in proxyPoolOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-        </select>
-        <span v-if="isRotation" class="text-xs text-text-muted">Pool selector is ignored when rotation is active — all active pools are used.</span>
-      </label>
-      <div class="flex flex-col gap-2 mt-4">
-        <label class="text-sm font-medium text-text-main">Rotation Strategy</label>
-        <select
-          v-model="rotateStrategy"
-          class="py-2 px-3 text-sm text-text-main bg-white dark:bg-white/5 border border-black/10 dark:border-white/10 rounded-md focus:ring-1 focus:ring-primary/30 focus:border-primary/50 focus:outline-none transition-all disabled:opacity-50"
-        >
-          <option v-for="s in STRATEGIES" :key="s.value" :value="s.value" :disabled="s.value !== 'none' && !canRotate">{{ s.label }}</option>
-        </select>
-        <p class="text-xs text-text-muted">
-          <template v-if="!canRotate">Need at least 2 active proxy pools for rotation.</template>
-          <template v-else-if="isRotation && rotateStrategy === 'round-robin'">Rotating through all {{ previewProxyPools.length }} active pools in order. State is in-memory (resets on restart).</template>
-          <template v-else-if="isRotation">Picking a random pool from {{ previewProxyPools.length }} active pools each request.</template>
-          <template v-else>Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools.</template>
-        </p>
-      </div>
-    </Card>
+    <NoAuthProxyCard v-if="!isCustom && provider.noAuth" :provider-id="routeId" :proxy-pools="previewProxyPools" :proxy-pool-id="proxyPoolId" :rotate-strategy="rotateStrategy" @update:proxy-pool-id="(v) => (proxyPoolId = v)" @update:rotate-strategy="(v) => (rotateStrategy = v)" />
     <Card v-else-if="routeKind === 'stt' && previewOauthProviderIds.includes(routeId)">
       <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
       <RouterLink :to="`/dashboard/providers/${routeId}`" class="text-primary hover:underline">Manage OAuth connections →</RouterLink>
@@ -270,40 +205,8 @@ function noopAction() {}
       :provider-alias-override="isCustom ? previewCustomNode.prefix : undefined"
     />
 
-    <!-- ponytail: ProviderInfoCard shared belum terport Vue — dirender lokal setara di file ini meniru asal src/shared/components/ProviderInfoCard.js. -->
-    <Card v-if="showProviderInfo">
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="text-lg font-semibold">{{ kindConfig.label }} Config</h2>
-        <a
-          v-if="signupUrl"
-          :href="signupUrl"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="text-xs text-primary hover:underline inline-flex items-center gap-1"
-        >
-          <span class="material-symbols-outlined text-sm">open_in_new</span>
-          Get API Key
-        </a>
-      </div>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
-        <div v-for="r in providerInfoRows" :key="r.key" class="flex items-center gap-3 min-w-0">
-          <span class="text-xs text-text-muted w-28 shrink-0">{{ r.label }}</span>
-          <a
-            v-if="r.isLink"
-            :href="r.raw"
-            target="_blank"
-            rel="noopener noreferrer"
-            :class="r.mono ? 'text-sm text-primary hover:underline truncate font-mono' : 'text-sm text-primary hover:underline truncate'"
-            >{{ r.value }}</a
-          >
-          <span v-else :class="r.mono ? 'text-sm text-text-main truncate font-mono' : 'text-sm text-text-main truncate'">{{ r.value }}</span>
-        </div>
-        <div v-if="providerNoticeText" class="flex items-start gap-3 min-w-0 sm:col-span-2">
-          <span class="text-xs text-text-muted w-28 shrink-0 mt-0.5">Notice</span>
-          <span class="text-sm text-text-main leading-relaxed">{{ providerNoticeText }}</span>
-        </div>
-      </div>
-    </Card>
+    <ProviderInfoCard v-if="showProviderInfo && providerInfoConfig" :config="providerInfoConfig" :provider="provider" :title="`${kindConfig.label} Config`" />
+    <AddCustomEmbeddingModal :is-open="showEditCustomEmbedding" :node="{ name: previewCustomNode.name, prefix: previewCustomNode.prefix, baseUrl: previewCustomNode.baseUrl || '' }" @close="showEditCustomEmbedding = false" @update:is-open="(v) => (showEditCustomEmbedding = v)" />
 
     <EmbeddingExampleCard v-if="routeKind === 'embedding'" :provider-id="routeId" :custom-alias="isCustom ? previewCustomNode.prefix : undefined" />
     <TtsExampleCard v-if="routeKind === 'tts'" :provider-id="routeId" />

@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyAccessControls.js. ModelSelectModal shared belum terport Vue -> modal lokal setara dengan daftar combo/model preview. onChange di slice statis hanya no-op lokal (tidak ada fetch). -->
+<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyAccessControls.js. ModelSelectModal shared (src/shared/components/ModelSelectModal.vue) membangun katalog penuh buildModelGroups dari activeProviders; picker lokal dipertahankan karena hanya 5 previewModels (2 combo + 3 model value/label) yang tersedia tanpa data baru, sehingga daftar/tampilan picker tidak berubah. onChange di slice statis hanya no-op lokal (tidak ada fetch). -->
 <script setup>
 import { computed, ref } from "vue";
 import Toggle from "@/shared/components/Toggle.vue";
@@ -93,7 +93,7 @@ function onToggleChange(checked) {
       </button>
     </div>
 
-    <!-- ponytail: ModelSelectModal shared belum terport — modal picker lokal setara (previewModels di atas). -->
+    <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal di bawah dipertahankan karena hanya 5 model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
     <Modal
       :is-open="pickerOpen"
       :title="`Allowed for &quot;${apiKey.name || ''}&quot;`"

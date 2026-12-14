@@ -1,9 +1,11 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/ClaudeToolCard.js. Asal fetch status/settings/alias tidak dipanggil di slice statis ini — status asal diganti previewClaudeStatus lokal; Toggle Filter Naming asal mem-PATCH /api/settings hanya mengubah state lokal tampilan (tanpa sukses palsu); Apply/Reset dibuat disabled/no-op lokal. Tooltip shared Vue belum terport -> ikon info + title attr setara lokal. ModelSelectModal/ManualConfigModal Vue belum terport -> dirender lokal setara di file ini. -->
+<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/ClaudeToolCard.js. Asal fetch status/settings/alias tidak dipanggil di slice statis ini — status asal diganti previewClaudeStatus lokal; Toggle Filter Naming asal mem-PATCH /api/settings hanya mengubah state lokal tampilan (tanpa sukses palsu); Apply/Reset dibuat disabled/no-op lokal. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
+import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
+import Tooltip from "@/shared/components/Tooltip.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
@@ -76,7 +78,6 @@ const props = defineProps({
 const emit = defineEmits(["toggle", "modelMappingChange"]);
 
 const showManual = ref(false);
-const manualCopied = ref(null);
 const modelModalOpen = ref(false);
 const currentEditingAlias = ref("");
 const selectedApiKey = ref("");
@@ -183,11 +184,6 @@ function openModelPicker(alias) {
 function pickPreviewModel(model) {
   if (currentEditingAlias.value) setMapping(currentEditingAlias.value, model.value);
   modelModalOpen.value = false;
-}
-function copyManual(text, index) {
-  copy(text, `manual-${index}`);
-  manualCopied.value = index;
-  setTimeout(() => { manualCopied.value = null; }, 2000);
 }
 
 const manualConfigs = computed(() => {
@@ -306,8 +302,7 @@ const manualConfigs = computed(() => {
             <label class="flex items-center gap-1.5 cursor-pointer select-none">
               <input type="checkbox" :checked="oneMContext" class="w-3.5 h-3.5 accent-primary cursor-pointer shrink-0" @change="handleOneMContextToggle($event.target.checked)" />
               <span class="text-xs text-text-muted">Append [1m] to the model name</span>
-              <!-- ponytail: Tooltip shared Vue belum terport -> title attr setara lokal. -->
-              <span class="material-symbols-outlined text-text-muted cursor-help" style="font-size: 14px" title="Claude Code otherwise assumes a 200K window, which clamps the auto-compact window above. Applied to every mapped model — only enable it for models that really accept 1M.">info</span>
+              <Tooltip text="Claude Code otherwise assumes a 200K window, which clamps the auto-compact window above. Applied to every mapped model — only enable it for models that really accept 1M."><span class="material-symbols-outlined text-text-muted cursor-help" style="font-size: 14px">info</span></Tooltip>
             </label>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-1.5 sm:grid sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
@@ -316,7 +311,7 @@ const manualConfigs = computed(() => {
             <label class="flex items-center gap-1.5 cursor-pointer select-none">
               <input type="checkbox" :checked="ccFilterNaming" class="w-3.5 h-3.5 accent-primary cursor-pointer shrink-0" @change="handleCcFilterNamingToggle" />
               <span class="text-xs text-text-muted">Filter naming requests</span>
-              <span class="material-symbols-outlined text-text-muted cursor-help" style="font-size: 14px" title="Intercepts Claude Code's topic-naming requests and returns a fake response locally, saving API tokens.">info</span>
+              <Tooltip text="Intercepts Claude Code's topic-naming requests and returns a fake response locally, saving API tokens."><span class="material-symbols-outlined text-text-muted cursor-help" style="font-size: 14px">info</span></Tooltip>
             </label>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-1.5 sm:grid sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
@@ -325,7 +320,7 @@ const manualConfigs = computed(() => {
             <label class="flex items-center gap-1.5 cursor-pointer select-none">
               <input type="checkbox" v-model="exaMcpEnabled" class="w-3.5 h-3.5 accent-primary cursor-pointer shrink-0" />
               <span class="text-xs text-text-muted">Exa MCP</span>
-              <span class="material-symbols-outlined text-text-muted cursor-help" style="font-size: 14px" title="Injects Exa MCP into ~/.claude.json so non-Claude models gain web search. Restart Claude Code after Apply.">info</span>
+              <Tooltip text="Injects Exa MCP into ~/.claude.json so non-Claude models gain web search. Restart Claude Code after Apply."><span class="material-symbols-outlined text-text-muted cursor-help" style="font-size: 14px">info</span></Tooltip>
             </label>
           </div>
         </div>
@@ -340,23 +335,9 @@ const manualConfigs = computed(() => {
     </div>
   </Card>
 
-  <!-- ponytail: ManualConfigModal shared Vue belum terport -> dirender lokal setara di file ini sesuai struktur ManualConfigModal asal. -->
-  <Modal :is-open="showManual" title="Claude CLI - Manual Configuration" size="xl" @close="showManual = false">
-    <div class="flex flex-col gap-4">
-      <div v-for="(cfg, i) in manualConfigs" :key="i" class="flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-text-main">{{ cfg.filename }}</span>
-          <Button variant="ghost" size="sm" @click="copyManual(cfg.content, i)">
-            <span class="material-symbols-outlined text-[14px] mr-1">{{ manualCopied === i ? "check" : "content_copy" }}</span>
-            {{ manualCopied === i ? "Copied!" : "Copy" }}
-          </Button>
-        </div>
-        <pre class="px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs overflow-x-auto whitespace-pre-wrap break-all max-h-60 overflow-y-auto border border-border">{{ cfg.content }}</pre>
-      </div>
-    </div>
-  </Modal>
+  <ManualConfigModal :is-open="showManual" title="Claude CLI - Manual Configuration" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- ponytail: ModelSelectModal shared Vue belum terport -> dirender lokal setara di file ini sesuai struktur modal model asal. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelModalOpen" :title="`Select model for ${currentEditingAlias}`" size="lg" @close="modelModalOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">

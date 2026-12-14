@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/AntigravityToolCard.js. MITM asal memanggil API (start/stop/alias) dan modal sudo butuh password — di slice statis ini status diganti preview lokal; Start/Stop/Save Mappings/Confirm disabled/no-op agar tidak spawn proses dan tidak pura-pura sukses. ModelSelectModal Vue belum terport -> dirender lokal setara di file ini. -->
+<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/AntigravityToolCard.js. MITM asal memanggil API (start/stop/alias) dan modal sudo butuh password — di slice statis ini status diganti preview lokal; Start/Stop/Save Mappings/Confirm disabled/no-op agar tidak spawn proses dan tidak pura-pura sukses. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -313,7 +313,7 @@ function closePasswordModal() {
     </div>
   </Modal>
 
-  <!-- Model picker (padanan lokal ModelSelectModal asal; daftar dari previewProviders/previewModels lokal) -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modalOpen" :title="`Select model for ${currentEditingAlias}`" size="lg" @close="modalOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">

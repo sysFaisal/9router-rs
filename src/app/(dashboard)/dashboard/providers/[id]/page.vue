@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Fetch connections/nodes/proxy/settings/models/aliases/custom/test asal diganti preview lokal kecil; semua save/delete/test/import/thinking/strategy/autoping action asal memanggil API -> lokal no-op atau state lokal saja (tidak ada fetch, tidak ada sukses palsu, tidak ada token tersimpan). Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard/Select belum terport Vue -> dirender lokal setara di file ini (modal shell + tombol no-op); file shared tidak diimpor/diubah. -->
+<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Fetch connections/nodes/proxy/settings/models/aliases/custom/test asal diganti preview lokal kecil; semua save/delete/test/import/thinking/strategy/autoping action asal memanggil API -> lokal no-op atau state lokal saja (tidak ada fetch, tidak ada sukses palsu, tidak ada token tersimpan). Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard dipakai langsung (aliran OAuth di dalamnya non-operasional di slice statis); Select thinking-mode lokal dipertahankan karena styling pill khusus berbeda dari Select shared; file shared tidak diubah. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -11,6 +11,15 @@ import Loading from "@/shared/components/Loading.vue";
 import Modal from "@/shared/components/Modal.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import Toggle from "@/shared/components/Toggle.vue";
+import OAuthModal from "@/shared/components/OAuthModal.vue";
+import KiroOAuthWrapper from "@/shared/components/KiroOAuthWrapper.vue";
+import CursorAuthModal from "@/shared/components/CursorAuthModal.vue";
+import ZedAuthModal from "@/shared/components/ZedAuthModal.vue";
+import GitLabAuthModal from "@/shared/components/GitLabAuthModal.vue";
+import XiaomiMimoAuthModal from "@/shared/components/XiaomiMimoAuthModal.vue";
+import IFlowCookieModal from "@/shared/components/IFlowCookieModal.vue";
+import EditConnectionModal from "@/shared/components/EditConnectionModal.vue";
+import NoAuthProxyCard from "@/shared/components/NoAuthProxyCard.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import AddApiKeyModal from "./AddApiKeyModal.vue";
 import AddCustomModelModal from "./AddCustomModelModal.vue";
@@ -657,20 +666,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
 
     <!-- Connections -->
     <div v-if="isFreeNoAuth">
-      <!-- ponytail: NoAuthProxyCard shared belum terport Vue — dirender lokal setara di file ini. -->
-      <Card>
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div class="flex items-center gap-3">
-            <div class="inline-flex items-center justify-center w-9 h-9 rounded-full bg-primary/10 text-primary shrink-0">
-              <span class="material-symbols-outlined text-[18px]">key</span>
-            </div>
-            <div class="min-w-0">
-              <p class="text-sm text-text-muted">No authentication required</p>
-              <p class="text-xs text-text-muted">This provider works without a connection. Optionally bind a proxy below.</p>
-            </div>
-          </div>
-        </div>
-      </Card>
+      <NoAuthProxyCard :provider-id="providerId" :proxy-pools="proxyPools" />
     </div>
     <Card v-else>
       <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -815,7 +811,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         <div class="flex items-center gap-3">
           <h2 class="flex h-9 items-center text-lg font-semibold">Available Models</h2>
           <div v-if="providerThinkingLevels" class="relative">
-            <!-- ponytail: thinking-save asal memanggil API settings; static preview -> state lokal saja. -->
+            <!-- ponytail: Select thinking-mode lokal dipertahankan (pill h-9 khusus, bukan Select shared) — thinking-save asal memanggil API settings; static preview -> state lokal saja. -->
             <select
               :value="thinkingMode"
               title="Appends (level) suffix to copied model names"
@@ -999,46 +995,15 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
     </Modal>
 
     <!-- Modals -->
-    <!-- ponytail: OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/GitLabAuthModal shared belum terport Vue — shell modal lokal setara; Connect asal memicu OAuth provider -> disabled no-op (tidak ada fetch, tidak ada token). -->
-    <Modal v-if="showOAuthModal" :is-open="showOAuthModal" :title="`${oauthConnectionLabel} — ${providerInfo.name}`" @close="closeOAuthModal">
-      <div class="flex flex-col gap-4">
-        <p class="text-sm text-text-muted">
-          <template v-if="providerId === 'kiro'">Connect your Kiro account to start using this provider.</template>
-          <template v-else-if="providerId === 'cursor'">Connect your Cursor account to start using this provider.</template>
-          <template v-else-if="providerId === 'zed'">Connect your Zed account to start using this provider.</template>
-          <template v-else-if="providerId === 'gitlab'">Connect your GitLab account to start using this provider.</template>
-          <template v-else>Connect your account to start using this provider.</template>
-        </p>
-        <div class="flex flex-col gap-3">
-          <Button full-width disabled @click="noop">Connect</Button>
-          <Button variant="ghost" full-width @click="closeOAuthModal">Cancel</Button>
-        </div>
-      </div>
-    </Modal>
+    <KiroOAuthWrapper v-if="providerId === 'kiro'" :is-open="showOAuthModal" :provider-info="providerInfo || undefined" :on-success="handleOAuthSuccess" :on-close="closeOAuthModal" @close="closeOAuthModal" @success="handleOAuthSuccess" @update:is-open="(v) => (showOAuthModal = v)" />
+    <CursorAuthModal v-else-if="providerId === 'cursor'" :is-open="showOAuthModal" :on-success="handleOAuthSuccess" :on-close="closeOAuthModal" @close="closeOAuthModal" @success="handleOAuthSuccess" @update:is-open="(v) => (showOAuthModal = v)" />
+    <ZedAuthModal v-else-if="providerId === 'zed'" :is-open="showOAuthModal" :provider-info="providerInfo || undefined" :on-success="handleOAuthSuccess" :on-close="closeOAuthModal" @close="closeOAuthModal" @success="handleOAuthSuccess" @update:is-open="(v) => (showOAuthModal = v)" />
+    <GitLabAuthModal v-else-if="providerId === 'gitlab'" :is-open="showOAuthModal" :provider-info="providerInfo || undefined" :on-success="handleOAuthSuccess" :on-close="closeOAuthModal" @close="closeOAuthModal" @success="handleOAuthSuccess" @update:is-open="(v) => (showOAuthModal = v)" />
+    <OAuthModal v-else :is-open="showOAuthModal" :provider="providerId" :provider-info="providerInfo || undefined" :reconnect-connection-id="reconnectConnectionId || undefined" :on-success="handleOAuthSuccess" :on-close="closeOAuthModal" @close="closeOAuthModal" @success="handleOAuthSuccess" @update:is-open="(v) => (showOAuthModal = v)" />
 
-    <!-- ponytail: XiaomiMimoAuthModal shared belum terport Vue — shell lokal setara; Import asal membaca kredensial lokal -> disabled no-op. -->
-    <Modal :is-open="showXiaomiMimoModal" title="Xiaomi MiMo" @close="showXiaomiMimoModal = false">
-      <div class="flex flex-col gap-4">
-        <p class="text-sm text-text-muted">Import your Xiaomi MiMo credentials from the desktop app, or sign in with OAuth.</p>
-        <div class="flex flex-col gap-3">
-          <Button full-width disabled @click="noop">Import from Desktop</Button>
-          <Button variant="secondary" full-width disabled @click="noop">OAuth Sign-in</Button>
-          <Button variant="ghost" full-width @click="showXiaomiMimoModal = false">Cancel</Button>
-        </div>
-      </div>
-    </Modal>
+    <XiaomiMimoAuthModal :is-open="showXiaomiMimoModal" :on-success="noop" :on-close="() => (showXiaomiMimoModal = false)" @close="showXiaomiMimoModal = false" @update:is-open="(v) => (showXiaomiMimoModal = v)" />
 
-    <!-- ponytail: IFlowCookieModal shared belum terport Vue — shell lokal setara; Save asal menyimpan cookie via API -> disabled no-op. -->
-    <Modal v-if="providerId === 'iflow'" :is-open="showIFlowCookieModal" title="iFlow Cookie" @close="showIFlowCookieModal = false">
-      <div class="flex flex-col gap-4">
-        <p class="text-sm text-text-muted">Paste your iFlow browser cookie to add a connection.</p>
-        <Input label="Cookie" type="password" placeholder="eyJhbGciOi..." />
-        <div class="flex gap-2">
-          <Button full-width disabled @click="noop">Save</Button>
-          <Button variant="ghost" full-width @click="showIFlowCookieModal = false">Cancel</Button>
-        </div>
-      </div>
-    </Modal>
+    <IFlowCookieModal v-if="providerId === 'iflow'" :is-open="showIFlowCookieModal" :on-success="noop" :on-close="() => (showIFlowCookieModal = false)" @close="showIFlowCookieModal = false" @update:is-open="(v) => (showIFlowCookieModal = v)" />
 
     <AddApiKeyModal
       :is-open="showAddApiKeyModal"
@@ -1057,26 +1022,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
       :on-close="() => { addConnectionError = ''; showAddApiKeyModal = false; }"
     />
 
-    <!-- ponytail: EditConnectionModal shared belum terport Vue — modal edit lokal setara di file detail; Save asal memperbarui via API -> disabled no-op, tidak memilih/menyimpan token. -->
-    <Modal :is-open="showEditModal" title="Edit Connection" @close="showEditModal = false">
-      <div v-if="selectedConnection" class="flex flex-col gap-4">
-        <Input label="Name" :model-value="selectedConnection.name || ''" />
-        <Input label="API Key" type="password" :model-value="''" />
-        <Input label="Priority" type="number" :model-value="String(selectedConnection.priority || 1)" />
-        <div class="flex flex-col gap-1.5">
-          <label for="detail-edit-proxy" class="text-sm font-medium text-text-main">Proxy Pool</label>
-          <select id="detail-edit-proxy" :value="selectedConnection.providerSpecificData?.proxyPoolId || '__none__'" class="w-full py-2.5 px-3.5 text-sm text-text-main rounded-[14px] lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40">
-            <option value="__none__">None</option>
-            <option v-for="pool in proxyPools" :key="pool.id" :value="pool.id">{{ pool.name }}</option>
-          </select>
-        </div>
-        <div class="flex gap-2">
-          <Button full-width disabled>Save</Button>
-          <Button v-if="supportsReconnect" variant="secondary" full-width @click="handleReconnect(selectedConnection)">Reconnect (OAuth)</Button>
-        </div>
-        <Button variant="ghost" full-width @click="showEditModal = false">Cancel</Button>
-      </div>
-    </Modal>
+    <EditConnectionModal :is-open="showEditModal" :connection="selectedConnection" :proxy-pools="proxyPools" :on-save="noop" :on-close="() => (showEditModal = false)" :on-reconnect="supportsReconnect ? handleReconnect : undefined" @close="showEditModal = false" @update:is-open="(v) => (showEditModal = v)" />
 
     <EditCompatibleNodeModal
       v-if="isCompatible"

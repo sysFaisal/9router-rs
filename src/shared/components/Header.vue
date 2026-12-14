@@ -1,14 +1,16 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/Header.js (+ HeaderMenu/HeaderLanguage/DonateModal/ChangelogModal/LanguageSwitcher di-inline sebagai sub-blok di file ini; modal-modal itu sendiri ranah Fase 6 — versi inline di sini cuma shell dialog + fetch sama persis supaya Header jalan tanpa menunggu mereka. Registry provider asal dibangun dari open-sse registry (Fase 4) — di sini ponytail: lookup nama provider detail jatuh ke id mentah sampai registry .js tersedia; judul halaman lain sama persis. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/Header.js. HeaderMenu/HeaderLanguage/DonateModal/ChangelogModal kini komponen shared sungguhan (@/shared/components/*.vue); modal hanya dibuka/ditutup lokal di sini. Registry provider asal dibangun dari open-sse registry (Fase 4) — lookup nama provider detail jatuh ke id mentah sampai registry .js tersedia; judul halaman lain sama persis. -->
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 import { storeToRefs } from "pinia";
-import ProviderIcon from "./ProviderIcon.vue";
-import ThemeToggle from "./ThemeToggle.vue";
-import Modal from "./Modal.vue";
+import ProviderIcon from "@/shared/components/ProviderIcon.vue";
+import ThemeToggle from "@/shared/components/ThemeToggle.vue";
+import HeaderMenu from "@/shared/components/HeaderMenu.vue";
+import HeaderLanguage from "@/shared/components/HeaderLanguage.vue";
+import DonateModal from "@/shared/components/DonateModal.vue";
+import ChangelogModal from "@/shared/components/ChangelogModal.vue";
 import { useHeaderSearchStore } from "@/store/headerSearchStore.js";
 import { useHeaderFilterStore } from "@/store/headerFilterStore.js";
-import { useDialogBehavior } from "@/shared/utils/dialog.js";
 
 // MEDIA_PROVIDER_KINDS: salin dari 9router src/shared/constants/providers.js:75-86
 const MEDIA_PROVIDER_KINDS = [
@@ -133,34 +135,17 @@ const description = computed(() => pageInfo.value.description);
 const icon = computed(() => pageInfo.value.icon);
 const breadcrumbs = computed(() => pageInfo.value.breadcrumbs);
 
-const displayName = ref("");
-const loginMethod = ref("");
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewDisplayName = "";
+const previewLoginMethod = "";
+const displayName = previewDisplayName;
+const loginMethod = previewLoginMethod;
+
+// ponytail: logout asal fetch POST /api/auth/logout + redirect -> no-op lokal; tanpa jaringan, tanpa simpan/redirect kredensial.
+function handleLogout() {}
+
 const donateOpen = ref(false);
-
-onMounted(async () => {
-  let cancelled = false;
-  onBeforeUnmount(() => { cancelled = true; });
-  try {
-    const res = await fetch("/api/auth/status", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!cancelled) {
-      displayName.value = data?.displayName || data?.samlName || data?.samlEmail || data?.oidcName || data?.oidcEmail || "";
-      loginMethod.value = data?.loginMethod || "";
-    }
-  } catch {
-    if (!cancelled) { displayName.value = ""; loginMethod.value = ""; }
-  }
-});
-
-async function handleLogout() {
-  try {
-    const res = await fetch("/api/auth/logout", { method: "POST" });
-    if (res.ok) window.location.assign("/login");
-  } catch (err) {
-    console.error("Failed to logout:", err);
-  }
-}
+const changelogOpen = ref(false);
 
 function onMenu() {
   if (props.onMenuClick) props.onMenuClick();
@@ -172,122 +157,6 @@ const headerFilterStore = useHeaderFilterStore();
 const { visible: filterVisible, options: filterOptions, value: filterValue } = storeToRefs(headerFilterStore);
 const headerSearchStore = useHeaderSearchStore();
 const { visible: searchVisible, query: searchQuery, placeholder: searchPlaceholder } = storeToRefs(headerSearchStore);
-
-// --- HeaderMenu (di-inline; ChangelogModal/LanguageSwitcher menyusul Fase 6) ---
-const menuOpen = ref(false);
-const changelogOpen = ref(false);
-const shutdownOpen = ref(false);
-const isShuttingDown = ref(false);
-const menuRef = ref(null);
-const menuPanelRef = ref(null);
-const triggerRef = ref(null);
-let menuFrame = null;
-
-function closeMenu() { menuOpen.value = false; }
-
-watch(menuOpen, (open) => {
-  if (!open) return;
-  const handler = (e) => {
-    if (menuRef.value && !menuRef.value.contains(e.target)) menuOpen.value = false;
-  };
-  document.addEventListener("mousedown", handler);
-  menuFrame = requestAnimationFrame(() => {
-    menuPanelRef.value?.querySelector('[role="menuitem"]')?.focus();
-  });
-  const onEsc = (event) => {
-    if (event.key !== "Escape") return;
-    event.preventDefault();
-    menuOpen.value = false;
-    triggerRef.value?.focus();
-  };
-  document.addEventListener("keydown", onEsc);
-  onBeforeUnmount(() => {
-    document.removeEventListener("mousedown", handler);
-    document.removeEventListener("keydown", onEsc);
-    if (menuFrame) cancelAnimationFrame(menuFrame);
-  });
-});
-
-function handleMenuKeyDown(event) {
-  const items = Array.from(menuPanelRef.value?.querySelectorAll('[role="menuitem"]') || []);
-  const index = items.indexOf(document.activeElement);
-  if (event.key === "ArrowDown") { event.preventDefault(); items[(index + 1) % items.length]?.focus(); }
-  else if (event.key === "ArrowUp") { event.preventDefault(); items[(index - 1 + items.length) % items.length]?.focus(); }
-  else if (event.key === "Home") { event.preventDefault(); items[0]?.focus(); }
-  else if (event.key === "End") { event.preventDefault(); items[items.length - 1]?.focus(); }
-  else if (event.key === "Tab") { menuOpen.value = false; }
-}
-
-async function handleShutdown() {
-  isShuttingDown.value = true;
-  try { await fetch("/api/version/shutdown", { method: "POST" }); } catch {}
-  isShuttingDown.value = false;
-  shutdownOpen.value = false;
-}
-
-// --- HeaderLanguage (flag + locale pref, tanpa LanguageSwitcher modal penuh) ---
-const LOCALES = ["en","vi","zh-CN","zh-TW","ja","pt-BR","pt-PT","ko","es","de","fr","he","ar","ru","pl","cs","nl","tr","uk","tl","id","th","km","hi","bn","ur","ro","sv","it","el","hu","fi","da","no","fa"];
-const LOCALE_FLAGS = { "en": "🇺🇸","vi": "🇻🇳","zh-CN": "🇨🇳","zh-TW": "🇹🇼","ja": "🇯🇵","pt-BR": "🇧🇷","pt-PT": "🇵🇹","ko": "🇰🇷","es": "🇪🇸","de": "🇩🇪","fr": "🇫🇷","he": "🇮🇱","ar": "🇸🇦","ru": "🇷🇺","pl": "🇵🇱","cs": "🇨🇿","nl": "🇳🇱","tr": "🇹🇷","uk": "🇺🇦","tl": "🇵🇭","id": "🇮🇩","th": "🇹🇭","km": "🇰🇭","hi": "🇮🇳","bn": "🇧🇩","ur": "🇵🇰","ro": "🇷🇴","sv": "🇸🇪","it": "🇮🇹","el": "🇬🇷","hu": "🇭🇺","fi": "🇫🇮","da": "🇩🇰","no": "🇳🇴","fa": "🇮🇷" };
-const langOpen = ref(false);
-const locale = ref("en");
-
-function getPreferredLocale() {
-  try {
-    const stored = window.localStorage.getItem("9router.locale");
-    if (stored && LOCALES.includes(stored)) return stored;
-  } catch {}
-  const prefix = "locale=";
-  const cookie = document.cookie.split(";").map((p) => p.trim()).find((p) => p.startsWith(prefix));
-  try { return cookie ? decodeURIComponent(cookie.slice(prefix.length)) : "en"; } catch { return "en"; }
-}
-watch(langOpen, (open) => { if (open) locale.value = getPreferredLocale(); });
-
-async function savePreferredLocale(next) {
-  const res = await fetch("/api/locale", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ locale: next }) });
-  if (!res.ok) throw new Error(`Locale update failed (${res.status})`);
-  try { window.localStorage.setItem("9router.locale", next); } catch {}
-}
-async function pickLocale(next) {
-  if (next === locale.value) { langOpen.value = false; return; }
-  try { await savePreferredLocale(next); locale.value = next; langOpen.value = false; document.documentElement.lang = next; }
-  catch (e) { console.error("Failed to set locale:", e); }
-}
-const LOCALE_NAMES = { "en": "English","vi": "Tiếng Việt","zh-CN": "简体中文","zh-TW": "繁體中文","ja": "日本語","pt-BR": "Português (Brasil)","pt-PT": "Português (Portugal)","ko": "한국어","es": "Español","de": "Deutsch","fr": "Français","he": "עברית","ar": "العربية","ru": "Русский","pl": "Polski","cs": "Čeština","nl": "Nederlands","tr": "Türkçe","uk": "Українська","tl": "Tagalog","id": "Indonesia","th": "ไทย","km": "ខ្មែរ","hi": "हिन्दी","bn": "বাংলা","ur": "اردو","ro": "Română","sv": "Svenska","it": "Italiano","el": "Ελληνικά","hu": "Magyar","fi": "Suomi","da": "Dansk","no": "Norsk","fa": "فارسی" };
-
-// --- DonateModal (di-inline; fetch sama persis) ---
-const GITHUB_CONFIG = { donateUrl: "https://9router.com/api/donate", changelogUrl: "https://raw.githubusercontent.com/decolua/9router/refs/heads/master/CHANGELOG.md" };
-const donateData = ref(null);
-const donateLoading = ref(false);
-const donateError = ref("");
-const donatePanelRef = ref(null);
-watch(donateOpen, (open) => {
-  if (!open || donateData.value) return;
-  donateLoading.value = true; donateError.value = "";
-  fetch(GITHUB_CONFIG.donateUrl, { cache: "no-store" })
-    .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
-    .then((json) => { donateData.value = json; })
-    .catch((err) => { donateError.value = err.message || "Failed to load"; })
-    .finally(() => { donateLoading.value = false; });
-});
-useDialogBehavior({ isOpen: () => donateOpen.value, onClose: () => { donateOpen.value = false; }, panelRef: donatePanelRef });
-
-// --- ChangelogModal (di-inline; markdown via fetch mentah, ponytail: tanpa lib marked — tampil teks dulu) ---
-const changelogHtml = ref("");
-const changelogLoading = ref(false);
-const changelogError = ref("");
-const changelogPanelRef = ref(null);
-watch(changelogOpen, (open) => {
-  if (!open || changelogHtml.value) return;
-  changelogLoading.value = true; changelogError.value = "";
-  fetch(GITHUB_CONFIG.changelogUrl)
-    .then((res) => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.text(); })
-    .then((md) => { changelogHtml.value = md; })
-    .catch((err) => { changelogError.value = err.message || "Failed to load"; })
-    .finally(() => { changelogLoading.value = false; });
-});
-useDialogBehavior({ isOpen: () => changelogOpen.value, onClose: () => { changelogOpen.value = false; }, panelRef: changelogPanelRef });
-const langPanelRef = ref(null);
-useDialogBehavior({ isOpen: () => langOpen.value, onClose: () => { langOpen.value = false; }, panelRef: langPanelRef });
 </script>
 
 <template>
@@ -394,157 +263,22 @@ useDialogBehavior({ isOpen: () => langOpen.value, onClose: () => { langOpen.valu
 
       <div class="flex h-9 items-center gap-0.5 rounded-full lg-inset p-0.5">
         <ThemeToggle />
-        <button
-          type="button"
-          class="flex size-8 items-center justify-center rounded-full text-text-muted hover:text-text-main hover:bg-white/45 dark:hover:bg-white/8 transition-all"
-          title="Language"
-          aria-label="Change language"
-          aria-haspopup="dialog"
-          :aria-expanded="langOpen"
-          data-i18n-skip="true"
-          @click="langOpen = true"
-        >
-          <span class="text-lg leading-none">{{ LOCALE_FLAGS[locale] || "🌐" }}</span>
-        </button>
+        <HeaderLanguage />
 
-        <div class="relative" ref="menuRef">
-          <button
-            ref="triggerRef"
-            type="button"
-            class="flex size-8 items-center justify-center rounded-full text-text-muted hover:text-text-main hover:bg-white/45 dark:hover:bg-white/8 transition-all"
-            title="Menu"
-            aria-label="Open menu"
-            aria-haspopup="menu"
-            :aria-expanded="menuOpen"
-            aria-controls="app-menu"
-            @click="menuOpen = !menuOpen"
-          >
-            <span aria-hidden="true" class="material-symbols-outlined" style="font-size: 18px">grid_view</span>
-          </button>
-          <div
-            v-if="menuOpen"
-            ref="menuPanelRef"
-            id="app-menu"
-            class="absolute right-0 top-full mt-2 w-60 lg-menu rounded-[16px] z-50 lg-materialize origin-top-right overflow-hidden p-1.5"
-            role="menu"
-            aria-label="App menu"
-            @keydown="handleMenuKeyDown"
-          >
-            <button type="button" role="menuitem" class="flex items-center gap-3 w-full px-3.5 py-1.5 text-[13px] rounded-[10px] transition-colors text-text-main hover:bg-white/50 dark:hover:bg-white/8" @click="closeMenu(); changelogOpen = true">
+        <HeaderMenu :on-logout="handleLogout">
+          <template #changelog="{ close }">
+            <button type="button" role="menuitem" class="flex items-center gap-3 w-full px-3.5 py-1.5 text-[13px] rounded-[10px] transition-colors text-text-main hover:bg-white/50 dark:hover:bg-white/8" @click="close(); changelogOpen = true">
               <span aria-hidden="true" class="material-symbols-outlined text-[18px] text-text-muted">history</span>
               <span class="flex-1 text-left">Change Log</span>
             </button>
-            <div role="separator" class="my-1 h-px bg-border-subtle" />
-            <button type="button" role="menuitem" class="flex items-center gap-3 w-full px-3.5 py-1.5 text-[13px] rounded-[10px] transition-colors text-red-700 dark:text-red-400 hover:bg-red-500/10" @click="closeMenu(); shutdownOpen = true">
-              <span aria-hidden="true" class="material-symbols-outlined text-[18px]">power_settings_new</span>
-              <span class="flex-1 text-left">Shutdown</span>
-            </button>
-            <button type="button" role="menuitem" class="flex items-center gap-3 w-full px-3.5 py-1.5 text-[13px] rounded-[10px] transition-colors text-red-700 dark:text-red-400 hover:bg-red-500/10" @click="closeMenu(); handleLogout()">
-              <span aria-hidden="true" class="material-symbols-outlined text-[18px]">logout</span>
-              <span class="flex-1 text-left">Logout</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- DonateModal (inline) -->
-    <div v-if="donateOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div class="absolute inset-0 lg-scrim" @click="donateOpen = false" />
-      <div ref="donatePanelRef" role="dialog" aria-modal="true" aria-label="Support 9Router" tabindex="-1" class="relative w-full lg-glass-strong rounded-[28px] lg-materialize max-w-3xl flex flex-col max-h-[85vh]">
-        <div class="flex items-center justify-between p-3 border-b border-border">
-          <h2 class="text-lg font-semibold text-text-main flex items-center gap-2">
-            <span class="material-symbols-outlined text-pink-500">volunteer_activism</span>
-            {{ donateData?.title || "Support 9Router" }}
-          </h2>
-          <button type="button" class="p-2.5 rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 transition-colors" aria-label="Close" @click="donateOpen = false">
-            <span class="material-symbols-outlined text-[20px]">close</span>
-          </button>
-        </div>
-        <div class="p-6 overflow-y-auto flex-1">
-          <div v-if="donateLoading" class="flex items-center justify-center py-10 text-text-muted">
-            <span class="material-symbols-outlined animate-spin mr-2">progress_activity</span> Loading...
-          </div>
-          <div v-else-if="donateError" class="text-red-500 py-4">Failed to load donate info: {{ donateError }}</div>
-          <template v-else-if="donateData">
-            <p v-if="donateData.message" class="text-text-muted text-sm mb-6 text-center">{{ donateData.message }}</p>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div v-for="ch in donateData.channels" :key="ch.id" class="flex flex-col items-center p-4 rounded-[18px] lg-inset hover:border-pink-500/40 transition-colors">
-                <div class="w-12 h-12 rounded-full flex items-center justify-center mb-3" :style="{ backgroundColor: `${ch.color}20`, color: ch.color }">
-                  <span class="material-symbols-outlined text-[26px]">{{ ch.icon }}</span>
-                </div>
-                <div class="font-semibold text-text-main mb-1">{{ ch.label }}</div>
-                <div v-if="ch.description" class="text-xs text-text-muted mb-3 text-center">{{ ch.description }}</div>
-                <img v-if="ch.qr" :src="ch.qr" :alt="`${ch.label} QR`" class="w-full max-w-[180px] aspect-square object-contain rounded-lg bg-white p-1" loading="lazy" decoding="async" />
-                <a v-if="ch.url" :href="ch.url" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium text-white hover:opacity-90 transition-opacity" :style="{ backgroundColor: ch.color }">Open <span class="material-symbols-outlined text-[16px]">open_in_new</span></a>
-              </div>
-            </div>
           </template>
-        </div>
+        </HeaderMenu>
       </div>
     </div>
 
-    <!-- ChangelogModal (inline) -->
-    <div v-if="changelogOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div class="absolute inset-0 lg-scrim" @click="changelogOpen = false" />
-      <div ref="changelogPanelRef" role="dialog" aria-modal="true" aria-label="Change Log" tabindex="-1" class="relative w-full lg-glass-strong rounded-[28px] lg-materialize max-w-3xl flex flex-col max-h-[85vh]">
-        <div class="flex items-center justify-between p-3 border-b border-border">
-          <h2 class="text-lg font-semibold text-text-main">Change Log</h2>
-          <button type="button" class="p-2.5 rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 transition-colors" aria-label="Close" @click="changelogOpen = false">
-            <span class="material-symbols-outlined text-[20px]">close</span>
-          </button>
-        </div>
-        <div class="p-6 overflow-y-auto flex-1">
-          <div v-if="changelogLoading" class="flex items-center justify-center py-10 text-text-muted">
-            <span class="material-symbols-outlined animate-spin mr-2">progress_activity</span> Loading...
-          </div>
-          <div v-else-if="changelogError" class="text-red-500 py-4">Failed to load changelog: {{ changelogError }}</div>
-          <pre v-else-if="changelogHtml" class="changelog-body text-text-main whitespace-pre-wrap text-sm">{{ changelogHtml }}</pre>
-        </div>
-      </div>
-    </div>
+    <DonateModal :is-open="donateOpen" @close="donateOpen = false" @update:is-open="donateOpen = $event" />
 
-    <!-- LanguageSwitcher (inline) -->
-    <div v-if="langOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4" data-i18n-skip="true">
-      <div class="absolute inset-0 lg-scrim" @click="langOpen = false" />
-      <div ref="langPanelRef" role="dialog" aria-modal="true" aria-label="Select Language" tabindex="-1" class="relative w-full lg-glass-strong rounded-[28px] lg-materialize max-w-2xl flex flex-col max-h-[80vh]">
-        <div class="flex items-center justify-between p-3 border-b border-border">
-          <h2 class="text-lg font-semibold text-text-main">Select Language</h2>
-          <button type="button" class="p-2.5 rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 transition-colors" aria-label="Close" @click="langOpen = false">
-            <span class="material-symbols-outlined text-[20px]">close</span>
-          </button>
-        </div>
-        <div class="p-6 overflow-y-auto flex-1">
-          <div class="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-2">
-            <button
-              v-for="item in LOCALES"
-              :key="item"
-              type="button"
-              :aria-pressed="locale === item"
-              :class="`flex flex-col items-center justify-start gap-1 px-2 py-3 rounded-lg text-xs font-medium transition-colors w-full ${locale === item ? 'bg-primary/15 text-primary ring-2 ring-primary' : 'text-text-main hover:bg-black/5 dark:hover:bg-white/5'}`"
-              :title="LOCALE_NAMES[item] || item"
-              @click="pickLocale(item)"
-            >
-              <span class="text-2xl">{{ LOCALE_FLAGS[item] || "🌐" }}</span>
-              <span class="text-center leading-tight line-clamp-2 h-8 flex items-center">{{ LOCALE_NAMES[item] || item }}</span>
-              <span v-if="locale === item" class="material-symbols-outlined text-sm">check</span>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <ChangelogModal :is-open="changelogOpen" @close="changelogOpen = false" @update:is-open="changelogOpen = $event" />
 
-    <Modal
-      :is-open="shutdownOpen"
-      title="Close Proxy"
-      @close="shutdownOpen = false"
-      @update:is-open="shutdownOpen = $event"
-    >
-      <p class="text-text-muted">Are you sure you want to close the proxy server?</p>
-      <template #footer>
-        <button type="button" class="lg-btn inline-flex items-center justify-center gap-2 font-semibold cursor-pointer whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.97] text-text-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-text-main h-9 px-4 text-sm rounded-full" :disabled="isShuttingDown" @click="shutdownOpen = false">Cancel</button>
-        <button type="button" class="lg-btn inline-flex items-center justify-center gap-2 font-semibold cursor-pointer whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.97] bg-red-600 hover:bg-red-700 text-white disabled:bg-surface-3 disabled:text-text-muted h-9 px-4 text-sm rounded-full" :loading="isShuttingDown" @click="handleShutdown">{{ isShuttingDown ? "Closing..." : "Close" }}</button>
-      </template>
-    </Modal>
   </header>
 </template>

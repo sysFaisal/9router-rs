@@ -1,9 +1,10 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/CoworkToolCard.js. Asal fetch status/alias/apply/reset/combo tidak dipanggil di slice statis ini — status asal diganti previewCoworkStatus lokal, tombol Apply/Reset/Combo asal dibuat disabled/no-op lokal (tanpa sukses palsu), input lokal boleh diubah sebagai state lokal. Shared ModelSelectModal/ManualConfigModal/McpMarketplaceModal/ComboFormModal Vue belum terport -> dirender lokal setara di file ini. -->
+<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/CoworkToolCard.js. Asal fetch status/alias/apply/reset/combo tidak dipanggil di slice statis ini — status asal diganti previewCoworkStatus lokal, tombol Apply/Reset/Combo asal dibuat disabled/no-op lokal (tanpa sukses palsu), input lokal boleh diubah sebagai state lokal. Shared ModelSelectModal/McpMarketplaceModal/ComboFormModal asal tidak dipakai langsung di slice statis ini (picker/combo/marketplace lokal setara; lihat komentar ponytail di tiap modal). -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
+import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
 import Input from "@/shared/components/Input.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
@@ -134,7 +135,6 @@ const marketplaceSearch = ref("");
 const marketplaceFilter = ref("all");
 const marketplaceExpandedUrl = ref(null);
 const marketplaceToolSelection = ref({});
-const manualCopied = ref(null);
 const { copy } = useCopyToClipboard();
 
 function localPluginsSeed() {
@@ -358,11 +358,6 @@ function submitAddMcp() {
   ];
   addMcpOpen.value = false;
 }
-function copyManual(text, index) {
-  copy(text, `manual-${index}`);
-  manualCopied.value = index;
-  setTimeout(() => { manualCopied.value = null; }, 2000);
-}
 
 const manualConfigs = computed(() => {
   const modelsToShow = selectedModels.value.length > 0 ? selectedModels.value : ["provider/model-id"];
@@ -576,23 +571,9 @@ const manualConfigs = computed(() => {
     </div>
   </Card>
 
-  <!-- ponytail: ManualConfigModal shared Vue belum terport -> dirender lokal setara di file ini sesuai struktur ManualConfigModal asal. -->
-  <Modal :is-open="showManualConfigModal" title="Claude Cowork - Manual Configuration" size="xl" @close="showManualConfigModal = false">
-    <div class="flex flex-col gap-4">
-      <div v-for="(cfg, i) in manualConfigs" :key="i" class="flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-text-main">{{ cfg.filename }}</span>
-          <Button variant="ghost" size="sm" @click="copyManual(cfg.content, i)">
-            <span class="material-symbols-outlined text-[14px] mr-1">{{ manualCopied === i ? "check" : "content_copy" }}</span>
-            {{ manualCopied === i ? "Copied!" : "Copy" }}
-          </Button>
-        </div>
-        <pre class="px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs overflow-x-auto whitespace-pre-wrap break-all max-h-60 overflow-y-auto border border-border">{{ cfg.content }}</pre>
-      </div>
-    </div>
-  </Modal>
+  <ManualConfigModal :is-open="showManualConfigModal" title="Claude Cowork - Manual Configuration" :configs="manualConfigs" @close="showManualConfigModal = false" />
 
-  <!-- ponytail: ComboFormModal shared Vue belum terport -> dirender lokal setara di file ini; penyimpanan combo asal via API diganti state lokal. -->
+  <!-- ponytail: ComboFormModal shared (src/shared/components/ComboFormModal.vue) tidak dipakai langsung di batch integrasi ini (di luar daftar wiring shared cli-tools); modal combo lokal dipertahankan setara asal CoworkToolCard.js dengan penyimpanan combo diganti state lokal tanpa API. -->
   <Modal :is-open="comboModalOpen" title="Create Cowork Combo" size="lg" @close="comboModalOpen = false">
     <div class="flex flex-col gap-3">
       <div>
@@ -684,7 +665,7 @@ const manualConfigs = computed(() => {
     </div>
   </Modal>
 
-  <!-- ponytail: ModelSelectModal shared Vue belum terport -> dirender lokal setara di file ini sesuai struktur modal model asal. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelSelectOpen" title="Select Cowork Model" size="lg" @close="modelSelectOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
@@ -714,7 +695,7 @@ const manualConfigs = computed(() => {
     </div>
   </Modal>
 
-  <!-- ponytail: McpMarketplaceModal shared Vue belum terport -> dirender lokal setara di file ini sesuai struktur marketplace MCP asal; probe tool asal tidak dipanggil, daftar tool dari preview statis. -->
+  <!-- ponytail: McpMarketplaceModal shared (src/shared/components/McpMarketplaceModal.vue) tidak dipakai langsung di batch integrasi ini (di luar daftar wiring shared cli-tools); marketplace lokal dipertahankan setara asal CoworkToolCard.js, probe tool asal tidak dipanggil dan daftar tool dari preview statis. -->
   <Modal :is-open="marketplaceOpen" title="Browse MCP Marketplace" size="lg" @close="marketplaceOpen = false">
     <div class="flex flex-col gap-3">
       <div class="flex items-center gap-2">
