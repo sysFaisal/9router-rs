@@ -17,3 +17,5 @@ pub mod openai_to_antigravity;
 pub mod commandcode_to_openai;
 #[path = "ollama-to-openai.rs"]
 pub mod ollama_to_openai;
+#[path = "cursor-to-openai.rs"]
+pub mod cursor_to_openai;

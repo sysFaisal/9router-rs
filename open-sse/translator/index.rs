@@ -81,6 +81,8 @@ pub mod concerns_param_support;
 pub mod concerns_system_prompt;
 #[path = "concerns/thinking.rs"]
 pub mod concerns_thinking;
+#[path = "concerns/modality.rs"]
+pub mod concerns_modality;
 
 pub use formats::FORMATS;
 
@@ -217,6 +219,9 @@ pub fn init_translators() {
     crate::open_sse_translator::response::commandcode_to_openai::register_commandcode_openai_response();
     crate::open_sse_translator::request::openai_to_ollama::register_openai_ollama_request();
     crate::open_sse_translator::response::ollama_to_openai::register_ollama_openai_response();
+    crate::open_sse_translator::request::openai_to_cursor::register_openai_cursor_request();
+    crate::open_sse_translator::response::cursor_to_openai::register_cursor_openai_response();
+    crate::open_sse_translator::request::antigravity_to_openai::register_antigravity_openai_request();
     register_response_openai_responses();
 }
 

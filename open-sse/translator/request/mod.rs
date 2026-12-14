@@ -16,3 +16,7 @@ pub mod openai_to_gemini;
 pub mod openai_to_vertex;
 #[path = "openai-to-ollama.rs"]
 pub mod openai_to_ollama;
+#[path = "openai-to-cursor.rs"]
+pub mod openai_to_cursor;
+#[path = "antigravity-to-openai.rs"]
+pub mod antigravity_to_openai;
