@@ -839,7 +839,7 @@ async fn login_fetch(
     headers: &[(&str, &str)],
     body: Option<&[u8]>,
     session_proxy_url: Option<&str>,
-) -> Result<(u16, Vec<String>, Vec<u8>), String> {
+) -> Result<(u16, Vec<String>, Vec<u8>, Vec<(String, String)>), String> {
     // ponytail: reqwest dengan feature socks menutupi kedua jalur JS
     // (direct fetch dan socks-proxy-agent via undici). Untuk proxy http/socks
     // yang tidak valid, reqwest menolak saat build client — JS asal jatuh
@@ -884,8 +884,14 @@ async fn login_fetch(
         .iter()
         .filter_map(|v| v.to_str().ok().map(|s| s.to_string()))
         .collect();
+    let resp_headers: Vec<(String, String)> = response
+        .headers()
+        .iter()
+        .filter(|(k, _)| !k.as_str().eq_ignore_ascii_case("set-cookie"))
+        .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str().to_string(), s.to_string())))
+        .collect();
     let bytes = response.bytes().await.map_err(|e| e.to_string())?;
-    Ok((status, set_cookies, bytes.to_vec()))
+    Ok((status, set_cookies, bytes.to_vec(), resp_headers))
 }
 
 /// Public alias — start/status routes share the same egress path.
@@ -896,7 +902,9 @@ pub async fn login_upstream_fetch(
     body: Option<&[u8]>,
     sess_proxy_url: Option<&str>,
 ) -> Result<(u16, Vec<String>, Vec<u8>), String> {
-    login_fetch(url, method, headers, body, sess_proxy_url).await
+    let (status, set_cookies, bytes, _hdrs) =
+        login_fetch(url, method, headers, body, sess_proxy_url).await?;
+    Ok((status, set_cookies, bytes))
 }
 
 async fn fetch_upstream(
@@ -913,7 +921,7 @@ async fn fetch_upstream(
         hdrs.push(("Cookie".to_string(), cookie_value.to_string()));
     }
     let refs: Vec<(&str, &str)> = hdrs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let (status, set_cookies, _bytes) = login_fetch(url, method, &refs, body, proxy_url).await?;
+    let (status, set_cookies, _bytes, _hdrs) = login_fetch(url, method, &refs, body, proxy_url).await?;
     Ok((status, set_cookies))
 }
 
@@ -1253,13 +1261,9 @@ async fn fetch_upstream_full(
         hdrs.push(("Cookie".to_string(), cookie_value.to_string()));
     }
     let refs: Vec<(&str, &str)> = hdrs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-    let (status, set_cookies, bytes) = login_fetch(url, method, &refs, body, proxy_url).await?;
-    // login_fetch tidak mengembalikan header selain set-cookie; untuk respons
-    // browser JS membaca content-type/location dari header upstream. Di sini
-    // header respons diambil ulang dari status path yang sama lewat header
-    // yang sudah diketahui login_fetch (content-type disimpan di bawah).
-    let _ = bytes.clone();
-    Ok((status, set_cookies, Vec::new(), bytes))
+    let (status, set_cookies, bytes, resp_headers) =
+        login_fetch(url, method, &refs, body, proxy_url).await?;
+    Ok((status, set_cookies, resp_headers, bytes))
 }
 
 /**
