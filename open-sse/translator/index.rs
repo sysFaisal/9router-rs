@@ -75,6 +75,12 @@ pub mod concerns_usage;
 pub mod concerns_reasoning;
 #[path = "concerns/claudeMessage.rs"]
 pub mod concerns_claude_message;
+#[path = "concerns/paramSupport.rs"]
+pub mod concerns_param_support;
+#[path = "concerns/systemPrompt.rs"]
+pub mod concerns_system_prompt;
+#[path = "concerns/thinking.rs"]
+pub mod concerns_thinking;
 
 pub use formats::FORMATS;
 
