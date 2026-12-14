@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari 9router providers/[id]/BulkImportGrokCliModal.js. Import asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada token yang disimpan, tidak ada sukses palsu); baca file lokal + parse error lokal dipertahankan. -->
 <script setup>
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 
@@ -53,6 +53,7 @@ function parseAccountsInput(rawText) {
 }
 
 const jsonText = ref("");
+const submitting = ref(false);
 const parseError = ref("");
 const result = ref(null);
 const isDragging = ref(false);
@@ -60,6 +61,7 @@ const fileCountInfo = ref(null);
 const fileInputRef = ref(null);
 
 function handleClose() {
+  if (submitting.value) return;
   jsonText.value = "";
   parseError.value = "";
   result.value = null;
@@ -110,7 +112,7 @@ function handleDrop(e) {
 }
 
 // ponytail: import API asal dibuat no-op visual; validasi JSON lokal dipertahankan untuk menampilkan error parse.
-function handleSubmit() {
+function handleSubmit(e) { void e;
   parseError.value = "";
   result.value = null;
   let accounts;
@@ -126,7 +128,8 @@ function handleSubmit() {
   }
   result.value = null;
 }
-void handleSubmit;
+
+const failedItems = computed(() => result.value?.results?.filter((r) => !r.ok) || []);
 </script>
 
 <template>
@@ -144,7 +147,7 @@ void handleSubmit;
           class="hidden"
           @change="handleFileInputChange"
         />
-        <Button type="button" size="sm" variant="secondary" icon="upload_file" @click="fileInputRef?.click()">
+        <Button type="button" size="sm" variant="secondary" icon="upload_file" :disabled="submitting" @click="fileInputRef?.click()">
           Upload JSON Files
         </Button>
       </div>
@@ -159,6 +162,7 @@ void handleSubmit;
         <textarea
           :value="jsonText"
           :placeholder="PLACEHOLDER"
+          :disabled="submitting"
           class="w-full rounded bg-transparent p-2.5 text-sm font-mono resize-y min-h-[240px] focus:outline-none focus:ring-1 focus:ring-primary"
           @input="jsonText = $event.target.value; fileCountInfo = null"
         />
@@ -183,14 +187,19 @@ void handleSubmit;
 
       <div v-if="result && result.failed > 0" class="flex flex-col gap-2">
         <div class="text-sm font-medium text-amber-600 dark:text-amber-400">✗ {{ result.failed }} failed</div>
+        <ul v-if="failedItems.length > 0" class="rounded border border-accent/20 bg-sidebar/50 p-2 text-xs font-mono max-h-40 overflow-y-auto">
+          <li v-for="item in failedItems" :key="item.index" class="text-red-700 dark:text-red-400">
+            [{{ item.index }}] {{ item.error }}
+          </li>
+        </ul>
       </div>
 
       <div class="flex gap-2">
         <!-- ponytail: Import All asal memanggil API bulk-import; static preview -> disabled no-op. -->
-        <Button full-width disabled>
-          Import All
+        <Button full-width :disabled="submitting || !jsonText.trim()">
+          {{ submitting ? "Importing..." : "Import All" }}
         </Button>
-        <Button variant="ghost" full-width @click="handleClose">
+        <Button variant="ghost" full-width :disabled="submitting" @click="handleClose">
           Close
         </Button>
       </div>

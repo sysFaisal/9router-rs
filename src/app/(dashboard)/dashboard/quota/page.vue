@@ -1,25 +1,15 @@
-<template>
-  <div class="p-6 max-w-2xl mx-auto">
-    <h2 class="text-2xl font-bold text-text-main mb-4">Quota</h2>
-    <div class="bg-surface-2 rounded-xl p-4">
-      <!-- ponytail: port dari 9router quota/page.js -->
-      <!-- ProviderLimits dibungkus secara statis hingga komponen Vue-nya terport -->
-      <p class="text-text-muted text-sm">
-        Quota display — dashboard terintegrasi dengan usage/provider limits.
-        Tombol dan interaksi dinaikkan secara non-operasional dengan ponytail.
-      </p>
-      <Button
-        size="sm"
-        variant="secondary"
-        disabled
-        class="mt-2"
-      >
-        Refresh
-      </Button>
-    </div>
-  </div>
-</template>
-
+<!-- ponytail: port 1:1 dari 9router quota/page.js (Suspense fallback CardSkeleton membungkus ProviderLimits). -->
 <script setup>
-// placeholder
+import { Suspense } from "vue";
+import Loading from "@/shared/components/Loading.vue";
+import ProviderLimits from "../usage/components/ProviderLimits/index.vue";
 </script>
+
+<template>
+  <Suspense>
+    <ProviderLimits />
+    <template #fallback>
+      <Loading type="card" />
+    </template>
+  </Suspense>
+</template>

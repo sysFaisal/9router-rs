@@ -1,72 +1,216 @@
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Static display only: provider/koneksi asal dari konstanta/API diganti preview lokal kecil bernama preview*; tombol Edit/Delete asal memanggil API -> disabled no-op; AddCustomEmbeddingModal/ProviderInfoCard/NoAuthProxyCard shared dipakai langsung; save asal via API -> hanya state lokal/no-op di slice statis. -->
+<script setup>
+import { computed, ref } from "vue";
+import { RouterLink, useRoute } from "vue-router";
+import Badge from "@/shared/components/Badge.vue";
+import Button from "@/shared/components/Button.vue";
+import Card from "@/shared/components/Card.vue";
+import ProviderIcon from "@/shared/components/ProviderIcon.vue";
+import NoAuthProxyCard from "@/shared/components/NoAuthProxyCard.vue";
+import ProviderInfoCard from "@/shared/components/ProviderInfoCard.vue";
+import AddCustomEmbeddingModal from "@/shared/components/AddCustomEmbeddingModal.vue";
+import ConnectionsCard from "../../../providers/components/ConnectionsCard.vue";
+import ModelsCard from "../../../providers/components/ModelsCard.vue";
+import { KIND_EXAMPLE_CONFIG } from "./components/exampleShared.vue";
+import EmbeddingExampleCard from "./components/EmbeddingExampleCard.vue";
+import GenericExampleCard from "./components/GenericExampleCard.vue";
+import SttExampleCard from "./components/SttExampleCard.vue";
+import TtsExampleCard from "./components/TtsExampleCard.vue";
+
+// Media provider kinds — salin dari 9router src/shared/constants/providers.js MEDIA_PROVIDER_KINDS
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewKinds = [
+  { id: "embedding", label: "Embedding", icon: "data_array", endpoint: { method: "POST", path: "/v1/embeddings" } },
+  { id: "image", label: "Text to Image", icon: "brush", endpoint: { method: "POST", path: "/v1/images/generations" } },
+  { id: "imageToText", label: "Image to Text", icon: "image_search", endpoint: { method: "POST", path: "/v1/images/understanding" } },
+  { id: "tts", label: "Text To Speech", icon: "record_voice_over", endpoint: { method: "POST", path: "/v1/audio/speech" } },
+  { id: "stt", label: "Speech To Text", icon: "mic", endpoint: { method: "POST", path: "/v1/audio/transcriptions" } },
+  { id: "webSearch", label: "Web Search", icon: "travel_explore", endpoint: { method: "POST", path: "/v1/search" } },
+  { id: "webFetch", label: "Web Fetch", icon: "language", endpoint: { method: "POST", path: "/v1/web/fetch" } },
+  { id: "video", label: "Video", icon: "movie", endpoint: { method: "POST", path: "/v1/videos/generations" } },
+  { id: "music", label: "Music", icon: "music_note", endpoint: { method: "POST", path: "/v1/audio/music" } },
+  { id: "systemone", label: "System One", icon: "psychology", endpoint: { method: "POST", path: "/v1/systemone" }, isNew: true },
+];
+
+// Provider ringkas untuk header/preview — salin dari konstanta tetangga [kind]/page.vue (previewProviders)
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewProviders = [
+  { id: "openrouter", name: "OpenRouter", color: "#F97316", textIcon: "OR", alias: "openrouter", serviceKinds: ["llm", "embedding", "tts", "imageToText", "video", "systemone"] },
+  { id: "openai", name: "OpenAI", color: "#10A37F", textIcon: "OA", alias: "openai", serviceKinds: ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"] },
+  { id: "gemini", name: "Gemini", color: "#4285F4", textIcon: "GE", alias: "gemini", serviceKinds: ["llm", "embedding", "image", "imageToText", "webSearch", "tts", "stt"] },
+  { id: "voyage-ai", name: "Voyage AI", color: "#0EA5E9", textIcon: "VG", alias: "voyage", serviceKinds: ["embedding"] },
+  { id: "together", name: "Together AI", color: "#0F6FFF", textIcon: "TG", alias: "together", serviceKinds: ["llm", "embedding"] },
+  { id: "mistral", name: "Mistral", color: "#FF7000", textIcon: "MI", alias: "mistral", serviceKinds: ["llm", "imageToText", "embedding"] },
+  { id: "codex", name: "OpenAI Codex", color: "#3B82F6", textIcon: "CO", alias: "cx", serviceKinds: ["llm", "image", "stt"], kindNotice: { image: "Image generation requires a Plus/Pro ChatGPT plan." },
+    notice: { text: "This service shares your existing connections.", apiKeyUrl: "https://platform.openai.com/api-keys" } },
+  { id: "black-forest-labs", name: "Black Forest Labs", color: "#111827", textIcon: "BF", alias: "black-forest-labs", serviceKinds: ["image"] },
+  { id: "edge-tts", name: "Edge TTS", color: "#0078D4", textIcon: "ET", alias: "edge-tts", noAuth: true, serviceKinds: ["tts"] },
+  { id: "elevenlabs", name: "ElevenLabs", color: "#6C47FF", textIcon: "EL", alias: "el", serviceKinds: ["tts", "stt"] },
+  { id: "deepgram", name: "Deepgram", color: "#13EF93", textIcon: "DG", alias: "deepgram", serviceKinds: ["stt"] },
+  { id: "groq", name: "Groq", color: "#F55036", textIcon: "GQ", alias: "groq", serviceKinds: ["llm", "imageToText", "stt"] },
+  { id: "anthropic", name: "Anthropic", color: "#D97757", textIcon: "AN", alias: "anthropic", serviceKinds: ["llm", "imageToText"] },
+  { id: "xai", name: "xAI (Grok)", color: "#1DA1F2", textIcon: "XA", alias: "xai", serviceKinds: ["llm", "imageToText", "webSearch", "image", "video", "stt", "tts"] },
+  { id: "vertex", name: "Vertex AI", color: "#4285F4", textIcon: "VX", alias: "vertex", serviceKinds: ["llm", "imageToText", "video"] },
+  { id: "ollama-local", name: "Ollama Local", color: "#ffffffff", textIcon: "OL", alias: "ollama-local", serviceKinds: ["llm", "systemone", "tts", "embedding"] },
+  { id: "opencode", name: "OpenCode Free", color: "#E87040", textIcon: "OC", alias: "opencode", noAuth: true, serviceKinds: ["llm", "systemone"] },
+  { id: "google-tts", name: "Google TTS", color: "#4285F4", textIcon: "GT", alias: "google-tts", noAuth: true, serviceKinds: ["tts"] },
+  { id: "exa", name: "Exa", color: "#2563EB", textIcon: "EX", alias: "exa", serviceKinds: ["webSearch"] },
+  { id: "firecrawl", name: "Firecrawl", color: "#F59E0B", textIcon: "FC", alias: "firecrawl", serviceKinds: ["webFetch"], fetchConfig: { formats: ["markdown", "text", "html"], maxCharacters: 100000 } },
+];
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewOauthProviderIds = ["codex", "gemini"];
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewWebLoginProviderIds = ["chatgpt-web", "gemini-web", "grok-web", "muse-web", "deepseek-web", "uc-web"];
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewCustomNode = { id: "custom-embedding-voyage", name: "Custom Embedding", prefix: "voyage", color: "#6366F1", textIcon: "CE" };
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewProxyPools = [
+  { id: "pool-1", name: "Default Pool" },
+  { id: "pool-2", name: "EU Pool" },
+];
+// ponytail: SEARCH_VIA_CHAT_CONFIG asal dari providers searchViaChat — diringkas untuk ProviderInfoCard lokal.
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewSearchViaChatConfig = { mode: "chat-completions", defaultModel: "claude-3-opus", pricingUrl: "https://anthropic.com", freeTier: "available" };
+
+const NONE_PROXY_POOL_VALUE = "__none__";
+
+const route = useRoute();
+// ponytail: routing dinamis kind/id dibaca dari route params Vue (pola halaman tetangga [kind]/page.vue useRoute); penyederhanaan preview: provider tak dikenal -> fallback provider pertama yang cocok dengan kind bila ada, bukan notFound asal.
+const routeKind = computed(() => String(route.params.kind || ""));
+const routeId = computed(() => String(route.params.id || ""));
+const kindConfig = computed(() => previewKinds.find((k) => k.id === routeKind.value) || previewKinds[0]);
+const isCustom = computed(() => routeId.value.startsWith("custom-embedding-") && routeKind.value === "embedding");
+
+const builtInProvider = computed(() => previewProviders.find((p) => p.id === routeId.value) || null);
+const provider = computed(() => {
+  if (isCustom.value) return previewCustomNode;
+  if (builtInProvider.value) return builtInProvider.value;
+  return previewProviders.find((p) => (p.serviceKinds || []).includes(routeKind.value)) || previewProviders[0];
+});
+const kinds = computed(() => (isCustom.value ? ["embedding"] : provider.value.serviceKinds ?? ["llm"]));
+const loginProviderId = computed(() =>
+  !isCustom.value && previewWebLoginProviderIds.includes(routeId.value) ? routeId.value : null,
+);
+const kindNoticeText = computed(() => (!isCustom.value ? provider.value.kindNotice?.[routeKind.value] : undefined));
+const providerNoticeText = computed(() =>
+  !isCustom.value && provider.value.notice?.text && !provider.value.deprecated ? provider.value.notice.text : undefined,
+);
+const providerInfoConfig = computed(() => {
+  const p = provider.value;
+  const kind = routeKind.value;
+  if (kind === "webFetch") return p.fetchConfig;
+  if (kind === "tts") return p.ttsConfig;
+  if (kind === "stt") return p.sttConfig;
+  if (kind === "embedding") return p.embeddingConfig;
+  if (kind === "systemone") return p.systemoneConfig;
+  return p.searchConfig || (p.searchViaChat ? { mode: "chat-completions", defaultModel: p.searchViaChat?.defaultModel, pricingUrl: p.searchViaChat?.pricingUrl, freeTier: p.searchViaChat?.freeTier } : previewSearchViaChatConfig);
+});
+// ponytail: kondisi asal menampilkan ProviderInfoCard hanya bila ada config; static preview menampilkan kartu untuk semua provider non-custom memakai previewSearchViaChatConfig sebagai fallback config.
+const showProviderInfo = computed(() => !isCustom.value);
+
+// NoAuthProxyCard shared dipakai langsung (di bawah); asal menyimpan via API settings; static preview -> hanya state lokal proxyPoolId/rotateStrategy.
+const showEditCustomEmbedding = ref(false);
+const proxyPoolId = ref(NONE_PROXY_POOL_VALUE);
+const rotateStrategy = ref("none");
+
+// ponytail: tombol Edit header membuka AddCustomEmbeddingModal shared (di bawah); tombol Delete asal memanggil API provider-nodes -> disabled no-op pada static preview.
+function noopAction() {}
+</script>
+
 <template>
-<div class="flex flex-col gap-8">
-  <!-- ponytail: port dari 9router media-providers/[kind]/[id]/page.js -->
-  <!-- Back -->
-  <div>
-    <a
-      href="/dashboard/media-providers/web"
-      class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4"
-    >
-      <span class="material-symbols-outlined text-lg">arrow_back</span>
-      Web Providers
-    </a>
-    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
-      <div class="size-12 rounded-lg flex items-center justify-center shrink-0" style="background-color: #88815">
-        <ProviderIcon
-          src="/providers/anthropic-claude-3-opus.png"
-          alt="Anthropic Claude 3 Opus"
-          size="48"
-          class="object-contain rounded-lg max-w-[48px] max-h-[48px]"
-          fallbackText="AC"
-          fallbackColor="#888"
-        />
-      </div>
-      <div class="flex-1">
-        <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-          <h1 class="text-3xl font-semibold tracking-tight">Anthropic Claude 3 Opus</h1>
-          <!-- API Key link - static display -->
-          <a
-            href="https://api.anthropic.com/"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-xs text-primary hover:underline inline-flex items-center gap-1"
-          >
-            <span class="material-symbols-outlined text-sm">open_in_new</span>
-            Get API Key
-          </a>
+  <div class="flex flex-col gap-8">
+    <div>
+      <RouterLink
+        :to="`/dashboard/media-providers/${routeKind}`"
+        class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary transition-colors mb-4"
+      >
+        <span class="material-symbols-outlined text-lg">arrow_back</span>
+        {{ kindConfig.label }}
+      </RouterLink>
+
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+        <div class="size-12 rounded-lg flex items-center justify-center shrink-0" :style="{ backgroundColor: `${provider.color}15` }">
+          <ProviderIcon
+            :src="`/providers/${provider.id}.png`"
+            :alt="provider.name"
+            :size="48"
+            class="object-contain rounded-lg max-w-[48px] max-h-[48px]"
+            :fallback-text="provider.textIcon || provider.id.slice(0, 2).toUpperCase()"
+            :fallback-color="provider.color"
+          />
         </div>
-        <div class="flex items-center gap-1.5 mt-1 flex-wrap">
-          <Badge variant="default" size="sm">Custom · CE</Badge>
-          <Badge key="llm" variant="primary" size="sm">LLM</Badge>
-          <Badge key="stt" variant="default" size="sm">STT</Badge>
+        <div class="flex-1">
+          <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+            <h1 class="text-3xl font-semibold tracking-tight">{{ provider.name }}</h1>
+            <a
+              v-if="!isCustom && provider.notice?.apiKeyUrl"
+              :href="provider.notice.apiKeyUrl"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-xs text-primary hover:underline inline-flex items-center gap-1"
+            >
+              <span class="material-symbols-outlined text-sm">open_in_new</span>
+              Get API Key
+            </a>
+          </div>
+          <div class="flex items-center gap-1.5 mt-1 flex-wrap">
+            <Badge v-if="isCustom" variant="default" size="sm">Custom · {{ previewCustomNode.prefix }}</Badge>
+            <Badge v-for="k in kinds" :key="k" :variant="k === routeKind ? 'primary' : 'default'" size="sm">{{ k.toUpperCase() }}</Badge>
+          </div>
+        </div>
+        <div v-if="isCustom" class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+          <Button size="sm" variant="secondary" icon="edit" @click="showEditCustomEmbedding = true">Edit</Button>
+          <!-- ponytail: tombol Delete asal memanggil API provider-nodes -> disabled no-op pada static preview. -->
+          <Button size="sm" variant="secondary" icon="delete" disabled @click="noopAction">Delete</Button>
         </div>
       </div>
     </div>
-  </div>
 
-  <!-- Header notice -->
-  <!-- Provider notice text - static display -->
-  <div>
-    <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
-    <a href="/dashboard/providers/anthropic-claude-3-opus" class="text-primary hover:underline">Manage OAuth connections →</a>
-  </div>
+    <div
+      v-if="kindNoticeText"
+      class="flex items-start gap-3 px-4 py-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400"
+    >
+      <span class="material-symbols-outlined text-[20px] mt-0.5">warning</span>
+      <p class="text-sm">{{ kindNoticeText }}</p>
+    </div>
 
-  <!-- Models card - hidden for display -->
-  <div>
-    <p class="text-xs text-text-muted">Models configuration hidden for display.</p>
-  </div>
+    <div
+      v-if="providerNoticeText"
+      class="flex flex-col gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 sm:flex-row sm:items-center"
+    >
+      <span class="material-symbols-outlined text-[16px] text-blue-500 shrink-0">info</span>
+      <p class="min-w-0 flex-1 text-xs leading-relaxed text-blue-600 dark:text-blue-400">{{ providerNoticeText }}</p>
+      <a
+        v-if="provider.notice?.apiKeyUrl"
+        :href="provider.notice.apiKeyUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex justify-center rounded bg-blue-600 px-2 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-700 sm:py-0.5"
+      >
+        Get API Key →
+      </a>
+    </div>
 
-  <!-- Provider info card - static display -->
-  <div>
-    <p class="text-xs text-text-muted">Provider config: chat-completions, default model: claude-3-opus, pricing URL: https://anthropic.com, free tier: available.</p>
-  </div>
+    <NoAuthProxyCard v-if="!isCustom && provider.noAuth" :provider-id="routeId" :proxy-pools="previewProxyPools" :proxy-pool-id="proxyPoolId" :rotate-strategy="rotateStrategy" @update:proxy-pool-id="(v) => (proxyPoolId = v)" @update:rotate-strategy="(v) => (rotateStrategy = v)" />
+    <Card v-else-if="routeKind === 'stt' && previewOauthProviderIds.includes(routeId)">
+      <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
+      <RouterLink :to="`/dashboard/providers/${routeId}`" class="text-primary hover:underline">Manage OAuth connections →</RouterLink>
+    </Card>
+    <ConnectionsCard v-else :provider-id="routeId" :is-oauth="false" :login-provider-id="loginProviderId" />
 
-  <!-- Example cards - static display -->
-  <div class="mt-4">
-    <p class="text-sm font-medium">Example</p>
-    <p class="text-xs text-text-muted">Example content for text-to-image generation.</p>
-  </div>
+    <ModelsCard
+      v-if="routeKind !== 'tts' && routeKind !== 'webSearch' && routeKind !== 'webFetch'"
+      :provider-id="routeId"
+      :kind-filter="routeKind"
+      :provider-alias-override="isCustom ? previewCustomNode.prefix : undefined"
+    />
 
-  <!-- Custom embedding modal - not shown -->
-</div>
+    <ProviderInfoCard v-if="showProviderInfo && providerInfoConfig" :config="providerInfoConfig" :provider="provider" :title="`${kindConfig.label} Config`" />
+    <AddCustomEmbeddingModal :is-open="showEditCustomEmbedding" :node="{ name: previewCustomNode.name, prefix: previewCustomNode.prefix, baseUrl: previewCustomNode.baseUrl || '' }" @close="showEditCustomEmbedding = false" @update:is-open="(v) => (showEditCustomEmbedding = v)" />
+
+    <EmbeddingExampleCard v-if="routeKind === 'embedding'" :provider-id="routeId" :custom-alias="isCustom ? previewCustomNode.prefix : undefined" />
+    <TtsExampleCard v-if="routeKind === 'tts'" :provider-id="routeId" />
+    <SttExampleCard v-if="routeKind === 'stt' && !isCustom" :provider-id="routeId" />
+    <GenericExampleCard v-if="!isCustom && KIND_EXAMPLE_CONFIG[routeKind]" :provider-id="routeId" :kind="routeKind" />
+  </div>
 </template>

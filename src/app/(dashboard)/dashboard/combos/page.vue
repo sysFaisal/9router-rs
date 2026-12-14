@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Fetch asal (combos/providers/settings/presets) diganti preview lokal; create/edit/delete/bulk/strategy/capacity-adapter save dibuat visual/no-op lokal (tidak ada fetch, tidak ada sukses palsu). Shared Select/ModelSelectModal/SmartPolicyModal/CapacityBadges belum terport Vue -> dirender lokal setara di file ini. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
+<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Fetch asal (combos/providers/settings/presets) diganti preview lokal; create/edit/delete/bulk/strategy/capacity-adapter save dibuat visual/no-op lokal (tidak ada fetch, tidak ada sukses palsu). ModelSelectModal shared tidak dipakai sebagai picker preview (katalog penuh buildModelGroups berbeda dari 9 model preview) -> picker model lokal dipertahankan; Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -8,6 +8,9 @@ import Input from "@/shared/components/Input.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 import Badge from "@/shared/components/Badge.vue";
 import ConfirmModal from "@/shared/components/ConfirmModal.vue";
+import Select from "@/shared/components/Select.vue";
+import SmartPolicyModal from "@/shared/components/SmartPolicyModal.vue";
+import CapacityBadges from "@/shared/components/CapacityBadges.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import { cn } from "@/shared/utils/cn.js";
 
@@ -245,8 +248,8 @@ function openBulkDeleteConfirm() {
     },
   };
 }
-function onBulkStrategyChange(event) {
-  const v = event.target.value;
+function onBulkStrategyChange(value) {
+  const v = typeof value === "string" ? value : value.target.value;
   if (!v) return;
   for (const combo of selectedCombos.value) {
     if (v === "fallback") {
@@ -257,7 +260,7 @@ function onBulkStrategyChange(event) {
       setStrategyPatch(combo.name, { fallbackStrategy: v });
     }
   }
-  event.target.value = "";
+  if (typeof value !== "string") value.target.value = "";
 }
 
 function openPicker(context) {
@@ -351,13 +354,21 @@ function openPolicyModal(combo) {
   const parsed = Math.round((raw || 0.8) * (raw <= 1 ? 100 : 1));
   policyModal.value = { open: true, comboName: combo.name, selectedPolicy: initialPolicy, threshold: parsed || 80 };
 }
-function savePolicy() {
-  const finalThreshold = policyModal.value.selectedPolicy === "custom" ? policyModal.value.threshold / 100 : policyModal.value.selectedPolicy === "smart" ? 0.8 : 0;
-  setStrategyPatch(policyModal.value.comboName, {
-    smartPolicy: policyModal.value.selectedPolicy,
-    sessionSticky: policyModal.value.selectedPolicy !== "per-turn",
-    confidenceThreshold: finalThreshold,
-  });
+function savePolicy(payload) {
+  if (payload && (payload.smartPolicy || payload.confidenceThreshold !== undefined)) {
+    setStrategyPatch(policyModal.value.comboName, {
+      smartPolicy: payload.smartPolicy,
+      sessionSticky: payload.sessionSticky,
+      confidenceThreshold: payload.confidenceThreshold,
+    });
+  } else {
+    const finalThreshold = policyModal.value.selectedPolicy === "custom" ? policyModal.value.threshold / 100 : policyModal.value.selectedPolicy === "smart" ? 0.8 : 0;
+    setStrategyPatch(policyModal.value.comboName, {
+      smartPolicy: policyModal.value.selectedPolicy,
+      sessionSticky: policyModal.value.selectedPolicy !== "per-turn",
+      confidenceThreshold: finalThreshold,
+    });
+  }
   policyModal.value.open = false;
   // ponytail: save policy hanya state lokal preview, tidak ada fetch.
 }
@@ -547,16 +558,7 @@ function capAddModel(key) {
           <span v-if="normalizedQuery" class="text-xs text-text-muted">Showing {{ filteredCombos.length }}/{{ combos.length }}</span>
           <template v-if="someSelected">
             <div class="w-full min-w-[160px] sm:w-[200px]">
-              <!-- ponytail: Select shared belum terport — <select> lokal setara. -->
-              <select
-                value=""
-                :disabled="bulkBusy"
-                class="w-full py-1.5 px-3.5 pr-10 text-xs text-text-main lg-inset rounded-[14px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 focus:bg-white/55 dark:focus:bg-white/8 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                @change="onBulkStrategyChange"
-              >
-                <option value="" disabled>Set strategy…</option>
-                <option v-for="o in STRATEGY_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-              </select>
+              <Select :value="''" placeholder="Set strategy…" :options="STRATEGY_OPTIONS" :disabled="bulkBusy" select-class-name="py-1.5 text-xs" @change="onBulkStrategyChange" />
             </div>
             <Button size="sm" variant="danger" icon="delete" :disabled="bulkBusy" :loading="bulkBusy" class-name="whitespace-nowrap" @click="openBulkDeleteConfirm">
               Delete ({{ selectedIds.length }})
@@ -607,17 +609,7 @@ function capAddModel(key) {
                     class="inline-flex items-center gap-1 rounded bg-black/5 px-1.5 py-0.5 font-mono text-xs text-text-muted dark:bg-white/5"
                   >
                     <span>{{ model }}</span>
-                    <!-- ponytail: CapacityBadges shared belum terport — badge ikon lokal setara. -->
-                    <span v-if="capsForModel(model)" class="inline-flex items-center gap-0.5">
-                      <span
-                        v-for="capKey in Object.keys(CAPACITY_META).filter((k) => capsForModel(model)[k])"
-                        :key="capKey"
-                        :title="`${CAPACITY_META[capKey].label} — ${CAPACITY_META[capKey].desc}`"
-                        :aria-label="`${CAPACITY_META[capKey].label} — ${CAPACITY_META[capKey].desc}`"
-                        :class="['material-symbols-outlined leading-none cursor-help', CAPACITY_META[capKey].color]"
-                        style="font-size: 16px"
-                      >{{ CAPACITY_META[capKey].icon }}</span>
-                    </span>
+                    <CapacityBadges v-if="capsForModel(model)" :caps="capsForModel(model)" />
                   </code>
                   <span v-if="combo.models.length > 3" class="text-[10px] text-text-muted">+{{ combo.models.length - 3 }} more</span>
                 </div>
@@ -691,14 +683,7 @@ function capAddModel(key) {
 
             <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-3 sm:shrink-0">
               <div class="w-full sm:w-[200px]">
-                <!-- ponytail: Select shared belum terport — <select> lokal setara. -->
-                <select
-                  :value="currentStrategy(combo)"
-                  class="w-full py-1.5 px-3.5 pr-10 text-xs text-text-main lg-inset rounded-[14px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 focus:bg-white/55 dark:focus:bg-white/8 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
-                  @change="setStrategyPatch(combo.name, { fallbackStrategy: $event.target.value })"
-                >
-                  <option v-for="o in STRATEGY_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-                </select>
+                <Select :value="currentStrategy(combo)" :options="STRATEGY_OPTIONS" select-class-name="py-1.5 text-xs" @change="(v) => setStrategyPatch(combo.name, { fallbackStrategy: v })" />
               </div>
               <div class="grid grid-cols-3 gap-1 sm:flex">
                 <button
@@ -786,15 +771,7 @@ function capAddModel(key) {
                   <td class="px-3 py-2 text-text-main">
                     <div class="flex items-center gap-1.5 flex-wrap">
                       <span class="truncate">{{ model }}</span>
-                      <span v-if="getCaps(model)" class="inline-flex items-center gap-0.5">
-                        <span
-                          v-for="capKey in Object.keys(CAPACITY_META).filter((k) => getCaps(model)[k])"
-                          :key="capKey"
-                          :title="`${CAPACITY_META[capKey].label} — ${CAPACITY_META[capKey].desc}`"
-                          :class="['material-symbols-outlined leading-none cursor-help', CAPACITY_META[capKey].color]"
-                          style="font-size: 16px"
-                        >{{ CAPACITY_META[capKey].icon }}</span>
-                      </span>
+                      <CapacityBadges v-if="getCaps(model)" :caps="getCaps(model)" />
                       <span v-if="model === DEFAULT_FALLBACK_MODEL" class="rounded bg-emerald-500/10 px-1.5 py-0.5 font-sans text-[10px] font-medium text-emerald-700 dark:text-emerald-400">free default</span>
                     </div>
                   </td>
@@ -915,7 +892,7 @@ function capAddModel(key) {
       </div>
     </Modal>
 
-    <!-- Model picker (lokal setara ModelSelectModal shared) -->
+    <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders; picker preview lokal di bawah dipertahankan karena hanya 9 model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
     <Modal :is-open="picker.open" :title="picker.title" size="lg" @close="picker.open = false">
       <div class="flex flex-col gap-3">
         <Input v-model="picker.search" placeholder="Search models…" icon="search" aria-label="Search models" />
@@ -933,83 +910,7 @@ function capAddModel(key) {
       </div>
     </Modal>
 
-    <!-- Smart Policy Modal (lokal setara SmartPolicyModal shared) -->
-    <Modal :is-open="policyModal.open" :title="`Router Policy — ${policyModal.comboName || 'Combo'}`" size="lg" @close="policyModal.open = false">
-      <div class="flex flex-col gap-4">
-        <p class="text-xs text-text-muted">Choose how the System One router manages model selection across conversation turns:</p>
-        <div class="flex flex-col gap-2.5">
-          <div
-            v-for="p in policies"
-            :key="p.id"
-            role="radio"
-            :aria-checked="policyModal.selectedPolicy === p.id"
-            tabindex="0"
-            :class="cn(
-              'relative flex flex-col rounded-[14px] border p-3 cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-              policyModal.selectedPolicy === p.id
-                ? 'border-brand-500 bg-brand-500/5'
-                : 'border-border/60 hover:border-border hover:bg-black/[0.01] dark:hover:bg-white/[0.01]',
-            )"
-            @click="policyModal.selectedPolicy = p.id"
-            @keydown.enter.prevent="policyModal.selectedPolicy = p.id"
-            @keydown.space.prevent="policyModal.selectedPolicy = p.id"
-          >
-            <div class="flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2">
-                <span :class="cn('size-4 rounded-full border flex items-center justify-center shrink-0 transition-all', policyModal.selectedPolicy === p.id ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border-subtle bg-surface')">
-                  <span v-if="policyModal.selectedPolicy === p.id" class="size-1.5 rounded-full bg-brand-500" />
-                </span>
-                <span class="size-5 rounded flex items-center justify-center shrink-0 text-text-muted">
-                  <span class="material-symbols-outlined text-[15px] leading-none select-none inline-block">{{ p.icon }}</span>
-                </span>
-                <span class="text-sm font-medium text-text-main">{{ p.title }}</span>
-                <span v-if="p.recommended" class="text-[10px] uppercase tracking-wide font-semibold text-primary bg-brand-500/10 px-1.5 py-0.5 rounded">Recommended</span>
-              </div>
-              <Badge :variant="p.badgeVariant" size="sm">{{ p.badge }}</Badge>
-            </div>
-            <p class="text-xs text-text-muted mt-1.5 pl-6 leading-relaxed">{{ p.desc }}</p>
-            <div v-if="p.id === 'custom' && policyModal.selectedPolicy === 'custom'" class="mt-3 pl-6 pt-3 border-t border-border/40 flex flex-col gap-2.5" @click.stop>
-              <div class="flex items-center justify-between text-xs">
-                <span class="font-medium text-text-muted">Switch Confidence Threshold:</span>
-                <span class="font-mono font-semibold text-primary text-sm">{{ policyModal.threshold }}%</span>
-              </div>
-              <input
-                v-model.number="policyModal.threshold"
-                type="range"
-                aria-label="Switch confidence threshold"
-                min="50"
-                max="95"
-                step="1"
-                class="w-full accent-primary cursor-pointer h-1.5 bg-black/10 dark:bg-white/10 rounded-lg appearance-none"
-              />
-              <div class="flex items-center gap-1.5 pt-1">
-                <span class="text-[10px] text-text-muted mr-1">Presets:</span>
-                <button
-                  v-for="pct in QUICK_THRESHOLDS"
-                  :key="pct"
-                  type="button"
-                  :class="cn('px-2 py-0.5 rounded text-[11px] font-mono transition-colors', policyModal.threshold === pct ? 'bg-brand-500/10 text-primary font-semibold' : 'bg-black/5 dark:bg-white/5 text-text-muted hover:text-text-main')"
-                  @click="policyModal.threshold = pct"
-                >{{ pct }}%</button>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="rounded-xl border border-brand-500/20 bg-brand-500/[0.03] p-3 text-xs flex items-start gap-2.5">
-          <span class="material-symbols-outlined text-primary text-[18px] shrink-0 mt-0.5">bolt</span>
-          <div class="text-text-muted leading-relaxed">
-            <span class="font-medium text-text-main">Prompt Cache Benefits: </span>
-            Retaining the same model across session turns keeps upstream prompt caches warm,
-            reducing input token costs by up to <strong class="text-text-main">90%</strong> and
-            cutting latency in half (Claude Prompt Cache, DeepSeek KV-cache, Gemini Implicit Cache).
-          </div>
-        </div>
-        <div class="flex items-center justify-end gap-2 pt-2 border-t border-border/40">
-          <Button variant="ghost" size="sm" @click="policyModal.open = false">Cancel</Button>
-          <Button size="sm" @click="savePolicy">Save Policy</Button>
-        </div>
-      </div>
-    </Modal>
+    <SmartPolicyModal :is-open="policyModal.open" :combo-name="policyModal.comboName || undefined" :current-policy="policyModal.selectedPolicy" :current-threshold="policyModal.threshold" @save="savePolicy" @close="policyModal.open = false" @update:is-open="(v) => (policyModal.open = v)" />
 
     <ConfirmModal
       :is-open="!!confirmState"

@@ -1,7 +1,9 @@
-<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyLimitFields.js. Shared Select/SegmentedControl belum terport Vue -> render lokal setara di file ini (Select = <select> gaya shared, SegmentedControl = grup tombol gaya shared). Konstanta apiKeys + formatLimitAmount diduplikasi lokal. -->
+<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyLimitFields.js. Select/SegmentedControl shared dipakai langsung. Konstanta apiKeys + formatLimitAmount diduplikasi lokal. -->
 <script setup>
 import { computed } from "vue";
 import Input from "@/shared/components/Input.vue";
+import Select from "@/shared/components/Select.vue";
+import SegmentedControl from "@/shared/components/SegmentedControl.vue";
 import { cn } from "@/shared/utils/cn.js";
 
 const KEY_LIMIT_RESETS = [
@@ -90,23 +92,7 @@ function onModeChange(mode) {
   <div class="flex flex-col gap-4">
     <div class="flex flex-col gap-1.5">
       <span class="text-sm font-medium text-text-main">Usage limit</span>
-      <!-- ponytail: SegmentedControl shared belum terport — struktur tombol lokal setara. -->
-      <div role="group" aria-label="Usage limit type" :class="cn('inline-flex items-center p-1 rounded-full overflow-x-auto lg-inset self-start')">
-        <button
-          v-for="option in MODE_OPTIONS"
-          :key="option.value"
-          type="button"
-          :aria-pressed="value.mode === option.value"
-          :class="cn(
-            'lg-btn shrink-0 px-4 rounded-full font-medium transition-all duration-300 [transition-timing-function:var(--lg-ease-spring)]',
-            'h-7 text-xs',
-            value.mode === option.value
-              ? 'lg-segment-active bg-white/90 text-text-main dark:bg-white/12'
-              : 'text-text-muted hover:text-text-main',
-          )"
-          @click="onModeChange(option.value)"
-        >{{ option.label }}</button>
-      </div>
+      <SegmentedControl size="sm" aria-label="Usage limit type" :options="MODE_OPTIONS" :value="value.mode" class-name="self-start" @change="onModeChange" />
     </div>
 
     <div v-if="hasLimit" class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -122,36 +108,11 @@ function onModeChange(mode) {
         :model-value="value.amount"
         @input="set({ amount: $event.target.value })"
       />
-      <!-- ponytail: Select shared belum terport — <select> lokal setara. -->
-      <div class="flex flex-col gap-1.5">
-        <label :for="`${idPrefix}-limit-reset`" class="text-sm font-medium text-text-main">Resets</label>
-        <div class="relative">
-          <select
-            :id="`${idPrefix}-limit-reset`"
-            :value="value.reset"
-            class="w-full py-2.5 px-3.5 pr-10 text-sm text-text-main lg-inset rounded-[14px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 focus:bg-white/55 dark:focus:bg-white/8 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed text-[16px] sm:text-sm"
-            @change="set({ reset: $event.target.value })"
-          >
-            <option v-for="o in RESET_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-          </select>
-        </div>
-      </div>
+      <Select :id="`${idPrefix}-limit-reset`" label="Resets" :options="RESET_OPTIONS" :value="value.reset" @change="(v) => set({ reset: v })" />
     </div>
 
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <div class="flex flex-col gap-1.5">
-        <label :for="`${idPrefix}-expiry`" class="text-sm font-medium text-text-main">Expires</label>
-        <div class="relative">
-          <select
-            :id="`${idPrefix}-expiry`"
-            :value="value.expiry"
-            class="w-full py-2.5 px-3.5 pr-10 text-sm text-text-main lg-inset rounded-[14px] appearance-none focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 focus:bg-white/55 dark:focus:bg-white/8 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed text-[16px] sm:text-sm"
-            @change="set({ expiry: $event.target.value })"
-          >
-            <option v-for="o in EXPIRY_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</option>
-          </select>
-        </div>
-      </div>
+      <Select :id="`${idPrefix}-expiry`" label="Expires" :options="EXPIRY_OPTIONS" :value="value.expiry" @change="(v) => set({ expiry: v })" />
       <Input
         v-if="value.expiry === 'custom'"
         :id="`${idPrefix}-expiry-date`"

@@ -362,8 +362,12 @@ async fn responses(
 }
 
 pub fn router(state: AppState) -> Router {
-    // ponytail: static dir checked at startup; restart after `vite build` to serve dist/.
-    let frontend: Router<AppState> = if Path::new("dist/index.html").exists() {
+    // ponytail: static dir checked at startup; restart after `trunk build` (frontend Leptos, crates/frontend/dist) — jalur dist root dipertahankan.
+    let frontend: Router<AppState> = if Path::new("crates/frontend/dist/index.html").exists() {
+        Router::new().fallback_service(
+            ServeDir::new("crates/frontend/dist").fallback(ServeFile::new("crates/frontend/dist/index.html")),
+        )
+    } else if Path::new("dist/index.html").exists() {
         Router::new().fallback_service(
             ServeDir::new("dist").fallback(ServeFile::new("dist/index.html")),
         )

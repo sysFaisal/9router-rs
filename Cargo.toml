@@ -2,10 +2,15 @@
 name = "road9"
 version = "0.1.0"
 edition = "2021"
+autotests = false
 
 [[bin]]
 name = "9road"
 path = "src/main.rs"
+
+[[test]]
+name = "harness"
+path = "tests/harness.rs"
 
 [dependencies]
 axum = "0.8"

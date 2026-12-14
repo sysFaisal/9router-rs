@@ -24,17 +24,11 @@ export function getPreferredLocale() {
   }
 }
 
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
 export async function savePreferredLocale(locale) {
-  const response = await fetch("/api/locale", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ locale }),
-  });
-  if (!response.ok) throw new Error(`Locale update failed (${response.status})`);
-
   try {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);
   } catch {
-    // The language cookie still works when localStorage is unavailable.
+    // Storage can be blocked by browser settings.
   }
 }

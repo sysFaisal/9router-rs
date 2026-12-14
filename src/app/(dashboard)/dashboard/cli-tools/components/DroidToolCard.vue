@@ -1,12 +1,14 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/DroidToolCard.js. Status CLI lokal asal (fetch status/settings) tidak dipanggil di slice statis ini — tahap "installed" dirender statis; tombol Apply/Reset server dibuat disabled (handler no-op) agar tidak pura-pura sukses. Manual Config + copy ke clipboard lokal dipertahankan. Shared ModelSelectModal/ManualConfigModal belum terport Vue -> dirender lokal setara di file ini. -->
+<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/DroidToolCard.js. Asal fetch status/alias/apply/reset tidak dipanggil di slice statis ini — status asal diganti previewDroidStatus lokal, tombol Apply/Reset dan aksi chip asal dibuat disabled/no-op lokal (tanpa sukses palsu), input lokal boleh diubah sebagai state lokal. Shared -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
+import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
+import { matchKnownEndpoint } from "./cliEndpointMatch.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
 // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
@@ -16,6 +18,7 @@ const previewProviders = [
   { provider: "gemini", name: "Gemini" },
   { provider: "opencode", name: "OpenCode Zen" },
 ];
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
 const previewModels = [
   { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
   { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
@@ -26,99 +29,165 @@ const previewModels = [
   { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
   { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
 ];
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
 const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewDroidStatus = {
+  installed: true,
+  has9Router: true,
+  settings: {
+    customModels: [
+      {
+        id: "custom:9Router-0",
+        index: 0,
+        model: "cc/claude-sonnet-4-5",
+        baseUrl: "http://127.0.0.1:20128/v1",
+        apiKey: "sk_9router",
+        displayName: "cc/claude-sonnet-4-5",
+        maxOutputTokens: 131072,
+        noImageSupport: false,
+        provider: "openai",
+      },
+    ],
+  },
+};
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewCloudUrl = "";
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
   isExpanded: { type: Boolean, default: true },
   baseUrl: { type: String, default: "http://localhost:20128" },
+  hasActiveProviders: { type: Boolean, default: false },
   apiKeys: { type: Array, default: () => [] },
   activeProviders: { type: Array, default: () => [] },
-  hasActiveProviders: { type: Boolean, default: false },
   cloudEnabled: { type: Boolean, default: false },
+  cloudUrl: { type: String, default: "" },
+  initialStatus: { type: Object, default: null },
   tunnelEnabled: { type: Boolean, default: false },
   tunnelPublicUrl: { type: String, default: "" },
   tailscaleEnabled: { type: Boolean, default: false },
   tailscaleUrl: { type: String, default: "" },
-  modelMappings: { type: Object, default: () => ({}) },
 });
 
-const emit = defineEmits(["toggle", "modelMappingChange"]);
+defineEmits(["toggle"]);
 
-const showManual = ref(false);
-const manualCopied = ref(null);
-const modelModalOpen = ref(false);
-const modelModalTitle = ref("Select Model");
-const modelTarget = ref("");
-const selectedApiKey = ref(previewApiKeys[0].key);
-const customBaseUrl = ref("");
+const droidStatus = computed(() => props.initialStatus || previewDroidStatus);
+const checkingDroid = ref(false);
+const message = ref(null);
+const selectedApiKey = ref("");
+const modelList = ref([]);
+const modelInput = ref("");
+const modalOpen = ref(false);
+const showManualConfigModal = ref(false);
 const showInstallGuide = ref(false);
-const selectedModel = ref("");
-const selectedModels = ref([]);
-const copiedField = ref(null);
-
+const customBaseUrl = ref("");
 const { copy } = useCopyToClipboard();
+
+function seedModelList() {
+  const existingModels = (droidStatus.value?.settings?.customModels || [])
+    .filter((model) => model.id?.startsWith("custom:9Router"))
+    .sort((a, b) => (a.index || 0) - (b.index || 0))
+    .map((model) => model.model)
+    .filter(Boolean);
+  if (existingModels.length > 0) {
+    modelList.value = existingModels;
+    return;
+  }
+  const legacy = droidStatus.value?.settings?.customModels?.find((model) => model.id === "custom:9Router-0");
+  modelList.value = legacy?.model ? [legacy.model] : [];
+}
+seedModelList();
+selectedApiKey.value = props.apiKeys?.[0]?.key ?? previewApiKeys[0].key;
 
 const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
 const keyToUse = computed(() =>
-  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "sk_9router" : "<API_KEY_FROM_DASHBOARD>",
+  selectedApiKey.value?.trim()
+    ? selectedApiKey.value
+    : !props.cloudEnabled
+      ? "sk_9router"
+      : "<API_KEY_FROM_DASHBOARD>",
 );
-const effectiveBaseUrl = computed(() => {
-  const url = (customBaseUrl.value || `${props.baseUrl}/v1`).replace(/\/+$/, "");
+const getEffectiveBaseUrl = computed(() => {
+  const url = customBaseUrl.value || props.baseUrl || "";
+  if (!url) return "";
   return url.endsWith("/v1") ? url : `${url}/v1`;
 });
-const displayBaseUrl = computed(() => customBaseUrl.value || `${props.baseUrl}/v1`);
-const catalogModelCount = computed(() => previewModels.length);
+const getDisplayUrl = computed(() => customBaseUrl.value || `${props.baseUrl}/v1`);
+const currentConfig = computed(() =>
+  droidStatus.value?.settings?.customModels?.find((model) => model.id?.startsWith("custom:9Router")) || null,
+);
+const currentBaseUrl = computed(() => currentConfig.value?.baseUrl || "");
+const effectiveCloudUrl = computed(() => props.cloudUrl || previewCloudUrl);
+const configStatus = computed(() => {
+  if (!droidStatus.value?.installed) return null;
+  if (!currentConfig.value) return "not_configured";
+  return matchKnownEndpoint(currentConfig.value.baseUrl, {
+    tunnelPublicUrl: props.tunnelPublicUrl,
+    tailscaleUrl: props.tailscaleUrl,
+    cloudUrl: props.cloudEnabled ? effectiveCloudUrl.value || null : null,
+  })
+    ? "configured"
+    : "other";
+});
+const hasProvidersForPicker = computed(
+  () => props.hasActiveProviders || (props.activeProviders?.length > 0) || previewModels.length > 0,
+);
+const modelGroups = computed(() =>
+  previewProviders.map((provider) => ({
+    ...provider,
+    models: previewModels.filter((model) => model.provider === provider.provider),
+  })),
+);
 
-// ponytail: Apply/Reset asal selalu memanggil API settings tool ini — dibuat non-operasional di slice statis (jangan tampilkan sukses palsu).
+// ponytail: tombol Apply/Reset asal mem-POST/DELETE endpoint droid-settings — dibuat disabled/no-op lokal di slice statis (jangan tampilkan sukses palsu).
 function noopServerAction() {}
 
-function openModelPicker(target, title) {
-  modelTarget.value = target;
-  modelModalTitle.value = title || "Select Model";
-  modelModalOpen.value = true;
+function addModel() {
+  const value = modelInput.value.trim();
+  if (!value || modelList.value.includes(value)) return;
+  modelList.value = [...modelList.value, value];
+  modelInput.value = "";
 }
-
-function removeListModel(m) {
-  if (selectedModels.value.includes(m)) selectedModels.value = selectedModels.value.filter((x) => x !== m);
+function removeModel(id) {
+  modelList.value = modelList.value.filter((model) => model !== id);
 }
-
-function onModelPicked(value) {
-  if (modelTarget.value === "__list__") {
-    if (!selectedModels.value.includes(value)) selectedModels.value = [...selectedModels.value, value];
-  } else if (modelTarget.value) {
-    selectedModel.value = value;
+function handleModelSelect(model) {
+  const value = model?.value || model?.name || model;
+  if (!value || modelList.value.includes(value)) return;
+  modelList.value = [...modelList.value, value];
+  modalOpen.value = false;
+}
+function pickPreviewModel(model) {
+  handleModelSelect(model);
+}
+function onModelInputKeydown(event) {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    addModel();
   }
 }
 
-function pickPreviewModel(model) {
-  onModelPicked(model.value);
-  modelModalOpen.value = false;
-}
-
-function copyManual(text, index) {
-  copy(text, `manual-${index}`);
-  manualCopied.value = index;
-  setTimeout(() => { manualCopied.value = null; }, 2000);
-}
-
-function copyText(text, id) {
-  copy(text, id);
-  copiedField.value = id;
-  setTimeout(() => { copiedField.value = null; }, 2000);
-}
-
-function openModelPickerRow() { openModelPicker("model", "Select Model"); }
-function clearModel() { selectedModel.value = ""; }
-
 const manualConfigs = computed(() => {
-const modelsToShow = selectedModels.value.length > 0 ? selectedModels.value : ["provider/model-id"];
-return [{
-  filename: "~/.factory/settings.json",
-  content: JSON.stringify({
-    customModels: modelsToShow.map((m, i) => ({ model: m, id: `custom:9Router-${i}`, index: i, baseUrl: effectiveBaseUrl.value, apiKey: keyToUse.value, displayName: m, maxOutputTokens: 131072, noImageSupport: false, provider: "openai" })),
-  }, null, 2),
-}];
+  const settingsContent = {
+    customModels: modelList.value.map((modelValue, index) => ({
+      model: modelValue,
+      id: `custom:9Router-${index}`,
+      index,
+      baseUrl: getEffectiveBaseUrl.value,
+      apiKey: keyToUse.value,
+      displayName: modelValue,
+      maxOutputTokens: 131072,
+      noImageSupport: false,
+      provider: "openai",
+    })),
+  };
+  const platform = typeof navigator !== "undefined" ? navigator.platform : "";
+  const isWindows = platform?.toLowerCase().includes("win");
+  return [{
+    filename: isWindows ? "%USERPROFILE%\\.factory\\settings.json" : "~/.factory/settings.json",
+    content: JSON.stringify(settingsContent, null, 2),
+  }];
 });
 </script>
 
@@ -127,15 +196,14 @@ return [{
     <div class="flex items-start justify-between gap-3 hover:cursor-pointer sm:items-center" @click="$emit('toggle')">
       <div class="flex min-w-0 items-center gap-3">
         <div class="size-8 flex items-center justify-center shrink-0">
-          <img v-if="tool.image" :src="tool.image" :alt="tool.name" width="32" height="32" class="size-8 object-contain rounded-lg" loading="lazy" decoding="async" @error="(e) => { e.target.style.display = 'none'; }" />
-          <span v-else-if="tool.icon" class="material-symbols-outlined text-xl" :style="{ color: tool.color }">{{ tool.icon }}</span>
+          <img src="/providers/droid.png" :alt="tool.name" width="32" height="32" class="size-8 object-contain rounded-lg" loading="lazy" decoding="async" @error="(e) => { e.target.style.display = 'none'; }" />
         </div>
         <div class="min-w-0">
           <div class="flex min-w-0 flex-wrap items-center gap-2">
             <h3 class="font-medium text-sm">{{ tool.name }}</h3>
-            <span class="px-1.5 py-0.5 text-[10px] font-medium bg-green-500/10 text-green-600 dark:text-green-400 rounded-full">Connected</span>
-            <span class="px-1.5 py-0.5 text-[10px] font-medium bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 rounded-full">Not configured</span>
-            <span class="px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400 rounded-full">Other</span>
+            <span v-if="configStatus === 'configured'" class="px-1.5 py-0.5 text-[10px] font-medium bg-green-500/10 text-green-600 dark:text-green-400 rounded-full">Connected</span>
+            <span v-else-if="configStatus === 'not_configured'" class="px-1.5 py-0.5 text-[10px] font-medium bg-yellow-500/10 text-yellow-600 dark:text-yellow-400 rounded-full">Not configured</span>
+            <span v-else-if="configStatus === 'other'" class="px-1.5 py-0.5 text-[10px] font-medium bg-blue-500/10 text-blue-600 dark:text-blue-400 rounded-full">Other</span>
           </div>
           <p class="text-xs text-text-muted truncate">{{ tool.description }}</p>
         </div>
@@ -144,7 +212,12 @@ return [{
     </div>
 
     <div v-if="props.isExpanded" class="mt-4 pt-4 border-t border-border flex flex-col gap-4">
-      <div class="flex flex-col gap-4">
+      <div v-if="checkingDroid" class="flex items-center gap-2 text-text-muted">
+        <span class="material-symbols-outlined animate-spin">progress_activity</span>
+        <span>Checking Factory Droid CLI...</span>
+      </div>
+
+      <div v-if="!checkingDroid && droidStatus && !droidStatus.installed" class="flex flex-col gap-4">
         <div class="flex flex-col gap-3 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg">
           <div class="flex items-start gap-3">
             <span class="material-symbols-outlined text-yellow-500">warning</span>
@@ -154,8 +227,9 @@ return [{
             </div>
           </div>
           <div class="flex items-center gap-2 pl-9">
-            <Button variant="secondary" size="sm" class="!bg-yellow-500/20 !border-yellow-500/40 !text-yellow-700 dark:!text-yellow-300 hover:!bg-yellow-500/30" @click="showManual = true">
-              <span class="material-symbols-outlined text-[18px] mr-1">content_copy</span> Manual Config
+            <Button variant="secondary" size="sm" class="!bg-yellow-500/20 !border-yellow-500/40 !text-yellow-700 dark:!text-yellow-300 hover:!bg-yellow-500/30" @click="showManualConfigModal = true">
+              <span class="material-symbols-outlined text-[18px] mr-1">content_copy</span>
+              Manual Config
             </Button>
             <Button variant="outline" size="sm" @click="showInstallGuide = !showInstallGuide">
               <span class="material-symbols-outlined text-[18px] mr-1">{{ showInstallGuide ? "expand_less" : "help" }}</span>
@@ -165,97 +239,138 @@ return [{
         </div>
         <div v-if="showInstallGuide" class="p-4 bg-surface border border-border rounded-lg">
           <h4 class="font-medium mb-3">Installation Guide</h4>
-<div class="space-y-3 text-sm"><div><p class="text-text-muted mb-1">macOS / Linux / Windows:</p><code class="block px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs">curl -fsSL https://app.factory.ai/cli | sh</code></div><p class="text-text-muted">After installation, run <code class="px-1 bg-black/5 dark:bg-white/5 rounded">droid</code> to verify.</p></div>        </div>
+          <div class="space-y-3 text-sm">
+            <div>
+              <p class="text-text-muted mb-1">macOS / Linux / Windows:</p>
+              <code class="block px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs">curl -fsSL https://app.factory.ai/cli | sh</code>
+            </div>
+            <p class="text-text-muted">After installation, run <code class="px-1 bg-black/5 dark:bg-white/5 rounded">droid</code> to verify.</p>
+          </div>
+        </div>
       </div>
 
-      <!-- ponytail: tahap installed dirender statis setara asal (status lokal asal tidak di-fetch). -->
-      <div class="flex flex-col gap-4">
-        
+      <template v-if="!checkingDroid && droidStatus?.installed">
         <div class="flex flex-col gap-2">
-                <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
-                  <span class="text-xs font-medium text-text-muted sm:text-right">Select Endpoint</span>
-                  <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
-                  <BaseUrlSelect v-model="customBaseUrl" :requires-external-url="tool.requiresExternalUrl" :tunnel-enabled="tunnelEnabled" :tunnel-public-url="tunnelPublicUrl" :tailscale-enabled="tailscaleEnabled" :tailscale-url="tailscaleUrl" />
+          <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
+            <span class="text-xs font-medium text-text-muted sm:text-right">Select Endpoint</span>
+            <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
+            <BaseUrlSelect
+              :value="customBaseUrl || getDisplayUrl"
+              :requires-external-url="tool.requiresExternalUrl"
+              :tunnel-enabled="props.tunnelEnabled"
+              :tunnel-public-url="props.tunnelPublicUrl"
+              :tailscale-enabled="props.tailscaleEnabled"
+              :tailscale-url="props.tailscaleUrl"
+              :cloud-enabled="props.cloudEnabled"
+              :cloud-url="effectiveCloudUrl"
+              :current-url="currentBaseUrl"
+              @update:value="customBaseUrl = $event"
+            />
+          </div>
+
+          <div v-if="currentConfig?.baseUrl" class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
+            <span class="text-xs font-medium text-text-muted sm:text-right">Current</span>
+            <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
+            <span class="flex h-9 min-w-0 items-center truncate rounded-full px-3 text-xs text-text-muted lg-inset">
+              {{ currentConfig.baseUrl }}
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
+            <span class="text-xs font-medium text-text-muted sm:text-right">API Key</span>
+            <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
+            <ApiKeySelect v-model="selectedApiKey" :api-keys="effectiveApiKeys" :cloud-enabled="props.cloudEnabled" />
+          </div>
+
+          <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
+            <span class="text-xs font-medium text-text-muted sm:text-right">
+              Models <span v-if="modelList.length > 0" class="text-primary">({{ modelList.length }})</span>
+            </span>
+            <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
+            <div class="flex-1 flex flex-col gap-1">
+              <div v-if="modelList.length > 0" class="flex flex-col gap-0.5 mb-1">
+                <div v-for="modelValue in modelList" :key="modelValue" class="flex items-center gap-1.5 px-2 py-1 bg-bg-secondary rounded border border-border">
+                  <span class="flex-1 text-xs font-mono truncate">{{ modelValue }}</span>
+                  <button type="button" class="text-text-muted hover:text-red-500 transition-colors shrink-0" title="Remove" @click="removeModel(modelValue)">
+                    <span class="material-symbols-outlined text-[12px]">close</span>
+                  </button>
                 </div>
-                <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
-                  <span class="text-xs font-medium text-text-muted sm:text-right">Current</span>
-                  <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
-                  <span class="flex h-9 min-w-0 items-center truncate rounded-full px-3 text-xs text-text-muted lg-inset">{{ displayBaseUrl }}</span>
-                </div>
-                <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
-                  <span class="text-xs font-medium text-text-muted sm:text-right">API Key</span>
-                  <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
-                  <ApiKeySelect v-model="selectedApiKey" :api-keys="effectiveApiKeys" :cloud-enabled="cloudEnabled" />
-                </div>
-                <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-start sm:gap-2">
-                  <span class="text-xs font-medium text-text-muted sm:text-right pt-2">Models</span>
-                  <span class="material-symbols-outlined hidden text-text-muted sm:inline mt-2" style="font-size: 14px">arrow_forward</span>
-                  <div class="flex flex-col gap-2 min-w-0">
-                    <div v-if="selectedModels.length" class="flex flex-col gap-1.5">
-                      <div v-for="m in selectedModels" :key="m" class="flex items-center gap-2 rounded-full px-3 h-9 lg-inset text-xs text-text-main min-w-0">
-                        <span class="truncate flex-1">{{ m }}</span>
-                        <button type="button" class="text-text-muted hover:text-red-500 shrink-0" title="Remove" @click="removeListModel(m)"><span class="material-symbols-outlined text-[16px]">close</span></button>
-                      </div>
-                    </div>
-                    <div v-else class="h-9 rounded-full px-3 text-xs text-text-muted lg-inset flex items-center">{{ 'No models selected' }}</div>
-                    
-                    <div class="flex flex-wrap items-center gap-2">
-                      <Button type="button" size="sm" variant="secondary" @click="openModelPicker('__list__', 'Select Model')"><span class="material-symbols-outlined text-[14px] mr-1">add</span>Add Model</Button>
-                      
-                      <button v-if="selectedModels.length" type="button" class="text-xs text-text-muted hover:text-red-500 ml-auto" @click="selectedModels = []">Clear all</button>
-                    </div>
-                  </div>
-                </div>
-        </div>
-              <div class="flex flex-wrap items-center gap-2">
-                <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op di slice statis. -->
-                <Button variant="primary" size="md" disabled title="Apply belum tersedia di preview statis"><span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply</Button>
-                <Button variant="secondary" size="md" disabled @click="noopServerAction"><span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset</Button>
-                
-                <Button variant="ghost" size="md" @click="showManual = true"><span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config</Button>
               </div>
-      </div>
+              <div class="flex items-center gap-1.5">
+                <input
+                  v-model="modelInput"
+                  type="text"
+                  placeholder="provider/model-id"
+                  class="h-9 w-full min-w-0 rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
+                  @keydown="onModelInputKeydown"
+                />
+                <button
+                  type="button"
+                  :disabled="!hasProvidersForPicker"
+                  :class="hasProvidersForPicker ? 'bg-surface border-border hover:border-brand-500 cursor-pointer' : 'opacity-50 cursor-not-allowed border-border'"
+                  class="h-9 rounded-full px-3 border text-xs shrink-0"
+                  @click="modalOpen = true"
+                >
+                  Select
+                </button>
+                <button type="button" :disabled="!modelInput.trim()" class="h-9 rounded-full px-3 border lg-inset hover:border-brand-500 text-xs shrink-0 disabled:opacity-50" title="Add model" @click="addModel">
+                  <span class="material-symbols-outlined text-[14px]">add</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="message" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
+          <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
+          <span>{{ message.text }}</span>
+        </div>
+
+        <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
+          <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op lokal di slice statis. -->
+          <Button variant="primary" size="md" :disabled="modelList.length === 0" title="Apply belum tersedia di preview statis" @click="noopServerAction">
+            <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
+          </Button>
+          <Button variant="secondary" size="md" :disabled="!droidStatus?.has9Router" title="Reset belum tersedia di preview statis" @click="noopServerAction">
+            <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
+          </Button>
+          <Button variant="ghost" size="md" @click="showManualConfigModal = true">
+            <span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config
+          </Button>
+        </div>
+      </template>
     </div>
   </Card>
 
-  <!-- Manual Config (padanan lokal ManualConfigModal asal) -->
-  <Modal :is-open="showManual" title="Factory Droid - Manual Configuration" size="xl" @close="showManual = false">
-    <div class="flex flex-col gap-4">
-      <div v-for="(cfg, i) in manualConfigs" :key="i" class="flex flex-col gap-2">
-        <div class="flex items-center justify-between">
-          <span class="text-sm font-medium text-text-main">{{ cfg.filename }}</span>
-          <Button variant="ghost" size="sm" @click="copyManual(cfg.content, i)">
-            <span class="material-symbols-outlined text-[14px] mr-1">{{ manualCopied === i ? "check" : "content_copy" }}</span>
-            {{ manualCopied === i ? "Copied!" : "Copy" }}
-          </Button>
-        </div>
-        <pre class="px-3 py-2 bg-black/5 dark:bg-white/5 rounded font-mono text-xs overflow-x-auto whitespace-pre-wrap break-all max-h-60 overflow-y-auto border border-border">{{ cfg.content }}</pre>
-      </div>
-    </div>
-  </Modal>
-
-  <!-- Model picker (padanan lokal ModelSelectModal asal; daftar dari previewProviders/previewModels lokal) -->
-  <Modal :is-open="modelModalOpen" :title="modelModalTitle" size="lg" @close="modelModalOpen = false">
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <Modal :is-open="modalOpen" title="Select Model for Factory Droid" size="lg" @close="modalOpen = false">
     <div class="flex flex-col gap-3">
-      <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
+      <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
         <div class="flex items-center gap-2 px-2 py-1.5">
           <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
           <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
         </div>
         <div class="grid gap-1.5 sm:grid-cols-2">
           <button
-            v-for="m in previewModels.filter((x) => x.provider === group.provider)"
-            :key="m.value"
+            v-for="model in group.models"
+            :key="model.value"
             type="button"
-            class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
-            @click="pickPreviewModel(m)"
+            :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${modelList.includes(model.value) ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
+            @click="pickPreviewModel(model)"
           >
-            <span class="block truncate font-medium">{{ m.label }}</span>
-            <span class="block truncate text-[11px] text-text-muted">{{ m.value }}</span>
+            <span class="flex items-center gap-1">
+              <span v-if="modelList.includes(model.value)" class="material-symbols-outlined text-[12px]">check</span>
+              <span class="min-w-0 flex-1">
+                <span class="block truncate font-medium">{{ model.label }}</span>
+                <span class="block truncate text-[11px] text-text-muted">{{ model.value }}</span>
+              </span>
+            </span>
           </button>
         </div>
       </div>
       <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
+
+  <ManualConfigModal :is-open="showManualConfigModal" title="Factory Droid - Manual Configuration" :configs="manualConfigs" @close="showManualConfigModal = false" />
 </template>

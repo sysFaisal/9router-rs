@@ -1,10 +1,9 @@
 <!-- ponytail: port 1:1 dari 9router src/shared/components/Sidebar.js. APP_CONFIG/UPDATER_CONFIG asal dari shared/constants/config.js (version dari package.json asal 0.6.2) — dipertahankan apa adanya. Portal React asal -> Teleport Vue. -->
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { ref } from "vue";
 import { useRoute } from "vue-router";
 import { cn } from "@/shared/utils/cn.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
-import useSettingsStore from "@/store/settingsStore.js";
 import Button from "./Button.vue";
 import ConfirmModal from "./ConfirmModal.vue";
 
@@ -80,25 +79,14 @@ function isActive(href) {
   return pathname.startsWith(href);
 }
 
-let versionTimer = null;
-onMounted(() => {
-  useSettingsStore().fetchSettings().then((data) => {
-    if (data?.enableTranslator) enableTranslator.value = true;
-  });
-  versionTimer = setTimeout(() => {
-    fetch("/api/version")
-      .then((res) => res.json())
-      .then((data) => { if (data.hasUpdate) updateInfo.value = data; })
-      .catch(() => {});
-  }, 2500);
-});
-onBeforeUnmount(() => { if (versionTimer) clearTimeout(versionTimer); });
+// ponytail: static preview; asal memuat settings dan memeriksa update lewat jaringan — di slice statis enableTranslator tetap false dan updateInfo tidak pernah terisi dari jaringan.
 
 function handleUpdate() {
   showUpdateModal.value = false;
   isUpdating.value = true;
 }
 
+// ponytail: handleCopyAndShutdown asal memanggil endpoint shutdown setelah countdown — di slice statis hanya menyalin perintah instalasi lokal secara lokal, lalu berhenti di 0 tanpa memanggil shutdown; keadaan disconnected lokal yang sudah ada ditampilkan setelah countdown selesai.
 async function handleCopyAndShutdown() {
   try { await navigator.clipboard.writeText(INSTALL_CMD); } catch {}
   copy(INSTALL_CMD);
@@ -109,7 +97,6 @@ async function handleCopyAndShutdown() {
     shutdownCountdown.value = remaining;
     if (remaining <= 0) {
       clearInterval(timer);
-      fetch("/api/version/shutdown", { method: "POST" }).catch(() => {});
       isDisconnected.value = true;
     }
   }, 1000);
