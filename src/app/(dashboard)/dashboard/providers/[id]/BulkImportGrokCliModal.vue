@@ -1,0 +1,199 @@
+<!-- ponytail: port 1:1 dari 9router providers/[id]/BulkImportGrokCliModal.js. Import asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada token yang disimpan, tidak ada sukses palsu); baca file lokal + parse error lokal dipertahankan. -->
+<script setup>
+import { ref } from "vue";
+import Button from "@/shared/components/Button.vue";
+import Modal from "@/shared/components/Modal.vue";
+
+const props = defineProps({
+  isOpen: { type: Boolean, required: true },
+  onClose: { type: Function, required: true },
+  onSuccess: { type: Function, default: undefined },
+});
+
+const PLACEHOLDER = `[
+  {
+    "access_token": "eyJ0eXAiOiJhdCtqd3Qi...",
+    "refresh_token": "LZhriF9bf88pPykpXCuZ9...",
+    "id_token": "eyJ0eXAiOiJKV1QiLCJhbGci...",
+    "email": "account1@example.com"
+  },
+  {
+    "access_token": "eyJ0eXAiOiJhdCtqd3Qi...",
+    "refresh_token": "LZhriF9bf88pPykpXCuZ9...",
+    "id_token": "eyJ0eXAiOiJKV1QiLCJhbGci...",
+    "email": "account2@example.com"
+  }
+]`;
+
+function parseAccountsInput(rawText) {
+  const trimmed = rawText.trim();
+  if (!trimmed) return [];
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch (initialErr) {
+    try {
+      let fixed = trimmed;
+      if (!fixed.startsWith("[")) {
+        fixed = fixed.replace(/\}\s*,\s*\{/g, "},{").replace(/\}\s*\{/g, "},{");
+        if (fixed.endsWith(",")) fixed = fixed.slice(0, -1);
+        fixed = `[${fixed}]`;
+      }
+      parsed = JSON.parse(fixed);
+    } catch {
+      throw initialErr;
+    }
+  }
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === "object") {
+    if (Array.isArray(parsed.accounts)) return parsed.accounts;
+    return [parsed];
+  }
+  throw new Error("Input must be a JSON object or array of objects");
+}
+
+const jsonText = ref("");
+const parseError = ref("");
+const result = ref(null);
+const isDragging = ref(false);
+const fileCountInfo = ref(null);
+const fileInputRef = ref(null);
+
+function handleClose() {
+  jsonText.value = "";
+  parseError.value = "";
+  result.value = null;
+  fileCountInfo.value = null;
+  isDragging.value = false;
+  props.onClose();
+}
+
+async function processFiles(files) {
+  if (!files || files.length === 0) return;
+  parseError.value = "";
+  const jsonFiles = Array.from(files).filter(
+    (file) => file.name.endsWith(".json") || file.type === "application/json" || file.type === "",
+  );
+  if (jsonFiles.length === 0) {
+    parseError.value = "Please select valid .json files";
+    return;
+  }
+  try {
+    const allAccounts = [];
+    for (const file of jsonFiles) {
+      const text = await file.text();
+      const accountsFromFile = parseAccountsInput(text);
+      if (Array.isArray(accountsFromFile)) allAccounts.push(...accountsFromFile);
+      else if (accountsFromFile) allAccounts.push(accountsFromFile);
+    }
+    if (allAccounts.length === 0) {
+      parseError.value = "No accounts found in selected files";
+      return;
+    }
+    jsonText.value = JSON.stringify(allAccounts, null, 2);
+    fileCountInfo.value = { filesCount: jsonFiles.length, accountsCount: allAccounts.length };
+  } catch (err) {
+    parseError.value = `Error reading files: ${err.message}`;
+  }
+}
+
+function handleFileInputChange(e) {
+  processFiles(e.target.files);
+  if (e.target) e.target.value = "";
+}
+function handleDragOver(e) { e.preventDefault(); isDragging.value = true; }
+function handleDragLeave(e) { e.preventDefault(); isDragging.value = false; }
+function handleDrop(e) {
+  e.preventDefault();
+  isDragging.value = false;
+  if (e.dataTransfer?.files?.length > 0) processFiles(e.dataTransfer.files);
+}
+
+// ponytail: import API asal dibuat no-op visual; validasi JSON lokal dipertahankan untuk menampilkan error parse.
+function handleSubmit() {
+  parseError.value = "";
+  result.value = null;
+  let accounts;
+  try {
+    accounts = parseAccountsInput(jsonText.value);
+  } catch (err) {
+    parseError.value = `Invalid JSON: ${err.message}`;
+    return;
+  }
+  if (!accounts || accounts.length === 0) {
+    parseError.value = "No accounts found in input";
+    return;
+  }
+  result.value = null;
+}
+void handleSubmit;
+</script>
+
+<template>
+  <Modal :is-open="isOpen" title="Bulk Add Grok CLI Accounts" @close="handleClose">
+    <div class="flex flex-col gap-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <p class="text-xs text-text-muted">
+          Upload multiple .json files or paste JSON array / object.
+        </p>
+        <input
+          ref="fileInputRef"
+          type="file"
+          accept=".json,application/json"
+          multiple
+          class="hidden"
+          @change="handleFileInputChange"
+        />
+        <Button type="button" size="sm" variant="secondary" icon="upload_file" @click="fileInputRef?.click()">
+          Upload JSON Files
+        </Button>
+      </div>
+
+      <div
+        class="relative rounded border transition-colors"
+        :class="isDragging ? 'border-primary bg-primary/10 ring-2 ring-primary/30' : 'border-accent/30 bg-sidebar'"
+        @dragover="handleDragOver"
+        @dragleave="handleDragLeave"
+        @drop="handleDrop"
+      >
+        <textarea
+          :value="jsonText"
+          :placeholder="PLACEHOLDER"
+          class="w-full rounded bg-transparent p-2.5 text-sm font-mono resize-y min-h-[240px] focus:outline-none focus:ring-1 focus:ring-primary"
+          @input="jsonText = $event.target.value; fileCountInfo = null"
+        />
+        <div
+          v-if="isDragging"
+          class="absolute inset-0 flex flex-col items-center justify-center bg-sidebar/90 rounded pointer-events-none backdrop-blur-xs"
+        >
+          <span class="material-symbols-outlined text-3xl text-primary mb-1">upload_file</span>
+          <span class="text-sm font-medium text-primary">Drop .json files here</span>
+        </div>
+      </div>
+
+      <div
+        v-if="fileCountInfo"
+        class="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400 font-medium bg-green-500/10 border border-green-500/20 px-2.5 py-1.5 rounded"
+      >
+        <span class="material-symbols-outlined text-sm">check_circle</span>
+        <span>Loaded {{ fileCountInfo.accountsCount }} account(s) from {{ fileCountInfo.filesCount }} file(s)</span>
+      </div>
+
+      <p v-if="parseError" class="text-xs text-red-500 break-words">{{ parseError }}</p>
+
+      <div v-if="result && result.failed > 0" class="flex flex-col gap-2">
+        <div class="text-sm font-medium text-amber-600 dark:text-amber-400">✗ {{ result.failed }} failed</div>
+      </div>
+
+      <div class="flex gap-2">
+        <!-- ponytail: Import All asal memanggil API bulk-import; static preview -> disabled no-op. -->
+        <Button full-width disabled>
+          Import All
+        </Button>
+        <Button variant="ghost" full-width @click="handleClose">
+          Close
+        </Button>
+      </div>
+    </div>
+  </Modal>
+</template>
