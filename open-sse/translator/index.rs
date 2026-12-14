@@ -205,7 +205,10 @@ pub fn init_translators() {
     crate::open_sse_translator::request::openai_to_claude::register_openai_claude_request();
     crate::open_sse_translator::request::gemini_to_openai::register_gemini_openai_request();
     crate::open_sse_translator::request::openai_to_gemini::register_openai_gemini_request();
+    crate::open_sse_translator::request::openai_to_vertex::register_openai_vertex_request();
     crate::open_sse_translator::response::gemini_to_openai::register_gemini_openai_response();
+    crate::open_sse_translator::response::openai_to_antigravity::register_openai_antigravity_response();
+    crate::open_sse_translator::response::commandcode_to_openai::register_commandcode_openai_response();
     register_response_openai_responses();
 }
 
