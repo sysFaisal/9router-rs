@@ -32,10 +32,10 @@ Everything else under `tests/` is the 1:1 mirror of 9router `tests/`
 are **not** converted yet and are not test targets — files are converted
 one by one into the harness; unconverted stubs stay put.
 
-Note: a bare `cargo test` currently fails while compiling the binary
-(`src/lib/db/index.rs` declares a missing `helpers` submodule) and the
-`vitest.config` stub target. Both are outside `tests/` ownership; the
-supported entry point is `cargo test --test harness` above.
+Note: `autotests = false` in the root `Cargo.toml` keeps the mirror stubs
+(including `vitest.config.rs`) from becoming test targets; a bare
+`cargo test` now runs the binary's unit tests plus the `harness` target.
+The supported entry point remains `cargo test --test harness` above.
 
 ## Baseline (upstream 9router)
 

@@ -468,7 +468,28 @@ fn env_data_dir() -> PathBuf {
     crate::db::paths::data_dir()
 }
 
+// Pemicu graceful shutdown dari handler POST /api/version/shutdown:
+// main memasang oneshot receiver di sini; handler mengirim () lewat
+// trigger_graceful_shutdown(). One-time per proses (Take saat dipasang).
+static SHUTDOWN_TX: std::sync::OnceLock<
+    std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+> = std::sync::OnceLock::new();
+
+pub(crate) fn trigger_graceful_shutdown() {
+    let cell = SHUTDOWN_TX.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        if let Some(tx) = guard.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
 async fn shutdown_signal() {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let cell = SHUTDOWN_TX.get_or_init(|| std::sync::Mutex::new(None));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = Some(tx);
+    }
     let ctrl_c = async {
         tokio::signal::ctrl_c()
             .await
@@ -486,6 +507,7 @@ async fn shutdown_signal() {
     tokio::select! {
         _ = ctrl_c => {},
         _ = terminate => {},
+        _ = rx => {},
     }
     info!("shutdown signal received, exiting gracefully");
 }
