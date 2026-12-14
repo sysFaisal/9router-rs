@@ -113,12 +113,29 @@ async fn spa_not_built() -> impl IntoResponse {
 // responses}/route.js semuanya memanggil handleChat(request); endpoint diteruskan
 // ke chatCore.detect_format. MVP: format non-openai dibalas unsupported_format 400
 // di chatCore sampai translator diport (Fase 4+). /v1/models tetap 501 di bawah.
+fn raw_headers_value(headers: &HeaderMap) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for (name, value) in headers.iter() {
+        if let Ok(v) = value.to_str() {
+            map.insert(name.as_str().to_string(), serde_json::Value::String(v.to_string()));
+        }
+    }
+    serde_json::Value::Object(map)
+}
+
 async fn chat_completions(
     State(state): State<AppState>,
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    crate::sse_handlers::chat::handle_chat_with_db(&state.db, &headers, &body, "/v1/chat/completions").await
+    crate::sse_handlers::chat::handle_chat_with_db_and_raw_headers(
+        &state.db,
+        &headers,
+        &body,
+        "/v1/chat/completions",
+        Some(raw_headers_value(&headers)),
+    )
+    .await
 }
 
 async fn messages(
@@ -126,7 +143,14 @@ async fn messages(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    crate::sse_handlers::chat::handle_chat_with_db(&state.db, &headers, &body, "/v1/messages").await
+    crate::sse_handlers::chat::handle_chat_with_db_and_raw_headers(
+        &state.db,
+        &headers,
+        &body,
+        "/v1/messages",
+        Some(raw_headers_value(&headers)),
+    )
+    .await
 }
 
 async fn responses(
@@ -134,7 +158,14 @@ async fn responses(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    crate::sse_handlers::chat::handle_chat_with_db(&state.db, &headers, &body, "/v1/responses").await
+    crate::sse_handlers::chat::handle_chat_with_db_and_raw_headers(
+        &state.db,
+        &headers,
+        &body,
+        "/v1/responses",
+        Some(raw_headers_value(&headers)),
+    )
+    .await
 }
 
 pub fn router(state: AppState) -> Router {

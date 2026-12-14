@@ -77,14 +77,14 @@ pub struct PxpipeInfo {
 /// Opsi `compressWithPxpipe` asal.
 pub struct PxpipeOptions<F>
 where
-    F: Future<Output = Result<PxpipeTransformResult, String>>,
+    F: Future<Output = Result<PxpipeTransformResult, String>> + Send,
 {
     pub enabled: bool,
     pub format: String,
     pub model: String,
     pub min_chars: Option<usize>,
     pub timeout_ms: Option<u64>,
-    pub transform: Option<Box<dyn FnOnce(Vec<u8>, String, usize) -> F>>,
+    pub transform: Option<Box<dyn FnOnce(Vec<u8>, String, usize) -> F + Send>>,
 }
 
 // Transform a Claude-format request body through pxpipe. Returns
@@ -93,7 +93,7 @@ where
 // filesystem/install concerns and remains usable standalone.
 pub async fn compressWithPxpipe<F>(body: &Value, opts: PxpipeOptions<F>) -> PxpipeOutcome
 where
-    F: Future<Output = Result<PxpipeTransformResult, String>>,
+    F: Future<Output = Result<PxpipeTransformResult, String>> + Send,
 {
     if !opts.enabled {
         return skipped("disabled", json!({}));
@@ -229,9 +229,9 @@ mod tests {
     use serde_json::json;
     use super::*;
 
-    fn opts<F>(transform: Option<Box<dyn FnOnce(Vec<u8>, String, usize) -> F>>) -> PxpipeOptions<F>
+    fn opts<F>(transform: Option<Box<dyn FnOnce(Vec<u8>, String, usize) -> F + Send>>) -> PxpipeOptions<F>
     where
-        F: Future<Output = Result<PxpipeTransformResult, String>>,
+        F: Future<Output = Result<PxpipeTransformResult, String>> + Send,
     {
         PxpipeOptions {
             enabled: true,

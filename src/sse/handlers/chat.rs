@@ -9,7 +9,7 @@
 //! (combo MVP = fallback sekuensial sederhana antar member),
 //! checkAndRefreshToken/token refresh proaktif, projectId antigravity/
 //! gemini-cli, markAccountUnavailable/clearAccountError (model lock),
-//! RTK/headroom/caveman/ponytail/pxpipe savers (di chatCore), request
+//! request
 //! logging/usage detail, anthropic-beta header forwarding (cloaking).
 //! Fallback akun di MVP hanya mengulang kredensial berikutnya untuk
 //! status retryable (401/403/429/5xx) tanpa mengunci akun di DB.
@@ -26,7 +26,7 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::db::driver::DbPool;
-use crate::open_sse_handlers::chat_core::handle_chat_core;
+use crate::open_sse_handlers::chat_core::{handle_chat_core, TokenSaverOptions};
 use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key, mask_key};
 use crate::sse_services::model::{get_combo_models, get_model_info};
 
@@ -72,6 +72,20 @@ pub async fn handle_chat_with_db(
     raw_body: &[u8],
     endpoint: &str,
 ) -> Response {
+    handle_chat_with_db_and_raw_headers(db, headers, raw_body, endpoint, None).await
+}
+
+/// Inti `handleChat(request)` MVP dengan raw headers klien (padanan
+/// `clientRawRequest` asal). `raw_headers` diteruskan ke `handle_chat_core`
+/// persis (`credentials.rawHeaders = clientRawRequest.headers`, chatCore.js:183);
+/// None = headers kosong.
+pub async fn handle_chat_with_db_and_raw_headers(
+    db: &DbPool,
+    headers: &HeaderMap,
+    raw_body: &[u8],
+    endpoint: &str,
+    raw_headers: Option<Value>,
+) -> Response {
     let mut body: Value = match serde_json::from_slice::<Value>(raw_body) {
         Ok(v) if v.is_object() => v,
         _ => {
@@ -90,12 +104,6 @@ pub async fn handle_chat_with_db(
         body["model"] = Value::String(model_str.clone());
     }
 
-    let api_key = extract_api_key(headers);
-    match (headers.get("Authorization"), &api_key) {
-        (Some(_), Some(key)) => tracing::debug!("[AUTH] API Key: {}", mask_key(key)),
-        _ => tracing::debug!("[AUTH] No API key provided (local mode)"),
-    }
-
     let settings = match crate::db::repos::settingsRepo::get_settings(db).await {
         Ok(s) => s,
         Err(e) => {
@@ -103,6 +111,54 @@ pub async fn handle_chat_with_db(
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
         }
     };
+
+    // `getSettings()` asal dibaca sekali di handleChat dan diteruskan ke
+    // handleSingleModelChat -> handleChatCore (rtkEnabled dst.).
+    let saver = TokenSaverOptions {
+        rtk_enabled: settings.get("rtkEnabled").and_then(Value::as_bool).unwrap_or(false),
+        headroom_enabled: settings.get("headroomEnabled").and_then(Value::as_bool).unwrap_or(false),
+        headroom_url: settings
+            .get("headroomUrl")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        headroom_compress_user_messages: settings
+            .get("headroomCompressUserMessages")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        headroom_timeout_ms: settings.get("headroomTimeoutMs").and_then(Value::as_u64),
+        caveman_enabled: settings.get("cavemanEnabled").and_then(Value::as_bool).unwrap_or(false),
+        caveman_level: Some(
+            settings
+                .get("cavemanLevel")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("full")
+                .to_string(),
+        ),
+        ponytail_enabled: settings.get("ponytailEnabled").and_then(Value::as_bool).unwrap_or(false),
+        ponytail_level: Some(
+            settings
+                .get("ponytailLevel")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("full")
+                .to_string(),
+        ),
+        custom_prompt_enabled: settings.get("customPromptEnabled").and_then(Value::as_bool).unwrap_or(false),
+        custom_prompt: settings.get("customPrompt").and_then(Value::as_str).map(str::to_string),
+        rea_allow_enabled: settings.get("reaAllowEnabled").and_then(Value::as_bool).unwrap_or(false),
+        pxpipe_enabled: settings.get("pxpipeEnabled").and_then(Value::as_bool).unwrap_or(false),
+        pxpipe_min_chars: settings.get("pxpipeMinChars").and_then(Value::as_u64).and_then(|n| usize::try_from(n).ok()),
+        pxpipe_timeout_ms: settings.get("pxpipeTimeoutMs").and_then(Value::as_u64),
+    };
+
+    let api_key = extract_api_key(headers);
+    match (headers.get("Authorization"), &api_key) {
+        (Some(_), Some(key)) => tracing::debug!("[AUTH] API Key: {}", mask_key(key)),
+        _ => tracing::debug!("[AUTH] No API key provided (local mode)"),
+    }
+
     if settings.get("requireApiKey").and_then(Value::as_bool) == Some(true) {
         let Some(key) = &api_key else {
             tracing::warn!("[AUTH] Missing API key (requireApiKey=true)");
@@ -133,7 +189,7 @@ pub async fn handle_chat_with_db(
             tracing::info!("[CHAT] Combo \"{model_str}\" with {} models (strategy: fallback-sequential MVP)", models.len());
             let mut last: Option<Response> = None;
             for member in &models {
-                let resp = handle_single_model_chat(db, &body, member, endpoint, 0).await;
+                let resp = handle_single_model_chat(db, &body, member, endpoint, 0, &saver, raw_headers.as_ref()).await;
                 if resp.status().is_success() {
                     return resp;
                 }
@@ -150,7 +206,7 @@ pub async fn handle_chat_with_db(
         }
     }
 
-    handle_single_model_chat(db, &body, &model_str, endpoint, 0).await
+    handle_single_model_chat(db, &body, &model_str, endpoint, 0, &saver, raw_headers.as_ref()).await
 }
 
 /// `handleSingleModelChat()` MVP. `depth` adalah batas nesting combo.
@@ -160,6 +216,8 @@ pub async fn handle_single_model_chat(
     model_str: &str,
     endpoint: &str,
     depth: usize,
+    saver: &TokenSaverOptions,
+    raw_headers: Option<&Value>,
 ) -> Response {
     let info = match get_model_info(db, model_str).await {
         Ok(info) => info,
@@ -176,7 +234,7 @@ pub async fn handle_single_model_chat(
                 let mut last: Option<Response> = None;
                 for member in &models {
                     // ponytail: boxing untuk nested-combo recursion (depth < 3).
-                    let resp = Box::pin(handle_single_model_chat(db, body, member, endpoint, depth + 1)).await;
+                    let resp = Box::pin(handle_single_model_chat(db, body, member, endpoint, depth + 1, saver, raw_headers)).await;
                     if resp.status().is_success() {
                         return resp;
                     }
@@ -238,6 +296,14 @@ pub async fn handle_single_model_chat(
         }
 
         let executor = crate::open_sse_executors::get_executor(&provider);
+        // Asal: `credentials.rawHeaders = clientRawRequest.headers` (chatCore.js:183).
+        let mut credentials = credentials;
+        if let Some(obj) = credentials.as_object_mut() {
+            obj.insert(
+                "rawHeaders".to_string(),
+                raw_headers.cloned().unwrap_or_else(|| Value::Object(Default::default())),
+            );
+        }
         let result = handle_chat_core(
             &executor,
             &provider,
@@ -245,6 +311,7 @@ pub async fn handle_single_model_chat(
             upstream_body,
             credentials,
             endpoint,
+            saver.clone(),
         )
         .await;
 
