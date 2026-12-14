@@ -1,0 +1,716 @@
+<!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Semua fetch origin (keys/settings/tunnel/tailscale/ping) diganti state preview lokal; create/edit/delete/pause key, toggle require-api-key, enable/disable tunnel & tailscale dibuat no-op visual (tidak sukses palsu, tidak ada fetch). Copy-to-clipboard lokal dipertahankan. Shared stub ModelSelectModal ditangani lokal di KeyAccessControls. -->
+<script setup>
+import { computed, ref, watch } from "vue";
+import Card from "@/shared/components/Card.vue";
+import Button from "@/shared/components/Button.vue";
+import Input from "@/shared/components/Input.vue";
+import Modal from "@/shared/components/Modal.vue";
+import Toggle from "@/shared/components/Toggle.vue";
+import ConfirmModal from "@/shared/components/ConfirmModal.vue";
+import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
+import { TUNNEL_BENEFITS } from "./endpointConstants.vue";
+import EndpointRow from "./components/EndpointRow.vue";
+import StatusAlert from "./components/StatusAlert.vue";
+import Tooltip from "./components/Tooltip.vue";
+import SecurityWarning from "./components/SecurityWarning.vue";
+import KeyAccessControls from "./components/KeyAccessControls.vue";
+import KeyLimitFields, { limitFormFromKey, limitFormError } from "./components/KeyLimitFields.vue";
+import KeyLimitStatus from "./components/KeyLimitStatus.vue";
+
+const API_KEY_NAME_MAX_LENGTH = 100;
+const API_KEY_NOTE_MAX_LENGTH = 500;
+
+const props = defineProps({
+  machineId: { type: String, default: "" },
+});
+
+// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+const previewKeys = [
+  { id: "preview-key-1", name: "Default Key", key: "sk-9road-preview-default-key-0001", note: "Default preview key", isActive: true, createdAt: "2026-01-15T00:00:00.000Z", access: { restricted: false, allow: [] }, limit: null, expiresAt: null, limitStatus: null },
+  { id: "preview-key-2", name: "Production Key", key: "sk-9road-preview-production-key-0002", note: "Preview only — not a real credential", isActive: true, createdAt: "2026-02-20T00:00:00.000Z", access: { restricted: true, allow: ["best-coding-combo"] }, limit: { type: "usd", value: 10, reset: "monthly" }, expiresAt: null, limitStatus: { expired: false, blocked: false, expiresAt: null, limit: { type: "usd", value: 10, reset: "monthly" }, used: 3.2, ratio: 0.32, resetsAt: "2027-01-01T00:00:00.000Z" } },
+];
+
+const keys = ref(previewKeys.map((k) => ({ ...k })));
+const showAddModal = ref(false);
+const newKeyName = ref("");
+const newKeyLimits = ref(limitFormFromKey(null));
+const createError = ref("");
+const createdKey = ref(null);
+const confirmState = ref(null);
+const editKey = ref(null);
+const editName = ref("");
+const editNote = ref("");
+const editError = ref("");
+const editLimits = ref(limitFormFromKey(null));
+
+const requireApiKeyManaged = ref(true);
+const requireLogin = ref(true);
+const hasPassword = ref(true);
+const tunnelDashboardAccessManaged = ref(false);
+
+// Cloudflare Tunnel state (preview)
+const tunnelEnabledManaged = ref(true);
+const tunnelReachable = ref(true);
+const tunnelUrl = ref("https://preview-tunnel.example.com");
+const tunnelPublicUrl = ref("https://preview-tunnel.example.com");
+const tunnelLoading = ref(false);
+const tunnelProgress = ref("");
+const tunnelStatus = ref(null);
+const showEnableTunnelModal = ref(false);
+const showDisableTunnelModal = ref(false);
+const tunnelEverReachable = ref(true);
+
+// Tailscale state (preview)
+const tsEnabledManaged = ref(false);
+const tsReachable = ref(false);
+const tsUrl = ref("https://preview-machine.tailnet.ts.net");
+const tsLoading = ref(false);
+const tsProgress = ref("");
+const tsStatus = ref(null);
+const tsAuthUrl = ref("");
+const tsAuthLabel = ref("");
+const tsInstalledPreview = ref(true);
+const tsInstalling = ref(false);
+const tsInstallLog = ref([]);
+const tsSudoPassword = ref("");
+const tsConnecting = ref(false);
+const showTsModal = ref(false);
+const showDisableTsModal = ref(false);
+const tsEverReachable = ref(false);
+
+const visibleKeys = ref(new Set());
+const isRemoteHost = ref(false);
+const baseUrl = ref("/v1");
+
+if (typeof window !== "undefined") {
+  isRemoteHost.value = !["localhost", "127.0.0.1", "::1"].includes(window.location.hostname);
+  baseUrl.value = `${window.location.origin}/v1`;
+}
+
+const { copied, copy } = useCopyToClipboard();
+
+const isLoginUnsafe = computed(() => !requireLogin.value || !hasPassword.value);
+const unsafeReason = computed(() =>
+  !requireLogin.value
+    ? 'Enable "Require login" and set a custom password before activating the tunnel.'
+    : "Change the default dashboard password before activating the tunnel.",
+);
+const currentEndpoint = computed(() => baseUrl.value);
+const tunnelEnabled = computed(() => tunnelEnabledManaged.value);
+const tsEnabled = computed(() => tsEnabledManaged.value);
+
+function maskKey(fullKey) {
+  if (!fullKey || fullKey.length <= 10) return fullKey || "";
+  return fullKey.slice(0, 6) + "•".repeat(fullKey.length - 10) + fullKey.slice(-4);
+}
+
+function toggleKeyVisibility(keyId) {
+  const next = new Set(visibleKeys.value);
+  if (next.has(keyId)) next.delete(keyId);
+  else next.add(keyId);
+  visibleKeys.value = next;
+}
+
+function closeAddModal() {
+  showAddModal.value = false;
+  newKeyName.value = "";
+  newKeyLimits.value = limitFormFromKey(null);
+  createError.value = "";
+}
+
+// ponytail: aksi server dinonaktifkan di slice statis — validasi lokal saja, tidak ada fetch dan tidak ada sukses palsu.
+function handleCreateKey() {
+  if (!newKeyName.value.trim()) return;
+  const invalid = limitFormError(newKeyLimits.value);
+  if (invalid) {
+    createError.value = invalid;
+    return;
+  }
+  createError.value = "";
+  // ponytail: create key non-operasional — modal ditutup tanpa membuat credential palsu.
+  closeAddModal();
+}
+
+function handleDeleteKey(id) {
+  const key = keys.value.find((k) => k.id === id);
+  confirmState.value = {
+    title: "Delete API Key",
+    message: "Delete this API key?",
+    variant: "danger",
+    onConfirm: () => {
+      confirmState.value = null;
+      void key;
+      // ponytail: delete key non-operasional — tidak ada fetch, daftar preview tidak diubah.
+    },
+  };
+}
+
+function handleToggleKey(id, isActive) {
+  void id;
+  void isActive;
+  // ponytail: pause/resume key non-operasional.
+}
+
+function handleUpdateKeyAccess(id, access) {
+  keys.value = keys.value.map((k) => (k.id === id ? { ...k, access } : k));
+}
+
+function handleEditKey(key) {
+  editKey.value = key;
+  editName.value = key.name || "";
+  editNote.value = key.note || "";
+  editLimits.value = limitFormFromKey(key);
+  editError.value = "";
+}
+
+function handleSaveKeyEdit() {
+  if (!editKey.value || !editName.value.trim()) return;
+  const invalid = limitFormError(editLimits.value);
+  if (invalid) {
+    editError.value = invalid;
+    return;
+  }
+  editError.value = "";
+  // ponytail: save key non-operasional — modal ditutup tanpa fetch.
+  editKey.value = null;
+}
+
+// ponytail: tunnel/tailscale enable-disable/ping non-operasional di slice statis.
+function handleEnableTunnel() {
+  showEnableTunnelModal.value = false;
+}
+function handleDisableTunnel() {
+  showDisableTunnelModal.value = false;
+}
+function handleInstallTailscale() {
+  // ponytail: install tailscale non-operasional.
+}
+function handleConnectTailscale() {
+  showTsModal.value = false;
+}
+function handleDisableTailscale() {
+  showDisableTsModal.value = false;
+}
+function handleOpenTsModal() {
+  tsStatus.value = null;
+  tsInstallLog.value = [];
+  showTsModal.value = true;
+}
+function clearUserAuth() {
+  tsAuthUrl.value = "";
+  tsAuthLabel.value = "";
+}
+
+function onEnableTunnelClick() {
+  if (isLoginUnsafe.value) {
+    tunnelStatus.value = { type: "error", message: `Security required: ${unsafeReason.value}` };
+    return;
+  }
+  if (!requireApiKeyManaged.value) {
+    tunnelStatus.value = { type: "error", message: 'Security required: Enable "Require API key" before activating the tunnel.' };
+    return;
+  }
+  showEnableTunnelModal.value = true;
+}
+
+function onEnableTsClick() {
+  if (isLoginUnsafe.value) {
+    tsStatus.value = { type: "error", message: `Security required: ${unsafeReason.value}` };
+    return;
+  }
+  handleOpenTsModal();
+}
+
+function onKeyToggleChange(key, checked) {
+  if (key.isActive && !checked) {
+    confirmState.value = {
+      title: "Pause API Key",
+      message: `Pause API key "${key.name}"?\n\nThis key will stop working immediately but can be resumed later.`,
+      variant: "danger",
+      onConfirm: () => {
+        confirmState.value = null;
+        handleToggleKey(key.id, checked);
+      },
+    };
+  } else {
+    handleToggleKey(key.id, checked);
+  }
+}
+
+function onConfirmModalClose() {
+  confirmState.value = null;
+}
+
+function onConfirmModalConfirmed() {
+  const fn = confirmState.value?.onConfirm;
+  confirmState.value = null;
+  if (typeof fn === "function") fn();
+}
+
+watch(
+  [showTsModal, tsInstalling],
+  () => {},
+  { immediate: false },
+);
+</script>
+
+<template>
+  <div class="flex flex-col gap-8">
+    <!-- Endpoint Card -->
+    <Card class-name="lg-pane">
+      <h2 class="text-lg font-semibold mb-4 flex items-center gap-2">
+        <span class="material-symbols-outlined text-primary">api</span>
+        API Endpoint
+      </h2>
+
+      <div class="flex flex-col gap-2.5">
+        <EndpointRow
+          label="Local"
+          :url="currentEndpoint"
+          copy-id="local_url"
+          :copied="copied"
+          @copy="copy"
+        />
+
+        <!-- Cloudflare Tunnel -->
+        <div class="flex items-center gap-2">
+          <span :class="['flex h-9 shrink-0 items-center text-xs font-mono min-w-[88px]', tunnelEnabled ? 'text-primary' : 'text-text-muted']">Tunnel</span>
+          <template v-if="tunnelEnabled && !tunnelLoading && tunnelReachable">
+            <Input :model-value="`${tunnelPublicUrl || tunnelUrl}/v1`" readonly aria-label="Tunnel endpoint URL" class-name="flex-1 font-mono text-sm" input-class-name="h-9 py-0" />
+            <button
+              type="button"
+              aria-label="Copy tunnel URL"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
+              @click="copy(`${tunnelPublicUrl || tunnelUrl}/v1`, 'tunnel_url')"
+            >
+              <span class="material-symbols-outlined text-[18px]">{{ copied === 'tunnel_url' ? 'check' : 'content_copy' }}</span>
+            </button>
+            <button
+              type="button"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10"
+              title="Disable Tunnel"
+              aria-label="Disable tunnel"
+              @click="showDisableTunnelModal = true"
+            >
+              <span class="material-symbols-outlined text-[18px]">power_settings_new</span>
+            </button>
+          </template>
+          <template v-else-if="tunnelEnabled && !tunnelLoading && !tunnelReachable">
+            <div class="flex h-9 flex-1 items-center gap-2 rounded-lg border border-amber-300 bg-amber-500/5 px-3 text-sm text-amber-600 dark:border-amber-800 dark:text-amber-400">
+              <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+              {{ tunnelEverReachable ? 'Tunnel reconnecting...' : 'Tunnel checking...' }}
+            </div>
+            <button
+              type="button"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10"
+              title="Disable Tunnel"
+              aria-label="Disable tunnel"
+              @click="showDisableTunnelModal = true"
+            >
+              <span class="material-symbols-outlined text-[18px]">power_settings_new</span>
+            </button>
+          </template>
+          <template v-else-if="tunnelLoading">
+            <div class="flex h-9 flex-1 items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 text-sm text-text-muted">
+              <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+              {{ tunnelProgress || 'Creating tunnel...' }}
+            </div>
+            <button
+              type="button"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10"
+              title="Stop"
+              aria-label="Stop"
+              @click="tunnelLoading = false; tunnelProgress = ''"
+            >
+              <span class="material-symbols-outlined text-[18px]">power_settings_new</span>
+            </button>
+          </template>
+          <template v-else-if="tunnelStatus?.type === 'error'">
+            <div class="flex h-9 flex-1 items-center gap-2 rounded-lg border border-red-300 bg-red-500/5 px-3 text-sm text-red-600 dark:border-red-800 dark:text-red-400">
+              <span class="material-symbols-outlined text-sm">error</span>
+              {{ tunnelStatus.message }}
+            </div>
+            <Button size="md" variant="primary" icon="cloud_upload" class-name="lg-btn-compact" @click="showEnableTunnelModal = true">Enable</Button>
+          </template>
+          <Button
+            v-else
+            size="md"
+            variant="primary"
+            icon="cloud_upload"
+            class-name="lg-btn-compact"
+            @click="onEnableTunnelClick"
+          >Enable</Button>
+        </div>
+
+        <!-- Tailscale -->
+        <div class="flex items-center gap-2">
+          <span :class="['flex h-9 shrink-0 items-center text-xs font-mono min-w-[88px]', tsEnabled ? 'text-primary' : 'text-text-muted']">Tailscale</span>
+          <template v-if="tsEnabled && !tsLoading && tsReachable">
+            <Input :model-value="`${tsUrl}/v1`" readonly aria-label="Tailscale endpoint URL" class-name="flex-1 font-mono text-sm" input-class-name="h-9 py-0" />
+            <button
+              type="button"
+              aria-label="Copy Tailscale URL"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
+              @click="copy(`${tsUrl}/v1`, 'ts_url')"
+            >
+              <span class="material-symbols-outlined text-[18px]">{{ copied === 'ts_url' ? 'check' : 'content_copy' }}</span>
+            </button>
+            <button
+              type="button"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10"
+              title="Disable Tailscale"
+              aria-label="Disable Tailscale"
+              @click="showDisableTsModal = true"
+            >
+              <span class="material-symbols-outlined text-[18px]">power_settings_new</span>
+            </button>
+          </template>
+          <template v-else-if="tsEnabled && !tsLoading && !tsReachable">
+            <div class="flex h-9 flex-1 items-center gap-2 rounded-lg border border-amber-300 bg-amber-500/5 px-3 text-sm text-amber-600 dark:border-amber-800 dark:text-amber-400">
+              <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+              {{ tsEverReachable ? 'Tailscale reconnecting...' : 'Tailscale checking...' }}
+            </div>
+            <button
+              type="button"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10"
+              title="Disable Tailscale"
+              aria-label="Disable Tailscale"
+              @click="showDisableTsModal = true"
+            >
+              <span class="material-symbols-outlined text-[18px]">power_settings_new</span>
+            </button>
+          </template>
+          <template v-else-if="tsLoading || tsConnecting">
+            <div class="flex h-9 flex-1 items-center gap-2 rounded-lg border border-border bg-surface-2 px-3 text-sm text-text-muted">
+              <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+              {{ tsProgress || 'Connecting...' }}
+            </div>
+            <Button
+              v-if="tsAuthUrl"
+              size="sm"
+              variant="secondary"
+              icon="open_in_new"
+              @click="clearUserAuth"
+            >{{ tsAuthLabel || 'Open' }}</Button>
+            <button
+              type="button"
+              class="flex size-9 shrink-0 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10"
+              title="Stop"
+              aria-label="Stop"
+              @click="tsLoading = false; tsConnecting = false; tsProgress = ''; clearUserAuth()"
+            >
+              <span class="material-symbols-outlined text-[18px]">power_settings_new</span>
+            </button>
+          </template>
+          <template v-else-if="tsStatus?.type === 'error'">
+            <div class="flex h-9 flex-1 items-center gap-2 rounded-lg border border-red-300 bg-red-500/5 px-3 text-sm text-red-600 dark:border-red-800 dark:text-red-400">
+              <span class="material-symbols-outlined text-sm">error</span>
+              {{ tsStatus.message }}
+            </div>
+            <Button size="md" variant="primary" icon="vpn_lock" class-name="lg-btn-compact" @click="handleOpenTsModal">Enable</Button>
+          </template>
+          <Button
+            v-else
+            size="md"
+            variant="primary"
+            icon="vpn_lock"
+            class-name="lg-btn-compact bg-linear-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white!"
+            @click="onEnableTsClick"
+          >Enable</Button>
+        </div>
+      </div>
+
+      <div v-if="isLoginUnsafe && !tunnelEnabled && !tsEnabled" class="mt-4">
+        <SecurityWarning
+          :message="unsafeReason"
+          :action="{ label: 'Open settings', href: '/dashboard/profile' }"
+        />
+      </div>
+
+      <div v-if="tunnelEnabled || tsEnabled" class="mt-4 flex flex-col gap-2">
+        <SecurityWarning
+          v-if="!requireApiKeyManaged"
+          message="Require API key is disabled — your endpoint is publicly accessible without authentication."
+          :action="{ label: 'Enable', href: '#require-api-key' }"
+        />
+        <SecurityWarning
+          v-if="!requireLogin || !hasPassword"
+          :message="!requireLogin ? 'Require login is disabled — anyone can access your dashboard via tunnel.' : 'Dashboard uses the default password — change it in Profile settings.'"
+          :action="{ label: !requireLogin ? 'Enable' : 'Change password', href: '/dashboard/profile' }"
+        />
+      </div>
+
+      <div v-if="tunnelEnabled || tsEnabled" class="mt-4 pt-4 border-t border-border flex items-center gap-3">
+        <!-- ponytail: toggle tunnelDashboardAccess hanya visual lokal, tidak ada PATCH. -->
+        <Toggle v-model="tunnelDashboardAccessManaged" />
+        <div class="flex items-center gap-1.5">
+          <p class="font-medium text-sm">Allow dashboard access via tunnel</p>
+          <Tooltip text="When enabled, the dashboard can be accessed through your tunnel or Tailscale URL (login still required). When disabled, dashboard access via tunnel/Tailscale is completely blocked." />
+        </div>
+      </div>
+    </Card>
+
+    <!-- API Keys -->
+    <Card id="require-api-key" class-name="lg-pane">
+      <div class="flex items-center justify-between mb-4">
+        <h2 class="text-lg font-semibold flex items-center gap-2">
+          <span class="material-symbols-outlined text-primary">vpn_key</span>
+          API Keys
+        </h2>
+        <Button v-if="keys.length > 0" icon="add" @click="showAddModal = true">Create Key</Button>
+      </div>
+
+      <div class="flex items-center justify-between pb-4 mb-4 border-b border-border">
+        <div>
+          <p class="font-medium">Require API key</p>
+          <p class="text-sm text-text-muted">Requests without a valid key will be rejected</p>
+        </div>
+        <!-- ponytail: toggle requireApiKey hanya visual lokal, tidak ada PATCH. -->
+        <Toggle v-model="requireApiKeyManaged" />
+      </div>
+
+      <div v-if="isRemoteHost && !requireApiKeyManaged" class="mb-4 -mt-2">
+        <SecurityWarning message="Endpoint is exposed without an API key." />
+      </div>
+
+      <div v-if="keys.length === 0" class="text-center py-12">
+        <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
+          <span class="material-symbols-outlined text-[32px]">vpn_key</span>
+        </div>
+        <p class="text-text-main font-medium mb-1">No API keys yet</p>
+        <p class="text-sm text-text-muted mb-4">Create your first API key to get started</p>
+        <Button icon="add" @click="showAddModal = true">Create Key</Button>
+      </div>
+
+      <div v-else class="flex flex-col">
+        <div
+          v-for="key in keys"
+          :key="key.id"
+          :class="['group grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 py-3.5 border-b border-black/[0.03] dark:border-white/[0.03] last:border-b-0', key.isActive === false ? 'opacity-60' : '']"
+        >
+          <div class="min-w-0">
+            <div class="flex min-w-0 items-center gap-2">
+              <p class="truncate text-sm font-medium">{{ key.name }}</p>
+              <span
+                v-if="key.isActive === false"
+                class="rounded-full bg-orange-500/10 px-2 py-0.5 text-[10px] font-medium text-orange-600 dark:text-orange-400"
+              >Paused</span>
+              <KeyLimitStatus variant="badge" :status="key.limitStatus" />
+            </div>
+            <div class="mt-1 flex min-w-0 flex-wrap items-center gap-1.5">
+              <code class="min-w-0 break-all font-mono text-xs text-text-muted">{{ visibleKeys.has(key.id) ? key.key : maskKey(key.key) }}</code>
+              <div class="flex shrink-0 items-center">
+                <button
+                  type="button"
+                  :aria-label="visibleKeys.has(key.id) ? 'Hide key' : 'Show key'"
+                  :title="visibleKeys.has(key.id) ? 'Hide key' : 'Show key'"
+                  class="flex size-7 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
+                  @click="toggleKeyVisibility(key.id)"
+                >
+                  <span class="material-symbols-outlined text-[16px]">{{ visibleKeys.has(key.id) ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Copy API key"
+                  class="flex size-7 items-center justify-center rounded-full text-text-muted transition-colors hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
+                  @click="copy(key.key, key.id)"
+                >
+                  <span class="material-symbols-outlined text-[16px]">{{ copied === key.id ? 'check' : 'content_copy' }}</span>
+                </button>
+              </div>
+            </div>
+            <p v-if="key.note" class="mt-1.5 truncate text-xs text-text-muted" :title="key.note">{{ key.note }}</p>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button
+              type="button"
+              :aria-label="`Edit API key ${key.name}`"
+              title="Edit key"
+              class="flex size-8 items-center justify-center rounded-full text-text-muted opacity-100 transition-all hover:bg-black/5 hover:text-primary sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 dark:hover:bg-white/5"
+              @click="handleEditKey(key)"
+            >
+              <span class="material-symbols-outlined text-[18px]">edit</span>
+            </button>
+            <Toggle
+              size="sm"
+              :checked="key.isActive ?? true"
+              :title="key.isActive ? 'Pause key' : 'Resume key'"
+              @change="onKeyToggleChange(key, $event)"
+            />
+            <button
+              type="button"
+              :aria-label="`Delete API key ${key.name}`"
+              class="flex size-8 items-center justify-center rounded-full text-red-500 opacity-100 transition-all hover:bg-red-500/10 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+              @click="handleDeleteKey(key.id)"
+            >
+              <span class="material-symbols-outlined text-[18px]">delete</span>
+            </button>
+          </div>
+          <div class="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span class="text-xs text-text-muted">Created {{ new Date(key.createdAt).toLocaleDateString() }}</span>
+            <KeyLimitStatus variant="meter" :status="key.limitStatus" />
+            <KeyAccessControls
+              inline
+              :api-key="key"
+              @change="handleUpdateKeyAccess(key.id, $event)"
+              @request-restrict="confirmState = { title: 'Restrict API Key', message: `Restrict API key &quot;${key.name}&quot;?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`, variant: 'danger', onConfirm: () => { confirmState = null; handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] }); } }"
+            />
+          </div>
+        </div>
+      </div>
+    </Card>
+
+    <Modal :is-open="showAddModal" title="Create API Key" @close="closeAddModal">
+      <div class="flex flex-col gap-4">
+        <Input v-model="newKeyName" label="Key Name" placeholder="Production Key" />
+        <div class="border-t border-black/5 pt-4 dark:border-white/10">
+          <KeyLimitFields id-prefix="new-key" :value="newKeyLimits" @change="(v) => { newKeyLimits = v; createError = ''; }" />
+        </div>
+        <p v-if="createError" class="text-xs text-red-500">{{ createError }}</p>
+        <div class="flex gap-2">
+          <Button :disabled="!newKeyName.trim()" full-width @click="handleCreateKey">Create</Button>
+          <Button variant="ghost" full-width @click="closeAddModal">Cancel</Button>
+        </div>
+      </div>
+    </Modal>
+
+    <Modal :is-open="!!editKey" title="Edit API Key" @close="editKey = null">
+      <div class="flex flex-col gap-4">
+        <Input v-model="editName" label="Key Name" placeholder="Production Key" :maxlength="API_KEY_NAME_MAX_LENGTH" required />
+        <div class="flex flex-col gap-1.5">
+          <label for="key-note" class="text-sm font-medium text-text-main">Note</label>
+          <textarea
+            id="key-note"
+            v-model="editNote"
+            rows="3"
+            :maxlength="API_KEY_NOTE_MAX_LENGTH"
+            placeholder="What is this key used for?"
+            class="w-full resize-y rounded-[14px] lg-inset px-3.5 py-2.5 text-sm text-text-main placeholder-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-all duration-200 ease-out"
+          />
+          <p class="text-xs text-text-muted">{{ editNote.length }}/{{ API_KEY_NOTE_MAX_LENGTH }}</p>
+        </div>
+        <div class="border-t border-black/5 pt-4 dark:border-white/10">
+          <KeyLimitFields id-prefix="edit-key" :value="editLimits" @change="(v) => { editLimits = v; editError = ''; }" />
+        </div>
+        <p v-if="editError" class="text-xs text-red-500">{{ editError }}</p>
+        <div class="flex gap-2">
+          <Button :disabled="!editName.trim()" full-width @click="handleSaveKeyEdit">Save</Button>
+          <Button variant="ghost" full-width @click="editKey = null">Cancel</Button>
+        </div>
+      </div>
+    </Modal>
+
+    <Modal :is-open="!!createdKey" title="API Key Created" @close="createdKey = null">
+      <div class="flex flex-col gap-4">
+        <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4">
+          <p class="text-sm text-yellow-800 dark:text-yellow-200 mb-2 font-medium">Save this key now!</p>
+          <p class="text-sm text-yellow-600 dark:text-yellow-300">Store this key securely. You can view or copy it later from the API Keys list.</p>
+        </div>
+        <div class="flex gap-2">
+          <Input :model-value="createdKey || ''" readonly class-name="flex-1 font-mono text-sm" />
+          <Button variant="secondary" :icon="copied === 'created_key' ? 'check' : 'content_copy'" @click="copy(createdKey, 'created_key')">
+            {{ copied === 'created_key' ? 'Copied!' : 'Copy' }}
+          </Button>
+        </div>
+        <Button full-width @click="createdKey = null">Done</Button>
+      </div>
+    </Modal>
+
+    <Modal :is-open="showEnableTunnelModal" title="Enable Tunnel" @close="showEnableTunnelModal = false">
+      <div class="flex flex-col gap-4">
+        <div class="bg-surface-2 border border-border-subtle rounded-lg p-4">
+          <div class="flex items-start gap-3">
+            <span class="material-symbols-outlined text-primary">cloud_upload</span>
+            <div>
+              <p class="text-sm text-text-main font-medium mb-1">Cloudflare Tunnel</p>
+              <p class="text-sm text-text-muted">
+                Expose your local 9Router to the internet. No port forwarding, no static IP needed. Share endpoint URL with your team or use it in Cursor, Cline, and other AI tools from anywhere.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div v-for="benefit in TUNNEL_BENEFITS" :key="benefit.title" class="flex flex-col items-center text-center p-3 rounded-lg bg-sidebar/50">
+            <span class="material-symbols-outlined text-xl text-primary mb-1">{{ benefit.icon }}</span>
+            <p class="text-xs font-semibold">{{ benefit.title }}</p>
+            <p class="text-xs text-text-muted">{{ benefit.desc }}</p>
+          </div>
+        </div>
+        <p class="text-xs text-text-muted">Requires outbound port 7844 (TCP/UDP). Connection may take 10-30s.</p>
+        <div class="flex gap-2">
+          <Button full-width @click="handleEnableTunnel">Start Tunnel</Button>
+          <Button variant="ghost" full-width @click="showEnableTunnelModal = false">Cancel</Button>
+        </div>
+      </div>
+    </Modal>
+
+    <Modal :is-open="showDisableTunnelModal" title="Disable Tunnel" aria-label="Disable tunnel" @close="showDisableTunnelModal = false">
+      <div class="flex flex-col gap-4">
+        <p class="text-sm text-text-muted">The Cloudflare tunnel will be disconnected. Remote access via tunnel URL will stop working.</p>
+        <div class="flex gap-2">
+          <Button variant="danger" full-width :disabled="tunnelLoading" @click="handleDisableTunnel">{{ tunnelLoading ? 'Disabling...' : 'Disable' }}</Button>
+          <Button variant="ghost" full-width :disabled="tunnelLoading" @click="showDisableTunnelModal = false">Cancel</Button>
+        </div>
+      </div>
+    </Modal>
+
+    <Modal
+      :is-open="showTsModal"
+      title="Tailscale Funnel"
+      @close="() => { if (!tsInstalling) { showTsModal = false; tsSudoPassword = ''; tsStatus = null; } }"
+    >
+      <div class="flex flex-col gap-4">
+        <p v-if="tsInstalledPreview === null" class="text-sm text-text-muted flex items-center gap-2">
+          <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+          Checking...
+        </p>
+        <div v-if="tsInstalledPreview === false && !tsInstalling" class="flex flex-col gap-3">
+          <p class="text-sm text-text-muted">Tailscale is not installed. Install it to enable Funnel.</p>
+          <div class="flex gap-2">
+            <Button full-width @click="handleInstallTailscale">Install Tailscale</Button>
+            <Button variant="ghost" full-width @click="showTsModal = false">Cancel</Button>
+          </div>
+        </div>
+        <div v-if="tsInstalling" class="flex flex-col gap-2">
+          <div class="flex items-center gap-2 text-sm text-text-muted">
+            <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
+            Installing Tailscale...
+          </div>
+          <div v-if="tsInstallLog.length > 0" class="bg-black/5 dark:bg-white/5 rounded p-2 max-h-40 overflow-y-auto font-mono text-xs text-text-muted">
+            <div v-for="(line, i) in tsInstallLog" :key="i">{{ line }}</div>
+          </div>
+        </div>
+        <div v-if="tsInstalledPreview === true && !tsInstalling" class="flex flex-col gap-3">
+          <div class="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
+            <span class="material-symbols-outlined text-[16px]">check_circle</span>
+            Tailscale installed
+          </div>
+          <div class="flex gap-2">
+            <Button full-width @click="handleConnectTailscale">Connect</Button>
+            <Button variant="ghost" full-width @click="showTsModal = false">Cancel</Button>
+          </div>
+        </div>
+        <StatusAlert v-if="tsStatus" :status="tsStatus" />
+      </div>
+    </Modal>
+
+    <Modal :is-open="showDisableTsModal" title="Disable Tailscale" aria-label="Disable Tailscale" @close="showDisableTsModal = false">
+      <div class="flex flex-col gap-4">
+        <p class="text-sm text-text-muted">Tailscale Funnel will be stopped. Remote access via Tailscale URL will stop working.</p>
+        <div class="flex gap-2">
+          <Button variant="danger" full-width :disabled="tsLoading" @click="handleDisableTailscale">{{ tsLoading ? 'Disabling...' : 'Disable' }}</Button>
+          <Button variant="ghost" full-width :disabled="tsLoading" @click="showDisableTsModal = false">Cancel</Button>
+        </div>
+      </div>
+    </Modal>
+
+    <ConfirmModal
+      :is-open="!!confirmState"
+      :title="confirmState?.title || 'Confirm'"
+      :message="confirmState?.message"
+      :variant="confirmState?.variant || 'danger'"
+      @close="onConfirmModalClose"
+      @confirm="onConfirmModalConfirmed"
+    />
+  </div>
+</template>

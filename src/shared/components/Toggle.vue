@@ -43,7 +43,7 @@ function handleClick() {
       :disabled="disabled"
       :class="cn(
         'relative inline-flex shrink-0 cursor-pointer rounded-full',
-        \"before:absolute before:-inset-2.5 before:content-['']\",
+        'before:absolute before:-inset-2.5',
         'transition-all duration-300 [transition-timing-function:var(--lg-ease-spring)]',
         'focus:outline-none focus:ring-2 focus:ring-brand-500/30',
         isChecked ? 'bg-brand-600' : 'lg-inset',
