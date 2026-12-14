@@ -19,8 +19,7 @@ use serde_json::{json, Map, Value as JsonValue};
 use super::base::ExecuteArgs;
 use super::default_executor::DefaultExecutor;
 
-#[path = "../services/kimchiModels.rs"]
-mod kimchi_models;
+// kimchiModels terdaftar sekali di crate root (`open_sse_services_kimchi_models`).
 
 /// `TOP_LEVEL_OPENAI_GATEWAY_DROPS` (kimchi.js).
 pub const TOP_LEVEL_OPENAI_GATEWAY_DROPS: &[&str] = &[
@@ -180,7 +179,7 @@ pub fn strip_reasoning_content(body: &mut JsonValue) {
 /// asal `/(^|[-_/])(?:claude|anthropic)(?:[-_/]|$)/i` — ekuivalen dengan
 /// segmen model (split `[-_/]`) yang sama persis `claude`/`anthropic`.
 fn is_anthropic_backed_kimchi_model(model: &str) -> bool {
-    if let Some(meta) = kimchi_models::get_cached_kimchi_model_metadata(model) {
+    if let Some(meta) = crate::open_sse_services_kimchi_models::get_cached_kimchi_model_metadata(model) {
         if meta.get("provider").and_then(JsonValue::as_str) == Some("anthropic")
             || meta.get("upstreamProvider").and_then(JsonValue::as_str) == Some("anthropic")
         {

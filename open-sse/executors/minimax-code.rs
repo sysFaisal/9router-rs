@@ -118,7 +118,7 @@ fn rebuild_response(
 /// `error.message ?? message ?? msg ?? base_resp.status_msg ?? <trim>`
 /// (null/undefined JS dilewati; nilai non-string tetap dirangkai seperti
 /// template literal JS).
-fn quota_message(text: &str) -> JsonValue {
+fn quota_message(text: &str) -> String {
     let trimmed = text.trim();
     if let Ok(v) = serde_json::from_str::<JsonValue>(text) {
         for candidate in [
@@ -129,12 +129,20 @@ fn quota_message(text: &str) -> JsonValue {
         ] {
             if let Some(c) = candidate {
                 if !c.is_null() {
-                    return c.clone();
+                    // JS template literal: string verbatim, other JSON
+                    // values stringified (objects -> "[object Object]",
+                    // numbers/bools plain).
+                    return match c {
+                        JsonValue::String(s) => s.clone(),
+                        JsonValue::Number(n) => n.to_string(),
+                        JsonValue::Bool(b) => b.to_string(),
+                        _ => "[object Object]".to_string(),
+                    };
                 }
             }
         }
     }
-    JsonValue::String(trimmed.to_string())
+    trimmed.to_string()
 }
 
 /// `normalizeQuotaResponse(response)` — port 1:1 (diekspor untuk test di

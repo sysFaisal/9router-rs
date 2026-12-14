@@ -51,6 +51,8 @@ pub mod open_sse_utils_session_manager;
 pub mod open_sse_utils_client_detector;
 #[path = "../open-sse/services/kimi.rs"]
 pub mod open_sse_services_kimi;
+#[path = "../open-sse/services/kimchiModels.rs"]
+pub mod open_sse_services_kimchi_models;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
 
