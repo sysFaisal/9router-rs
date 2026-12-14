@@ -1,12 +1,18 @@
 // ponytail: port shared primitives Vue (`src/shared/components/*.vue`) ke Leptos. Dipakai koordinator via `pub mod shared;` di `lib.rs` (tidak diubah di tugas ini).
 
+pub mod auth_modals;
 pub mod badge;
 pub mod button;
 pub mod card;
+pub mod confirm_modal;
 pub mod input;
 pub mod loading;
+pub mod header_parts;
+pub mod misc;
 pub mod modal;
 pub mod provider_icon;
+pub mod segmented_control;
+pub mod select;
 pub mod toggle;
 
 pub use badge::{Badge, BadgeSize, BadgeVariant};
