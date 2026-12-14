@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/ClaudeToolCard.js. Asal fetch status/settings/alias tidak dipanggil di slice statis ini — status asal diganti previewClaudeStatus lokal; Toggle Filter Naming asal mem-PATCH /api/settings hanya mengubah state lokal tampilan (tanpa sukses palsu); Apply/Reset dibuat disabled/no-op lokal. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/ClaudeToolCard.js. Status/Apply/Reset nyata ke /api/cli-tools/claude-settings (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -84,7 +84,50 @@ const selectedApiKey = ref("");
 const customBaseUrl = ref("");
 const showInstallGuide = ref(false);
 const checkingClaude = ref(false);
-const claudeStatus = computed(() => props.initialStatus || previewClaudeStatus);
+const claudeStatus = computed(() => liveStatus.value || props.initialStatus || previewClaudeStatus);
+
+const message = ref(null);
+const applying = ref(false);
+const restoring = ref(false);
+const liveStatus = ref(null);
+async function checkStatus() {
+  try {
+    const res = await fetch("/api/cli-tools/claude-settings", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data) { liveStatus.value = data; exaMcpEnabled.value = !!data.exaMcpEnabled; }
+    }
+  } catch { /* preview lokal */ }
+}
+onMounted(checkStatus);
+watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
+async function handleApply() {
+  applying.value = true; message.value = null;
+  try {
+    const env = { ANTHROPIC_BASE_URL: effectiveBaseUrl.value };
+    if (keyToUse.value && keyToUse.value !== "<API_KEY_FROM_DASHBOARD>") env.ANTHROPIC_AUTH_TOKEN = keyToUse.value;
+    if (autoCompactWindow.value) env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = autoCompactWindow.value;
+    const res = await fetch("/api/cli-tools/claude-settings", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ env, exaMcpEnabled: exaMcpEnabled.value, autoCompactWindow: autoCompactWindow.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied successfully!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to apply settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings" }; }
+  finally { applying.value = false; }
+}
+async function handleReset() {
+  restoring.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/claude-settings", { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings reset successfully!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to reset settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
+  finally { restoring.value = false; }
+}
 const ccFilterNaming = ref(false);
 const exaMcpEnabled = ref(false);
 const autoCompactWindow = ref("");
@@ -174,8 +217,6 @@ function handleCcFilterNamingToggle(event) {
   ccFilterNaming.value = event.target.checked;
 }
 
-// ponytail: Apply/Reset asal selalu memanggil API settings tool ini — dibuat non-operasional di slice statis (jangan tampilkan sukses palsu).
-function noopServerAction() {}
 
 function openModelPicker(alias) {
   currentEditingAlias.value = alias;
@@ -327,8 +368,13 @@ const manualConfigs = computed(() => {
 
         <div class="flex flex-wrap items-center gap-2">
           <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op lokal di slice statis. -->
-          <Button variant="primary" size="md" :disabled="!hasActiveProviders" title="Apply belum tersedia di preview statis" @click="noopServerAction"><span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply</Button>
-          <Button variant="secondary" size="md" :disabled="!claudeStatus?.has9Router" title="Reset belum tersedia di preview statis" @click="noopServerAction"><span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset</Button>
+
+      <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
+        <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
+        <span>{{ message.text }}</span>
+      </div>
+          <Button variant="primary" size="md" :disabled="!hasActiveProviders" @click="handleApply"><span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply</Button>
+          <Button variant="secondary" size="md" :disabled="!claudeStatus?.has9Router" @click="handleReset"><span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset</Button>
           <Button variant="ghost" size="md" @click="showManual = true"><span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config</Button>
         </div>
       </template>

@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/AntigravityToolCard.js. MITM asal memanggil API (start/stop/alias) dan modal sudo butuh password — di slice statis ini status diganti preview lokal; Start/Stop/Save Mappings/Confirm disabled/no-op agar tidak spawn proses dan tidak pura-pura sukses. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/AntigravityToolCard.js. Status/mappings/start/stop nyata ke /api/cli-tools/antigravity-mitm(+alias) seperti asal; start bisa gagal eksplisit dari manager (transport TLS belum ada) dan error ditampilkan apa adanya. sudoPassword hanya ke route MITM lokal, tidak di-log. Model picker tetap katalog preview lokal (tanpa data koneksi baru). -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -163,8 +163,93 @@ const steps = computed(() => [
 const displayedModels = computed(() => (props.tool.defaultModels?.length ? props.tool.defaultModels : previewDefaultModels));
 const canSaveMappings = computed(() => Object.keys(modelMappings.value).length > 0);
 
-// ponytail: Start/Stop/Save Mappings/Confirm asal memanggil API MITM — disabled/no-op di slice statis (jangan spawn proses, jangan tampilkan sukses palsu).
-function noopServerAction() {}
+const loading = ref(false);
+const message = ref(null);
+const startingStep = ref(null);
+
+const canRunWithoutPassword = computed(() => serverIsWindows.value || status.value?.hasCachedPassword || status.value?.needsSudoPassword === false);
+
+async function fetchStatus() {
+  try {
+    const res = await fetch("/api/cli-tools/antigravity-mitm", { credentials: "same-origin" });
+    if (res.ok) status.value = await res.json();
+  } catch { status.value = { running: false }; }
+}
+async function loadSavedMappings() {
+  try {
+    const res = await fetch("/api/cli-tools/antigravity-mitm/alias?tool=antigravity", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json();
+      const aliases = data.aliases || {};
+      if (Object.keys(aliases).length > 0) modelMappings.value = aliases;
+    }
+  } catch { /* preview mappings tetap dipakai */ }
+}
+onMounted(() => { fetchStatus(); loadSavedMappings(); });
+watch(() => props.isExpanded, (v) => { if (v) { fetchStatus(); loadSavedMappings(); } });
+
+async function doStart(password) {
+  loading.value = true; message.value = null; startingStep.value = "cert";
+  try {
+    const keyToUse = selectedApiKey.value?.trim() || props.apiKeys?.[0]?.key || (!props.cloudEnabled ? "sk_9router" : null);
+    const res = await fetch("/api/cli-tools/antigravity-mitm", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ apiKey: keyToUse, sudoPassword: password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      message.value = { type: "success", text: "MITM started" };
+      showPasswordModal.value = false; sudoPassword.value = "";
+      fetchStatus();
+    } else {
+      message.value = { type: "error", text: data.error || "Failed to start" };
+    }
+  } catch (e) {
+    message.value = { type: "error", text: e?.message || "Failed to start" };
+  } finally { loading.value = false; startingStep.value = null; }
+}
+async function doStop(password) {
+  loading.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/antigravity-mitm", {
+      method: "DELETE", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sudoPassword: password }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      message.value = { type: "success", text: "MITM stopped" };
+      showPasswordModal.value = false; sudoPassword.value = "";
+      fetchStatus();
+    } else {
+      message.value = { type: "error", text: data.error || "Failed to stop" };
+    }
+  } catch (e) {
+    message.value = { type: "error", text: e?.message || "Failed to stop" };
+  } finally { loading.value = false; }
+}
+function handleStart() { message.value = null; if (canRunWithoutPassword.value) doStart(""); else showPasswordModal.value = true; }
+function handleStop() { message.value = null; if (canRunWithoutPassword.value) doStop(""); else showPasswordModal.value = true; }
+function handleConfirmPassword() {
+  if (!sudoPassword.value.trim()) { message.value = { type: "error", text: "Sudo password is required" }; return; }
+  if (status.value?.running) doStop(sudoPassword.value); else doStart(sudoPassword.value);
+}
+async function handleSaveMappings() {
+  loading.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/antigravity-mitm/alias", {
+      method: "PUT", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tool: "antigravity", mappings: modelMappings.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Failed to save mappings");
+    message.value = { type: "success", text: "Mappings saved!" };
+  } catch (e) {
+    message.value = { type: "error", text: e?.message || "Failed to save mappings" };
+  } finally { loading.value = false; }
+}
 
 function handleToggle() {
   if (typeof props.onToggle === "function") props.onToggle();
@@ -219,14 +304,16 @@ function closePasswordModal() {
         </div>
       </div>
 
+      <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs border ${message.type === 'success' ? 'bg-green-500/10 text-green-600 border-green-500/20' : 'bg-red-500/10 text-red-600 dark:text-red-400 border-red-500/20'}`">
+        <span class="material-symbols-outlined text-[14px]">{{ message.type === 'success' ? 'check_circle' : 'error' }}</span>
+        <span>{{ message.text }}</span>
+      </div>
       <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
-        <!-- ponytail: Stop MITM asal memanggil API MITM — disabled di slice statis. -->
-        <button v-if="isRunning" type="button" disabled title="MITM belum tersedia di preview statis" class="px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 font-medium text-sm flex items-center gap-2 hover:bg-red-500/20 transition-colors disabled:opacity-50" @click="noopServerAction">
+        <button v-if="isRunning" type="button" :disabled="loading" class="px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 font-medium text-sm flex items-center gap-2 hover:bg-red-500/20 transition-colors disabled:opacity-50" @click="handleStop">
           <span class="material-symbols-outlined text-[18px]">stop_circle</span>
           Stop MITM
         </button>
-        <!-- ponytail: Start MITM asal memanggil API + spawn proses — disabled di slice statis. -->
-        <button v-else type="button" disabled title="MITM belum tersedia di preview statis" class="px-4 py-2 rounded-lg bg-brand-500/10 border border-brand-500/30 text-primary font-medium text-sm flex items-center gap-2 hover:bg-brand-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" @click="noopServerAction">
+        <button v-else type="button" :disabled="loading" class="px-4 py-2 rounded-lg bg-brand-500/10 border border-brand-500/30 text-primary font-medium text-sm flex items-center gap-2 hover:bg-brand-500/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed" @click="handleStart">
           <span class="material-symbols-outlined text-[18px]">play_circle</span>
           Start MITM
         </button>
@@ -265,8 +352,7 @@ function closePasswordModal() {
         </div>
 
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-          <!-- ponytail: Save Mappings asal memanggil API alias — disabled di slice statis. -->
-          <Button variant="primary" size="sm" :disabled="!canSaveMappings" title="Simpan mapping asal memanggil API — non-operasional di preview statis" @click="noopServerAction">
+          <Button variant="primary" size="sm" :disabled="!canSaveMappings || loading" @click="handleSaveMappings">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>
             Save Mappings
           </Button>
@@ -305,8 +391,7 @@ function closePasswordModal() {
         <Button variant="ghost" size="sm" @click="closePasswordModal">
           Cancel
         </Button>
-        <!-- ponytail: Confirm asal memanggil API MITM start/stop — disabled di slice statis. -->
-        <Button variant="primary" size="sm" disabled title="MITM belum tersedia di preview statis" @click="noopServerAction">
+        <Button variant="primary" size="sm" :disabled="loading" @click="handleConfirmPassword">
           Confirm
         </Button>
       </div>

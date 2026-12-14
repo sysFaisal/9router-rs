@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status CLI lokal, Apply/Reset, profil, dan alias model asal memanggil API — di slice statis ini diganti state preview lokal; tombol Apply/Reset/Add profil disabled/no-op agar tidak pura-pura sukses. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status/Apply/Reset/profil nyata ke /api/cli-tools/codex-settings + /api/cli-tools/codex-profiles (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onMounted } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -62,6 +62,66 @@ const props = defineProps({
 const emit = defineEmits(["toggle"]);
 
 const codexStatus = ref(props.initialStatus || previewStatus);
+
+async function checkStatus() {
+  try {
+    const res = await fetch("/api/cli-tools/codex-settings", { credentials: "same-origin" });
+    if (res.ok) codexStatus.value = await res.json().catch(() => codexStatus.value);
+  } catch { /* preview lokal */ }
+}
+async function fetchProfiles() {
+  try {
+    const res = await fetch("/api/cli-tools/codex-profiles", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data?.profiles)) profiles.value = data.profiles;
+    }
+  } catch { /* preview lokal */ }
+}
+onMounted(() => { checkStatus(); fetchProfiles(); });
+watch(() => props.isExpanded, (v) => { if (v) { checkStatus(); fetchProfiles(); } });
+async function handleApply() {
+  applying.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/codex-settings", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: effectiveBaseUrl.value, apiKey: keyToUse.value, model: selectedModel.value, subagentModel: subagentModel.value || selectedModel.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to apply settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings" }; }
+  finally { applying.value = false; }
+}
+async function handleReset() {
+  restoring.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/codex-settings", { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings reset!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to reset settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
+  finally { restoring.value = false; }
+}
+async function handleAddProfile() {
+  const name = aliasInput.value.trim();
+  const model = modelInput.value.trim();
+  if (!name || !model) return;
+  try {
+    const res = await fetch("/api/cli-tools/codex-profiles", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, model }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { aliasInput.value = ""; modelInput.value = ""; fetchProfiles(); }
+    else message.value = { type: "error", text: data.error || "Failed to add profile" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to add profile" }; }
+}
+const message = ref(null);
+const applying = ref(false);
+const restoring = ref(false);
 const showInstallGuide = ref(false);
 const showManual = ref(false);
 const modelModalOpen = ref(false);
@@ -123,8 +183,6 @@ const configStatus = computed(() => {
 const isInstalled = computed(() => codexStatus.value?.installed === true);
 const canApply = computed(() => !!(selectedApiKey.value && selectedModel.value));
 
-// ponytail: Apply/Reset/Add profil asal memanggil API settings/profiles — disabled/no-op di slice statis (jangan tampilkan sukses palsu).
-function noopServerAction() {}
 
 function handleToggle() {
   if (typeof props.onToggle === "function") props.onToggle();
@@ -293,11 +351,16 @@ default_subagent_model = "${effectiveSubagentModel}"
 
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
           <!-- ponytail: Apply asal memanggil API settings — disabled di slice statis (jangan tampilkan sukses palsu). -->
-          <Button variant="primary" size="md" :disabled="!canApply" title="Apply belum tersedia di preview statis" @click="noopServerAction">
+
+      <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
+        <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
+        <span>{{ message.text }}</span>
+      </div>
+          <Button variant="primary" size="md" :disabled="!canApply || applying" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
           <!-- ponytail: Reset asal memanggil API settings — disabled di slice statis. -->
-          <Button variant="secondary" size="md" disabled title="Reset belum tersedia di preview statis" @click="noopServerAction">
+          <Button variant="secondary" size="md" :disabled="restoring" @click="handleReset">
             <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
           </Button>
           <Button variant="ghost" size="md" @click="showManual = true">
@@ -346,7 +409,7 @@ default_subagent_model = "${effectiveSubagentModel}"
                 Select Model
               </button>
               <!-- ponytail: Add profil asal memanggil API codex-profiles — disabled di slice statis. -->
-              <Button variant="primary" size="md" disabled title="Tambah profil asal memanggil API — non-operasional di preview statis" class="whitespace-nowrap" @click="noopServerAction">
+              <Button variant="primary" size="md" :disabled="!aliasInput.trim() || !modelInput.trim()" class="whitespace-nowrap" @click="handleAddProfile">
                 <span class="material-symbols-outlined text-[15px] mr-1">add</span>
                 Add
               </Button>
