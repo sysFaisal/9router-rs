@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/CompatibleModelsSection.js. Add/import/test asal memanggil API -> lokal no-op (tidak ada fetch); copy lokal dipertahankan. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/CompatibleModelsSection.js (+ CompatibleModelRow inline asal di file ini). Add/import/test/delete asal memanggil API -> disabled/no-op lokal (tidak ada fetch, tidak ada sukses palsu); copy lokal dipertahankan lewat prop onCopy asal. Derivasi getProviderCustomModelRows asal dirender lokal setara. -->
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -17,19 +17,24 @@ const props = defineProps({
   isAnthropic: { type: Boolean, default: false },
 });
 
-// ponytail: getProviderCustomModelRows asal dari shared util; di sini derivasi lokal kecil setara.
+// ponytail: getProviderCustomModelRows asal dari shared util; di sini derivasi lokal kecil setara (type "llm", dedupe vs built-in kosong).
 const allModels = computed(() => {
   const rows = [];
+  const seen = new Set();
   for (const m of props.customModels || []) {
-    if (m.providerAlias !== props.providerStorageAlias) continue;
+    if (!m?.id || m.providerAlias !== props.providerStorageAlias) continue;
     if ((m.kind || m.type || "llm") !== "llm") continue;
-    rows.push({ id: m.id, alias: undefined, source: "custom" });
+    const fullModel = `${props.providerStorageAlias}/${m.id}`;
+    if (seen.has(fullModel)) continue;
+    seen.add(fullModel);
+    rows.push({ id: m.id, name: m.name || m.id, alias: undefined, source: "custom" });
   }
   for (const [alias, full] of Object.entries(props.modelAliases || {})) {
-    if (!String(full).startsWith(`${props.providerStorageAlias}/`)) continue;
-    const id = String(full).slice(props.providerStorageAlias.length + 1);
-    if (rows.some((r) => r.id === id)) continue;
-    rows.push({ id, alias, source: "alias" });
+    if (typeof full !== "string" || !full.startsWith(`${props.providerStorageAlias}/`)) continue;
+    const id = full.slice(props.providerStorageAlias.length + 1);
+    if (!id || seen.has(full)) continue;
+    seen.add(full);
+    rows.push({ id, alias, source: "legacyAlias" });
   }
   return rows;
 });
@@ -50,19 +55,14 @@ const previewModels = computed(() =>
 );
 
 const newModel = ref("");
-const duplicateError = ref("");
+const adding = ref(false);
+const importing = ref(false);
+const testingModelId = ref(null);
+const modelTestResults = ref({});
+
 const canImport = computed(() => (props.connections || []).some((conn) => conn.isActive !== false));
 
-// ponytail: add/import asal memanggil API -> no-op visual; validasi duplikat lokal dipertahankan.
-function handleAdd() {
-  duplicateError.value = "";
-  if (!newModel.value.trim()) return;
-  if (previewModels.value.some((model) => model.id === newModel.value.trim())) {
-    duplicateError.value = "Model already exists for this provider.";
-    return;
-  }
-  newModel.value = "";
-}
+// ponytail: test/add/import asal memanggil API -> no-op visual; status test tetap inert (tidak ada "ok" palsu).
 function noop() {}
 </script>
 
@@ -81,31 +81,41 @@ function noop() {}
           :value="newModel"
           :placeholder="isAnthropic ? 'claude-3-opus-20240229' : 'gpt-4o'"
           class="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
-          @input="newModel = $event.target.value; duplicateError = ''"
-          @keydown.enter="handleAdd"
+          @input="newModel = $event.target.value"
+          @keydown.enter="noop"
         />
       </div>
-      <Button size="sm" icon="add" :disabled="!newModel.trim()" @click="handleAdd">
-        Add
+      <!-- ponytail: Add asal memanggil API (onAddCustomModel) -> disabled no-op; tidak ada fetch, tidak ada sukses palsu. -->
+      <Button size="sm" icon="add" disabled @click="noop">
+        {{ adding ? "Adding..." : "Add" }}
       </Button>
       <!-- ponytail: Import /models asal memanggil API -> disabled no-op visual. -->
       <Button size="sm" variant="secondary" icon="download" disabled @click="noop">
-        Import from /models
+        {{ importing ? "Importing..." : "Import from /models" }}
       </Button>
     </div>
-    <p v-if="duplicateError" class="text-xs text-red-500">{{ duplicateError }}</p>
 
     <p v-if="!canImport" class="text-xs text-text-muted">
       Add a connection to enable importing models.
     </p>
 
-    <div class="flex flex-col gap-3">
+    <!-- CompatibleModelRow inline asal (CompatibleModelsSection.js:7-72) -->
+    <div v-if="previewModels.length > 0" class="flex flex-col gap-3">
       <div
         v-for="row in previewModels"
         :key="`${row.source}-${providerStorageAlias}/${row.id}`"
-        class="flex items-center gap-3 p-3 rounded-lg border border-border hover:bg-sidebar/50"
+        :class="`flex items-center gap-3 p-3 rounded-lg border ${modelTestResults[row.id] === 'ok' ? 'border-green-500/40' : modelTestResults[row.id] === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50`"
       >
-        <span class="material-symbols-outlined text-base text-text-muted">smart_toy</span>
+        <span
+          class="material-symbols-outlined text-base text-text-muted"
+          :style="
+            modelTestResults[row.id] === 'ok'
+              ? { color: '#22c55e' }
+              : modelTestResults[row.id] === 'error'
+                ? { color: '#ef4444' }
+                : undefined
+          "
+        >{{ modelTestResults[row.id] === "ok" ? "check_circle" : modelTestResults[row.id] === "error" ? "cancel" : "smart_toy" }}</span>
         <div class="flex-1 min-w-0">
           <p class="text-sm font-medium truncate">{{ row.id }}</p>
           <div class="flex items-center gap-1 mt-1">
@@ -118,10 +128,27 @@ function noop() {}
                 {{ copied === `model-${row.id}` ? "Copied!" : "Copy" }}
               </span>
             </div>
+            <div v-if="connections.length > 0" class="relative group/btn">
+              <!-- ponytail: test model asal memanggil API -> disabled no-op visual (asal hanya merender tombol test bila connections.length > 0). -->
+              <button
+                type="button"
+                disabled
+                class="p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-colors"
+                @click="noop"
+              >
+                <span
+                  class="material-symbols-outlined text-sm"
+                  :style="testingModelId === row.id ? { animation: 'spin 1s linear infinite' } : undefined"
+                >{{ testingModelId === row.id ? "progress_activity" : "science" }}</span>
+              </button>
+              <span class="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 text-[10px] text-text-muted whitespace-nowrap opacity-0 group-hover/btn:opacity-100 transition-opacity">
+                {{ testingModelId === row.id ? "Testing..." : "Test" }}
+              </span>
+            </div>
           </div>
         </div>
-        <!-- ponytail: delete asal memanggil API -> no-op visual. -->
-        <button type="button" class="p-1 hover:bg-red-50 rounded text-red-500" title="Remove model" @click="row.source === 'custom' ? onDeleteCustomModel(row.id) : onDeleteAlias(row.alias)">
+        <!-- ponytail: delete asal memanggil API (onDeleteCustomModel/onDeleteAlias) -> disabled no-op visual. -->
+        <button type="button" class="p-1 hover:bg-red-50 rounded text-red-500" title="Remove model" disabled @click="noop">
           <span class="material-symbols-outlined text-sm">delete</span>
         </button>
       </div>
