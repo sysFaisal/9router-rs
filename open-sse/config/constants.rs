@@ -10,14 +10,11 @@
 //! Bila koordinator belum mendaftarkan modul config di crate root,
 //! file ini menyediakan hanya `module_name()` + alias registry untuk verifikasi.
 
-// Re-export registry ALL sebagai PROVIDERS hanya untuk verifikasi build di worktree ini.
-// Koordinator akan hoist path yang sesuai di main.rs bila perlu.
-pub use crate::registry::ALL as PROVIDERS;
+// Komentar barrel JS asli — akan di-*re*-wiring oleh koordinator di main.rs:
+//! export * from "./providers.js";
+//! export * from "./appConstants.js";
+//! export * from "./runtimeConfig.js";
 
 pub fn module_name() -> &'static str {
     "open-sse/config/constants.js"
 }
-
-// Verifikasi build: konstanta dan alias yang tersedia di sini.
-// Catatan: barrel lengkap (`export *`) akan didaftarkan oleh koordinator di src/main.rs;
-// file ini sengaja dihanyalah modul kecil yang compile bisa tanpa path luar.
