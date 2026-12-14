@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/page.js + orchestrator shared UsageStats dipakai langsung (props period/stats/providers/sortBy/sortOrder dari preview lokal). Asal memanggil endpoint usage/providers + streaming SSE — di slice statis diganti data preview lokal, sort lokal tanpa URL router; logs tab memakai RequestLogger shared (tanpa polling). SegmentedControl shared dipakai untuk tabs+period. -->
+<!-- ponytail: port visual 1:1 dari 9router usage/page.js + orchestrator shared UsageStats dipakai langsung (props period/stats/providers/sortBy/sortOrder). Stats kini dari GET /api/usage/stats nyata (pola usage.rs Leptos, sequential per periode, gagal pertahankan data lama); tab logs dari GET /api/usage/request-details nyata via baris string RequestLogger (gagal -> preview lokal). Sort lokal tanpa URL router; tanpa polling/SSE palsu. SegmentedControl shared dipakai untuk tabs+period. -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import Loading from "@/shared/components/Loading.vue";
 import RequestDetailsTab from "./components/RequestDetailsTab.vue";
 import UsageStats from "@/shared/components/UsageStats.vue";
@@ -81,8 +81,99 @@ const previewStats = {
   pending: { byModel: {}, byAccount: {} },
 };
 
-const stats = previewStats;
-const providers = previewProviders;
+const stats = ref(structuredClone(previewStats));
+const providers = ref([...previewProviders]);
+const logs = ref([...previewLogs()]);
+
+function numVal(v) {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+function txtVal(v) {
+  return typeof v === "string" ? v : "";
+}
+function isPlainObj(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function groupRows(v, group) {
+  const g = isPlainObj(v) ? v[group] : null;
+  return isPlainObj(g) ? Object.entries(g) : null;
+}
+function applyStats(v) {
+  if (!isPlainObj(v)) return;
+  const next = { ...stats.value };
+  if (groupRows(v, "byProvider")) next.byProvider = Object.fromEntries(groupRows(v, "byProvider").map(([k, r]) => [k, { promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), requests: numVal(r.requests), cost: numVal(r.cost) }]));
+  if (groupRows(v, "byModel")) next.byModel = Object.fromEntries(groupRows(v, "byModel").map(([k, r]) => [k, { rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
+  if (groupRows(v, "byAccount")) next.byAccount = Object.fromEntries(groupRows(v, "byAccount").map(([k, r]) => [k, { rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), accountName: txtVal(r.accountName), connectionId: txtVal(r.connectionId), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
+  if (groupRows(v, "byApiKey")) next.byApiKey = Object.fromEntries(groupRows(v, "byApiKey").map(([k, r]) => [k, { keyName: txtVal(r.keyName), apiKeyMasked: txtVal(r.apiKeyMasked), rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
+  if (groupRows(v, "byEndpoint")) next.byEndpoint = Object.fromEntries(groupRows(v, "byEndpoint").map(([k, r]) => [k, { endpoint: txtVal(r.endpoint), rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
+  if (Array.isArray(v.recentRequests)) next.recentRequests = v.recentRequests.map((r) => ({ model: txtVal(r.model), provider: txtVal(r.provider), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), status: txtVal(r.status), timestamp: txtVal(r.timestamp) }));
+  next.totalRequests = numVal(v.totalRequests);
+  next.totalPromptTokens = numVal(v.totalPromptTokens);
+  next.totalCachedTokens = numVal(v.totalCachedTokens);
+  next.totalCompletionTokens = numVal(v.totalCompletionTokens);
+  next.totalCost = numVal(v.totalCost);
+  stats.value = next;
+}
+async function loadUsageStats() {
+  const p = period.value;
+  try {
+    const res = await fetch(`/api/usage/stats?period=${encodeURIComponent(p)}`, { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (p === period.value) applyStats(v);
+  } catch {
+    // ponytail: gagal fetch pertahankan data lama (pola Leptos).
+  }
+}
+function detailPrompt(d) {
+  const t = isPlainObj(d.tokens) ? d.tokens : {};
+  const first = (...fields) => {
+    for (const f of fields) {
+      const n = numVal(t[f]);
+      if (n !== 0) return n;
+    }
+    return 0;
+  };
+  const cached = first("cached_tokens", "cache_read_input_tokens");
+  return Math.max(first("prompt_tokens", "input_tokens"), cached);
+}
+function detailCompletion(d) {
+  const t = isPlainObj(d.tokens) ? d.tokens : {};
+  const first = (...fields) => {
+    for (const f of fields) {
+      const n = numVal(t[f]);
+      if (n !== 0) return n;
+    }
+    return 0;
+  };
+  return first("completion_tokens", "output_tokens");
+}
+function logsFromDetails(list) {
+  return list.map((d) => {
+    const ts = txtVal(d.timestamp).replace("T", " ");
+    const dt = ts.length >= 19 ? ts.slice(0, 19) : ts;
+    const status = d.status === "success" ? "OK" : d.status === "error" ? "FAILED" : txtVal(d.status);
+    return [dt, txtVal(d.model), txtVal(d.provider), txtVal(d.connectionId), String(detailPrompt(d)), String(detailCompletion(d)), status].join(" | ");
+  });
+}
+async function loadLogs() {
+  try {
+    const res = await fetch("/api/usage/request-details?page=1&pageSize=50", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (v && Array.isArray(v.details)) logs.value = logsFromDetails(v.details);
+  } catch {
+    // ponytail: gagal fetch pertahankan preview lokal.
+  }
+}
+onMounted(() => {
+  loadUsageStats();
+  loadLogs();
+});
+watch(period, () => {
+  loadUsageStats();
+});
 
 // asal: toggleSort menulis ke URL searchParams — di slice statis hanya state lokal.
 function toggleSort(tableType, field) {
@@ -105,13 +196,15 @@ function handleTabChange(value) {
   activeTab.value = value;
 }
 
-// RequestLogger shared (tab logs asal, hanya tercapai via ?tab=logs) — logs dari previewLogs lokal.
-const previewLogs = [
-  "2026-12-14 10:24:31 | claude-sonnet-4-5 | claude | claude-preview@example.com | 18432 | 2048 | OK",
-  "2026-12-14 10:21:07 | gpt-5-codex | codex | Codex Preview | 9120 | 1344 | OK",
-  "2026-12-14 10:18:44 | gemini-2.5-pro | gemini | Gemini Preview | 5120 | 0 | FAILED",
-  "2026-12-14 10:15:02 | claude-sonnet-4-5 | claude | claude-preview@example.com | 24576 | 3102 | OK",
-];
+// RequestLogger shared (tab logs asal, hanya tercapai via ?tab=logs) — logs dari preview lokal, diganti GET request-details bila sukses.
+function previewLogs() {
+  return [
+    "2026-12-14 10:24:31 | claude-sonnet-4-5 | claude | claude-preview@example.com | 18432 | 2048 | OK",
+    "2026-12-14 10:21:07 | gpt-5-codex | codex | Codex Preview | 9120 | 1344 | OK",
+    "2026-12-14 10:18:44 | gemini-2.5-pro | gemini | Gemini Preview | 5120 | 0 | FAILED",
+    "2026-12-14 10:15:02 | claude-sonnet-4-5 | claude | claude-preview@example.com | 24576 | 3102 | OK",
+  ];
+}
 </script>
 
 <template>
@@ -124,7 +217,7 @@ const previewLogs = [
 
     <UsageStats v-if="activeTab === 'overview'" hide-period-selector :period="period" :set-period="(v) => (period = v)" :stats="stats" :providers="providers" :sort-by="sortBy" :sort-order="sortOrder" @toggle-sort="toggleSort" @update:period="(v) => (period = v)" />
 
-    <RequestLogger v-else-if="activeTab === 'logs'" :logs="previewLogs" />
+    <RequestLogger v-else-if="activeTab === 'logs'" :logs="logs" />
 
     <RequestDetailsTab v-else-if="activeTab === 'details'" />
 

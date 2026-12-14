@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/components/UsageChart.js. Asal memakai recharts + fetch /api/usage/chart — di slice statis diganti SVG area sepadan (tanpa library chart baru) dengan data preview lokal; toggle Tokens/Requests/Cost lokal dipertahankan. -->
+<!-- ponytail: port visual 1:1 dari 9router usage/components/UsageChart.js. Asal memakai recharts + fetch /api/usage/chart — recharts diganti SVG area sepadan (tanpa library chart baru); data kini dari GET /api/usage/chart nyata per props.period (pola usage.rs Leptos, gagal pertahankan preview/terakhir) kecuali caller meneruskan props.data; toggle Tokens/Requests/Cost lokal dipertahankan. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import { fmtCompactTokens } from "./tokenDisplay.vue";
 
@@ -43,8 +43,31 @@ const VIEW_CONFIG = {
 
 const viewMode = ref("tokens");
 const hoverIndex = ref(-1);
+const fetchedChart = ref(null);
+const chartSeq = ref(0);
 
-const chartData = computed(() => props.data ?? previewChartData);
+async function loadChart() {
+  const seq = ++chartSeq.value;
+  const p = props.period;
+  try {
+    const res = await fetch(`/api/usage/chart?period=${encodeURIComponent(p)}`, { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (!Array.isArray(v) || seq !== chartSeq.value) return;
+    fetchedChart.value = v.map((r) => ({
+      label: typeof r.label === "string" ? r.label : "",
+      tokens: Number(r.tokens) || 0,
+      requests: Number(r.requests) || 0,
+      cost: Number(r.cost) || 0,
+    }));
+  } catch {
+    // ponytail: gagal fetch pertahankan chart terakhir/preview.
+  }
+}
+onMounted(loadChart);
+watch(() => props.period, loadChart);
+
+const chartData = computed(() => props.data ?? fetchedChart.value ?? previewChartData);
 const cfg = computed(() => VIEW_CONFIG[viewMode.value]);
 const hasData = computed(() => chartData.value.some((d) => (d[cfg.value.dataKey] || 0) > 0));
 
