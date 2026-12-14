@@ -332,7 +332,7 @@ pub fn EndpointPage() -> impl IntoView {
     let keys = RwSignal::new(preview_keys());
     let load_keys_inner = move |set: RwSignal<Vec<KeyDef>>| {
         leptos::task::spawn_local(async move {
-            if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/keys").await {
+            if let Ok(items) = crate::api::get_array("/api/keys", "keys").await {
                 set.set(items.iter().filter_map(key_from_api).collect());
             }
         });

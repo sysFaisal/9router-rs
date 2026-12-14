@@ -1,9 +1,8 @@
-//! Port statis 1:1 dari `console-log/ConsoleLogClient.vue`.
+//! Port dari `console-log/ConsoleLogClient.vue`.
 //!
-//! ponytail: stream asal (/api/translator/console-logs/stream) dan tombol Clear
-//! asal (DELETE /api/translator/console-logs) dibuat inert di slice statis:
-//! tidak ada koneksi, tidak ada polling, logs tetap [] sehingga keadaan awal
-//! tampil "No console logs yet." persis asal; Clear disabled/no-op.
+//! SSE nyata dari GET /api/translator/console-logs/stream (init/lines/clear);
+//! tombol Clear memanggil DELETE /api/translator/console-logs lalu mengosongkan
+//! tampilan lokal. Gagal stream -> keadaan awal kosong persis asal.
 
 use leptos::prelude::*;
 
@@ -49,33 +48,66 @@ fn color_for_line(line: &str) -> &'static str {
 #[component]
 #[allow(non_snake_case)]
 pub fn ConsoleLogPage() -> impl IntoView {
-    // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-    let preview_logs: &[&str] = &[];
-    let logs = signal(preview_logs.to_vec()).0;
-    let _connected = signal(false).0;
-    let rows = logs
-        .get()
-        .into_iter()
-        .map(|line| {
-            let cls = color_for_line(line);
-            view! { <div><span class=cls>{line.to_string()}</span></div> }
+    let (logs, set_logs) = signal(Vec::<String>::new());
+    let (_connected, set_connected) = signal(false);
+    let (clearing, set_clearing) = signal(false);
+
+    leptos::task::spawn_local(async move {
+        let result = crate::api::stream_sse("/api/translator/console-logs/stream", move |data| {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(data) else {
+                return;
+            };
+            match v.get("type").and_then(|t| t.as_str()).unwrap_or("") {
+                "init" | "lines" => {
+                    let key = if v.get("type").and_then(|t| t.as_str()) == Some("init") { "logs" } else { "lines" };
+                    if let Some(arr) = v.get(key).and_then(|a| a.as_array()) {
+                        let lines: Vec<String> = arr.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect();
+                        set_logs.update(|cur| cur.extend(lines));
+                    }
+                }
+                "clear" => set_logs.set(Vec::new()),
+                _ => {}
+            }
         })
-        .collect_view();
-    let empty = logs.get().is_empty();
+        .await;
+        set_connected.set(result.is_ok());
+    });
+
+    let rows = move || {
+        logs.get()
+            .into_iter()
+            .map(|line| {
+                let cls = color_for_line(&line);
+                view! { <div><span class=cls>{line}</span></div> }
+            })
+            .collect_view()
+    };
+    let empty = move || logs.get().is_empty();
+    let on_clear = Callback::new(move |_| {
+        if clearing.get_untracked() {
+            return;
+        }
+        set_clearing.set(true);
+        leptos::task::spawn_local(async move {
+            let _ = crate::api::delete_json("/api/translator/console-logs").await;
+            set_logs.set(Vec::new());
+            set_clearing.set(false);
+        });
+    });
+
     view! {
         <div class="">
             <Card>
                 <div class="flex items-center justify-end px-4 pt-3 pb-2">
-                    // ponytail: Clear asal memanggil DELETE /api/translator/console-logs — disabled/no-op di slice statis, tanpa sukses palsu.
-                    <Btn size=BtnSize::Sm variant=BtnVariant::Outline icon="delete".to_string() disabled=true>"Clear"</Btn>
+                    <Btn size=BtnSize::Sm variant=BtnVariant::Outline icon="delete".to_string() disabled=move || clearing.get() on_click=on_clear>"Clear"</Btn>
                 </div>
                 <div
                     role="log"
                     aria-live="polite"
                     class="bg-surface-2 rounded-b-[14px] p-4 text-xs font-mono h-[calc(100dvh-14rem)] min-h-[280px] overflow-y-auto"
                 >
-                    {empty.then(|| view! { <span class="text-text-muted">"No console logs yet."</span> })}
-                    {(!empty).then(|| view! { <div class="space-y-0.5">{rows}</div> })}
+                    {move || empty().then(|| view! { <span class="text-text-muted">"No console logs yet."</span> })}
+                    {move || (!empty()).then(|| view! { <div class="space-y-0.5">{rows()}</div> })}
                 </div>
             </Card>
         </div>

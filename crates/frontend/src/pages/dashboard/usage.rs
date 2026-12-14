@@ -394,17 +394,23 @@ fn chart_from_api(v: &serde_json::Value) -> Option<Vec<ChartPoint>> {
 
 // --- OverviewCards (usage/components/OverviewCards.vue) ---
 #[component]
-fn OverviewCards() -> impl IntoView {
-    let cards: Vec<(&'static str, String, &'static str)> = vec![
-        ("Total Requests", fmt_int(12480), "text-text-main"),
-        ("Total Input Tokens", fmt_int(8432000), "text-primary"),
-        ("Cached Tokens", fmt_int(2104900), "text-info"),
-        ("Output Tokens", fmt_int(1987600), "text-success"),
-        ("Est. Cost", format!("~{}", fmt_cost(42.18)), "text-warning"),
-    ];
+fn OverviewCards(
+    #[prop(into)] totals: Signal<(i64, i64, i64, i64, f64)>,
+) -> impl IntoView {
+    // ponytail: totals dari /api/usage/stats nyata; sebelum fetch selesai tampil 0.
+    let cards = move || {
+        let (req, inp, cached, out, cost) = totals.get();
+        vec![
+            ("Total Requests", fmt_int(req), "text-text-main"),
+            ("Total Input Tokens", fmt_int(inp), "text-primary"),
+            ("Cached Tokens", fmt_int(cached), "text-info"),
+            ("Output Tokens", fmt_int(out), "text-success"),
+            ("Est. Cost", format!("~{}", fmt_cost(cost)), "text-warning"),
+        ]
+    };
     view! {
         <div class="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 sm:gap-4">
-            {cards.into_iter().map(move |(label, value, cls)| view! {
+            {move || cards().into_iter().map(move |(label, value, cls)| view! {
                 <Card pad=Pad::None class="flex min-w-0 flex-col items-center text-center gap-1 px-3 py-3 sm:px-4">
                     <span class="text-text-muted text-xs uppercase font-semibold sm:text-sm">{label}</span>
                     <span class=format!("w-full truncate text-lg font-bold tabular-nums xl:text-xl {cls}") title=value.clone()>{value.clone()}</span>
@@ -2098,13 +2104,14 @@ fn UsageOverview(
     #[prop(into)] by_endpoint: Signal<Vec<EndpointStat>>,
     #[prop(into)] recent: Signal<Vec<RecentReq>>,
     #[prop(into)] chart: Signal<Vec<ChartPoint>>,
+    #[prop(optional, into)] totals: Option<Signal<(i64, i64, i64, i64, f64)>>,
     #[prop(optional)] on_sort: Option<Callback<String>>,
 ) -> impl IntoView {
     let (table_view, set_table_view) = signal("model".to_string());
     let (view_mode, set_view_mode) = signal("costs".to_string());
     view! {
         <div class="flex min-w-0 flex-col gap-6">
-            <OverviewCards />
+            <OverviewCards totals=totals.unwrap_or_else(|| Signal::derive(|| (0, 0, 0, 0, 0.0))) />
             <div class="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
                 <ProviderTopology />
                 <RecentRequests recent=recent />
@@ -2149,9 +2156,10 @@ pub fn UsagePage() -> impl IntoView {
     let (by_endpoint, set_by_endpoint) = signal(preview_by_endpoint());
     let (recent, set_recent) = signal(preview_recent());
     let (chart, set_chart) = signal(preview_chart());
+    let (totals, set_totals) = signal((0i64, 0i64, 0i64, 0i64, 0.0f64));
     // ponytail: mount + ganti periode fetch SEQUENTIAL stats lalu chart; gagal satu bagian mempertahankan data lama bagian itu.
-    Effect::new(move |_| {
-        let p = period.get();
+    // ponytail: spawn langsung untuk muat awal — Effect+spawn_local di build ini tidak menyelesaikan update (pola login).
+    let load_usage = move |p: String| {
         leptos::task::spawn_local(async move {
             if let Ok(stats) =
                 crate::api::get_json(&format!("/api/usage/stats?period={p}")).await
@@ -2174,6 +2182,13 @@ pub fn UsagePage() -> impl IntoView {
                 if let Some(v) = recent_from_api(&stats) {
                     set_recent.set(v);
                 }
+                set_totals.set((
+                    stat_i64(&stats, "totalRequests"),
+                    stat_i64(&stats, "totalPromptTokens"),
+                    stat_i64(&stats, "totalCachedTokens"),
+                    stat_i64(&stats, "totalCompletionTokens"),
+                    stat_f64(&stats, "totalCost"),
+                ));
             }
             if let Ok(chart_json) =
                 crate::api::get_json(&format!("/api/usage/chart?period={p}")).await
@@ -2183,6 +2198,14 @@ pub fn UsagePage() -> impl IntoView {
                 }
             }
         });
+    };
+    let load_usage = StoredValue::new(load_usage);
+    load_usage.get_value()("today".to_string());
+    Effect::new(move |_| {
+        let p = period.get();
+        if p != "today" {
+            load_usage.get_value()(p);
+        }
     });
     let _ = PERIODS;
     let tab_options: Vec<(String, String)> = TAB_OPTIONS
@@ -2223,6 +2246,7 @@ pub fn UsagePage() -> impl IntoView {
                     by_endpoint=by_endpoint
                     recent=recent
                     chart=chart
+                    totals=totals
                     on_sort=Callback::new(move |field: String| {
                         // ponytail: toggleSort asal menulis URL; static preview -> state lokal saja.
                         if sort_by.get() == field {

@@ -314,18 +314,12 @@ pub fn Header(
     // ponytail: salinan view (Copy) agar tangkapan spawn tidak merusak Fn pada <Show>.
     let (v_display_name, v_login_method) = (display_name, login_method);
 
-    let status_fired = RwSignal::new(false);
-    Effect::new(move |_| {
-        if status_fired.get_untracked() {
-            return;
+    // ponytail: spawn langsung — Effect+spawn_local membatalkan future di build ini.
+    leptos::task::spawn_local(async move {
+        if let Ok(v) = crate::api::get_json("/api/auth/status").await {
+            display_name.set(v["displayName"].as_str().unwrap_or("").to_string());
+            login_method.set(v["loginMethod"].as_str().unwrap_or("").to_string());
         }
-        status_fired.set(true);
-        leptos::task::spawn_local(async move {
-            if let Ok(v) = crate::api::get_json("/api/auth/status").await {
-                display_name.set(v["displayName"].as_str().unwrap_or("").to_string());
-                login_method.set(v["loginMethod"].as_str().unwrap_or("").to_string());
-            }
-        });
     });
 
     // ponytail: logout POST /api/auth/logout nyata lalu navigasi /login apa pun hasilnya.
