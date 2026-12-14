@@ -2,7 +2,7 @@
 <script setup>
 import Card from "@/shared/components/Card.vue";
 
-defineProps({
+const props = defineProps({
   tool: { type: Object, default: () => ({}) },
 });
 </script>
@@ -14,8 +14,8 @@ defineProps({
         <div class="flex items-center gap-3">
           <div class="size-8 flex items-center justify-center shrink-0">
             <img
-              :src="tool.image"
-              :alt="tool.name"
+              :src="props.tool.image"
+              :alt="props.tool.name"
               width="32"
               height="32"
               class="size-8 object-contain rounded-lg"
@@ -26,10 +26,10 @@ defineProps({
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-2">
-              <h3 class="font-medium text-sm">{{ tool.name }}</h3>
+              <h3 class="font-medium text-sm">{{ props.tool.name }}</h3>
               <span class="px-1.5 py-0.5 text-[10px] font-medium bg-purple-500/10 text-purple-600 dark:text-purple-400 rounded-full">MITM</span>
             </div>
-            <p class="text-xs text-text-muted truncate">{{ tool.description }}</p>
+            <p class="text-xs text-text-muted truncate">{{ props.tool.description }}</p>
           </div>
         </div>
         <span class="material-symbols-outlined text-text-muted text-[20px]">chevron_right</span>

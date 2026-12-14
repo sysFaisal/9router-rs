@@ -7,7 +7,7 @@ import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import Button from "./Button.vue";
 import ConfirmModal from "./ConfirmModal.vue";
 
-const APP_CONFIG = { name: "9Router Proxy", version: "0.6.2" };
+const APP_CONFIG = { name: "9Router Proxy", version: "0.5.123" };
 const UPDATER_CONFIG = {
   installCmdLatest: "npm i -g 9router@latest --prefer-online",
   shutdownCountdownSec: 3,

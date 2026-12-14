@@ -413,6 +413,11 @@ pub fn router(state: AppState) -> Router {
         Router::new().fallback_service(
             ServeDir::new("crates/frontend/dist").fallback(ServeFile::new("crates/frontend/dist/index.html")),
         )
+    } else if Path::new("vue-dist/index.html").exists() {
+        // ponytail: branch main9 (Vue). Utamakan vue-dist di sini bila crates/frontend/dist tidak ada; di main urutan ini dibalik lewat keberadaan soubor Leptos.
+        Router::new().fallback_service(
+            ServeDir::new("vue-dist").fallback(ServeFile::new("vue-dist/index.html")),
+        )
     } else if Path::new("dist/index.html").exists() {
         Router::new().fallback_service(
             ServeDir::new("dist").fallback(ServeFile::new("dist/index.html")),

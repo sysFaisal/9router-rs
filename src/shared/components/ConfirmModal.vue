@@ -3,7 +3,7 @@
 import Modal from "./Modal.vue";
 import Button from "./Button.vue";
 
-defineProps({
+const props = defineProps({
   isOpen: { type: Boolean, default: false },
   title: { type: String, default: "Confirm" },
   message: { type: String, default: undefined },
@@ -22,10 +22,10 @@ function onClose() {
 
 <template>
   <Modal :is-open="isOpen" :title="title" size="sm" @close="onClose">
-    <p class="text-text-muted">{{ message }}</p>
+    <p class="text-text-muted">{{ props.message }}</p>
     <template #footer>
-      <Button variant="ghost" :disabled="loading" @click="onClose">{{ cancelText }}</Button>
-      <Button :variant="variant" :loading="loading" @click="emit('confirm')">{{ confirmText }}</Button>
+      <Button variant="ghost" :disabled="props.loading" @click="onClose">{{ cancelText }}</Button>
+      <Button :variant="props.variant" :loading="props.loading" @click="emit('confirm')">{{ props.confirmText }}</Button>
     </template>
   </Modal>
 </template>

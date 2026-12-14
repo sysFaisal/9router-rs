@@ -38,7 +38,7 @@ const label = computed(() => `Switch to ${isDark.value ? "light" : "dark"} mode`
     @click="toggleTheme"
   >
     <span
-      :class="cn('material-symbols-outlined', variant === 'card' && 'transition-transform duration-300 group-hover:rotate-12')"
+      :class="cn('material-symbols-outlined', props.variant === 'card' && 'transition-transform duration-300 group-hover:rotate-12')"
       style="font-size: 18px"
     >
       {{ isDark ? "light_mode" : "dark_mode" }}

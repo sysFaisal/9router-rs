@@ -107,6 +107,7 @@ debug.log
 /target/
 dist/
 node_modules/
+vue-dist/
 .env
 .data/
 *.log
