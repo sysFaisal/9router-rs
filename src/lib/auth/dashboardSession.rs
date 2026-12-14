@@ -545,6 +545,16 @@ fn bcrypt_hash_tail(password: &str, salt: &[u8], cost: u32) -> Option<String> {
     Some(bcrypt_b64_encode(&ct, 31))
 }
 
+/// `bcrypt.hash(password, genSalt(10))` bcryptjs — salt 16 byte dari OS (`getrandom`,
+/// crate sudah ada di Cargo.toml), hasil format `$2b$10$<salt22><hash31>`.
+/// Gagal ambil random → None; pemanggil wajib fail-closed (jangan simpan plaintext).
+pub fn bcrypt_hash(password: &str) -> Option<String> {
+    let mut salt = [0u8; 16];
+    getrandom::fill(&mut salt).ok()?;
+    let tail = bcrypt_hash_tail(password, &salt, 10)?;
+    Some(format!("$2b$10${}{}", bcrypt_b64_encode(&salt, 22), tail))
+}
+
 /// `bcrypt.compare(password, hash)` untuk hash `$2a$/$2b$/$2y$` (bcryptjs).
 /// Gagal parse → false (sama seperti bcryptjs yang melempar; pemanggil
 /// login menerjemahkannya menjadi invalid password).
@@ -648,6 +658,17 @@ mod tests {
         // Format rusak → false, bukan panic
         assert!(!bcrypt_compare("x", "not-a-hash"));
         assert!(!bcrypt_compare("x", "$2z$10$abcdefghijklmnopqrstuuFwMibPVIyV1/Vdxb3PVZCmM4bYxIada"));
+    }
+
+    #[test]
+    fn bcrypt_hash_roundtrip() {
+        let hash = bcrypt_hash("s3cret-baru").expect("hash must succeed");
+        assert!(hash.starts_with("$2b$10$") && hash.len() == 60, "format: {hash}");
+        assert!(bcrypt_compare("s3cret-baru", &hash));
+        assert!(!bcrypt_compare("salah", &hash));
+        // Salt acak: dua hash untuk password sama tidak boleh identik
+        let hash2 = bcrypt_hash("s3cret-baru").expect("hash must succeed");
+        assert_ne!(hash, hash2);
     }
 
     #[test]

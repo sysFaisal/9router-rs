@@ -1,7 +1,8 @@
 //! Port dari 9router `src/app/api/settings/route.js` (1:1).
 
 
-//! ponytail: bcrypt.hash JS (bcryptjs genSalt 10 + hash) belum punya helper publik di dashboardSession Rust (hanya bcrypt_compare + bcrypt_hash_tail privat). PATCH newPassword fail-closed 500 sampai helper hash diekspor koordinator — jangan pura-pura sukses, jangan simpan plaintext.
+//! Password baru di-hash bcrypt cost 10 via `dashboardSession::bcrypt_hash` (salt OS random);
+//! gagal hash → fail-closed 500, tidak pernah menyimpan plaintext.
 use axum::extract::State;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -106,9 +107,15 @@ pub async fn patch(State(state): State<crate::AppState>, Json(body): Json<Value>
                     }
                 }
             }
-            // ponytail: lihat header — fail-closed sampai bcrypt hash diekspor.
-            tracing::error!("[Settings] bcrypt hash helper unavailable; refusing to store plaintext password");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Password hashing unavailable" }))).into_response();
+            let pw = new_password.clone();
+            let hash = match tokio::task::spawn_blocking(move || crate::auth::dashboardSession::bcrypt_hash(&pw)).await {
+                Ok(Some(h)) => h,
+                _ => {
+                    tracing::error!("[Settings] bcrypt hash gagal; menolak menyimpan password");
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Password hashing unavailable" }))).into_response();
+                }
+            };
+            obj.insert("password".into(), json!(hash));
         }
         obj.remove("newPassword");
         obj.remove("currentPassword");
