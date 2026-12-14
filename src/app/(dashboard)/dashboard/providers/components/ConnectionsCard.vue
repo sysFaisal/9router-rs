@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari 9router providers/components/ConnectionsCard.js (+ CooldownTimer/ConnectionRow/AddApiKeyModal inline asal). Fetch connections/proxy/settings asal diganti preview lokal; swap/toggle/proxy/delete/save/strategy asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada sukses palsu). EditConnectionModal/Select shared dipakai langsung; modal Add lokal dipertahankan karena asal adalah AddApiKeyModal inline file ini (bukan shared), hanya <select> proxynya kini Select shared. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
@@ -64,19 +64,106 @@ const confirmState = ref(null);
 const addForm = ref({ name: "", apiKey: "", priority: 1, proxyPoolId: "__none__" });
 const editForm = ref({ name: "", apiKey: "", priority: 1, proxyPoolId: "__none__" });
 
-function swapPriority(i1, i2) {
+async function fetchConnectionsCard() {
+  try {
+    const [connRes, proxyRes, settingsRes] = await Promise.all([
+      fetch("/api/providers", { cache: "no-store", credentials: "same-origin" }),
+      fetch("/api/proxy-pools?isActive=true", { cache: "no-store", credentials: "same-origin" }),
+      fetch("/api/settings", { cache: "no-store", credentials: "same-origin" }),
+    ]);
+    const connData = await connRes.json().catch(() => ({}));
+    const proxyData = await proxyRes.json().catch(() => ({}));
+    const settingsData = settingsRes.ok ? await settingsRes.json().catch(() => ({})) : {};
+    if (connRes.ok && Array.isArray(connData.connections)) {
+      connections.value = connData.connections.filter((c) => c.provider === props.providerId);
+    }
+    if (proxyRes.ok && Array.isArray(proxyData.proxyPools)) proxyPools.value = proxyData.proxyPools;
+    const override = (settingsData.providerStrategies || {})[props.providerId] || {};
+    providerStrategy.value = override.fallbackStrategy || null;
+    providerStickyLimit.value = override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1";
+  } catch { /* ponytail: preview lokal tetap tampil */ }
+}
+onMounted(fetchConnectionsCard);
+async function saveStrategy(strategy, stickyLimit) {
+  try {
+    const res = await fetch("/api/settings", { cache: "no-store", credentials: "same-origin" });
+    const data = res.ok ? await res.json().catch(() => ({})) : {};
+    const current = data.providerStrategies || {};
+    const override = {};
+    if (strategy) override.fallbackStrategy = strategy;
+    if (strategy === "round-robin" && stickyLimit !== "") override.stickyRoundRobinLimit = Number(stickyLimit) || 3;
+    const updated = { ...current };
+    if (Object.keys(override).length === 0) delete updated[props.providerId];
+    else updated[props.providerId] = override;
+    await fetch("/api/settings", { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerStrategies: updated }) });
+  } catch { /* ponytail: state lokal sudah berubah; gagal diam seperti asal */ }
+}
+async function swapPriority(i1, i2) {
   if (i2 < 0 || i2 >= connections.value.length) return;
   const next = [...connections.value];
   [next[i1], next[i2]] = [next[i2], next[i1]];
   connections.value = next.map((c, idx) => ({ ...c, priority: idx + 1 }));
+  try {
+    await Promise.all([
+      fetch(`/api/providers/${encodeURIComponent(next[i1].id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ priority: i1 + 1 }) }),
+      fetch(`/api/providers/${encodeURIComponent(next[i2].id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ priority: i2 + 1 }) }),
+    ]);
+  } catch { await fetchConnectionsCard(); }
 }
-function toggleActive(id, isActive) {
+async function toggleActive(id, isActive) {
+  const snapshot = connections.value;
   connections.value = connections.value.map((c) => (c.id === id ? { ...c, isActive } : c));
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ isActive }) });
+    if (!res.ok) connections.value = snapshot;
+  } catch { connections.value = snapshot; }
 }
-function updateProxy(id, proxyPoolId) {
+async function updateProxy(id, proxyPoolId) {
+  const snapshot = connections.value;
   connections.value = connections.value.map((c) =>
-    c.id === id ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId } } : c,
+    c.id === id ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId: proxyPoolId || null } } : c,
   );
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxyPoolId: proxyPoolId || null }) });
+    if (!res.ok) connections.value = snapshot;
+  } catch { connections.value = snapshot; }
+}
+const validating = ref(false);
+const validationResult = ref(null);
+const savingConn = ref(false);
+const connError = ref("");
+async function handleValidate() {
+  validating.value = true;
+  try {
+    const res = await fetch("/api/providers/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: props.providerId, apiKey: addForm.value.apiKey }) });
+    const data = await res.json().catch(() => ({}));
+    validationResult.value = data.valid ? "success" : "failed";
+  } catch { validationResult.value = "failed"; }
+  finally { validating.value = false; }
+}
+async function handleSaveConnection() {
+  if (!addForm.value.apiKey || savingConn.value) return;
+  savingConn.value = true; connError.value = "";
+  try {
+    const res = await fetch("/api/providers/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: props.providerId, apiKey: addForm.value.apiKey }) });
+    const data = await res.json().catch(() => ({}));
+    validationResult.value = data.valid ? "success" : "failed";
+    const payload = { provider: props.providerId, name: addForm.value.name, apiKey: addForm.value.apiKey, priority: addForm.value.priority };
+    if (addForm.value.proxyPoolId && addForm.value.proxyPoolId !== "__none__") payload.proxyPoolId = addForm.value.proxyPoolId;
+    const saveRes = await fetch("/api/providers", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    if (saveRes.ok) { showAddModal.value = false; await fetchConnectionsCard(); }
+    else { const b = await saveRes.json().catch(() => ({})); connError.value = b.error || "Failed to save connection"; }
+  } catch { connError.value = "Failed to save connection"; }
+  finally { savingConn.value = false; }
+}
+async function handleUpdateConnection(payload) {
+  const id = selectedConnection.value?.id;
+  if (!id) return;
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    if (res.ok) { showEditModal.value = false; await fetchConnectionsCard(); }
+    else { const b = await res.json().catch(() => ({})); connError.value = b.error || "Failed to update connection"; }
+  } catch { connError.value = "Failed to update connection"; }
 }
 function openEdit(conn) {
   selectedConnection.value = conn;
@@ -88,21 +175,24 @@ function openEdit(conn) {
   };
   showEditModal.value = true;
 }
-// ponytail: delete/save/strategy asal memanggil API -> lokal no-op visual (confirm tetap tampil, tidak ada fetch).
-function noop() {}
+
 function handleDelete(id) {
   confirmState.value = {
     title: "Delete Connection",
     message: "Delete this connection?",
-    onConfirm: () => {
+    onConfirm: async () => {
       confirmState.value = null;
-      connections.value = connections.value.filter((c) => c.id !== id);
+      try {
+        const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
+        if (res.ok) connections.value = connections.value.filter((c) => c.id !== id);
+      } catch { /* ponytail: gagal diam seperti asal */ }
     },
   };
 }
 function onRoundRobinToggle(enabled) {
   providerStrategy.value = enabled ? "round-robin" : null;
   if (enabled && !providerStickyLimit.value) providerStickyLimit.value = "1";
+  saveStrategy(providerStrategy.value, providerStickyLimit.value);
 }
 function statusVariant(conn) {
   return getConnectionStatusVariant(conn.isActive, conn.testStatus);
@@ -224,19 +314,21 @@ void hasProxyPools;
         <Input label="API Key" type="password" :model-value="addForm.apiKey" class-name="flex-1" @update:model-value="addForm.apiKey = $event" />
         <div class="pt-6">
           <!-- ponytail: Check/Save asal memanggil API; static preview -> disabled no-op. -->
-          <Button variant="secondary" disabled>Check</Button>
+          <Button variant="secondary" :disabled="validating" @click="handleValidate">{{ validating ? "Checking..." : "Check" }}</Button>
         </div>
       </div>
       <Input label="Priority" type="number" :model-value="addForm.priority" @update:model-value="addForm.priority = Number.parseInt($event) || 1" />
       <Select id="connections-card-add-proxy" label="Proxy Pool" :value="addForm.proxyPoolId" :options="[{ value: '__none__', label: 'None' }, ...proxyPools.map((pool) => ({ value: pool.id, label: pool.name }))]" @change="(v) => (addForm.proxyPoolId = v)" />
       <div class="flex gap-2">
-        <Button full-width disabled>Save</Button>
+        <p v-if="validationResult" class="text-xs" :class="validationResult === 'success' ? 'text-green-600' : 'text-red-500'">{{ validationResult === "success" ? "Valid" : "Invalid" }}</p>
+        <p v-if="connError" class="text-xs text-red-500 break-words">{{ connError }}</p>
+        <Button full-width :disabled="savingConn || !addForm.apiKey" @click="handleSaveConnection">{{ savingConn ? "Saving..." : "Save" }}</Button>
         <Button variant="ghost" full-width @click="showAddModal = false">Cancel</Button>
       </div>
     </div>
   </Modal>
 
-  <EditConnectionModal :is-open="showEditModal" :connection="selectedConnection" :proxy-pools="proxyPools" :on-save="noop" :on-close="() => (showEditModal = false)" @close="showEditModal = false" @update:is-open="(v) => (showEditModal = v)" />
+  <EditConnectionModal :is-open="showEditModal" :connection="selectedConnection" :proxy-pools="proxyPools" :on-save="handleUpdateConnection" :on-close="() => (showEditModal = false)" @close="showEditModal = false" @update:is-open="(v) => (showEditModal = v)" />
 
   <ConfirmModal
     :is-open="!!confirmState"

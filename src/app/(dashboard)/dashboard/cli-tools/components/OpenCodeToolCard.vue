@@ -164,8 +164,23 @@ const modelGroups = computed(() =>
   })),
 );
 
-// ponytail: penyimpanan model asal mem-POST endpoint opencode-settings saat modal ditutup — dibuat no-op lokal di slice statis.
-function noopSaveModels() {}
+async function saveModels(models) {
+  try {
+    const validActiveModel = models.includes(activeModel.value) ? activeModel.value : (models[0] || "");
+    await fetch("/api/cli-tools/opencode-settings", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        baseUrl: getEffectiveBaseUrl.value,
+        apiKey: keyToUse.value,
+        models,
+        activeModel: validActiveModel,
+        subagentModel: subagentModel.value,
+      }),
+    });
+  } catch { /* ponytail: gagal diam seperti asal (console.log saja) */ }
+}
 
 function onChipClick(model) {
   // ponytail: clear active model asal mem-PATCH endpoint opencode-settings — dibuat state lokal di slice statis.
@@ -193,7 +208,7 @@ function pickPreviewModel(model) {
 }
 function closeAddModelModal() {
   modalOpen.value = false;
-  noopSaveModels();
+  saveModels([...selectedModels.value]);
 }
 
 const manualConfigs = computed(() => {

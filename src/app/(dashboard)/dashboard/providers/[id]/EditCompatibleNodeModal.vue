@@ -39,8 +39,29 @@ watch(
   { immediate: true },
 );
 
-// ponytail: validate/save API asal dibuat no-op visual.
-function noop() {}
+const validating = ref(false);
+const saving = ref(false);
+const saveError = ref("");
+async function handleCheck() {
+  if (validating.value) return;
+  validating.value = true; validationResult.value = null;
+  try {
+    const res = await fetch("/api/provider-nodes/validate", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ baseUrl: formData.value.baseUrl, apiKey: checkKey.value, type: props.isAnthropic ? "anthropic-compatible" : "openai-compatible", modelId: checkModelId.value.trim() || undefined }) });
+    const data = await res.json().catch(() => ({}));
+    validationResult.value = data.valid ? "success" : "failed";
+  } catch { validationResult.value = "failed"; }
+  finally { validating.value = false; }
+}
+async function handleSave() {
+  if (saving.value) return;
+  saving.value = true; saveError.value = "";
+  try {
+    const payload = { name: formData.value.name, prefix: formData.value.prefix, baseUrl: formData.value.baseUrl };
+    if (!props.isAnthropic) payload.apiType = formData.value.apiType;
+    await props.onSave(payload);
+  } catch (err) { saveError.value = err?.message || "Save failed"; }
+  finally { saving.value = false; }
+}
 </script>
 
 <template>
@@ -89,7 +110,7 @@ function noop() {}
         />
         <div class="pt-6">
           <!-- ponytail: Check asal memanggil API validate; static preview -> disabled no-op. -->
-          <Button variant="secondary" disabled @click="noop">
+          <Button variant="secondary" :disabled="validating" @click="handleCheck">
             Check
           </Button>
         </div>
@@ -106,8 +127,9 @@ function noop() {}
       </Badge>
       <div class="flex gap-2">
         <!-- ponytail: Save asal memperbarui node via API; static preview -> disabled no-op. -->
-        <Button full-width disabled @click="noop">
-          Save
+        <p v-if="saveError" class="text-xs text-red-500 break-words">{{ saveError }}</p>
+        <Button full-width :disabled="saving" @click="handleSave">
+          {{ saving ? "Saving..." : "Save" }}
         </Button>
         <Button variant="ghost" full-width @click="onClose">
           Cancel

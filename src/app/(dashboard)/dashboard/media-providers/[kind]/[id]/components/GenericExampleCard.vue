@@ -212,8 +212,38 @@ function hideImg(e) {
 function showImg(e) {
   e.currentTarget.style.display = "block";
 }
-// ponytail: Run asal memanggil API media (termasuk streaming/binary) -> disabled no-op pada static preview; klik tidak menjalankan apa pun.
-function noopRun() {}
+const running = ref(false);
+const resultText = ref("");
+const binaryImageUrl = ref("");
+async function handleRun() {
+  if (!input.value.trim() || !modelFull.value || running.value) return;
+  running.value = true; error.value = ""; resultText.value = "";
+  if (binaryImageUrl.value) { try { URL.revokeObjectURL(binaryImageUrl.value); } catch {} binaryImageUrl.value = ""; }
+  const start = Date.now();
+  try {
+    const headers = { "Content-Type": "application/json" };
+    if (apiKey.value) headers["Authorization"] = `Bearer ${apiKey.value}`;
+    if (pinnedConnectionId.value) headers["x-connection-id"] = pinnedConnectionId.value;
+    if (useStreaming.value) headers["Accept"] = "text/event-stream";
+    const body = { ...requestBody.value, model: modelFull.value };
+    const res = await fetch(`/api${apiPathWithQuery.value}`, { method: (kindConfig.value?.method || "POST"), credentials: "same-origin", headers, body: JSON.stringify(body) });
+    const latencyMs = Date.now() - start;
+    if (!res.ok) { const d = await res.json().catch(() => ({})); error.value = d?.error?.message || d?.error || `HTTP ${res.status}`; return; }
+    const ctype = res.headers.get("content-type") || "";
+    if (ctype.startsWith("image/")) { const blob = await res.blob(); binaryImageUrl.value = URL.createObjectURL(blob); resultText.value = `⚡ ${latencyMs}ms`; return; }
+    if (useStreaming.value && ctype.includes("text/event-stream") && res.body) {
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let text = "";
+      for (;;) { const { done, value } = await reader.read(); if (done) break; text += decoder.decode(value, { stream: true }); }
+      resultText.value = `${text.slice(0, 4000)}\n\n⚡ ${latencyMs}ms`;
+      return;
+    }
+    const data = await res.json().catch(() => ({}));
+    resultText.value = `${JSON.stringify(data, null, 2)}\n\n⚡ ${latencyMs}ms`;
+  } catch (err) { error.value = err?.message || "Network error"; }
+  finally { running.value = false; }
+}
 </script>
 
 <template>
@@ -478,9 +508,9 @@ function noopRun() {}
             <!-- ponytail: tombol Run asal memanggil API media (termasuk streaming/binary) -> disabled no-op pada static preview. -->
             <button
               type="button"
-              disabled
+              :disabled="running"
               class="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              @click="noopRun"
+              @click="handleRun"
             >
               <span class="material-symbols-outlined text-[14px]">play_arrow</span>
               Run
@@ -491,6 +521,8 @@ function noopRun() {}
       </div>
 
       <p v-if="error" class="text-xs text-red-500 break-words">{{ error }}</p>
+      <img v-if="binaryImageUrl" :src="binaryImageUrl" alt="result" class="max-w-full rounded-lg" />
+      <pre v-if="resultText" class="text-xs font-mono bg-sidebar rounded-lg px-3 py-2.5 overflow-x-auto whitespace-pre-wrap break-all">{{ resultText }}</pre>
 
       <div>
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">

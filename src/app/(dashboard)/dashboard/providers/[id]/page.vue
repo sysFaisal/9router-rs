@@ -500,8 +500,6 @@ function autoPingFor(conn) {
   };
 }
 
-// --- local-only handlers (origin API actions -> no-op / local state) ---
-function noop() {}
 function triggerOAuthConnection() {
   if (providerId.value === "antigravity") { showAgRiskModal.value = true; return; }
   if (providerId.value === "xiaomi-mimo") { showXiaomiMimoModal.value = true; return; }
@@ -565,19 +563,27 @@ async function handleUpdateConnectionStatus(id, isActive) {
     connections.value = snapshot;
   }
 }
-function handleUpdateProxy(connId, proxyPoolId) {
+async function handleUpdateProxy(connId, proxyPoolId) {
+  const snapshot = connections.value;
   connections.value = connections.value.map((c) =>
     c.id === connId ? { ...c, providerSpecificData: { ...c.providerSpecificData, proxyPoolId: proxyPoolId || null } } : c,
   );
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(connId)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxyPoolId: proxyPoolId || null }) });
+    if (!res.ok) connections.value = snapshot;
+  } catch { connections.value = snapshot; }
 }
 function openEdit(conn) { selectedConnection.value = conn; showEditModal.value = true; }
 function handleDelete(id) {
   confirmState.value = {
     title: "Delete Connection",
     message: "Delete this connection?",
-    onConfirm: () => {
+    onConfirm: async () => {
       confirmState.value = null;
-      connections.value = connections.value.filter((c) => c.id !== id);
+      try {
+        const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
+        if (res.ok) connections.value = connections.value.filter((c) => c.id !== id);
+      } catch { /* ponytail: gagal diam seperti asal */ }
     },
   };
 }
@@ -627,10 +633,159 @@ function onRoundRobinToggle(enabled) {
   providerStrategy.value = enabled ? "round-robin" : null;
   if (enabled && !providerStickyLimit.value) providerStickyLimit.value = "1";
 }
-function handleTestModel(modelId) { void modelId; }
-// ponytail: test-model asal memanggil API -> tidak ada hasil/status palsu yang ditampilkan; tombol hanya no-op lokal.
-function handleRunOneByOneTest() { void noop; }
-function handleStopOneByOneTest() { void noop; }
+const stopOneByOneRef = { current: false };
+async function fetchAliasesPage() {
+  try {
+    const res = await fetch("/api/models/alias", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    modelAliases.value = data.aliases || {};
+  } catch { /* ponytail: gagal fetch pertahankan state lokal */ }
+}
+async function fetchCustomModelsPage() {
+  try {
+    const res = await fetch("/api/models/custom", { cache: "no-store", credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    customModels.value = Array.isArray(data.models) ? data.models : [];
+  } catch { /* ponytail: gagal fetch pertahankan state lokal */ }
+}
+async function handleDeleteAliasPage(alias) {
+  try {
+    const res = await fetch(`/api/models/alias?alias=${encodeURIComponent(alias)}`, { method: "DELETE", credentials: "same-origin" });
+    if (res.ok) await fetchAliasesPage();
+  } catch { /* ponytail: gagal diam seperti asal */ }
+}
+async function handleAddCustomModelPage(modelId, type = "llm", providerAliasOverride = providerStorageAlias.value, caps, transport) {
+  const res = await fetch("/api/models/custom", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerAlias: providerAliasOverride, id: modelId, type, ...(caps ? { caps } : {}), ...(transport ? { transport } : {}) }) });
+  if (res.ok) { await fetchCustomModelsPage(); window.dispatchEvent(new CustomEvent("customModelChanged")); }
+  else { const data = await res.json().catch(() => ({})); throw new Error(data.error || "Failed to add custom model"); }
+}
+async function handleDeleteCustomModelPage(modelId, type = "llm", providerAliasOverride = providerStorageAlias.value) {
+  try {
+    const params = new URLSearchParams({ providerAlias: providerAliasOverride, id: modelId, type });
+    const res = await fetch(`/api/models/custom?${params}`, { method: "DELETE", credentials: "same-origin" });
+    if (res.ok) { await fetchCustomModelsPage(); window.dispatchEvent(new CustomEvent("customModelChanged")); }
+  } catch { /* ponytail: gagal diam seperti asal */ }
+}
+async function handleSaveCustomFromModal(cleanId, type, caps, transport) {
+  await handleAddCustomModelPage(cleanId, type, providerStorageAlias.value, caps, transport);
+  showAddCustomModel.value = false;
+}
+async function handleUpdateConnectionPage(payload) {
+  const id = selectedConnection.value?.id;
+  if (!id) return;
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    if (res.ok) { showEditModal.value = false; await fetchDetailConnections(); }
+    else { const data = await res.json().catch(() => ({})); modelsTestError.value = data.error || "Failed to update connection"; }
+  } catch { modelsTestError.value = "Failed to update connection"; }
+}
+async function handleUpdateNodePage(payload) {
+  try {
+    const res = await fetch(`/api/provider-nodes/${encodeURIComponent(String(providerId.value))}`, { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { showEditNodeModal.value = false; await fetchDetailConnections(); }
+    else modelsTestError.value = data.error || "Failed to update provider node";
+  } catch { modelsTestError.value = "Failed to update provider node"; }
+}
+async function handleTestModel(modelId) {
+  if (testingModelIds.value.has(modelId)) return;
+  testingModelIds.value = new Set(testingModelIds.value).add(modelId);
+  try {
+    const res = await fetch("/api/models/test", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: `${providerStorageAlias.value}/${modelId}` }) });
+    const data = await res.json().catch(() => ({}));
+    modelTestResults.value = { ...modelTestResults.value, [modelId]: data.ok ? "ok" : "error" };
+    modelsTestError.value = data.ok ? "" : (data.error || "Model not reachable");
+  } catch { modelTestResults.value = { ...modelTestResults.value, [modelId]: "error" }; modelsTestError.value = "Network error"; }
+  finally { const next = new Set(testingModelIds.value); next.delete(modelId); testingModelIds.value = next; }
+}
+async function handleRunOneByOneTest() {
+  if (oneByOneRunning.value || connections.value.length === 0) return;
+  const queuedState = Object.fromEntries(connections.value.map((c) => [c.id, { state: "queued", error: null }]));
+  stopOneByOneRef.current = false;
+  oneByOneRunning.value = true; oneByOneStopping.value = false; oneByOneCurrentConnectionId.value = null;
+  oneByOneResults.value = queuedState;
+  oneByOneSummary.value = { total: connections.value.length, completed: 0, passed: 0, failed: 0, stopped: false };
+  let passed = 0; let failed = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    for (let index = 0; index < connections.value.length; index += 1) {
+      if (stopOneByOneRef.current) { oneByOneSummary.value = { total: connections.value.length, completed: index, passed, failed, stopped: true }; break; }
+      const connection = connections.value[index];
+      oneByOneCurrentConnectionId.value = connection.id;
+      oneByOneResults.value = { ...oneByOneResults.value, [connection.id]: { state: "testing", error: null } };
+      try {
+        const res = await fetch(`/api/providers/${encodeURIComponent(connection.id)}/test`, { method: "POST", credentials: "same-origin" });
+        const data = await res.json().catch(() => ({}));
+        const valid = !!data.valid;
+        if (valid) passed += 1; else failed += 1;
+        oneByOneResults.value = { ...oneByOneResults.value, [connection.id]: { state: valid ? "success" : "failed", error: valid ? null : (data.error || null) } };
+      } catch (error) {
+        failed += 1;
+        oneByOneResults.value = { ...oneByOneResults.value, [connection.id]: { state: "failed", error: error?.message || "Test failed" } };
+      }
+      oneByOneSummary.value = { total: connections.value.length, completed: index + 1, passed, failed, stopped: false };
+      if (index < connections.value.length - 1) await sleep(300);
+    }
+  } finally {
+    oneByOneCurrentConnectionId.value = null;
+    oneByOneRunning.value = false; oneByOneStopping.value = false;
+  }
+}
+function handleStopOneByOneTest() {
+  if (!oneByOneRunning.value) return;
+  stopOneByOneRef.current = true;
+  oneByOneStopping.value = true;
+}
+async function handleImportQoderModels() {
+  if (importingQoderModels.value) return;
+  const activeConnection = connections.value.find((c) => c.isActive !== false);
+  if (!activeConnection) { window.alert("Please add an active Qoder connection first"); return; }
+  importingQoderModels.value = true;
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(activeConnection.id)}/models`, { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { window.alert(data.error || "Failed to fetch models"); return; }
+    const models = Array.isArray(data.models) ? data.models : [];
+    if (!models.length) { window.alert("No models returned"); return; }
+    for (const model of models) {
+      const id = String(model.id || "").replace(/^(qoder-cn|qoder)\//, "");
+      if (!id) continue;
+      const saved = await fetch("/api/models/custom", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerAlias: providerStorageAlias.value, id, type: "llm", name: model.name || id }) });
+      if (!saved.ok) { const error = await saved.json().catch(() => ({})); throw new Error(error.error || "Failed to save model"); }
+    }
+    await fetchCustomModelsPage();
+    window.dispatchEvent(new CustomEvent("customModelChanged"));
+    window.alert(`Successfully updated ${models.length} models`);
+  } catch (error) { window.alert(`Error fetching models: ${error?.message || error}`); }
+  finally { importingQoderModels.value = false; }
+}
+async function handleImportClineModels() {
+  if (importingClineModels.value) return;
+  const activeConnection = connections.value.find((c) => c.isActive !== false);
+  if (!activeConnection) { window.alert("Please add an active Cline connection first"); return; }
+  importingClineModels.value = true;
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(activeConnection.id)}/models`, { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { window.alert(data.error || "Failed to fetch models"); return; }
+    const models = Array.isArray(data.models) ? data.models : [];
+    if (!models.length) { window.alert("No models returned"); return; }
+    let importedCount = 0;
+    for (const model of models) {
+      const modelId = model.id || model.name;
+      if (!modelId) continue;
+      const alreadyExists = customModels.value.some((e) => e.providerAlias === providerStorageAlias.value && e.id === modelId && (e.kind || e.type || "llm") === "llm") || Object.values(modelAliases.value).includes(`${providerStorageAlias.value}/${modelId}`);
+      if (alreadyExists) continue;
+      await handleAddCustomModelPage(modelId, "llm", providerStorageAlias.value);
+      importedCount += 1;
+    }
+    if (importedCount === 0) window.alert("All models already exist, no new models added");
+    else window.alert(`Successfully added ${importedCount} models`);
+  } catch (error) { window.alert(`Error fetching models: ${error?.message || error}`); }
+  finally { importingClineModels.value = false; }
+}
 function postDisabled(ids) {
   return fetch("/api/models/disabled", {
     method: "POST",
@@ -804,7 +959,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
               Delete Selected ({{ selectedConnectionIds.length }})
             </Button>
             <!-- ponytail: Test One-by-One asal memanggil API test per connection; static preview -> disabled no-op (tidak ada hasil palsu). -->
-            <Button size="sm" variant="secondary" icon="sync" disabled @click="handleRunOneByOneTest">
+            <Button size="sm" variant="secondary" icon="sync" :disabled="oneByOneRunning" @click="handleRunOneByOneTest">
               {{ oneByOneRunning ? "Testing One-by-One..." : "Test One-by-One" }}
             </Button>
             <Button v-if="oneByOneRunning" size="sm" variant="ghost" icon="stop" :disabled="oneByOneStopping" @click="handleStopOneByOneTest">
@@ -845,8 +1000,8 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
             <Button size="sm" icon="key" @click="triggerApiKeyConnection">{{ apiKeyConnectionLabel }}</Button>
           </template>
           <template v-else>
-            <WebLoginButton v-if="!isCompatible && WEB_LOGIN_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="noop" />
-            <MinimaxLeaseButton v-if="!isCompatible && MCODE_LEASE_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="noop" />
+            <WebLoginButton v-if="!isCompatible && WEB_LOGIN_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="fetchDetailConnections" />
+            <MinimaxLeaseButton v-if="!isCompatible && MCODE_LEASE_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="fetchDetailConnections" />
             <Button v-if="!isCompatible && providerId === 'iflow'" size="sm" icon="cookie" variant="secondary" @click="showIFlowCookieModal = true">Cookie</Button>
             <Button v-if="providerId === 'codex'" size="sm" icon="playlist_add" variant="secondary" @click="showBulkImportCodex = true">Bulk Add</Button>
             <Button v-if="providerId === 'grok-cli'" size="sm" icon="playlist_add" variant="secondary" @click="showBulkImportGrokCli = true">Bulk Add</Button>
@@ -913,8 +1068,8 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         </div>
 
         <div v-if="!isCompatible" class="mt-4 grid grid-cols-1 gap-2 sm:flex">
-          <WebLoginButton v-if="WEB_LOGIN_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="noop" />
-          <MinimaxLeaseButton v-if="MCODE_LEASE_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="noop" />
+          <WebLoginButton v-if="WEB_LOGIN_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="fetchDetailConnections" />
+          <MinimaxLeaseButton v-if="MCODE_LEASE_PROVIDERS.has(providerId)" :provider-id="providerId" :on-connected="fetchDetailConnections" />
           <Button v-if="providerId === 'iflow'" size="sm" icon="cookie" variant="secondary" title="Add connection using browser cookie" class-name="w-full sm:w-auto" @click="showIFlowCookieModal = true">Cookie</Button>
           <Button v-if="providerId === 'codex'" size="sm" icon="playlist_add" variant="secondary" title="Bulk import codex accounts from JSON" class-name="w-full sm:w-auto" @click="showBulkImportCodex = true">Bulk Add</Button>
           <Button v-if="providerId === 'grok-cli'" size="sm" icon="playlist_add" variant="secondary" title="Bulk import Grok CLI accounts from JSON" class-name="w-full sm:w-auto" @click="showBulkImportGrokCli = true">Bulk Add</Button>
@@ -965,9 +1120,9 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         :custom-models="customModels"
         :copied="copied"
         :on-copy="copy"
-        :on-delete-alias="noop"
-        :on-add-custom-model="noop"
-        :on-delete-custom-model="noop"
+        :on-delete-alias="handleDeleteAliasPage"
+        :on-add-custom-model="(modelId) => handleAddCustomModelPage(modelId, 'llm', providerStorageAlias)"
+        :on-delete-custom-model="(modelId) => handleDeleteCustomModelPage(modelId, 'llm', providerStorageAlias)"
         :connections="connections"
         :is-anthropic="isAnthropicCompatible"
       />
@@ -980,7 +1135,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
           :full-model="`${providerDisplayAlias}/${model.id}`"
           :copied="copied"
           :on-copy="copy"
-          :on-delete-alias="noop"
+          :on-delete-alias="handleDeleteAliasPage"
           :test-status="modelTestResults[model.id]"
           :on-test="connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined"
           :is-testing="testingModelIds.has(model.id)"
@@ -996,7 +1151,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
           :full-model="`${providerDisplayAlias}/${model.id}`"
           :copied="copied"
           :on-copy="copy"
-          :on-delete-alias="noop"
+          :on-delete-alias="handleDeleteAliasPage"
           :test-status="modelTestResults[model.id]"
           :on-test="connections.length > 0 || isFreeNoAuth ? () => handleTestModel(model.id) : undefined"
           :is-testing="testingModelIds.has(model.id)"
@@ -1019,9 +1174,8 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         <button
           v-if="(providerId === 'qoder' || providerId === 'qoder-cn') && connections.some((c) => c.isActive !== false)"
           type="button"
-          disabled
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
-          @click="noop"
+          @click="handleImportQoderModels"
         >
           <span class="material-symbols-outlined text-sm" :style="importingQoderModels ? { animation: 'spin 1s linear infinite' } : undefined">
             {{ importingQoderModels ? "progress_activity" : "download" }}
@@ -1031,9 +1185,8 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         <button
           v-if="(providerId === 'cline' || providerId === 'clinepass') && connections.some((c) => c.isActive !== false)"
           type="button"
-          disabled
           class="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-blue-500/40 px-3 py-2 text-xs text-blue-600 dark:text-blue-400 transition-colors hover:border-blue-500 hover:bg-blue-500/5 sm:w-auto disabled:opacity-50 disabled:cursor-not-allowed"
-          @click="noop"
+          @click="handleImportClineModels"
         >
           <span class="material-symbols-outlined text-sm" :style="importingClineModels ? { animation: 'spin 1s linear infinite' } : undefined">
             {{ importingClineModels ? "progress_activity" : "download" }}
@@ -1048,10 +1201,9 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
               v-for="m in suggestedNotAdded"
               :key="m.id"
               type="button"
-              disabled
               class="flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-black/10 dark:border-white/10 text-xs text-text-muted hover:text-primary hover:border-primary/40 hover:bg-primary/5 transition-colors"
               :title="`${m.name} · ${m.contextLength ? `${(m.contextLength / 1000).toFixed(0)}k ctx` : ''}`"
-              @click="noop"
+              @click="handleAddCustomModelPage(m.id, 'llm', providerStorageAlias)"
             >
               <span class="material-symbols-outlined text-[13px]">add</span>
               {{ String(m.id).split("/").pop() }}
@@ -1125,9 +1277,9 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
     <GitLabAuthModal v-else-if="providerId === 'gitlab'" :is-open="showOAuthModal" :provider-info="providerInfo || undefined" :on-success="handleOAuthSuccess" :on-close="closeOAuthModal" @close="closeOAuthModal" @success="handleOAuthSuccess" @update:is-open="(v) => (showOAuthModal = v)" />
     <OAuthModal v-else :is-open="showOAuthModal" :provider="providerId" :provider-info="providerInfo || undefined" :reconnect-connection-id="reconnectConnectionId || undefined" :on-success="handleOAuthSuccess" :on-close="closeOAuthModal" @close="closeOAuthModal" @success="handleOAuthSuccess" @update:is-open="(v) => (showOAuthModal = v)" />
 
-    <XiaomiMimoAuthModal :is-open="showXiaomiMimoModal" :on-success="noop" :on-close="() => (showXiaomiMimoModal = false)" @close="showXiaomiMimoModal = false" @update:is-open="(v) => (showXiaomiMimoModal = v)" />
+    <XiaomiMimoAuthModal :is-open="showXiaomiMimoModal" :on-success="handleOAuthSuccess" :on-close="() => (showXiaomiMimoModal = false)" @close="showXiaomiMimoModal = false" @update:is-open="(v) => (showXiaomiMimoModal = v)" />
 
-    <IFlowCookieModal v-if="providerId === 'iflow'" :is-open="showIFlowCookieModal" :on-success="noop" :on-close="() => (showIFlowCookieModal = false)" @close="showIFlowCookieModal = false" @update:is-open="(v) => (showIFlowCookieModal = v)" />
+    <IFlowCookieModal v-if="providerId === 'iflow'" :is-open="showIFlowCookieModal" :on-success="handleOAuthSuccess" :on-close="() => (showIFlowCookieModal = false)" @close="showIFlowCookieModal = false" @update:is-open="(v) => (showIFlowCookieModal = v)" />
 
     <AddApiKeyModal
       :is-open="showAddApiKeyModal"
@@ -1146,13 +1298,13 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
       :on-close="() => { addConnectionError = ''; showAddApiKeyModal = false; }"
     />
 
-    <EditConnectionModal :is-open="showEditModal" :connection="selectedConnection" :proxy-pools="proxyPools" :on-save="noop" :on-close="() => (showEditModal = false)" :on-reconnect="supportsReconnect ? handleReconnect : undefined" @close="showEditModal = false" @update:is-open="(v) => (showEditModal = v)" />
+    <EditConnectionModal :is-open="showEditModal" :connection="selectedConnection" :proxy-pools="proxyPools" :on-save="handleUpdateConnectionPage" :on-close="() => (showEditModal = false)" :on-reconnect="supportsReconnect ? handleReconnect : undefined" @close="showEditModal = false" @update:is-open="(v) => (showEditModal = v)" />
 
     <EditCompatibleNodeModal
       v-if="isCompatible"
       :is-open="showEditNodeModal"
       :node="providerNode"
-      :on-save="noop"
+      :on-save="handleUpdateNodePage"
       :on-close="() => (showEditNodeModal = false)"
       :is-anthropic="isAnthropicCompatible"
     />
@@ -1162,12 +1314,12 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
       :is-open="showAddCustomModel"
       :provider-alias="providerStorageAlias"
       :provider-display-alias="providerDisplayAlias"
-      :on-save="noop"
+      :on-save="handleSaveCustomFromModal"
       :on-close="() => (showAddCustomModel = false)"
     />
 
-    <BulkImportCodexModal v-if="providerId === 'codex'" :is-open="showBulkImportCodex" :on-close="() => (showBulkImportCodex = false)" :on-success="noop" />
-    <BulkImportGrokCliModal v-if="providerId === 'grok-cli'" :is-open="showBulkImportGrokCli" :on-close="() => (showBulkImportGrokCli = false)" :on-success="noop" />
+    <BulkImportCodexModal v-if="providerId === 'codex'" :is-open="showBulkImportCodex" :on-close="() => (showBulkImportCodex = false)" :on-success="fetchDetailConnections" />
+    <BulkImportGrokCliModal v-if="providerId === 'grok-cli'" :is-open="showBulkImportGrokCli" :on-close="() => (showBulkImportGrokCli = false)" :on-success="fetchDetailConnections" />
 
     <AutoPingScheduleModal
       v-if="scheduleConnection"

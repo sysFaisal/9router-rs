@@ -171,8 +171,22 @@ async function handleToggleProvider(providerId, newActive) {
   }
 }
 
-// ponytail: Create Combo asal membuat combo lewat API lalu membuka detailnya; static preview -> tombol disabled no-op, tidak ada navigasi atau sukses palsu.
-function noop() {}
+const createBusy = ref(false);
+const pageError = ref("");
+async function handleCreateCombo() {
+  if (createBusy.value) return;
+  const base = COMBO_BASE_NAMES[kind.value] || `${kind.value}-combo`;
+  createBusy.value = true; pageError.value = "";
+  try {
+    let name = base; let i = 1;
+    const existing = new Set(combos.value.map((c) => c.name));
+    while (existing.has(name)) { name = `${base}-${i++}`; }
+    const res = await fetch("/api/combos", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, models: [], kind: kind.value }) });
+    if (res.ok) { const created = await res.json().catch(() => ({})); router.push(`/dashboard/media-providers/combo/${created.id}`); }
+    else { const err = await res.json().catch(() => ({})); pageError.value = err.error || "Failed to create combo"; }
+  } catch { pageError.value = "Failed to create combo"; }
+  finally { createBusy.value = false; }
+}
 
 function openCustomEmbedding() {
   showAddCustomEmbedding.value = true;
@@ -217,8 +231,9 @@ const allProviders = computed(() => [
 
 <template>
   <div class="flex flex-col gap-6">
+    <p v-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
     <div v-if="isEmbedding || supportsCombo" class="flex items-center justify-end gap-2">
-      <Button v-if="supportsCombo" size="sm" icon="add" disabled @click="noop">Create Combo</Button>
+      <Button v-if="supportsCombo" size="sm" icon="add" :disabled="createBusy" @click="handleCreateCombo">Create Combo</Button>
       <Button v-if="isEmbedding" size="sm" icon="add" @click="openCustomEmbedding">Add Custom Embedding</Button>
     </div>
 

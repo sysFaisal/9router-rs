@@ -181,7 +181,6 @@ async function handleDeleteCustom() {
     deleteBusy.value = false;
   }
 }
-function noopAction() {}
 </script>
 
 <template>

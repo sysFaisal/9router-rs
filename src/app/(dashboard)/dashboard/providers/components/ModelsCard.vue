@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari 9router providers/components/ModelsCard.js (+ ModelRow/AddCustomModelModal inline asal di file ini). Fetch alias/custom/test asal diganti preview lokal; add/delete/test/set-alias asal memanggil API -> disabled/no-op lokal (tidak ada fetch, tidak ada sukses palsu); copy lokal dipertahankan. ModelRow inline asal dirender lokal setara di file ini; ModelRow.vue [id] adalah port ModelRow.js store yang berbeda (onDisable/caps/thinkingSuffix). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -90,7 +90,7 @@ const builtInModels = computed(() => {
 
 // Custom models for this provider + kind, dedupe vs built-in (ported from asal)
 const myCustomModels = computed(() =>
-  previewCustomModels.value.filter(
+  (liveCustomModels.value ?? previewCustomModels.value).filter(
     (m) =>
       m.providerAlias === providerAlias.value &&
       getModelKind(m, "llm") === effectiveType.value &&
@@ -116,8 +116,47 @@ const displayModels = computed(() => {
   return models.map((model) => (names.has(model.id) ? { ...model, name: names.get(model.id) } : model));
 });
 
-// ponytail: set/delete alias, add/delete custom, test model asal memanggil API -> disabled/no-op lokal; tidak ada fetch, tidak ada sukses palsu.
-function noop() {}
+const liveCustomModels = ref(null);
+async function fetchData() {
+  try {
+    const [aliasRes, customRes] = await Promise.all([
+      fetch("/api/models/alias", { credentials: "same-origin" }),
+      fetch("/api/models/custom", { cache: "no-store", credentials: "same-origin" }),
+    ]);
+    const customData = await customRes.json().catch(() => ({}));
+    if (customRes.ok && Array.isArray(customData.models)) liveCustomModels.value = customData.models;
+    await aliasRes.json().catch(() => ({}));
+  } catch { /* ponytail: preview lokal tetap tampil */ }
+}
+onMounted(fetchData);
+async function handleTestModel(modelId) {
+  if (testingModelId.value) return;
+  testingModelId.value = modelId;
+  try {
+    const res = await fetch("/api/models/test", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: `${providerAlias.value}/${modelId}`, kind: props.kindFilter }) });
+    const data = await res.json().catch(() => ({}));
+    modelTestResults.value = { ...modelTestResults.value, [modelId]: data.ok ? "ok" : "error" };
+    testError.value = data.ok ? "" : (data.error || "Model not reachable");
+  } catch { modelTestResults.value = { ...modelTestResults.value, [modelId]: "error" }; testError.value = "Network error"; }
+  finally { testingModelId.value = null; }
+}
+async function handleAddCustomModel() {
+  const id = customModelId.value.trim();
+  if (!id) return;
+  try {
+    const res = await fetch("/api/models/custom", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerAlias: providerAlias.value, id, type: effectiveType.value }) });
+    if (res.ok) { showAddCustomModel.value = false; customModelId.value = ""; await fetchData(); window.dispatchEvent(new CustomEvent("customModelChanged")); }
+    else { const data = await res.json().catch(() => ({})); testError.value = data.error || "Failed to add custom model"; }
+  } catch { testError.value = "Failed to add custom model"; }
+}
+async function handleDeleteCustomModel(model) {
+  try {
+    const params = new URLSearchParams({ providerAlias: providerAlias.value, id: model.id, type: getModelKind(model, effectiveType.value) || effectiveType.value });
+    const res = await fetch(`/api/models/custom?${params}`, { method: "DELETE", credentials: "same-origin" });
+    if (res.ok) { await fetchData(); window.dispatchEvent(new CustomEvent("customModelChanged")); }
+    else { const data = await res.json().catch(() => ({})); testError.value = data.error || "Failed to delete custom model"; }
+  } catch { testError.value = "Failed to delete custom model"; }
+}
 </script>
 
 <template>
@@ -155,9 +194,8 @@ function noop() {}
             <button
               type="button"
               :aria-label="`Test ${providerAlias}/${model.id}`"
-              disabled
-              :class="`p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-opacity ${testingModelId === model.id ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'}`"
-              @click="noop"
+               :class="`p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-opacity ${testingModelId === model.id ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'}`"
+              @click="handleTestModel(model.id)"
             >
               <span
                 class="material-symbols-outlined text-sm"
@@ -210,9 +248,8 @@ function noop() {}
             <button
               type="button"
               :aria-label="`Test ${providerAlias}/${model.id}`"
-              disabled
-              :class="`p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-opacity ${testingModelId === model.id ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'}`"
-              @click="noop"
+               :class="`p-0.5 hover:bg-sidebar rounded text-text-muted hover:text-primary transition-opacity ${testingModelId === model.id ? 'opacity-100' : 'opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100'}`"
+              @click="handleTestModel(model.id)"
             >
               <span
                 class="material-symbols-outlined text-sm"
@@ -240,10 +277,9 @@ function noop() {}
           <button
             type="button"
             :aria-label="`Remove ${providerAlias}/${model.id}`"
-            disabled
             class="p-0.5 hover:bg-red-500/10 rounded text-text-muted hover:text-red-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity ml-auto"
             title="Remove custom model"
-            @click="noop"
+            @click="handleDeleteCustomModel(model)"
           >
             <span class="material-symbols-outlined text-sm">close</span>
           </button>
@@ -272,12 +308,12 @@ function noop() {}
           class="w-full px-3 py-2 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
           placeholder="e.g. tts-1-hd"
           @input="customModelId = $event.target.value"
-          @keydown.enter="noop"
+          @keydown.enter="handleAddCustomModel"
         />
       </div>
       <div class="flex gap-2">
         <!-- ponytail: save custom model asal memanggil API -> disabled no-op; tidak ada fetch, tidak ada sukses palsu. -->
-        <Button full-width disabled @click="noop">Add</Button>
+        <Button full-width :disabled="!customModelId.trim()" @click="handleAddCustomModel">Add</Button>
         <Button variant="ghost" full-width @click="showAddCustomModel = false">Cancel</Button>
       </div>
     </div>

@@ -34,6 +34,9 @@ const allowedParams = computed(() => (Array.isArray(selectedModelObj.value?.para
 const responseFormats = computed(() => selectedModelObj.value?.responseFormats || ["json", "text", "srt", "verbose_json", "vtt"]);
 
 const audioFileName = ref("");
+const audioFile = ref(null);
+const running = ref(false);
+const result = ref(null);
 const language = ref("");
 const prompt = ref("");
 const responseFormat = ref("json");
@@ -62,10 +65,35 @@ const resultStr = `{\n  "text": "Hello world..."\n}`;
 
 function onAudioChange(e) {
   const file = e.target.files?.[0];
+  audioFile.value = file || null;
   audioFileName.value = file ? file.name : "";
 }
-// ponytail: Run asal memanggil API transcriptions (upload file) -> disabled no-op pada static preview; klik tidak menjalankan apa pun.
-function noopRun() {}
+async function handleRun() {
+  if (!audioFile.value || !modelFull.value || running.value) return;
+  running.value = true; error.value = ""; result.value = null;
+  const start = Date.now();
+  try {
+    const fd = new FormData();
+    fd.append("file", audioFile.value);
+    fd.append("model", modelFull.value);
+    if (allowedParams.value.includes("language") && language.value) fd.append("language", language.value);
+    if (allowedParams.value.includes("response_format")) fd.append("response_format", responseFormat.value);
+    if (allowedParams.value.includes("temperature") && temperature.value) fd.append("temperature", temperature.value);
+    if (allowedParams.value.includes("prompt") && prompt.value) fd.append("prompt", prompt.value);
+    if (allowedParams.value.includes("timestamps_granularity") && granularity.value) fd.append("timestamps_granularity", granularity.value);
+    if (allowedParams.value.includes("tag_audio_events") && tagAudioEvents.value) fd.append("tag_audio_events", "true");
+    if (allowedParams.value.includes("diarize") && diarize.value) fd.append("diarize", "true");
+    if (allowedParams.value.includes("num_speakers") && !diarize.value && numSpeakers.value) fd.append("num_speakers", numSpeakers.value);
+    const headers = {};
+    if (apiKey.value) headers["Authorization"] = `Bearer ${apiKey.value}`;
+    const res = await fetch("/api/v1/audio/transcriptions", { method: "POST", credentials: "same-origin", headers, body: fd });
+    const latencyMs = Date.now() - start;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { error.value = data?.error?.message || data?.error || `HTTP ${res.status}`; return; }
+    result.value = { data, latencyMs };
+  } catch (err) { error.value = err?.message || "Network error"; }
+  finally { running.value = false; }
+}
 </script>
 
 <template>
@@ -250,9 +278,9 @@ function noopRun() {}
             <!-- ponytail: tombol Run asal memanggil API transcriptions (upload file) -> disabled no-op pada static preview. -->
             <button
               type="button"
-              disabled
+              :disabled="running || !audioFile"
               class="flex w-full sm:w-auto items-center justify-center gap-1.5 px-3 py-1 rounded-lg bg-[#e56a4a] text-white text-xs font-medium hover:bg-[#c24a2f] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              @click="noopRun"
+              @click="handleRun"
             >
               <span class="material-symbols-outlined text-[14px]">play_arrow</span>
               Run
@@ -263,6 +291,7 @@ function noopRun() {}
       </div>
 
       <p v-if="error" class="text-xs text-red-500 break-words">{{ error }}</p>
+      <pre v-if="result" class="text-xs font-mono bg-sidebar rounded-lg px-3 py-2.5 overflow-x-auto whitespace-pre-wrap break-all">{{ JSON.stringify(result.data, null, 2) }}\n\n⚡ {{ result.latencyMs }}ms</pre>
 
       <div>
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mb-1.5">

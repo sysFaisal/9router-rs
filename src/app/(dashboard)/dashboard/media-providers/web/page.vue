@@ -1,7 +1,7 @@
 <!-- ponytail: port dari 9router media-providers/web/page.js mengikuti Leptos media_providers.rs web_mode. Katalog provider tetap konstanta lokal setara (webSearch/webFetch + exa/firecrawl); statistik koneksi dari GET /api/connections nyata dengan fallback konstanta; toggle PUT /api/connections/{id} nyata per connection dengan rollback bila gagal; Create Combo tetap disabled no-op mengikuti Leptos. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
@@ -16,6 +16,9 @@ const previewProviders = [
   { id: "xai", name: "xAI (Grok)", color: "#1DA1F2", textIcon: "XA", serviceKinds: ["llm", "imageToText", "webSearch", "image", "video", "stt", "tts"] },
 ];
 
+const router = useRouter();
+const createBusy = ref("");
+const pageError = ref("");
 const disabledIds = ref([]);
 const connMap = ref(new Map());
 
@@ -95,11 +98,30 @@ async function handleToggle(provider, newActive) {
   }
 }
 
-function noop() {}
+async function handleCreateCombo(kind) {
+  if (createBusy.value) return;
+  const base = kind === "webSearch" ? "web-search-combo" : "web-fetch-combo";
+  createBusy.value = kind; pageError.value = "";
+  try {
+    let names = new Set();
+    try {
+      const listRes = await fetch("/api/combos", { credentials: "same-origin" });
+      const listData = await listRes.json().catch(() => ({}));
+      names = new Set((Array.isArray(listData?.combos) ? listData.combos : []).map((c) => c.name));
+    } catch { /* dedupe dari nama kosong */ }
+    let name = base; let i = 1;
+    while (names.has(name)) { name = `${base}-${i++}`; }
+    const res = await fetch("/api/combos", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, models: [], kind }) });
+    if (res.ok) { const created = await res.json().catch(() => ({})); router.push(`/dashboard/media-providers/combo/${created.id}`); }
+    else { const err = await res.json().catch(() => ({})); pageError.value = err.error || "Failed to create combo"; }
+  } catch { pageError.value = "Failed to create combo"; }
+  finally { createBusy.value = ""; }
+}
 </script>
 
 <template>
   <div class="p-8 space-y-8">
+    <p v-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
     <div class="flex flex-col gap-8">
       <div class="mb-8">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">
@@ -108,7 +130,7 @@ function noop() {}
             <h2 class="text-base font-semibold">Web Search</h2>
             <span class="text-xs text-text-muted">({{ searchProviders.length }} providers · 0 combos)</span>
           </div>
-          <Button size="sm" variant="secondary" icon="add" disabled @click="noop">Create Combo</Button>
+          <Button size="sm" variant="secondary" icon="add" :disabled="!!createBusy" @click="handleCreateCombo('webSearch')">Create Combo</Button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           <div v-for="provider in searchProviders" :key="provider.id" class="group relative">
@@ -148,7 +170,7 @@ function noop() {}
             <h2 class="text-base font-semibold">Web Fetch</h2>
             <span class="text-xs text-text-muted">({{ fetchProviders.length }} providers · 0 combos)</span>
           </div>
-          <Button size="sm" variant="secondary" icon="add" disabled @click="noop">Create Combo</Button>
+          <Button size="sm" variant="secondary" icon="add" :disabled="!!createBusy" @click="handleCreateCombo('webFetch')">Create Combo</Button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           <div v-for="provider in fetchProviders" :key="provider.id" class="group relative">
