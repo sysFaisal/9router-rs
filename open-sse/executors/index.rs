@@ -90,6 +90,13 @@ pub mod github;
 #[path = "zed.rs"]
 pub mod zed;
 
+// AWS constants/credentials/sigv4/eventstream terdaftar sekali di crate root
+// (`open_sse_config_aws_constants`, `open_sse_shared_aws_credentials`,
+// `open_sse_utils_aws_sigv4`, `open_sse_utils_aws_event_stream`).
+
+#[path = "bedrock.rs"]
+pub mod bedrock;
+
 #[path = "trae.rs"]
 pub mod trae;
 
@@ -122,6 +129,7 @@ pub use codebuddy_intl::CodeBuddyIntlExecutor;
 pub use mimo_free::MimoFreeExecutor;
 pub use zed::ZedExecutor;
 pub use github::GithubExecutor;
+pub use bedrock::BedrockExecutor;
 pub use trae::TraeExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
@@ -154,6 +162,10 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "mmf",
     "github",
     "zed",
+    "bedrock",
+    "br",
+    "bedrock-xai",
+    "brx",
     "trae",
 ];
 
@@ -210,6 +222,14 @@ pub enum Executor {
     Github(GithubExecutor),
     /// `new ZedExecutor()` (index.js: `zed`).
     Zed(ZedExecutor),
+    /// `new BedrockExecutor("bedrock")` (index.js: `bedrock`).
+    Bedrock(BedrockExecutor),
+    /// `new BedrockExecutor()` default `"bedrock"` (index.js alias `br`).
+    BedrockAlias(BedrockExecutor),
+    /// `new BedrockExecutor("bedrock-xai")` (index.js: `bedrock-xai`).
+    BedrockXai(BedrockExecutor),
+    /// `new BedrockExecutor("bedrock-xai")` (index.js alias `brx`).
+    BedrockXaiAlias(BedrockExecutor),
     /// `new TraeExecutor()` (index.js: `trae`).
     Trae(TraeExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
@@ -242,6 +262,10 @@ impl Executor {
             Executor::MimoFreeAlias(e) => e.get_provider(),
             Executor::Github(e) => e.get_provider(),
             Executor::Zed(e) => e.get_provider(),
+            Executor::Bedrock(e) => e.get_provider(),
+            Executor::BedrockAlias(e) => e.get_provider(),
+            Executor::BedrockXai(e) => e.get_provider(),
+            Executor::BedrockXaiAlias(e) => e.get_provider(),
             Executor::Trae(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }

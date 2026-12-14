@@ -67,6 +67,14 @@ pub mod open_sse_utils_stream_helpers;
 pub mod open_sse_providers_shared;
 #[path = "../open-sse/shared/zedAuth.rs"]
 pub mod open_sse_shared_zed_auth;
+#[path = "../open-sse/config/awsConstants.rs"]
+pub mod open_sse_config_aws_constants;
+#[path = "../open-sse/shared/awsCredentials.rs"]
+pub mod open_sse_shared_aws_credentials;
+#[path = "../open-sse/utils/awsSigv4.rs"]
+pub mod open_sse_utils_aws_sigv4;
+#[path = "../open-sse/utils/awsEventStream.rs"]
+pub mod open_sse_utils_aws_event_stream;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
 
