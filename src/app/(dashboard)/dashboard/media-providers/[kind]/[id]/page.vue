@@ -1,6 +1,7 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Static display only: provider/koneksi asal dari konstanta/API diganti preview lokal kecil bernama preview*; tombol Edit/Delete asal memanggil API -> disabled no-op; AddCustomEmbeddingModal/ProviderInfoCard/NoAuthProxyCard shared dipakai langsung; save asal via API -> hanya state lokal/no-op di slice statis. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Katalog provider tetap konstanta lokal (backend tidak punya route katalog media-providers selain voices); Connections transport kini dari GET /api/connections nyata dengan fallback konstanta lokal (ConnectionsCard shared di folder providers milik worker lain masih preview lokal, jadi daftar koneksi nyata dirender lokal di sini mengikuti Leptos); opsi proxy pool dari GET /api/proxy-pools; tombol Delete custom node kini DELETE /api/provider-nodes/{id} nyata lalu navigasi kembali ke kind; tombol API lain tetap disabled/no-op mengikuti Leptos. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
+import { useRouter } from "vue-router";
 import { RouterLink, useRoute } from "vue-router";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
@@ -108,12 +109,78 @@ const providerInfoConfig = computed(() => {
 // ponytail: kondisi asal menampilkan ProviderInfoCard hanya bila ada config; static preview menampilkan kartu untuk semua provider non-custom memakai previewSearchViaChatConfig sebagai fallback config.
 const showProviderInfo = computed(() => !isCustom.value);
 
-// NoAuthProxyCard shared dipakai langsung (di bawah); asal menyimpan via API settings; static preview -> hanya state lokal proxyPoolId/rotateStrategy.
+// NoAuthProxyCard shared dipakai langsung (di bawah). ponytail: Leptos referensi juga hanya state lokal proxyPoolId/rotateStrategy di halaman ini (penyimpanan proxy ada di halaman proxy-pools); opsi pool kini dari GET /api/proxy-pools nyata, fallback previewProxyPools.
 const showEditCustomEmbedding = ref(false);
 const proxyPoolId = ref(NONE_PROXY_POOL_VALUE);
 const rotateStrategy = ref("none");
+const proxyPools = ref(previewProxyPools);
+const detailConnections = ref(null);
+const deleteBusy = ref(false);
+const deleteError = ref("");
+const router = useRouter();
 
-// ponytail: tombol Edit header membuka AddCustomEmbeddingModal shared (di bawah); tombol Delete asal memanggil API provider-nodes -> disabled no-op pada static preview.
+function isNonEmptyValue(v) {
+  if (v === null || v === undefined) return false;
+  if (typeof v === "string") return v.trim() !== "";
+  if (typeof v === "boolean") return v;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "object") return Object.keys(v).length > 0;
+  return true;
+}
+
+async function loadProxyPools() {
+  try {
+    const res = await fetch("/api/proxy-pools", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data?.proxyPools)) {
+      proxyPools.value = data.proxyPools
+        .filter((p) => p && typeof p.id === "string" && p.id.trim())
+        .map((p) => ({ id: p.id, name: typeof p.name === "string" ? p.name : p.id }));
+    }
+  } catch { /* ponytail: fallback preview */ }
+}
+
+async function loadDetailConnections() {
+  try {
+    const res = await fetch("/api/connections", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!Array.isArray(data)) return;
+    const pid = String(route.params.id || "");
+    const mapped = [];
+    for (const v of data) {
+      const provider = typeof v?.provider === "string" ? v.provider.trim() : "";
+      const id = typeof v?.id === "string" ? v.id.trim() : "";
+      if (provider !== pid || !id) continue;
+      const ts = typeof v.testStatus === "string" ? v.testStatus.toLowerCase() : "";
+      const status = isNonEmptyValue(v.lastError) || isNonEmptyValue(v.errorCode) || ts === "error" || ts === "expired" || ts === "unavailable" ? "error" : "active";
+      mapped.push({ id, status, isActive: v.isActive !== false });
+    }
+    detailConnections.value = mapped;
+  } catch { /* ponytail: fallback teks statis */ }
+}
+onMounted(() => { loadProxyPools(); loadDetailConnections(); });
+
+// ponytail: Delete custom node kini nyata (Leptos masih disabled di slice statis).
+async function handleDeleteCustom() {
+  if (deleteBusy.value) return;
+  deleteBusy.value = true;
+  deleteError.value = "";
+  try {
+    const res = await fetch(`/api/provider-nodes/${encodeURIComponent(String(route.params.id || ""))}`, { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      deleteError.value = typeof body?.error === "string" && body.error.trim() ? body.error : "Permintaan gagal. Silakan coba lagi.";
+      return;
+    }
+    router.push(`/dashboard/media-providers/${routeKind.value}`);
+  } catch {
+    deleteError.value = "Tidak dapat terhubung ke server.";
+  } finally {
+    deleteBusy.value = false;
+  }
+}
 function noopAction() {}
 </script>
 
@@ -160,8 +227,7 @@ function noopAction() {}
         </div>
         <div v-if="isCustom" class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
           <Button size="sm" variant="secondary" icon="edit" @click="showEditCustomEmbedding = true">Edit</Button>
-          <!-- ponytail: tombol Delete asal memanggil API provider-nodes -> disabled no-op pada static preview. -->
-          <Button size="sm" variant="secondary" icon="delete" disabled @click="noopAction">Delete</Button>
+          <Button size="sm" variant="secondary" icon="delete" :disabled="deleteBusy" @click="handleDeleteCustom">Delete</Button>
         </div>
       </div>
     </div>
@@ -191,10 +257,25 @@ function noopAction() {}
       </a>
     </div>
 
-    <NoAuthProxyCard v-if="!isCustom && provider.noAuth" :provider-id="routeId" :proxy-pools="previewProxyPools" :proxy-pool-id="proxyPoolId" :rotate-strategy="rotateStrategy" @update:proxy-pool-id="(v) => (proxyPoolId = v)" @update:rotate-strategy="(v) => (rotateStrategy = v)" />
+    <p v-if="deleteError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ deleteError }}</p>
+
+    <NoAuthProxyCard v-if="!isCustom && provider.noAuth" :provider-id="routeId" :proxy-pools="proxyPools" :proxy-pool-id="proxyPoolId" :rotate-strategy="rotateStrategy" @update:proxy-pool-id="(v) => (proxyPoolId = v)" @update:rotate-strategy="(v) => (rotateStrategy = v)" />
     <Card v-else-if="routeKind === 'stt' && previewOauthProviderIds.includes(routeId)">
       <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
       <RouterLink :to="`/dashboard/providers/${routeId}`" class="text-primary hover:underline">Manage OAuth connections →</RouterLink>
+    </Card>
+    <!-- ponytail: ConnectionsCard shared (folder providers, milik worker lain) masih preview lokal; daftar koneksi nyata dari GET /api/connections dirender lokal mengikuti Leptos. -->
+    <Card v-else-if="detailConnections && detailConnections.length > 0">
+      <h2 class="text-lg font-semibold mb-3">Connections</h2>
+      <div class="flex flex-col gap-2 text-sm">
+        <div v-for="conn in detailConnections" :key="conn.id" class="flex items-center justify-between gap-3">
+          <span class="min-w-0 truncate">{{ conn.id }}</span>
+          <span class="shrink-0 text-xs text-text-muted">{{ conn.status }} · {{ conn.isActive ? "active" : "inactive" }}</span>
+        </div>
+      </div>
+      <div class="mt-3">
+        <RouterLink to="/dashboard/providers" class="text-primary hover:underline text-sm">Open Providers →</RouterLink>
+      </div>
     </Card>
     <ConnectionsCard v-else :provider-id="routeId" :is-oauth="false" :login-provider-id="loginProviderId" />
 

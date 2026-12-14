@@ -1,11 +1,11 @@
-<!-- ponytail: port 1:1 dari 9router settings/pricing/page.js. PricingModal shared belum terport Vue -> modal tabel lokal setara di file ini. Data pricing preview lokal kecil; Save/Reset non-operasional (tidak ada fetch). -->
+<!-- ponytail: port 1:1 dari 9router settings/pricing/page.js. PricingModal shared belum terport Vue -> modal tabel lokal setara di file ini. Data pricing dari GET /api/pricing nyata dengan fallback preview lokal; Save=PATCH /api/pricing, Reset=DELETE /api/pricing (route nyata di src/proxy.rs; POST /api/pricing/reset-all tidak terdaftar di router, jadi tidak dipakai). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback persis bila GET /api/pricing gagal atau bukan object.
 const previewPricing = {
   ce: {
     "deepseek-v4-flash": { input: 0.14, output: 0.28, cached: 0.014, reasoning: 0.28, cache_creation: 0.175 },
@@ -60,12 +60,73 @@ function onPricingInput(provider, model, field, raw) {
   editingPricing.value[provider][model][field] = numValue;
 }
 
-// ponytail: save/reset pricing non-operasional di slice statis — tidak ada fetch, tidak ada sukses palsu.
-function handleSavePricing() {
-  showModal.value = false;
+const apiError = ref("");
+const saving = ref(false);
+const resetting = ref(false);
+
+function apiErrorMessage(err, fallbackBody) {
+  if (fallbackBody && typeof fallbackBody.error === "string" && fallbackBody.error.trim()) return fallbackBody.error;
+  return err?.message || "Permintaan gagal. Silakan coba lagi.";
 }
-function handleResetPricing() {
-  // ponytail: reset pricing non-operasional.
+
+async function loadPricing() {
+  try {
+    const res = await fetch("/api/pricing", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      currentPricing.value = data;
+      editingPricing.value = JSON.parse(JSON.stringify(data));
+    }
+  } catch {
+    // ponytail: preview lokal tetap tampil.
+  }
+}
+onMounted(loadPricing);
+
+async function handleSavePricing() {
+  if (saving.value || resetting.value) return;
+  saving.value = true;
+  apiError.value = "";
+  try {
+    const res = await fetch("/api/pricing", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(editingPricing.value),
+    });
+    if (!res.ok) {
+      let body = null;
+      try { body = await res.json(); } catch { /* abaikan */ }
+      apiError.value = apiErrorMessage(null, body);
+      return;
+    }
+    currentPricing.value = JSON.parse(JSON.stringify(editingPricing.value));
+    showModal.value = false;
+  } catch (err) {
+    apiError.value = apiErrorMessage(err, null);
+  } finally {
+    saving.value = false;
+  }
+}
+async function handleResetPricing() {
+  if (saving.value || resetting.value) return;
+  resetting.value = true;
+  apiError.value = "";
+  try {
+    const res = await fetch("/api/pricing", { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) {
+      let body = null;
+      try { body = await res.json(); } catch { /* abaikan */ }
+      apiError.value = apiErrorMessage(null, body);
+      return;
+    }
+    await loadPricing();
+  } catch (err) {
+    apiError.value = apiErrorMessage(err, null);
+  } finally {
+    resetting.value = false;
+  }
 }
 </script>
 
@@ -182,11 +243,13 @@ function handleResetPricing() {
         </div>
 
         <div v-if="allProviders.length === 0" class="text-center py-8 text-text-muted">No pricing data available</div>
+        <p v-if="apiError" role="alert" class="text-sm text-red-500">{{ apiError }}</p>
       </div>
       <template #footer>
         <button
           type="button"
           class="px-4 py-2 text-sm text-red-700 dark:text-red-400 hover:bg-red-500/10 rounded border border-red-500/20 transition-colors"
+          :disabled="saving || resetting"
           @click="handleResetPricing"
         >Reset to Defaults</button>
         <button
@@ -197,8 +260,9 @@ function handleResetPricing() {
         <button
           type="button"
           class="px-4 py-2 text-sm bg-[#e56a4a] text-white rounded hover:bg-[#c24a2f] transition-colors"
+          :disabled="saving || resetting"
           @click="handleSavePricing"
-        >Save Changes</button>
+        >{{ saving ? "Saving..." : "Save Changes" }}</button>
       </template>
     </Modal>
   </div>

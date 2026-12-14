@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router proxy-pools/page.js. Fetch asal (/api/proxy-pools, test, deploy relay, batch import) diganti konstanta lokal previewProxyPools; handler API dibuat no-op tanpa toast sukses palsu. -->
+<!-- ponytail: port visual 1:1 dari 9router proxy-pools/page.js. Daftar dari GET /api/proxy-pools nyata dengan fallback previewProxyPools; Save=POST/PUT /api/proxy-pools, Delete=DELETE /api/proxy-pools/{id}; test/toggle/bulk/health/batch-import/deploy-relay tetap disabled no-op (backend punya route test/deploy tapi Leptos referensi membiarkannya no-op). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
@@ -77,12 +77,116 @@ const selectedIds = computed(() => visiblePools.value.filter((pool) => selectedP
 const activeCount = computed(() => proxyPools.value.filter((pool) => pool.isActive === true).length);
 const allSelected = computed(() => visiblePools.value.length > 0 && selectedIds.value.length === visiblePools.value.length);
 
-// ponytail: handler API asal (save/delete/test/toggle/bulk/health/deploy/import) dibuat no-op lokal; aktifkan kembali saat endpoint area ini terport.
+// ponytail: handler yang tetap no-op lokal: test/toggle/bulk/health/deploy/import (Leptos referensi proxy_pools.rs juga membiarkannya no-op).
 function noop() {}
+
+const formError = ref("");
+const pageError = ref("");
+const deleteBusy = ref(false);
+
+function apiErrorMessage(err, body) {
+  if (body && typeof body.error === "string" && body.error.trim()) return body.error;
+  if (err) return "Tidak dapat terhubung ke server.";
+  return "Permintaan gagal. Silakan coba lagi.";
+}
+
+// ponytail: boundConnectionCount tidak ada di row API biasa; GET tanpa includeUsage selalu 0 tanpa fabrikasi (Leptos set 0).
+function poolFromApi(v) {
+  if (!v || typeof v.id !== "string" || !v.id.trim()) return null;
+  return {
+    id: v.id,
+    name: typeof v.name === "string" ? v.name : "",
+    proxyUrl: typeof v.proxyUrl === "string" ? v.proxyUrl : "",
+    noProxy: typeof v.noProxy === "string" ? v.noProxy : "",
+    isActive: v.isActive !== false,
+    type: typeof v.type === "string" && v.type.trim() ? v.type.trim() : "http",
+    testStatus: typeof v.testStatus === "string" && v.testStatus.trim() ? v.testStatus : "unknown",
+    lastTestedAt: typeof v.lastTestedAt === "string" ? v.lastTestedAt : null,
+    lastError: typeof v.lastError === "string" ? v.lastError : "",
+    boundConnectionCount: 0,
+  };
+}
+
+async function refetchPools() {
+  try {
+    const res = await fetch("/api/proxy-pools", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const items = Array.isArray(data?.proxyPools) ? data.proxyPools : [];
+    proxyPools.value = items.map(poolFromApi).filter(Boolean);
+  } catch {
+    // ponytail: preview tampil selama/gagal load.
+  }
+}
+onMounted(refetchPools);
+
+async function handleSavePool() {
+  if (saving.value) return;
+  saving.value = true;
+  formError.value = "";
+  const editingId = editingProxyPool.value?.id || "";
+  const body = {
+    name: formData.value.name,
+    proxyUrl: formData.value.proxyUrl,
+    noProxy: formData.value.noProxy,
+    isActive: formData.value.isActive === true,
+    strictProxy: formData.value.strictProxy === true,
+  };
+  try {
+    const res = await fetch(editingId ? `/api/proxy-pools/${encodeURIComponent(editingId)}` : "/api/proxy-pools", {
+      method: editingId ? "PUT" : "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      let parsed = null;
+      try { parsed = await res.json(); } catch { /* abaikan */ }
+      formError.value = apiErrorMessage(null, parsed);
+      return;
+    }
+    closeFormModal();
+    await refetchPools();
+  } catch (err) {
+    formError.value = apiErrorMessage(err, null);
+  } finally {
+    saving.value = false;
+  }
+}
+
+function askDeletePool(pool) {
+  pageError.value = "";
+  confirmState.value = { title: "Confirm", message: `Delete proxy pool "${pool.name}"?`, id: pool.id };
+}
+
+async function handleConfirmDelete() {
+  if (deleteBusy.value) return;
+  const id = confirmState.value?.id;
+  if (!id) return;
+  deleteBusy.value = true;
+  try {
+    const res = await fetch(`/api/proxy-pools/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
+    confirmState.value = null;
+    if (!res.ok) {
+      let parsed = null;
+      try { parsed = await res.json(); } catch { /* abaikan */ }
+      pageError.value = apiErrorMessage(null, parsed);
+      return;
+    }
+    selectedPoolIds.value = selectedPoolIds.value.filter((selectedId) => selectedId !== id);
+    await refetchPools();
+  } catch (err) {
+    confirmState.value = null;
+    pageError.value = apiErrorMessage(err, null);
+  } finally {
+    deleteBusy.value = false;
+  }
+}
 
 function resetForm() {
   editingProxyPool.value = null;
   formData.value = normalizeFormData();
+  formError.value = "";
 }
 
 function openCreateModal() {
@@ -93,6 +197,7 @@ function openCreateModal() {
 function openEditModal(proxyPool) {
   editingProxyPool.value = proxyPool;
   formData.value = normalizeFormData(proxyPool);
+  formError.value = "";
   showFormModal.value = true;
 }
 
@@ -198,6 +303,7 @@ function closeNetlifyModal() {
   </div>
 
   <div v-else class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
+    <p v-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div class="min-w-0">
         <h1 class="text-xl font-semibold sm:text-2xl">Proxy Pools</h1>
@@ -410,8 +516,7 @@ function closeNetlifyModal() {
               type="button"
               class="p-2 rounded hover:bg-red-500/10 text-red-500"
               title="Delete"
-              disabled
-              @click="noop"
+              @click="askDeletePool(pool)"
             >
               <span class="material-symbols-outlined text-[18px]">delete</span>
             </button>
@@ -724,12 +829,13 @@ function closeNetlifyModal() {
           />
         </div>
 
+        <p v-if="formError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ formError }}</p>
+
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          <!-- ponytail: tombol API asal dibuat disabled; handler lokal noop terhubung saat endpoint area ini terport. -->
           <Button
             fullWidth
-            disabled
-            @click="noop"
+            :disabled="saving"
+            @click="handleSavePool"
           >
             {{ saving ? "Saving..." : "Save" }}
           </Button>
@@ -746,8 +852,9 @@ function closeNetlifyModal() {
       :title="confirmState?.title || 'Confirm'"
       :message="confirmState?.message"
       variant="danger"
+      :loading="deleteBusy"
       @close="confirmState = null"
-      @confirm="noop"
+      @confirm="handleConfirmDelete"
     />
   </div>
 </template>
