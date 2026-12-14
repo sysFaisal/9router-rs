@@ -20,3 +20,7 @@ pub mod openai_to_ollama;
 pub mod openai_to_cursor;
 #[path = "antigravity-to-openai.rs"]
 pub mod antigravity_to_openai;
+#[path = "claude-to-kiro.rs"]
+pub mod claude_to_kiro;
+#[path = "openai-to-kiro.rs"]
+pub mod openai_to_kiro;

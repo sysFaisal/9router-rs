@@ -224,6 +224,10 @@ pub fn init_translators() {
     crate::open_sse_translator::request::openai_to_cursor::register_openai_cursor_request();
     crate::open_sse_translator::response::cursor_to_openai::register_cursor_openai_response();
     crate::open_sse_translator::request::antigravity_to_openai::register_antigravity_openai_request();
+    crate::open_sse_translator::request::claude_to_kiro::register_claude_kiro_request();
+    crate::open_sse_translator::request::openai_to_kiro::register_openai_kiro_request();
+    crate::open_sse_translator::response::kiro_to_openai::register_kiro_openai_response();
+    crate::open_sse_translator::response::kiro_to_claude::register_kiro_claude_response();
     register_response_openai_responses();
 }
 

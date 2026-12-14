@@ -19,3 +19,7 @@ pub mod commandcode_to_openai;
 pub mod ollama_to_openai;
 #[path = "cursor-to-openai.rs"]
 pub mod cursor_to_openai;
+#[path = "kiro-to-openai.rs"]
+pub mod kiro_to_openai;
+#[path = "kiro-to-claude.rs"]
+pub mod kiro_to_claude;
