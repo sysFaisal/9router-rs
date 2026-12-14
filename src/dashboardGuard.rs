@@ -11,16 +11,15 @@
 //!   6. `/`               → redirect /dashboard
 //!   7. selain itu        → next
 //!
-//! ponytail: dependensi `@/lib/localDb` (getSettings/validateApiKey),
-//! `@/shared/utils/machineId` (getConsistentMachineId), dan JWT verify
-//! `@/lib/auth/dashboardSession` memakai seam lokal di bawah. Default
-//! fail-closed (settings null, api key tidak valid, JWT dari modul auth
-//! terdaftar bila ada path crate-nya) — koordinator me-wire hook settings
-//! (`set_dashboard_guard_hooks`) ke `crate::db::repos::settings` saat
-//! integrasi. `verifyDashboardAuthToken` dan `hasTrustedPeerHeaders`
-//! memakai modul yang sudah terport di `crate::auth::*` bila terdaftar;
-//! bila tidak, fallback fail-closed di modul ini (tidak pernah mengizinkan
-//! akses hanya karena modul belum ter-wire).
+//! ponytail: dependensi yang sudah terport dipakai langsung —
+//! `crate::auth::dashboardSession::verify_dashboard_auth_token`,
+//! `crate::auth::trustedPeer::has_trusted_peer_headers`, dan
+//! `crate::open_sse_shared_machine_id::get_consistent_machine_id`.
+//! Satu-satunya seam lokal: `getSettings`/`validateApiKey` dari
+//! `@/lib/localDb` yang butuh `&DbPool` repo async (`crate::db::repos::*`),
+//! tidak bisa dipanggil sinkron dari guard tanpa pool — default fail-closed
+//! (settings null, api key tidak valid). Koordinator me-wire hook
+//! `set_dashboard_guard_hooks` ke repo settings/apiKeys saat integrasi.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, OnceLock};
@@ -152,7 +151,10 @@ fn default_hooks() -> DashboardGuardHooks {
     DashboardGuardHooks {
         get_settings: || None,
         validate_api_key: |_| false,
-        get_consistent_machine_id: |_salt| String::new(),
+        // MachineId terported di open-sse/shared (pub mod open_sse_shared_machine_id).
+        get_consistent_machine_id: |salt| {
+            crate::open_sse_shared_machine_id::get_consistent_machine_id(Some(salt))
+        },
         verify_dashboard_auth_token: None,
     }
 }
@@ -199,17 +201,11 @@ fn verify_token_hooked(token: Option<&str>) -> bool {
     }
 }
 
-/// Default `verifyDashboardAuthToken`: pakai modul `crate::auth::dashboardSession`
-/// bila binary mendaftarkannya (path dicoba via seam hook oleh koordinator);
-/// fallback fail-closed di sini — tidak pernah true tanpa verifikasi nyata.
+/// Default `verifyDashboardAuthToken`: modul terported `crate::auth::dashboardSession`
+/// (sudah terdaftar sebagai `pub mod auth` di main.rs oleh koordinator batch auth).
+/// Hook `verify_dashboard_auth_token` di atas tetap mengoverride bila di-wire eksplisit.
 fn verify_dashboard_auth_token_default(token: Option<&str>) -> bool {
-    // ponytail: modul auth terdaftar sebagai `crate::auth` (lib/auth/index.rs:
-    // `pub mod auth`), jadi path ini hidup bila koordinator mendaftarkannya.
-    // Karena deklarasi modul di main.rs di luar owner batch ini, resolusi
-    // dilakukan lewat hook di atas; default di bawah fail-closed supaya
-    // tidak ada jalur sukses palsu.
-    let _ = token;
-    false
+    crate::auth::dashboardSession::verify_dashboard_auth_token(token)
 }
 
 static CACHED_CLI_TOKEN: OnceLock<Mutex<Option<String>>> = OnceLock::new();
@@ -253,16 +249,7 @@ fn has_valid_cli_token(headers: &HeaderMap) -> bool {
 /// `hasTrustedPeerHeaders(request)` — seam ke `crate::auth::trustedPeer`
 /// bila terdaftar; default membaca proof header yang sama persis.
 fn has_trusted_peer_headers(headers: &HeaderMap) -> bool {
-    // Port has_trusted_peer_headers (trustedPeer.js): token env
-    // NINEROUTER_PEER_TOKEN dibandingkan dengan header x-9r-peer-token.
-    let token = match std::env::var("NINEROUTER_PEER_TOKEN") {
-        Ok(t) if !t.is_empty() => t,
-        _ => return false,
-    };
-    match headers.get("x-9r-peer-token") {
-        Some(v) => v.to_str().map(|s| s == token).unwrap_or(false),
-        None => false,
-    }
+    crate::auth::trustedPeer::has_trusted_peer_headers(headers)
 }
 
 fn is_loopback_peer(headers: &HeaderMap) -> bool {
