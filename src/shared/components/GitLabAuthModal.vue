@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/GitLabAuthModal.js. OAuth PKCE asal membuka OAuthModal dan PAT asal mengirim token ke API — keduanya dibuat non-operasional di slice statis: tidak ada OAuth, tidak ada jaringan, tidak ada sukses palsu; form hanya state lokal dan kredensial tidak disimpan/dikirim. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/GitLabAuthModal.js. PAT Connect POST /api/oauth/gitlab/pat (route terdaftar di proxy.rs.rs). OAuth PKCE tetap disabled: tidak ada transport authorize/callback GitLab generik yang aman terdaftar di proxy.rs.rs, jadi tidak ada browser eksternal atau sesi palsu dibuka dari sini. -->
 <script setup>
 import { ref } from "vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -8,7 +8,7 @@ import Input from "@/shared/components/Input.vue";
 const GITLAB_COM = "https://gitlab.com";
 
 function getRedirectUri() {
-  // ponytail: redirect URI asal membaca window.location — di slice statis hanya string contoh lokal, tanpa membuka OAuth.
+  if (typeof window !== "undefined" && window.location?.origin) return `${window.location.origin}/api/oauth/gitlab/callback`;
   return "http://localhost/callback";
 }
 
@@ -50,29 +50,48 @@ function handleClose() {
   emit("close");
 }
 
-// ponytail: OAuth PKCE asal membuka OAuthModal untuk alur authorize — dibuat no-op di slice statis; tidak membuka browser OAuth dan tidak ada sukses palsu.
+// ponytail: Authorize tetap disabled (lihat komentar header); handler hanya validasi lokal dan tidak membuka browser OAuth.
 function handleOAuthStart() {
   if (!clientId.value.trim()) {
     error.value = "Client ID is required";
     return;
   }
   error.value = null;
-  oauthMeta.value = { baseUrl: baseUrl.value.trim() || GITLAB_COM, clientId: clientId.value.trim(), clientSecret: clientSecret.value.trim() };
-  showOAuth.value = true;
 }
 
-// ponytail: PAT asal mengirim token ke API — dibuat disabled no-op di slice statis; handler tidak mengirim token dan tidak menampilkan sukses palsu.
-function handlePATSubmit() {
+async function handlePATSubmit() {
   if (!pat.value.trim()) {
     error.value = "Personal Access Token is required";
     return;
   }
+  if (loading.value) return;
+  loading.value = true;
   error.value = null;
+  try {
+    const res = await fetch("/api/oauth/gitlab/pat", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: pat.value.trim(), baseUrl: baseUrl.value.trim() || GITLAB_COM }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      error.value = data.error || `GitLab PAT connect failed (${res.status})`;
+      return;
+    }
+    props.onSuccess?.(data);
+    emit("success", data);
+    handleClose();
+  } catch {
+    error.value = "GitLab PAT connect failed";
+  } finally {
+    loading.value = false;
+  }
 }
 </script>
 
 <template>
-  <!-- ponytail: OAuthModal shared asal belum terport — sub-modal OAuth tidak dirender; showOAuth hanya state lokal inert (tombol Authorize disabled). -->
+  <!-- ponytail: Authorize disabled karena tidak ada route authorize/callback GitLab yang terdaftar di proxy.rs.rs; PAT adalah satu-satunya jalur yang di-wire di modal ini. -->
   <Modal :is-open="isOpen" title="Connect GitLab Duo" size="lg" @close="handleClose">
     <div class="flex flex-col gap-4">
       <template v-if="!mode">
@@ -119,7 +138,7 @@ function handlePATSubmit() {
         <Input v-model="clientSecret" label="Client Secret (optional for PKCE)" placeholder="Leave empty for public PKCE app" />
         <p v-if="error" class="text-sm text-red-500">{{ error }}</p>
         <div class="flex gap-2">
-          <!-- ponytail: Authorize asal menjalankan OAuth PKCE — dibuat disabled no-op di slice statis. -->
+          <!-- ponytail: disabled — tidak ada endpoint authorize/callback GitLab terdaftar di proxy.rs.rs; jangan membuka browser eksternal dari sini. -->
           <Button full-width disabled @click="handleOAuthStart">
             Authorize
           </Button>
@@ -143,8 +162,7 @@ function handlePATSubmit() {
         <Input v-model="pat" label="Personal Access Token" placeholder="glpat-xxxxxxxxxxxxxxxxxxxx" type="password" autocomplete="off" />
         <p v-if="error" class="text-sm text-red-500">{{ error }}</p>
         <div class="flex gap-2">
-          <!-- ponytail: Connect PAT asal mengirim token ke API — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width disabled :loading="loading" @click="handlePATSubmit">
+          <Button full-width :loading="loading" :disabled="loading" @click="handlePATSubmit">
             Connect
           </Button>
           <Button variant="ghost" full-width @click="mode = null; error = null">

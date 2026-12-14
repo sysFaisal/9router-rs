@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/EmbeddingExampleCard.js. Static display only: tidak ada koneksi API apa pun (kunci/tunnel/model asal dari API diganti konstanta lokal); tombol Run asal memanggil API embeddings -> disabled no-op; Copy hanya menyalin teks curl lokal. Row dari exampleShared.js dirender inline setara. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/EmbeddingExampleCard.js. Run memanggil gateway nyata POST /v1/embeddings (tanpa prefix /api) dengan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (endpoint/tunnel hanya untuk cuplikan); daftar alias/model dan panel Response contoh tetap fallback lokal karena backend tidak punya route katalog media-providers untuk data itu. Row dari exampleShared.js dirender inline setara. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -9,7 +9,7 @@ const props = defineProps({
   customAlias: { type: String, default: undefined },
 });
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk alias, jadi konstanta ini dipertahankan.
 const previewAliases = {
   openai: "openai",
   voyage: "voyage",
@@ -23,9 +23,9 @@ const previewAliases = {
   gemini: "gemini",
   ollama: "ollama",
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal untuk cuplikan curl; fetch Run selalu ke gateway /v1 same-origin.
 const previewEndpoint = "http://localhost:3000";
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk model embedding.
 const previewEmbeddingModels = {
   openai: [{ id: "text-embedding-3-small", name: "Text Embedding 3 Small" }],
   voyage: [{ id: "voyage-3", name: "Voyage 3" }],
@@ -90,7 +90,7 @@ async function handleRun() {
   try {
     const headers = { "Content-Type": "application/json" };
     if (apiKey.value) headers["Authorization"] = `Bearer ${apiKey.value}`;
-    const res = await fetch("/api/v1/embeddings", { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(buildBody.value) });
+    const res = await fetch("/v1/embeddings", { method: "POST", credentials: "same-origin", headers, body: JSON.stringify(buildBody.value) });
     const latencyMs = Date.now() - start;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { error.value = data?.error?.message || data?.error || `HTTP ${res.status}`; return; }
@@ -221,7 +221,7 @@ async function handleRun() {
               <span class="material-symbols-outlined text-[14px]">{{ copiedCurl === 'curl' ? 'check' : 'content_copy' }}</span>
               {{ copiedCurl === 'curl' ? 'Copied' : 'Copy' }}
             </button>
-            <!-- ponytail: tombol Run asal memanggil API embeddings -> disabled no-op pada static preview. -->
+            <!-- ponytail: tombol Run memanggil gateway nyata POST /v1/embeddings. -->
             <button
               type="button"
               :disabled="running"

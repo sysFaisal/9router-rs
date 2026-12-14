@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/BulkImportCodexModal.js. Import asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada token yang disimpan, tidak ada sukses palsu); hanya parse error lokal + buka/tutup modal. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/BulkImportCodexModal.js. Import All POST /api/oauth/codex/bulk-import (route terdaftar di proxy.rs.rs). Token hanya dikirim ke endpoint itu dan tidak pernah ditampilkan/dilog. -->
 <script setup>
 import { ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -22,6 +22,7 @@ const PLACEHOLDER = `[
 const jsonText = ref("");
 const parseError = ref("");
 const result = ref(null);
+const submitting = ref(false);
 
 function handleClose() {
   jsonText.value = "";
@@ -39,8 +40,8 @@ function normalizeToArray(parsed) {
   return null;
 }
 
-// ponytail: import API asal dibuat no-op visual; validasi JSON lokal dipertahankan untuk menampilkan error parse.
-function handleSubmit() {
+async function handleSubmit() {
+  if (submitting.value) return;
   parseError.value = "";
   result.value = null;
   const trimmed = jsonText.value.trim();
@@ -57,8 +58,26 @@ function handleSubmit() {
     parseError.value = "No accounts found in input";
     return;
   }
-  // ponytail: tidak ada import jaringan/token disimpan; hasil tidak ditampilkan sebagai sukses.
-  result.value = null;
+  submitting.value = true;
+  try {
+    const res = await fetch("/api/oauth/codex/bulk-import", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(accounts),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      parseError.value = data.error || `Import failed (${res.status})`;
+      return;
+    }
+    result.value = data;
+    if (data.failed === 0 && data.success > 0) props.onSuccess?.();
+  } catch (err) {
+    parseError.value = err?.message || "Import failed";
+  } finally {
+    submitting.value = false;
+  }
 }
 </script>
 
@@ -84,12 +103,19 @@ function handleSubmit() {
         </div>
       </div>
 
+      <div v-if="result && (result.failed || 0) > 0" class="flex flex-col gap-2">
+        <ul class="rounded border border-accent/20 bg-sidebar/50 p-2 text-xs font-mono max-h-40 overflow-y-auto">
+          <li v-for="item in (result.results || []).filter((r) => !r.ok)" :key="item.index" class="text-red-700 dark:text-red-400">
+            [{{ item.index }}] {{ item.error }}
+          </li>
+        </ul>
+      </div>
+
       <div class="flex gap-2">
-        <!-- ponytail: Import All asal memanggil API bulk-import; static preview -> disabled no-op. -->
-        <Button full-width disabled>
-          Import All
+        <Button full-width :loading="submitting" :disabled="submitting || !jsonText.trim()" @click="handleSubmit">
+          {{ submitting ? "Importing..." : "Import All" }}
         </Button>
-        <Button variant="ghost" full-width @click="handleClose">
+        <Button variant="ghost" full-width :disabled="submitting" @click="handleClose">
           Close
         </Button>
       </div>

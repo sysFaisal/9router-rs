@@ -412,7 +412,7 @@ const manualConfigs = computed(() => {
         </div>
 
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-          <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op lokal di slice statis. -->
+          <!-- ponytail: Apply/Reset nyata memanggil API settings (handler handleApply/handleReset); error server ditampilkan via message. -->
           <Button variant="primary" size="md" :disabled="selectedModels.length === 0" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>

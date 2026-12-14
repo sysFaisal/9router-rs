@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/EditConnectionModal.js. Save/validate/test/reconnect asal memanggil API/OAuth — di slice statis dibuat disabled/no-op (lihat handler di script), tanpa mengirim atau menyimpan kredensial; Cancel/close tetap lokal. Prop proxyPools dipertahankan setara API asal (asal tidak merender UI proxy di modal ini). Helper azureDeployment.js asal disalin lokal karena modul itu belum terport di repo target. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/EditConnectionModal.js. Save POST/PUT nyata ke /api/providers/{id} (route terdaftar di proxy.rs.rs) bila id koneksi tersedia; fallback id dari props.connection bila hook parent tidak meneruskannya. Validate POST /api/providers/validate, Test POST /api/providers/{id}/test. Reconnect diteruskan ke prop onReconnect parent (modal OAuth khusus). Kredensial hanya dikirim ke endpoint tersebut dan tidak pernah ditampilkan/dilog. Prop proxyPools dipertahankan setara API asal (asal tidak merender UI proxy di modal ini). Helper azureDeployment.js asal disalin lokal. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -133,19 +133,143 @@ function handleClose() {
   emit("close");
 }
 
-// ponytail: handleTest asal memanggil endpoint test koneksi — dibuat no-op di slice statis; tombol Test Connection disabled, tanpa sukses palsu.
-function handleTest() {}
+const connectionId = computed(() => props.connection?.id);
+const submitError = ref("");
 
-// ponytail: handleValidate asal mengirim API key ke endpoint validate — dibuat no-op di slice statis; tombol Check disabled, kredensial tidak dikirim dan tidak disimpan.
-function handleValidate() {}
+function buildProviderSpecificData() {
+  const psd = {};
+  if (isAzure.value) {
+    Object.assign(psd, {
+      azureEndpoint: azureData.value.azureEndpoint,
+      deployment: azureData.value.deployment,
+      apiVersion: azureData.value.apiVersion,
+      organization: azureData.value.organization || undefined,
+    });
+    if (azureData.value.deploymentMode === "pool") {
+      psd.deploymentMode = "pool";
+      psd.enabledModels = azurePool.value;
+    } else {
+      psd.deploymentMode = "fixed";
+    }
+  }
+  if (isCloudflareAi.value) Object.assign(psd, { accountId: cloudflareData.value.accountId });
+  if (usesAwsCredentialForm.value) {
+    Object.assign(psd, { profile: awsData.value.profile, region: awsData.value.region, accessKeyId: awsData.value.accessKeyId });
+    if (clearAwsSessionToken.value) psd.sessionToken = null;
+    else if (awsData.value.sessionToken) psd.sessionToken = awsData.value.sessionToken;
+  }
+  if (providerRegions.value && region.value) psd.region = region.value;
+  return Object.keys(psd).length ? psd : undefined;
+}
 
-// ponytail: handleSubmit asal memvalidasi lalu menyimpan perubahan koneksi termasuk kredensial — dibuat no-op di slice statis; tombol Save disabled, tidak ada yang disimpan.
-function handleSubmit() {}
+async function handleTest() {
+  if (!connectionId.value || testing.value) return;
+  testing.value = true;
+  submitError.value = "";
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(connectionId.value)}/test`, { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    testResult.value = data.valid === true ? "success" : "error";
+    if (!res.ok) submitError.value = data.error || `Test failed (${res.status})`;
+    else if (data.valid !== true && data.error) submitError.value = data.error;
+  } catch {
+    testResult.value = "error";
+    submitError.value = "Test failed";
+  } finally {
+    testing.value = false;
+  }
+}
+
+async function handleValidate() {
+  if (validating.value || !props.connection?.provider) return;
+  const keyOrFallback = formData.value.apiKey.trim() || "";
+  validating.value = true;
+  validationResult.value = null;
+  submitError.value = "";
+  try {
+    const body = { provider: props.connection.provider, apiKey: keyOrFallback };
+    const psd = buildProviderSpecificData();
+    if (psd) body.providerSpecificData = psd;
+    const res = await fetch("/api/providers/validate", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      validationResult.value = "error";
+      submitError.value = data.error || `Validation failed (${res.status})`;
+      return;
+    }
+    validationResult.value = data.valid ? "success" : "error";
+    if (!data.valid && data.error) submitError.value = data.error;
+  } catch {
+    validationResult.value = "error";
+    submitError.value = "Validation failed";
+  } finally {
+    validating.value = false;
+  }
+}
+
+async function handleSubmit() {
+  if (saving.value) return;
+  submitError.value = "";
+  const payload = {
+    name: formData.value.name,
+    priority: formData.value.priority,
+  };
+  if (formData.value.apiKey.trim()) payload.apiKey = formData.value.apiKey;
+  const psd = buildProviderSpecificData();
+  if (psd) payload.providerSpecificData = psd;
+
+  if (typeof props.onSave === "function") {
+    saving.value = true;
+    try {
+      await props.onSave(payload, props.connection);
+    } catch (err) {
+      submitError.value = err?.message || "Failed to save connection";
+      return;
+    } finally {
+      saving.value = false;
+    }
+    return;
+  }
+
+  if (!connectionId.value) {
+    submitError.value = "Connection id is required to save";
+    return;
+  }
+  saving.value = true;
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(connectionId.value)}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      submitError.value = data.error || `Failed to save connection (${res.status})`;
+      return;
+    }
+    handleClose();
+  } catch {
+    submitError.value = "Failed to save connection";
+  } finally {
+    saving.value = false;
+  }
+}
+
+function handleReconnect() {
+  props.onReconnect?.(props.connection);
+}
 </script>
 
 <template>
   <Modal v-if="connection" :is-open="isOpen" title="Edit Connection" @close="handleClose">
     <div class="flex flex-col gap-4">
+      <p v-if="submitError" class="text-sm text-red-500 break-words">{{ submitError }}</p>
       <Input
         v-model="formData.name"
         label="Name"
@@ -173,8 +297,7 @@ function handleSubmit() {}
             class-name="flex-1"
           />
           <div class="pt-6">
-            <!-- ponytail: Check asal memvalidasi API key ke API — dibuat disabled/no-op di slice statis; kredensial tidak dikirim. -->
-            <Button variant="secondary" disabled @click="handleValidate">
+            <Button variant="secondary" :loading="validating" :disabled="validating" @click="handleValidate">
               {{ validating ? "Checking..." : "Check" }}
             </Button>
           </div>
@@ -265,12 +388,10 @@ function handleSubmit() {}
       />
 
       <div v-if="!isCompatible && !isAzure && !isCloudflareAi" class="flex items-center gap-3">
-        <!-- ponytail: Test Connection asal memanggil endpoint test — dibuat disabled/no-op di slice statis; tanpa hasil sukses palsu. -->
-        <Button variant="secondary" disabled @click="handleTest">
+        <Button variant="secondary" :loading="testing" :disabled="testing || !connectionId" @click="handleTest">
           {{ testing ? "Testing..." : "Test Connection" }}
         </Button>
-        <!-- ponytail: Reconnect asal menjalankan ulang login OAuth provider — dibuat disabled/no-op di slice statis. -->
-        <Button v-if="isOAuth && onReconnect" variant="secondary" icon="sync" disabled>
+        <Button v-if="isOAuth && onReconnect" variant="secondary" icon="sync" @click="handleReconnect">
           Reconnect
         </Button>
         <Badge v-if="testResult" :variant="testResult === 'success' ? 'success' : 'error'">
@@ -279,8 +400,7 @@ function handleSubmit() {}
       </div>
 
       <div class="flex gap-2">
-        <!-- ponytail: Save asal menyimpan perubahan koneksi termasuk kredensial via callback pemakai/API — dibuat disabled/no-op di slice statis; tidak ada yang disimpan. -->
-        <Button full-width disabled @click="handleSubmit">
+        <Button full-width :loading="saving" :disabled="saving" @click="handleSubmit">
           {{ saving ? "Saving..." : "Save" }}
         </Button>
         <Button variant="ghost" full-width @click="handleClose">Cancel</Button>

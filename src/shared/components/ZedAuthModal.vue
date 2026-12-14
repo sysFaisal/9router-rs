@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/ZedAuthModal.js. Auto-import, browser OAuth via proxy lokal, polling status, dan import/exchange sesi asal semuanya memanggil API/membuka popup — dibuat non-operasional di slice statis: tidak ada jaringan, tidak ada polling, tidak ada buka browser, tidak ada sukses palsu; form hanya state lokal. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/ZedAuthModal.js. Auto-import GET /api/oauth/zed/auto-import dan import sesi/manual callback POST /api/oauth/zed/import (keduanya terdaftar di proxy.rs.rs, callback manual diparse menjadi accessToken+userId lokal). Alur popup browser/polling tidak di-wire: tidak ada window.open/polling dari modal ini. Token hanya dikirim ke endpoint tersebut. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -25,7 +25,7 @@ const copied = ref(null);
 const title = computed(() => `Connect ${props.providerInfo?.name || "Zed"}`);
 const showBrowserUi = computed(() => phase.value === "browser" || phase.value === "error" || phase.value === "ide-found");
 
-// ponytail: salin authUrl asal memakai useCopyToClipboard — di slice statis tanpa jaringan; clipboard hanya dari navigator lokal bila tersedia.
+// ponytail: salin authUrl memakai clipboard navigator lokal; tidak ada jaringan tambahan.
 function copy(text, key) {
   if (navigator?.clipboard?.writeText) {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -39,16 +39,114 @@ function handleClose() {
   emit("close");
 }
 
-// ponytail: import sesi IDE asal mengirim token ke API — dibuat disabled no-op di slice statis; tidak ada jaringan dan tidak ada sukses palsu.
-function importIdeSession(session) {
-  if (!session?.accessToken || !session?.userId) return;
-  error.value = null;
+async function postZedImport(accessToken, userId, systemId) {
+  const body = { accessToken: String(accessToken).trim(), userId: String(userId).trim() };
+  if (systemId) body.systemId = String(systemId).trim();
+  const res = await fetch("/api/oauth/zed/import", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  return { res, data };
 }
 
-// ponytail: Connect asal menukar callback URL ke API — dibuat disabled no-op di slice statis; handler tidak memanggil jaringan dan tidak menampilkan sukses palsu.
-function handleManualCallback() {
-  if (!callbackUrl.value.trim()) return;
+async function importIdeSession(session) {
+  if (!session?.accessToken || !session?.userId || busy.value) return;
+  busy.value = true;
   error.value = null;
+  phase.value = "importing";
+  try {
+    const { res, data } = await postZedImport(session.accessToken, session.userId, session.systemId);
+    if (!res.ok || data.success !== true) {
+      error.value = data.error || `Import failed (${res.status})`;
+      phase.value = "ide-found";
+      return;
+    }
+    phase.value = "success";
+    props.onSuccess?.(data.connection);
+    emit("success", data.connection);
+  } catch {
+    error.value = "Import failed";
+    phase.value = "ide-found";
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function runAutoImport() {
+  phase.value = "booting";
+  error.value = null;
+  try {
+    const res = await fetch("/api/oauth/zed/auto-import", { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (data.found && data.accessToken && data.userId) {
+      ideSession.value = data;
+      phase.value = "ide-found";
+    } else {
+      phase.value = "browser";
+      if (data.error) error.value = null;
+    }
+  } catch {
+    phase.value = "browser";
+  }
+}
+
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) runAutoImport();
+  },
+  { immediate: true },
+);
+
+function parseCallbackParams(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return {};
+  let urlText = text;
+  if (!/^https?:\/\//i.test(urlText)) urlText = `http://localhost/${urlText.replace(/^\?/, "")}`;
+  try {
+    const url = new URL(urlText);
+    return {
+      accessToken: url.searchParams.get("access_token") || url.searchParams.get("accessToken") || "",
+      userId: url.searchParams.get("user_id") || url.searchParams.get("userId") || "",
+    };
+  } catch {
+    const out = {};
+    for (const m of text.matchAll(/[?&](access_token|accessToken|user_id|userId)=([^&#\s]+)/g)) {
+      out[m[1].startsWith("access") ? "accessToken" : "userId"] = decodeURIComponent(m[2]);
+    }
+    return out;
+  }
+}
+
+async function handleManualCallback() {
+  if (busy.value) return;
+  const { accessToken, userId } = parseCallbackParams(callbackUrl.value);
+  if (!accessToken || !userId) {
+    error.value = "Callback URL must contain access_token and user_id";
+    phase.value = "error";
+    return;
+  }
+  busy.value = true;
+  error.value = null;
+  try {
+    const { res, data } = await postZedImport(accessToken, userId);
+    if (!res.ok || data.success !== true) {
+      error.value = data.error || `Connect failed (${res.status})`;
+      phase.value = "error";
+      return;
+    }
+    phase.value = "success";
+    props.onSuccess?.(data.connection);
+    emit("success", data.connection);
+  } catch {
+    error.value = "Connect failed";
+    phase.value = "error";
+  } finally {
+    busy.value = false;
+  }
 }
 </script>
 
@@ -75,8 +173,7 @@ function handleManualCallback() {
             </p>
           </div>
         </div>
-        <!-- ponytail: Import dari Zed IDE asal mengirim sesi ke API — dibuat disabled no-op di slice statis. -->
-        <Button full-width disabled @click="importIdeSession(ideSession)">
+        <Button full-width :loading="busy" :disabled="busy" @click="importIdeSession(ideSession)">
           {{ busy ? "Importing…" : "Import from Zed IDE" }}
         </Button>
       </div>
@@ -87,10 +184,8 @@ function handleManualCallback() {
 
       <template v-if="showBrowserUi">
         <div class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
-          <span class="material-symbols-outlined text-base text-primary animate-spin">
-            progress_activity
-          </span>
-          <span class="text-sm">Waiting for popup authorization…</span>
+          <span class="material-symbols-outlined text-base text-primary">info</span>
+          <span class="text-sm">Sign in to Zed in your browser, then paste the callback URL below.</span>
         </div>
 
         <div class="flex items-center gap-3 my-1">
@@ -110,7 +205,7 @@ function handleManualCallback() {
                 readonly
                 class-name="flex-1 font-mono text-xs"
               />
-              <!-- ponytail: Copy authUrl saja (state lokal, tanpa jaringan); authUrl kosong di slice statis sehingga tombol disabled. -->
+              <!-- ponytail: Copy authUrl saja; authUrl kosong selama authorize belum dimuat sehingga tombol disabled sampai ada URL. -->
               <Button
                 variant="secondary"
                 :icon="copied === 'auth_url' ? 'check' : 'content_copy'"
@@ -140,8 +235,7 @@ function handleManualCallback() {
         </div>
 
         <div class="flex gap-2">
-          <!-- ponytail: Connect asal menukar callback URL ke API — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width disabled @click="handleManualCallback">
+          <Button full-width :loading="busy" :disabled="busy" @click="handleManualCallback">
             {{ busy ? "Connecting…" : "Connect" }}
           </Button>
           <Button variant="ghost" full-width @click="handleClose">

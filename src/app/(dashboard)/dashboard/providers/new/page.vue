@@ -1,23 +1,21 @@
-<!-- ponytail: port 1:1 dari 9router providers/new/page.js. Submit/OAuth asal memanggil API/router -> lokal no-op (tidak ada fetch, tidak ada navigasi sukses palsu); form tetap bisa diisi. Select shared dipakai langsung. -->
+<!-- ponytail: port 1:1 dari 9router providers/new/page.js. Create POST /api/providers (route terdaftar di proxy.rs.rs) lalu navigasi hanya setelah sukses. OAuth connect tetap disabled: tidak ada endpoint connect generik yang aman di proxy.rs.rs (OAuth per-provider memakai modal khusus, bukan tombol generik halaman ini). Katalog provider diambil dari AI_PROVIDERS. -->
 <script setup>
 import { computed, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
 import Input from "@/shared/components/Input.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 import Select from "@/shared/components/Select.vue";
+import { AI_PROVIDERS } from "@/shared/constants/providers.js";
 
-// ponytail: static preview; ganti dengan katalog provider asal saat endpoint area ini terport.
-const previewProviders = [
-  { id: "anthropic", name: "Anthropic", color: "#D97757", icon: "psychology" },
-  { id: "openai", name: "OpenAI", color: "#10A37F", icon: "smart_toy" },
-  { id: "gemini", name: "Gemini", color: "#4285F4", icon: "auto_awesome" },
-  { id: "openrouter", name: "OpenRouter", color: "#F97316", icon: "router" },
-  { id: "groq", name: "Groq", color: "#F55036", icon: "bolt" },
-  { id: "deepseek", name: "DeepSeek", color: "#4D6BFE", icon: "search" },
-];
-const providerOptions = previewProviders.map((p) => ({ value: p.id, label: p.name }));
+const router = useRouter();
+
+// ponytail: registry lokal kosong saat ini, jadi katalog bisa kosong sampai registry terport; tidak ada daftar karangan.
+const previewProviders = Object.values(AI_PROVIDERS)
+  .filter((p) => p.id)
+  .map((p) => ({ id: p.id, name: p.name || p.id, color: p.color || "#888888", icon: p.icon || "smart_toy" }));
+const providerOptions = computed(() => previewProviders.map((p) => ({ value: p.id, label: p.name })));
 const authMethodOptions = [
   { value: "api_key", label: "API Key" },
   { value: "oauth2", label: "OAuth2" },
@@ -39,10 +37,43 @@ function validate() {
   errors.value = newErrors;
   return Object.keys(newErrors).length === 0;
 }
-// ponytail: submit asal memanggil API + navigasi; static preview -> hanya validasi lokal, tanpa fetch/sukses palsu.
-function handleSubmit(event) {
+
+const submitting = ref(false);
+
+async function handleSubmit(event) {
   event.preventDefault();
-  validate();
+  if (submitting.value || !validate()) return;
+  if (formData.value.authMethod === "oauth2") {
+    errors.value = { ...errors.value, submit: "OAuth2 connect is not available on this page; use the provider OAuth flow from its detail page." };
+    return;
+  }
+  submitting.value = true;
+  try {
+    const payload = {
+      provider: formData.value.provider,
+      apiKey: formData.value.apiKey,
+      name: formData.value.displayName || undefined,
+      displayName: formData.value.displayName || undefined,
+      isActive: formData.value.isActive,
+    };
+    const res = await fetch("/api/providers", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      errors.value = { ...errors.value, submit: data.error || `Failed to create provider (${res.status})` };
+      return;
+    }
+    const newId = data.connection?.id || data.connection?.provider || formData.value.provider;
+    await router.push(`/dashboard/providers/${encodeURIComponent(newId)}`);
+  } catch {
+    errors.value = { ...errors.value, submit: "Failed to create provider" };
+  } finally {
+    submitting.value = false;
+  }
 }
 </script>
 
@@ -104,7 +135,7 @@ function handleSubmit(event) {
 
         <div v-if="formData.authMethod === 'oauth2'" class="p-4 rounded-[14px] lg-inset">
           <p class="text-sm text-text-muted mb-4">Connect your account using OAuth2 authentication.</p>
-          <!-- ponytail: OAuth connect asal memicu login provider; static preview -> disabled no-op. -->
+          <!-- ponytail: tidak ada endpoint OAuth connect generik yang aman di proxy.rs.rs; OAuth per-provider berjalan dari modal khusus di halaman detail provider. Create dengan metode ini tidak mengirim POST palsu. -->
           <Button type="button" variant="secondary" icon="link" disabled>
             Connect with OAuth2
           </Button>
@@ -136,9 +167,8 @@ function handleSubmit(event) {
           <RouterLink to="/dashboard/providers" class="flex-1">
             <Button type="button" variant="ghost" full-width>Cancel</Button>
           </RouterLink>
-          <!-- ponytail: Create asal memanggil API provider; static preview -> disabled no-op. -->
-          <Button type="submit" full-width class-name="flex-1" disabled>
-            Create Provider
+          <Button type="submit" full-width class-name="flex-1" :loading="submitting" :disabled="submitting">
+            {{ submitting ? "Creating..." : "Create Provider" }}
           </Button>
         </div>
       </form>

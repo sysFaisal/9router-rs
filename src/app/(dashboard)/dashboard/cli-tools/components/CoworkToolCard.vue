@@ -605,7 +605,7 @@ const manualConfigs = computed(() => {
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-          <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op lokal di slice statis. -->
+          <!-- ponytail: Apply/Reset nyata memanggil API settings (handler handleApply/handleReset); error server ditampilkan via message. -->
           <Button variant="primary" size="md" :disabled="selectedModels.length === 0" class="w-full sm:w-auto" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
@@ -707,7 +707,7 @@ const manualConfigs = computed(() => {
 
       <div class="flex flex-col gap-2 pt-1 sm:flex-row">
         <Button variant="ghost" size="sm" full-width @click="comboModalOpen = false">Cancel</Button>
-        <!-- ponytail: penyimpanan combo asal mem-POST /api/combos — tombol server dibuat disabled/no-op lokal di slice statis. -->
+        <!-- ponytail: penyimpanan combo nyata POST /api/combos (handleCreateCombo); error server ditampilkan via message. -->
         <Button variant="primary" size="sm" full-width :disabled="!comboName.trim() || !!comboNameError" @click="handleCreateCombo">Create</Button>
         <Button variant="secondary" size="sm" full-width :disabled="!comboName.trim() || !!comboNameError" @click="submitLocalCombo">Add locally</Button>
       </div>

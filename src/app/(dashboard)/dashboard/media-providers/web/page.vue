@@ -1,4 +1,4 @@
-<!-- ponytail: port dari 9router media-providers/web/page.js mengikuti Leptos media_providers.rs web_mode. Katalog provider tetap konstanta lokal setara (webSearch/webFetch + exa/firecrawl); statistik koneksi dari GET /api/connections nyata dengan fallback konstanta; toggle PUT /api/connections/{id} nyata per connection dengan rollback bila gagal; Create Combo tetap disabled no-op mengikuti Leptos. -->
+<!-- ponytail: port dari 9router media-providers/web/page.js mengikuti Leptos media_providers.rs web_mode. Katalog provider tetap konstanta lokal setara (webSearch/webFetch + exa/firecrawl) karena backend tidak punya route katalog media-providers; statistik koneksi dari GET /api/connections nyata dengan fallback konstanta; toggle PUT /api/connections/{id} nyata per connection dengan rollback bila gagal; Create Combo nyata POST /api/combos (dedupe nama dari GET /api/combos). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";

@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/index.js (1740 baris). Connections kini dari GET /api/connections nyata (quotas kosong dari API, jangan fabrikasi angka, pola quota.rs Leptos; gagal -> preview lokal); visibility codex kini GET+PUT /api/settings nyata dengan rollback snapshot. Aksi server lain (refresh/edit/delete/toggle/reset/bulk/save auto-ping & credential) tetap no-op visual tanpa sukses palsu; countdown auto-refresh statis (tanpa interval/polling). Tooltip shared belum terport -> title attr lokal. EditConnectionModal & AutoPingScheduleModal shared belum terport -> Modal lokal non-operasional di file ini (ponytail penunjuk komponen asal). Pagination footer dirender lokal setara asal bila totalPages > 1. -->
+<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/index.js (1740 baris). Connections kini dari GET /api/connections nyata (quotas kosong dari API, jangan fabrikasi angka, pola quota.rs Leptos; gagal -> preview lokal); visibility codex kini GET+PUT /api/settings nyata dengan rollback snapshot; Toggle connection kini PUT /api/connections/{id} nyata dengan rollback snapshot (pola providers/page.vue). Aksi server lain (refresh/edit/delete/reset/bulk/save auto-ping & credential) tetap no-op visual tanpa sukses palsu; countdown auto-refresh statis (tanpa interval/polling). Tooltip shared belum terport -> title attr lokal. EditConnectionModal & AutoPingScheduleModal shared belum terport -> Modal lokal non-operasional di file ini (ponytail penunjuk komponen asal). Pagination footer dirender lokal setara asal bila totalPages > 1. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
@@ -459,6 +459,25 @@ function onUsageCredentialSaved() {
   // ponytail: credential save non-operasional (ditangani di UsageCredentialModal) — tidak ada refresh palsu.
 }
 
+// Toggle connection nyata: PUT /api/connections/{id} {isActive} dengan rollback snapshot (pola providers/page.vue handleToggleProvider).
+async function handleToggleConnection(conn, nextActive) {
+  if (!conn?.id || typeof nextActive !== "boolean") return;
+  const snapshot = connections.value;
+  connections.value = connections.value.map((c) => (c.id === conn.id ? { ...c, isActive: nextActive } : c));
+  try {
+    const res = await fetch(`/api/connections/${encodeURIComponent(conn.id)}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isActive: nextActive }),
+    });
+    if (!res.ok) throw new Error("toggle failed");
+    fetchQuotaConnections();
+  } catch {
+    connections.value = snapshot;
+  }
+}
+
 function autoPingTooltip(conn) {
   const cfg = autoPingConfigs.value[conn.provider] || {};
   const isReactive = cfg.connections?.[conn.id] === true;
@@ -847,7 +866,7 @@ function onCustomPageSizeCommit() {
               >
                 <span class="material-symbols-outlined text-[18px] text-text-muted">refresh</span>
               </button>
-              <!-- ponytail: edit/delete/toggle connection non-operasional — edit membuka modal placeholder lokal, delete/toggle no-op tanpa fetch. -->
+              <!-- ponytail: edit membuka modal placeholder lokal & delete no-op tanpa fetch; toggle connection kini PUT /api/connections/{id} nyata (handleToggleConnection). -->
               <button
                 type="button"
                 title="Edit connection"
@@ -866,7 +885,7 @@ function onCustomPageSizeCommit() {
                 <span class="material-symbols-outlined text-[18px]">delete</span>
               </button>
               <div class="inline-flex items-center pl-0.5" :title="(conn.isActive ?? true) ? 'Disable connection' : 'Enable connection'">
-                <Toggle size="sm" :checked="conn.isActive ?? true" disabled />
+                <Toggle size="sm" :checked="conn.isActive ?? true" @change="(v) => handleToggleConnection(conn, v)" />
               </div>
             </div>
           </div>

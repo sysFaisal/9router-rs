@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router cli-tools/components/GenericCliToolCard.js. Status/Apply/Remove nyata ke /api/cli-tools/{tool.id}-settings + Add All dari /api/providers+/api/models/alias seperti asal (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/GenericCliToolCard.js. Status/Apply/Remove nyata ke /api/cli-tools/{tool.id}-settings terdaftar di proxy.rs + Add All dari /api/providers+/api/models/alias; tool tertentu (omp/forge/codewhale) seam 501 di backend — error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -563,7 +563,7 @@ const manualConfigs = computed(() => {
                   <span class="material-symbols-outlined text-[14px] mr-1">add</span>
                   Add Model
                 </Button>
-                <!-- ponytail: Add All Active Models asal memuat katalog live via API — disabled di slice statis. -->
+                <!-- ponytail: Add All nyata memuat /api/providers + /api/models/alias (handleAddAllActiveModels). -->
                 <Button type="button" size="sm" variant="ghost" :disabled="addingAll" class="text-xs text-primary hover:text-primary-hover" @click="handleAddAllActiveModels">
                   + Add All Active Models
                 </Button>
@@ -591,7 +591,7 @@ const manualConfigs = computed(() => {
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
           <div class="flex items-center gap-2">
-            <!-- ponytail: Apply Settings asal memanggil API settings — disabled di slice statis (jangan tampilkan sukses palsu). -->
+            <!-- ponytail: Apply nyata POST /api/cli-tools/{tool.id}-settings (omp/forge/codewhale seam 501; error server ditampilkan). -->
 
       <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
         <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
@@ -600,7 +600,7 @@ const manualConfigs = computed(() => {
             <Button variant="primary" size="sm" :disabled="applying" @click="handleApply">
               Apply Settings
             </Button>
-            <!-- ponytail: Remove from Tool asal memanggil API settings — disabled di slice statis. -->
+            <!-- ponytail: Remove nyata DELETE /api/cli-tools/{tool.id}-settings (seam 501 untuk omp/forge/codewhale; error server ditampilkan). -->
             <Button v-if="status?.has9Router" variant="outline" size="sm" :disabled="restoring" class="text-red-500 hover:text-red-600 hover:border-red-500/50" @click="handleReset">
               Remove from Tool
             </Button>

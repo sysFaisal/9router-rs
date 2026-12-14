@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/AutoPingScheduleModal.js. Save asal menyimpan ke settings API -> lokal no-op via prop onSave bila caller memberi, selain itu hanya menutup modal (tidak ada fetch, tidak ada sukses palsu). -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/AutoPingScheduleModal.js. Save PATCH /api/settings terdaftar di proxy.rs.rs dengan key provider (claudeAutoPing/codexAutoPing) sesuai kontrak config; onSave parent tetap diteruskan setelah PATCH sukses. Scheduler ping Rust masih stub (fail-closed), jadi menyimpan settings di sini tidak mengklaim ping berjalan. -->
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -94,16 +94,57 @@ function update(patch) {
   form.value = { ...form.value, ...patch };
 }
 
-function handleSave() {
-  if (!canSave.value) return;
-  // ponytail: save setting asal no-op lokal; hanya teruskan pilihan visual ke caller bila ada.
-  props.onSave?.({
+const settingsKeyByProvider = { claude: "claudeAutoPing", codex: "codexAutoPing" };
+const savingSchedule = ref(false);
+const saveError = ref("");
+
+async function handleSave() {
+  if (!canSave.value || savingSchedule.value) return;
+  const result = {
     reactive: form.value.mode === "reset",
     schedule:
       form.value.mode === "schedule"
         ? { enabled: true, anchor: form.value.anchor, timezone: form.value.timezone, windowHours: windowHours.value, slotsPerDay: slotsPerDay.value }
         : { enabled: false },
-  });
+  };
+  const provider = props.connection?.provider;
+  const settingsKey = provider ? settingsKeyByProvider[provider] : null;
+  const connectionId = props.connection?.id;
+  if (settingsKey && connectionId) {
+    savingSchedule.value = true;
+    saveError.value = "";
+    try {
+      const getRes = await fetch("/api/settings", { credentials: "same-origin" });
+      const current = await getRes.json().catch(() => ({}));
+      if (!getRes.ok) {
+        saveError.value = current.error || `Failed to load settings (${getRes.status})`;
+        return;
+      }
+      const existing = current?.[settingsKey] && typeof current[settingsKey] === "object" ? current[settingsKey] : {};
+      const nextConfig = {
+        ...existing,
+        connections: { ...(existing.connections || {}), [connectionId]: result.reactive },
+        schedules: { ...(existing.schedules || {}), [connectionId]: result.schedule },
+      };
+      const patchRes = await fetch("/api/settings", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [settingsKey]: nextConfig }),
+      });
+      const patchData = await patchRes.json().catch(() => ({}));
+      if (!patchRes.ok) {
+        saveError.value = patchData.error || `Failed to save auto-ping settings (${patchRes.status})`;
+        return;
+      }
+    } catch {
+      saveError.value = "Failed to save auto-ping settings";
+      return;
+    } finally {
+      savingSchedule.value = false;
+    }
+  }
+  props.onSave?.(result);
   props.onClose();
 }
 </script>
@@ -114,6 +155,7 @@ function handleSave() {
       <p class="text-sm text-text-muted">
         Configure automated quota pings{{ connection?.name ? ` for ${connection.name}` : "" }} — pick one mode.
       </p>
+      <p v-if="saveError" class="text-xs text-red-500 break-words">{{ saveError }}</p>
 
       <div class="grid grid-cols-3 gap-1 rounded-[10px] bg-surface-2 p-1">
         <button
@@ -186,8 +228,8 @@ function handleSave() {
       </div>
     </div>
     <template #footer>
-      <Button variant="secondary" @click="onClose">Cancel</Button>
-      <Button :disabled="!canSave" @click="handleSave">Save</Button>
+      <Button variant="secondary" :disabled="savingSchedule" @click="onClose">Cancel</Button>
+      <Button :loading="savingSchedule" :disabled="!canSave || savingSchedule" @click="handleSave">{{ savingSchedule ? "Saving…" : "Save" }}</Button>
     </template>
   </Modal>
 </template>

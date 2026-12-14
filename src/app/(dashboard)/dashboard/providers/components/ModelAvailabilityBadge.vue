@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/ModelAvailabilityBadge.js. Status fetch/polling asal diganti preview lokal kecil; Clear cooldown action asal memanggil API -> disabled no-op visual. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/ModelAvailabilityBadge.js. Status kini dari GET /api/models/availability nyata (polling lokal dipertahankan); Clear cooldown nyata POST /api/models/availability {action:clearCooldown}. -->
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -109,7 +109,7 @@ onBeforeUnmount(() => {
           >{{ isHealthy ? "verified" : "warning" }}</span>
           <span class="text-sm font-semibold text-text-main">Model Status</span>
         </div>
-        <!-- ponytail: Refresh asal memanggil API availability; static preview -> no-op lokal. -->
+        <!-- ponytail: Refresh nyata memanggil fetchStatus (GET /api/models/availability). -->
         <button
           type="button"
           aria-label="Refresh model status"
@@ -140,7 +140,7 @@ onBeforeUnmount(() => {
                   >{{ (STATUS_CONFIG_LOCAL[m.status] || STATUS_CONFIG_LOCAL.unknown).icon }}</span>
                   <span class="font-mono text-xs text-text-main truncate">{{ m.model }}</span>
                 </div>
-                <!-- ponytail: Clear cooldown asal memanggil API; static preview -> disabled no-op. -->
+                <!-- ponytail: Clear cooldown nyata POST /api/models/availability (handleClearCooldown). -->
                 <Button v-if="m.status === 'cooldown'" size="sm" variant="ghost" class-name="text-[10px] px-1.5! py-0.5! ml-2" @click="handleClearCooldown(m)">
                   Clear
                 </Button>

@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/CursorAuthModal.js. Auto-detect asal membaca database Cursor IDE via API dan Import asal mengirim token ke API — keduanya dibuat non-operasional di slice statis: tidak ada jaringan, tidak ada import/auto-detect, tidak ada sukses palsu; form hanya state lokal dan token tidak disimpan/dikirim. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/CursorAuthModal.js. Auto-detect GET /api/oauth/cursor/auto-import dan Import POST /api/oauth/cursor/import (keduanya terdaftar di proxy.rs.rs). Token hanya dikirim ke endpoint tersebut dan tidak pernah ditampilkan/dilog. -->
 <script setup>
 import { ref } from "vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -29,13 +29,44 @@ function handleClose() {
   emit("close");
 }
 
-// ponytail: auto-detect asal membaca token dari database Cursor IDE via API — dibuat no-op di slice statis; tidak ada jaringan dan tidak ada token yang diisi otomatis.
-function runAutoDetect() {
+async function runAutoDetect() {
+  if (autoDetecting.value) return;
   error.value = null;
+  autoDetecting.value = true;
+  try {
+    const res = await fetch("/api/oauth/cursor/auto-import", { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (data.found && data.accessToken && data.machineId) {
+      accessToken.value = data.accessToken;
+      machineId.value = String(data.machineId);
+      if (data.refreshToken) refreshToken.value = String(data.refreshToken);
+      if (data.dpopJwk) dpopJwk.value = data.dpopJwk;
+      autoDetected.value = true;
+      windowsManual.value = false;
+    } else if (data.windowsManual) {
+      windowsManual.value = true;
+    } else {
+      error.value = data.error || "Cursor IDE not detected. Please paste your tokens manually.";
+      windowsManual.value = Boolean(data.windowsManual);
+    }
+  } catch {
+    error.value = "Failed to auto-detect Cursor tokens";
+  } finally {
+    autoDetecting.value = false;
+  }
 }
 
-// ponytail: import asal mengirim accessToken/machineId ke API — dibuat disabled no-op di slice statis; handler tidak mengirim token dan tidak menampilkan sukses palsu.
-function handleImportToken() {
+function resetForm() {
+  accessToken.value = "";
+  machineId.value = "";
+  refreshToken.value = "";
+  dpopJwk.value = null;
+  error.value = null;
+  autoDetected.value = false;
+  windowsManual.value = false;
+}
+
+async function handleImportToken() {
   if (!accessToken.value.trim()) {
     error.value = "Please enter an access token";
     return;
@@ -43,6 +74,33 @@ function handleImportToken() {
   if (!machineId.value.trim()) {
     error.value = "Please enter a machine ID";
     return;
+  }
+  if (importing.value) return;
+  importing.value = true;
+  error.value = null;
+  try {
+    const body = { accessToken: accessToken.value.trim(), machineId: machineId.value.trim() };
+    if (refreshToken.value.trim()) body.refreshToken = refreshToken.value.trim();
+    if (dpopJwk.value) body.dpopJwk = dpopJwk.value;
+    const res = await fetch("/api/oauth/cursor/import", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      error.value = data.error || `Import failed (${res.status})`;
+      return;
+    }
+    props.onSuccess?.(data.connection);
+    emit("success", data.connection);
+    resetForm();
+    handleClose();
+  } catch {
+    error.value = "Import failed";
+  } finally {
+    importing.value = false;
   }
 }
 </script>
@@ -82,8 +140,7 @@ function handleImportToken() {
           <p class="text-xs text-amber-600 dark:text-amber-300">
             Make sure Cursor IDE has been opened at least once, then click <strong>Retry</strong>. If the problem persists, paste your tokens manually below.
           </p>
-          <!-- ponytail: Retry asal menjalankan auto-detect via API — dibuat disabled no-op di slice statis. -->
-          <Button variant="outline" full-width disabled @click="runAutoDetect">
+          <Button variant="outline" full-width :loading="autoDetecting" :disabled="autoDetecting" @click="runAutoDetect">
             Retry
           </Button>
         </div>
@@ -126,9 +183,14 @@ function handleImportToken() {
           <p class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
         </div>
 
+        <div v-if="!autoDetected && !windowsManual && !error && !accessToken && !machineId" class="flex gap-2">
+          <Button variant="secondary" full-width :loading="autoDetecting" :disabled="autoDetecting" @click="runAutoDetect">
+            Auto-detect
+          </Button>
+        </div>
+
         <div class="flex gap-2">
-          <!-- ponytail: Import Token asal mengirim token ke API — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width disabled @click="handleImportToken">
+          <Button full-width :loading="importing" :disabled="importing" @click="handleImportToken">
             {{ importing ? "Importing..." : "Import Token" }}
           </Button>
           <Button variant="ghost" full-width @click="handleClose">

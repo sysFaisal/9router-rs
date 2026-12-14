@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/ModelsCard.js (+ ModelRow/AddCustomModelModal inline asal di file ini). Fetch alias/custom/test asal diganti preview lokal; add/delete/test/set-alias asal memanggil API -> disabled/no-op lokal (tidak ada fetch, tidak ada sukses palsu); copy lokal dipertahankan. ModelRow inline asal dirender lokal setara di file ini; ModelRow.vue [id] adalah port ModelRow.js store yang berbeda (onDisable/caps/thinkingSuffix). -->
+<!-- ponytail: port 1:1 dari 9router providers/components/ModelsCard.js (+ ModelRow/AddCustomModelModal inline asal di file ini). Fetch alias/custom, test (POST /api/models/test), add/delete custom (POST/DELETE /api/models/custom) kini nyata — gagal fetch -> preview lokal; copy lokal dipertahankan. ModelRow inline asal dirender lokal setara di file ini; ModelRow.vue [id] adalah port ModelRow.js store yang berbeda (onDisable/caps/thinkingSuffix). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -190,7 +190,7 @@ async function handleDeleteCustomModel(model) {
             <span v-if="model.name" class="text-[9px] text-text-muted/70 italic pl-1">{{ model.name }}</span>
           </div>
           <div class="relative group/btn">
-            <!-- ponytail: test model asal memanggil API -> disabled no-op visual. -->
+            <!-- ponytail: test model nyata POST /api/models/test (handleTestModel). -->
             <button
               type="button"
               :aria-label="`Test ${providerAlias}/${model.id}`"
@@ -244,7 +244,7 @@ async function handleDeleteCustomModel(model) {
             <span v-if="model.name" class="text-[9px] text-text-muted/70 italic pl-1">{{ model.name }}</span>
           </div>
           <div class="relative group/btn">
-            <!-- ponytail: test model asal memanggil API -> disabled no-op visual. -->
+            <!-- ponytail: test model nyata POST /api/models/test (handleTestModel). -->
             <button
               type="button"
               :aria-label="`Test ${providerAlias}/${model.id}`"
@@ -273,7 +273,7 @@ async function handleDeleteCustomModel(model) {
               {{ copied === `model-${model.id}` ? "Copied!" : "Copy" }}
             </span>
           </div>
-          <!-- ponytail: delete custom model asal memanggil API -> disabled no-op visual. -->
+          <!-- ponytail: delete custom model nyata DELETE /api/models/custom (handleDeleteCustomModel). -->
           <button
             type="button"
             :aria-label="`Remove ${providerAlias}/${model.id}`"
@@ -312,7 +312,7 @@ async function handleDeleteCustomModel(model) {
         />
       </div>
       <div class="flex gap-2">
-        <!-- ponytail: save custom model asal memanggil API -> disabled no-op; tidak ada fetch, tidak ada sukses palsu. -->
+        <!-- ponytail: save custom model nyata POST /api/models/custom (handleAddCustomModel). -->
         <Button full-width :disabled="!customModelId.trim()" @click="handleAddCustomModel">Add</Button>
         <Button variant="ghost" full-width @click="showAddCustomModel = false">Cancel</Button>
       </div>

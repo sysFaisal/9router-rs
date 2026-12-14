@@ -1,4 +1,4 @@
-<!-- ponytail: port dari 9router media-providers/combo/[id]/page.js mengikuti Leptos MediaComboPage ringkas. Combo dimuat dari GET /api/combos nyata (fallback "My Combo" kosong); rename PUT /api/combos/{id}; Delete DELETE /api/combos/{id} lalu navigasi /dashboard/media-providers/web; Add Provider/Test tetap disabled no-op mengikuti Leptos. Usage Logs tetap teks lokal. -->
+<!-- ponytail: port dari 9router media-providers/combo/[id]/page.js mengikuti Leptos MediaComboPage ringkas. Combo dimuat dari GET /api/combos nyata (fallback "My Combo" kosong); rename PUT /api/combos/{id}; Delete DELETE /api/combos/{id} lalu navigasi /dashboard/media-providers/web; Add Provider nyata lewat PUT /api/combos/{id}; Test Example memanggil gateway nyata dengan path /v1/... langsung tanpa tambahan prefix /api sesuai proxy.rs; Usage Logs tetap teks lokal karena tidak ada route usage per-combo di halaman ini. -->
 <script setup>
 import { onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -76,7 +76,7 @@ async function handleRunTest() {
   try {
     const path = EXAMPLE_PATHS_LOCAL[comboKind.value] || EXAMPLE_PATHS_LOCAL.webFetch;
     const body = (EXAMPLE_BODIES_LOCAL[comboKind.value] || EXAMPLE_BODIES_LOCAL.webFetch)(name.value);
-    const res = await fetch(`/api${path}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const latencyMs = Date.now() - start;
     if (!res.ok) {
       const d = await res.json().catch(() => ({}));
