@@ -300,7 +300,26 @@ function sortEntries(entries, authType) {
     return (a.name || "").localeCompare(b.name || "");
   });
 }
-// ponytail: toggle kini PUT nyata per connection dengan rollback lalu refetch (pola mod.rs Leptos); test-batch tetap no-op.
+// Test All nyata POST /api/providers/test-batch (kontrak asal handleBatchTest); gagal jaringan -> {error} apa adanya, tanpa hasil palsu.
+async function handleBatchTest(mode, providerId = null) {
+  if (testingMode.value) return;
+  testingMode.value = mode === "provider" ? providerId : mode;
+  testResults.value = null;
+  try {
+    const res = await fetch("/api/providers/test-batch", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode, providerId }),
+    });
+    const data = await res.json().catch(() => ({}));
+    testResults.value = res.ok ? data : { error: data.error || "Test request failed" };
+  } catch {
+    testResults.value = { error: "Test request failed" };
+  } finally {
+    testingMode.value = null;
+  }
+}
 async function handleToggleProvider(providerId, authType, newActive) {
   const authTypes = Array.isArray(authType) ? authType : [authType];
   const targets = connections.value.filter((c) => c.provider === providerId && authTypes.includes(c.authType) && c.id);
@@ -405,7 +424,6 @@ function getIconPath(provider) {
 function iconBg(provider) {
   return provider.color?.length > 7 ? provider.color : `${provider.color}15`;
 }
-void testingMode;
 </script>
 
 <template>
@@ -474,8 +492,7 @@ void testingMode;
     <div v-if="oauthEntries.length > 0" class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">OAuth Providers</h2>
-        <!-- ponytail: Test All asal memanggil API batch-test; static preview -> disabled no-op. -->
-        <Button size="sm" variant="secondary" icon="play_arrow" :loading="testingMode === 'oauth'" disabled class-name="w-full sm:w-auto" title="Test all OAuth connections" aria-label="Test all OAuth connections" @click="noop">
+                <Button size="sm" variant="secondary" icon="play_arrow" :loading="testingMode === 'oauth'" :disabled="!!testingMode" class-name="w-full sm:w-auto" title="Test all OAuth connections" aria-label="Test all OAuth connections" @click="handleBatchTest('oauth')">
           {{ testingMode === 'oauth' ? 'Testing...' : 'Test All' }}
         </Button>
       </div>
@@ -518,8 +535,7 @@ void testingMode;
     <div v-if="freeEntries.length > 0 || freeTierEntries.length > 0" class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">Free Tier Providers</h2>
-        <!-- ponytail: Test All asal memanggil API batch-test; static preview -> disabled no-op. -->
-        <Button size="sm" variant="secondary" icon="play_arrow" :loading="testingMode === 'free'" disabled class-name="w-full sm:w-auto" title="Test all Free connections" aria-label="Test all Free provider connections" @click="noop">
+                <Button size="sm" variant="secondary" icon="play_arrow" :loading="testingMode === 'free'" :disabled="!!testingMode" class-name="w-full sm:w-auto" title="Test all Free connections" aria-label="Test all Free provider connections" @click="handleBatchTest('free')">
           {{ testingMode === 'free' ? 'Testing...' : 'Test All' }}
         </Button>
       </div>
@@ -592,8 +608,7 @@ void testingMode;
     <div v-if="apikeyEntries.length > 0" class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 class="text-lg sm:text-xl font-semibold flex items-center gap-2 leading-tight">API Key Providers</h2>
-        <!-- ponytail: Test All asal memanggil API batch-test; static preview -> disabled no-op. -->
-        <Button size="sm" variant="secondary" icon="play_arrow" :loading="testingMode === 'apikey'" disabled class-name="w-full sm:w-auto" title="Test all API Key connections" aria-label="Test all API Key connections" @click="noop">
+                <Button size="sm" variant="secondary" icon="play_arrow" :loading="testingMode === 'apikey'" :disabled="!!testingMode" class-name="w-full sm:w-auto" title="Test all API Key connections" aria-label="Test all API Key connections" @click="handleBatchTest('apikey')">
           {{ testingMode === 'apikey' ? 'Testing...' : 'Test All' }}
         </Button>
       </div>
@@ -674,8 +689,7 @@ void testingMode;
   <AddCompatibleModal variant="openai" :is-open="showAddCompatibleModal" :on-close="() => (showAddCompatibleModal = false)" :on-created="() => { showAddCompatibleModal = false; fetchProviderNodes(); }" />
   <AddCompatibleModal variant="anthropic" :is-open="showAddAnthropicCompatibleModal" :on-close="() => (showAddAnthropicCompatibleModal = false)" :on-created="() => { showAddAnthropicCompatibleModal = false; fetchProviderNodes(); }" />
 
-  <!-- ponytail: Test All asal memanggil API batch-test; panel hasil dirender lokal setara, tidak pernah terisi dari jaringan. -->
-  <Modal :is-open="!!testResults" title="Test Results" size="xl" @close="testResults = null">
+    <Modal :is-open="!!testResults" title="Test Results" size="xl" @close="testResults = null">
     <div v-if="testResults && testResults.error && !testResults.results" class="text-center py-6">
       <span class="material-symbols-outlined text-red-500 text-[32px] mb-2 block">error</span>
       <p class="text-sm text-red-700 dark:text-red-400">{{ testResults.error }}</p>

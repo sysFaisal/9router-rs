@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/AddApiKeyModal.js. Check/Save/Bulk/auto-import asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada token yang disimpan, tidak ada sukses palsu); modal tetap bisa dibuka/ditutup dan form diisi. AzureDeploymentPoolFields shared masih stub -> dirender lokal setara di file ini. Select shared belum terport Vue -> <select> lokal setara. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/AddApiKeyModal.js. Check/Save/Bulk nyata ke POST /api/providers/validate + onSave halaman (POST /api/providers) + auto-import commandcode; error server ditampilkan apa adanya. apiKey tidak pernah di-log. AzureDeploymentPoolFields shared masih stub -> dirender lokal setara di file ini. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -50,6 +50,7 @@ const isAzure = computed(() => props.provider === "azure");
 const isCloudflareAi = computed(() => props.provider === "cloudflare-ai");
 // ponytail: registry AI_PROVIDERS shared belum terport; provider spesifik disederhanakan lokal.
 const usesAwsCredentialForm = computed(() => props.provider === "bedrock" || props.provider === "bedrock-xai");
+const apiKeyOptionalWith = computed(() => (props.provider === "bedrock" || props.provider === "bedrock-xai" ? "profile" : null));
 const bulkPlaceholder = computed(() =>
   isCloudflareAi.value
     ? `name1|sk-key1|acc123456\nname2|sk-key2|def789012\nsk-key-only-auto-named`
@@ -77,6 +78,10 @@ const azureData = ref({
 const cloudflareData = ref({ accountId: "" });
 const bedrockData = ref({ profile: "", region: "", accessKeyId: "", sessionToken: "" });
 const validationResult = ref(null);
+const validating = ref(false);
+const saving = ref(false);
+const cliDetecting = ref(false);
+const cliDetectError = ref(null);
 const mode = ref("single");
 const bulkText = ref("");
 const bulkResult = ref(null);
@@ -106,12 +111,197 @@ watch(
 );
 
 const apiKeySatisfied = computed(() => {
-  if (usesAwsCredentialForm.value) return !!formData.value.apiKey && !!bedrockData.value.accessKeyId;
+  const psd = buildProviderSpecificData();
+  if (apiKeyOptionalWith.value && psd?.[apiKeyOptionalWith.value]) return true;
+  if (usesAwsCredentialForm.value) return !!formData.value.apiKey && !!psd?.accessKeyId;
   return !!formData.value.apiKey;
 });
 
-// ponytail: validate/save/bulk/auto-import API asal dibuat no-op visual; tidak ada fetch.
-function noop() {}
+// ponytail: buildProviderSpecificData asal persis (tanpa region: registry AI_PROVIDERS belum terport).
+function buildProviderSpecificData() {
+  if (isOllamaLocal.value && formData.value.ollamaHostUrl.trim()) {
+    return { baseUrl: formData.value.ollamaHostUrl.trim() };
+  }
+  if (isAzure.value) {
+    return {
+      azureEndpoint: azureData.value.azureEndpoint,
+      apiVersion: azureData.value.apiVersion,
+      deployment: azureData.value.deployment,
+      deploymentMode: azureData.value.deploymentMode,
+      ...(azureData.value.deploymentMode === "pool" ? { enabledModels: azurePool.value } : {}),
+      organization: azureData.value.organization,
+    };
+  }
+  if (isCloudflareAi.value) {
+    return { accountId: cloudflareData.value.accountId };
+  }
+  if (usesAwsCredentialForm.value) {
+    const data = {};
+    if (bedrockData.value.profile.trim()) data.profile = bedrockData.value.profile.trim();
+    if (bedrockData.value.region.trim()) data.region = bedrockData.value.region.trim();
+    if (bedrockData.value.accessKeyId.trim()) data.accessKeyId = bedrockData.value.accessKeyId.trim();
+    if (bedrockData.value.sessionToken.trim()) data.sessionToken = bedrockData.value.sessionToken.trim();
+    return Object.keys(data).length ? data : undefined;
+  }
+  return undefined;
+}
+
+async function validateApiKey(apiKey, psd) {
+  const res = await fetch("/api/providers/validate", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ provider: props.provider, apiKey, providerSpecificData: psd }),
+  });
+  const data = await res.json().catch(() => ({}));
+  return !!data.valid;
+}
+
+async function handleValidate() {
+  validating.value = true;
+  try {
+    const valid = await validateApiKey(formData.value.apiKey, buildProviderSpecificData());
+    validationResult.value = valid ? "success" : "failed";
+  } catch {
+    validationResult.value = "failed";
+  } finally {
+    validating.value = false;
+  }
+}
+
+async function handleSubmit() {
+  if (!props.provider) return;
+  if (!isOllamaLocal.value && !apiKeySatisfied.value) return;
+  if (!isOllamaLocal.value) {
+    if (!formData.value.name) return;
+  }
+  if (props.isCompatible && !formData.value.defaultModel.trim()) return;
+  saving.value = true;
+  try {
+    let isValid = false;
+    try {
+      validating.value = true;
+      validationResult.value = null;
+      isValid = await validateApiKey(formData.value.apiKey, buildProviderSpecificData());
+      validationResult.value = isValid ? "success" : "failed";
+    } catch {
+      validationResult.value = "failed";
+    } finally {
+      validating.value = false;
+    }
+    await props.onSave({
+      name: formData.value.name || (isOllamaLocal.value ? "Ollama Local" : ""),
+      apiKey: formData.value.apiKey,
+      defaultModel: props.isCompatible ? formData.value.defaultModel.trim() : undefined,
+      priority: formData.value.priority,
+      proxyPoolId: formData.value.proxyPoolId === NONE_PROXY_POOL_VALUE ? null : formData.value.proxyPoolId,
+      testStatus: isValid ? "active" : "unknown",
+      providerSpecificData: buildProviderSpecificData(),
+    });
+  } finally {
+    saving.value = false;
+  }
+}
+
+// ponytail: planBulkAdd asal (bulkAdd.js) — parse baris + nama bebas-tabrakan terhadap existingNames.
+function parseBulkLine(line) {
+  const t = line.trim();
+  if (!isCloudflareAi.value && /^LLM\|/i.test(t)) {
+    return { baseName: "LLM", apiKey: t };
+  }
+  const parts = line.split("|");
+  if (isCloudflareAi.value && parts.length >= 3) {
+    return {
+      baseName: parts[0].trim() || "Key",
+      apiKey: parts.slice(1, -1).join("|").trim(),
+      providerSpecificData: { accountId: parts[parts.length - 1].trim() },
+    };
+  }
+  if (parts.length >= 2) {
+    return { baseName: parts[0].trim() || "Key", apiKey: parts.slice(1).join("|").trim() };
+  }
+  return { baseName: "Key", apiKey: parts[0].trim() };
+}
+
+function planBulkAdd(text, existing) {
+  const used = new Set((existing || []).map((n) => String(n).toLowerCase()));
+  const plan = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const parsed = parseBulkLine(line);
+    if (!parsed.apiKey) continue;
+    let idx = 1;
+    let name;
+    do {
+      name = `${parsed.baseName} ${idx}`;
+      idx++;
+    } while (used.has(name.toLowerCase()));
+    used.add(name.toLowerCase());
+    plan.push({ ...parsed, name });
+  }
+  return plan;
+}
+
+async function handleBulkSubmit() {
+  const plan = planBulkAdd(bulkText.value, props.existingNames);
+  if (!plan.length) return;
+  saving.value = true;
+  bulkResult.value = null;
+  let success = 0;
+  let failed = 0;
+  for (const entry of plan) {
+    let isValid = false;
+    try {
+      isValid = await validateApiKey(entry.apiKey, entry.providerSpecificData);
+    } catch {
+      isValid = false;
+    }
+    try {
+      const res = await fetch("/api/providers", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: props.provider,
+          apiKey: entry.apiKey,
+          name: entry.name,
+          priority: 1,
+          testStatus: isValid ? "active" : "unknown",
+          ...(entry.providerSpecificData ? { providerSpecificData: entry.providerSpecificData } : {}),
+        }),
+      });
+      if (res.ok) success++;
+      else failed++;
+    } catch {
+      failed++;
+    }
+  }
+  saving.value = false;
+  bulkResult.value = { success, failed };
+  if (success > 0 && props.onBulkDone) props.onBulkDone();
+}
+
+async function handleCommandCodeAutoImport() {
+  cliDetecting.value = true;
+  cliDetectError.value = null;
+  try {
+    const res = await fetch("/api/oauth/commandcode/auto-import", { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (data.found && data.apiKey) {
+      formData.value = {
+        ...formData.value,
+        name: formData.value.name || data.userName || data.keyName || "CommandCode CLI",
+        apiKey: data.apiKey,
+      };
+    } else {
+      cliDetectError.value = data.error || "Could not find Command Code credentials";
+    }
+  } catch {
+    cliDetectError.value = "Failed to auto-import from Command Code CLI";
+  } finally {
+    cliDetecting.value = false;
+  }
+}
 function onAzureDeploymentModeChange(event) {
   azureData.value = { ...azureData.value, deploymentMode: event.target.value };
 }
@@ -150,9 +340,8 @@ function onProxyPoolChange(event) {
           ✓ {{ bulkResult.success }} added<span v-if="bulkResult.failed > 0">, ✗ {{ bulkResult.failed }} failed</span>
         </div>
         <div class="flex gap-2">
-          <!-- ponytail: Bulk save asal memanggil API; static preview -> disabled no-op. -->
-          <Button full-width disabled @click="noop">
-            Add All Keys
+          <Button full-width :loading="saving" :disabled="saving || !bulkText.trim()" @click="handleBulkSubmit">
+            {{ saving ? "Adding..." : "Add All Keys" }}
           </Button>
           <Button variant="ghost" full-width @click="onClose">Cancel</Button>
         </div>
@@ -174,8 +363,7 @@ function onProxyPoolChange(event) {
             @update:model-value="formData.ollamaHostUrl = $event"
           />
           <div class="pt-7">
-            <!-- ponytail: Check asal memanggil API validate; static preview -> disabled. -->
-            <Button variant="secondary" disabled @click="noop">Check</Button>
+            <Button variant="secondary" :loading="validating" :disabled="validating || saving" @click="handleValidate">{{ validating ? "Checking..." : "Check" }}</Button>
           </div>
         </div>
         <div
@@ -186,10 +374,10 @@ function onProxyPoolChange(event) {
             <div class="text-xs font-medium text-text-main">Command Code CLI detected?</div>
             <div class="text-xs text-text-muted">Import API key directly from ~/.commandcode/auth.json</div>
           </div>
-          <!-- ponytail: Auto-import CLI asal memanggil API lokal; static preview -> disabled no-op. -->
-          <Button size="sm" variant="secondary" disabled @click="noop">
-            Import from CLI
+          <Button size="sm" variant="secondary" :loading="cliDetecting" :disabled="cliDetecting" @click="handleCommandCodeAutoImport">
+            {{ cliDetecting ? "Importing..." : "Import from CLI" }}
           </Button>
+          <p v-if="cliDetectError" class="text-xs text-red-700 dark:text-red-400 mt-1">{{ cliDetectError }}</p>
         </div>
         <div v-if="!isOllamaLocal" class="flex gap-2">
           <Input
@@ -201,8 +389,7 @@ function onProxyPoolChange(event) {
             @update:model-value="formData.apiKey = $event"
           />
           <div class="pt-7">
-            <!-- ponytail: Check asal memanggil API validate; static preview -> disabled. -->
-            <Button variant="secondary" disabled @click="noop">Check</Button>
+            <Button variant="secondary" :loading="validating" :disabled="validating || saving" @click="handleValidate">{{ validating ? "Checking..." : "Check" }}</Button>
           </div>
         </div>
         <p v-if="isXaiApiKey" class="text-xs text-text-muted">
@@ -327,8 +514,7 @@ function onProxyPoolChange(event) {
         </p>
 
         <div class="flex gap-2">
-          <!-- ponytail: Save asal menyimpan connection via API; static preview -> disabled no-op. -->
-          <Button full-width disabled @click="noop">
+          <Button full-width :loading="saving" :disabled="saving" @click="handleSubmit">
             Save
           </Button>
           <Button variant="ghost" full-width @click="onClose">Cancel</Button>

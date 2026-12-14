@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Settings dibaca GET /api/settings nyata (fallback previewSettings); requireLogin=POST /api/settings/require-login (rollback bila gagal), proxy/observability/sticky=PATCH /api/settings, password=PATCH /api/settings (backend kini menolak newPassword 500 fail-closed sampai bcrypt hash diekspor; error server ditampilkan apa adanya, tanpa sukses palsu), export/import database=GET/POST /api/settings/database, shutdown=POST /api/version/shutdown, logout=POST /api/auth/logout, test proxy=POST /api/settings/proxy-test. Save/Test SAML+OIDC tetap no-op disabled mengikuti Leptos referensi (backend punya /api/auth/{oidc,saml}/test tapi Leptos tidak memakainya). LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal. -->
+<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Settings dibaca GET /api/settings nyata (fallback previewSettings); requireLogin=POST /api/settings/require-login (rollback bila gagal), proxy/observability/sticky=PATCH /api/settings, password=PATCH /api/settings (backend branch bcrypt cost 10; error server ditampilkan apa adanya, tanpa sukses palsu), save OIDC/SAML=PATCH /api/settings, test OIDC=PATCH /api/settings lalu POST /api/auth/oidc/test, test SAML=POST /api/auth/saml/test, export/import database=GET/POST /api/settings/database, shutdown=POST /api/version/shutdown, logout=POST /api/auth/logout, test proxy=POST /api/settings/proxy-test. oidcClientSecret/samlCert hanya dikirim ke route lokal, tidak di-log. LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -96,8 +96,208 @@ const observabilityEnabled = computed(() => settings.value.enableObservability =
 const APP_NAME = "9Router Proxy";
 const APP_VERSION = "0.1.0";
 
-// ponytail: save/test SAML+OIDC tetap no-op mengikuti Leptos referensi profile.rs.
-function noop() {}
+async function saveOidcSettings(authMode = oidcForm.value.authMode || "password") {
+  const issuerUrl = oidcForm.value.oidcIssuerUrl.trim();
+  const clientId = oidcForm.value.oidcClientId.trim();
+  const scopes = oidcForm.value.oidcScopes.trim();
+  const loginLabel = oidcForm.value.oidcLoginLabel.trim();
+  const secret = oidcClientSecret.value.trim();
+
+  if (authMode !== "password" && (!issuerUrl || !clientId || !secret) && !settings.value.oidcConfigured) {
+    oidcStatus.value = { type: "error", message: "Issuer URL, client ID, and client secret are required to enable OIDC." };
+    return;
+  }
+
+  oidcLoading.value = true;
+  oidcStatus.value = { type: "", message: "" };
+  oidcTestStatus.value = { type: "", message: "" };
+
+  try {
+    const payload = {
+      authMode,
+      ssoType: "oidc",
+      oidcIssuerUrl: issuerUrl,
+      oidcClientId: clientId,
+      oidcScopes: scopes || "openid profile email",
+      oidcLoginLabel: loginLabel || "Sign in with OIDC",
+    };
+    if (secret) payload.oidcClientSecret = secret;
+
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      settings.value = { ...settings.value, ...data };
+      oidcForm.value = {
+        authMode: data?.authMode || authMode,
+        oidcIssuerUrl: data?.oidcIssuerUrl || issuerUrl,
+        oidcClientId: data?.oidcClientId || clientId,
+        oidcScopes: data?.oidcScopes || scopes || "openid profile email",
+        oidcLoginLabel: data?.oidcLoginLabel || loginLabel || "Sign in with OIDC",
+      };
+      oidcClientSecret.value = "";
+      oidcStatus.value = {
+        type: "success",
+        message: authMode === "oidc" ? "OIDC login enabled" : authMode === "both" ? "Password and OIDC login enabled" : "OIDC settings saved",
+      };
+    } else {
+      oidcStatus.value = { type: "error", message: data.error || "Failed to save OIDC settings" };
+    }
+  } catch {
+    oidcStatus.value = { type: "error", message: "An error occurred" };
+  } finally {
+    oidcLoading.value = false;
+  }
+}
+
+async function testOidcConnection() {
+  const issuerUrl = oidcForm.value.oidcIssuerUrl.trim();
+  const clientId = oidcForm.value.oidcClientId.trim();
+  const scopes = oidcForm.value.oidcScopes.trim();
+  const secret = oidcClientSecret.value.trim();
+
+  if (!issuerUrl || !clientId) {
+    oidcTestStatus.value = { type: "error", message: "Issuer URL and client ID are required to test the connection." };
+    return;
+  }
+
+  oidcTestLoading.value = true;
+  oidcStatus.value = { type: "", message: "" };
+  oidcTestStatus.value = { type: "", message: "" };
+
+  try {
+    const saveRes = await fetch("/api/settings", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        authMode: oidcForm.value.authMode || settings.value.authMode || "password",
+        oidcIssuerUrl: issuerUrl,
+        oidcClientId: clientId,
+        oidcScopes: scopes || "openid profile email",
+        oidcLoginLabel: oidcForm.value.oidcLoginLabel.trim() || "Sign in with OIDC",
+        ...(secret ? { oidcClientSecret: secret } : {}),
+      }),
+    });
+    const saved = await saveRes.json().catch(() => ({}));
+    if (!saveRes.ok) {
+      oidcTestStatus.value = { type: "error", message: saved.error || "Failed to save OIDC settings before testing" };
+      return;
+    }
+
+    const res = await fetch("/api/auth/oidc/test", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        issuerUrl: saved.oidcIssuerUrl || issuerUrl,
+        clientId: saved.oidcClientId || clientId,
+        scopes: saved.oidcScopes || scopes || "openid profile email",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data?.ok) {
+      const statusMessage = data.clientSecretTested
+        ? data.clientSecretValid === true
+          ? `Connection OK. Discovery loaded from ${data.issuerUrl}. Client secret validated too.`
+          : `Connection OK. Discovery loaded from ${data.issuerUrl}. Client secret was not checked.`
+        : `Connection OK. Discovery loaded from ${data.issuerUrl}.`;
+      oidcTestStatus.value = { type: "success", message: statusMessage };
+    } else {
+      oidcTestStatus.value = { type: "error", message: data.error || "OIDC connection test failed" };
+    }
+  } catch {
+    oidcTestStatus.value = { type: "error", message: "An error occurred" };
+  } finally {
+    oidcTestLoading.value = false;
+  }
+}
+
+async function saveSamlSettings(targetAuthMode = oidcForm.value.authMode || "password") {
+  samlLoading.value = true;
+  samlStatus.value = { type: "", message: "" };
+  samlTestStatus.value = { type: "", message: "" };
+
+  try {
+    const payload = {
+      authMode: targetAuthMode,
+      ssoType: "saml",
+      samlEntryPoint: samlForm.value.samlEntryPoint.trim(),
+      samlIssuer: samlForm.value.samlIssuer.trim() || "urn:9router:sp",
+      samlCert: samlForm.value.samlCert.trim(),
+      samlLoginLabel: samlForm.value.samlLoginLabel.trim() || "Sign in with SAML SSO",
+      samlAttributeEmail: samlForm.value.samlAttributeEmail.trim() || "email",
+      samlAttributeName: samlForm.value.samlAttributeName.trim() || "name",
+    };
+
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      settings.value = { ...settings.value, ...data };
+      samlForm.value = {
+        samlEntryPoint: data?.samlEntryPoint || payload.samlEntryPoint,
+        samlIssuer: data?.samlIssuer || payload.samlIssuer,
+        samlCert: data?.samlCert || payload.samlCert,
+        samlLoginLabel: data?.samlLoginLabel || payload.samlLoginLabel,
+        samlAttributeEmail: data?.samlAttributeEmail || payload.samlAttributeEmail,
+        samlAttributeName: data?.samlAttributeName || payload.samlAttributeName,
+      };
+      samlStatus.value = {
+        type: "success",
+        message:
+          targetAuthMode === "sso" || targetAuthMode === "saml"
+            ? "SAML SSO login enabled"
+            : targetAuthMode === "both"
+              ? "Password and SAML SSO login enabled"
+              : "SAML 2.0 settings saved",
+      };
+    } else {
+      samlStatus.value = { type: "error", message: data.error || "Failed to save SAML settings" };
+    }
+  } catch {
+    samlStatus.value = { type: "error", message: "An error occurred while saving SAML settings" };
+  } finally {
+    samlLoading.value = false;
+  }
+}
+
+async function testSamlConnection() {
+  samlTestLoading.value = true;
+  samlStatus.value = { type: "", message: "" };
+  samlTestStatus.value = { type: "", message: "" };
+
+  try {
+    const res = await fetch("/api/auth/saml/test", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        samlEntryPoint: samlForm.value.samlEntryPoint.trim(),
+        samlIssuer: samlForm.value.samlIssuer.trim(),
+        samlCert: samlForm.value.samlCert.trim(),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.ok) {
+      samlTestStatus.value = { type: "success", message: data.message || "SAML configuration verified!" };
+    } else {
+      samlTestStatus.value = { type: "error", message: data.error || "SAML configuration test failed" };
+    }
+  } catch {
+    samlTestStatus.value = { type: "error", message: "An error occurred while testing SAML configuration" };
+  } finally {
+    samlTestLoading.value = false;
+  }
+}
 
 function apiErrorMessage(err, body, fallback) {
   if (body && typeof body.error === "string" && body.error.trim()) return body.error;
@@ -743,9 +943,8 @@ function onLangClose(code) {
             </div>
 
             <div class="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border/50">
-              <!-- ponytail: save/test SAML non-operasional. -->
-              <Button type="button" variant="primary" :loading="samlLoading" class-name="w-full sm:w-auto" @click="noop">Save SAML settings</Button>
-              <Button type="button" variant="outline" :loading="samlTestLoading" class-name="w-full sm:w-auto" @click="noop">Test SAML settings</Button>
+              <Button type="button" variant="primary" :loading="samlLoading" class-name="w-full sm:w-auto" @click="saveSamlSettings(oidcForm.authMode)">Save SAML settings</Button>
+              <Button type="button" variant="outline" :loading="samlTestLoading" class-name="w-full sm:w-auto" @click="testSamlConnection">Test SAML settings</Button>
             </div>
             <p v-if="samlTestStatus.message" :class="`text-xs sm:text-sm ${samlTestStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ samlTestStatus.message }}</p>
             <p v-if="samlStatus.message" :class="`text-xs sm:text-sm ${samlStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ samlStatus.message }}</p>
@@ -781,9 +980,8 @@ function onLangClose(code) {
               <code class="block break-all font-mono">{{ oidcRedirectUri }}</code>
             </div>
             <div class="flex flex-col sm:flex-row gap-2 pt-2 border-t border-border/50">
-              <!-- ponytail: save/test OIDC non-operasional. -->
-              <Button type="button" variant="primary" :loading="oidcLoading" class-name="w-full sm:w-auto" @click="noop">Save OIDC settings</Button>
-              <Button type="button" variant="outline" :loading="oidcTestLoading" class-name="w-full sm:w-auto" @click="noop">Test connection</Button>
+              <Button type="button" variant="primary" :loading="oidcLoading" class-name="w-full sm:w-auto" @click="saveOidcSettings()">Save OIDC settings</Button>
+              <Button type="button" variant="outline" :loading="oidcTestLoading" class-name="w-full sm:w-auto" @click="testOidcConnection">Test connection</Button>
             </div>
             <p v-if="oidcTestStatus.message" :class="`text-xs sm:text-sm ${oidcTestStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ oidcTestStatus.message }}</p>
             <p v-if="oidcStatus.message" :class="`text-xs sm:text-sm ${oidcStatus.type === 'error' ? 'text-red-500' : 'text-green-500'}`">{{ oidcStatus.message }}</p>
