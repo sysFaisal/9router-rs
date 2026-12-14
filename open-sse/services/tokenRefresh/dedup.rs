@@ -129,27 +129,38 @@ where
         return f().await;
     }
     let key = format!("{provider}:{old_token}");
-    {
+    // Keputusan diambil di scope terpisah agar std MutexGuard tidak pernah
+    // terbawa lintas .await (future handler harus Send untuk axum).
+    enum Decision {
+        Wait(Arc<InflightCell>),
+        Cached(Option<serde_json::Value>),
+        Run,
+    }
+    let decision = {
         let now = now_ms();
         let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
         match guard.get(&key) {
-            Some(CacheEntry::Inflight(cell)) => {
-                let cell = cell.clone();
-                drop(guard);
-                tracing::info!(target: "TOKEN_REFRESH", "Reusing in-flight refresh for {provider}");
-                return cell.wait_result().await;
-            }
+            Some(CacheEntry::Inflight(cell)) => Decision::Wait(cell.clone()),
             Some(CacheEntry::Done { result, expires_at_ms }) if *expires_at_ms > now => {
-                let result = result.clone();
-                drop(guard);
-                tracing::info!(target: "TOKEN_REFRESH", "Reusing recent refresh result for {provider}");
-                return Ok(result);
+                Decision::Cached(result.clone())
             }
             Some(_) => {
                 guard.remove(&key);
+                Decision::Run
             }
-            None => {}
+            None => Decision::Run,
         }
+    };
+    match decision {
+        Decision::Wait(cell) => {
+            tracing::info!(target: "TOKEN_REFRESH", "Reusing in-flight refresh for {provider}");
+            return cell.wait_result().await;
+        }
+        Decision::Cached(result) => {
+            tracing::info!(target: "TOKEN_REFRESH", "Reusing recent refresh result for {provider}");
+            return Ok(result);
+        }
+        Decision::Run => {}
     }
 
     let cell = Arc::new(InflightCell::new());

@@ -65,7 +65,7 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
     for conn in &to_test {
         let cid = conn.get("id").and_then(Value::as_str).unwrap_or("").to_string();
         let provider = conn.get("provider").and_then(Value::as_str).unwrap_or("").to_string();
-        let r = crate::providers_api::by_id::test::testUtils::test_single_connection(&s.db, &cid).await;
+        let r = crate::proxy::providers_api::by_id::test::testUtils::test_single_connection(&s.db, &cid).await;
         let name = conn.get("name").or_else(|| conn.get("email")).or_else(|| conn.get("provider")).cloned().unwrap_or(Value::Null);
         let auth_type = conn.get("authType").cloned().unwrap_or(json!(auth_group(&provider, Some(conn))));
         results.push(json!({

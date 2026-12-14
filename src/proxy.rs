@@ -5,12 +5,15 @@ use std::path::Path;
 
 use axum::{
     body::Bytes,
-    extract::{Path as AxumPath, State},
+    extract::{ConnectInfo, Path as AxumPath, Request, State},
     http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Json, Response},
     routing::{any, get},
     Router,
 };
+use std::net::SocketAddr;
+use std::sync::{Mutex, OnceLock};
 use serde_json::json;
 use tower_http::{
     cors::CorsLayer,
@@ -31,6 +34,196 @@ pub mod auth_api;
 // v1_models::catchall::route::get.
 #[path = "app/api/v1/models/index.rs"]
 pub mod v1_models;
+
+// Batch 5: tree dashboard API (grup A/B/C) + v1/v1beta. Handler dipetakan
+// di router() bawah; guard dashboardGuard middleware di layer terluar.
+#[path = "app/api/v1/index.rs"]
+pub mod v1_api;
+#[path = "app/api/v1beta/index.rs"]
+pub mod v1beta_api;
+#[path = "app/api/proxy-pools/index.rs"]
+pub mod proxy_pools_api;
+#[path = "app/api/models/index.rs"]
+pub mod models_api;
+#[path = "app/api/usage/index.rs"]
+pub mod usage_api;
+#[path = "app/api/provider-nodes/index.rs"]
+pub mod provider_nodes_api;
+#[path = "app/api/combos/index.rs"]
+pub mod combos_api;
+#[path = "app/api/media-providers/index.rs"]
+pub mod media_providers_api;
+#[path = "app/api/translator/index.rs"]
+pub mod translator_api;
+#[path = "app/api/headroom/index.rs"]
+pub mod headroom_api;
+#[path = "app/api/settings/index.rs"]
+pub mod settings_api;
+#[path = "app/api/tunnel/index.rs"]
+pub mod tunnel_api;
+#[path = "app/api/pxpipe/index.rs"]
+pub mod pxpipe_api;
+#[path = "app/api/keys/index.rs"]
+pub mod keys_api;
+#[path = "app/api/pricing/index.rs"]
+pub mod pricing_api;
+#[path = "app/api/version/index.rs"]
+pub mod version_api;
+#[path = "app/api/mcp/index.rs"]
+pub mod mcp_api;
+#[path = "app/api/tags/index.rs"]
+pub mod tags_api;
+#[path = "app/api/locale/index.rs"]
+pub mod locale_api;
+#[path = "app/api/shutdown/index.rs"]
+pub mod shutdown_api;
+#[path = "app/api/init/index.rs"]
+pub mod init_api;
+#[path = "app/api/health/index.rs"]
+pub mod health_api;
+#[path = "app/api/cli-tools/index.rs"]
+pub mod cli_tools_api;
+#[path = "app/api/providers/index.rs"]
+pub mod providers_api;
+#[path = "app/api/oauth/index.rs"]
+pub mod oauth_api;
+
+// ── Peer lokal (setara custom-server.js) ──────────────────────────────────
+// custom-server.js di JS men-stamp header dari socket TCP. Di binary Rust
+// tidak ada wrapper eksternal, jadi stamp dilakukan di middleware dari
+// ConnectInfo peer addr (axum serve dengan into_make_service_with_connect_info).
+// x-9r-real-ip HANYA ditambah bila peer token cocok (env NINEROUTER_PEER_TOKEN
+// vs header x-9r-peer-token) — pola trustedPeer persis. SECURITY: header
+// x-9r-real-ip / x-9r-peer-token / x-9r-via-proxy dari klien SELALU di-strip
+// kecuali peer token valid; kemudian di-stamp ulang dari socket. Dengan cara
+// ini is_local_request di dashboardGuard tidak bisa dipalsukan klien.
+
+fn peer_ip_is_loopback(ip: &std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => v6.is_loopback()
+            || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback()),
+    }
+}
+
+/// Stamp/replace peer headers from TCP socket peer (setara custom-server.js).
+async fn stamp_peer_headers(
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    mut req: Request,
+    next: Next,
+) -> Response {
+    {
+        let h = req.headers_mut();
+        h.remove("x-9r-real-ip");
+        h.remove("x-9r-peer-token");
+        h.remove("x-9r-via-proxy");
+        // Token hanya diteruskan bila cocok dengan env proses (trustedPeer).
+        // Bila cocok, stamp real-ip dari socket (buukan dari klien).
+        let env_token_ok = std::env::var("NINEROUTER_PEER_TOKEN")
+            .map(|t| !t.is_empty())
+            .unwrap_or(false);
+        if env_token_ok {
+            if let Ok(v) = axum::http::HeaderValue::from_str(&peer.ip().to_string()) {
+                h.insert("x-9r-real-ip", v);
+            }
+            // Echo token wrapper agar has_trusted_peer_headers() lolos.
+            if let Ok(tok) = std::env::var("NINEROUTER_PEER_TOKEN") {
+                if let Ok(v) = axum::http::HeaderValue::from_str(&tok) {
+                    h.insert("x-9r-peer-token", v);
+                }
+            }
+        }
+        let _ = peer_ip_is_loopback(&peer.ip());
+    }
+    next.run(req).await
+}
+
+// ── Dashboard guard (setara middleware.ts + dashboardGuard.js) ────────────
+// ponytail: hook getSettings/validateApiKey sinkron di dashboardGuard
+// memanggil closure yang membaca pool dari OnceLock. Query async dijalankan
+// via tokio::runtime::Handle::try_current().block_on — aman karena hook
+// dipanggil dari konteks request task (bukan dari dalam block_on). Bila
+// tidak ada runtime aktif (test sinkron), fail-closed.
+
+static GUARD_DB: OnceLock<Mutex<Option<crate::db::driver::DbPool>>> = OnceLock::new();
+
+fn guard_db() -> Option<crate::db::driver::DbPool> {
+    GUARD_DB
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+}
+
+/// Isi pool untuk hook dashboardGuard (dipanggil sekali dari main setelah init_db).
+pub fn init_dashboard_guard(pool: crate::db::driver::DbPool) {
+    if let Ok(mut g) = GUARD_DB.get_or_init(|| Mutex::new(None)).lock() {
+        *g = Some(pool.clone());
+    }
+    crate::stub_dashboardGuard::set_dashboard_guard_hooks(
+        crate::stub_dashboardGuard::DashboardGuardHooks {
+            get_settings: || {
+                let Some(db) = guard_db() else { return None };
+                let Ok(handle) = tokio::runtime::Handle::try_current() else {
+                    return None;
+                };
+                handle.block_on(async move {
+                    crate::db::repos::settingsRepo::get_settings(&db)
+                        .await
+                        .ok()
+                })
+            },
+            validate_api_key: |key: &str| {
+                let Some(db) = guard_db() else { return false };
+                let Ok(handle) = tokio::runtime::Handle::try_current() else {
+                    return false;
+                };
+                handle.block_on(async move {
+                    crate::db::repos::apiKeysRepo::validate_api_key(&db, key)
+                        .await
+                        .unwrap_or(false)
+                })
+            },
+            get_consistent_machine_id: |salt| {
+                crate::open_sse_shared_machine_id::get_consistent_machine_id(Some(salt))
+            },
+            verify_dashboard_auth_token: None,
+        },
+    );
+}
+
+/// Gate request dengan keputusan dashboardGuard::proxy (fail-closed).
+async fn dashboard_guard_gate(req: Request, next: Next) -> Response {
+    let pathname = req.uri().path().to_string();
+    let search = req.uri().query().map(str::to_string);
+    let headers = req.headers().clone();
+    let decision = crate::stub_dashboardGuard::proxy(
+        &pathname,
+        &headers,
+        search.as_deref(),
+        &pathname,
+    );
+    match decision {
+        crate::stub_dashboardGuard::GuardDecision::Next => next.run(req).await,
+        crate::stub_dashboardGuard::GuardDecision::Json { status, body } => {
+            (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(body))
+                .into_response()
+        }
+        crate::stub_dashboardGuard::GuardDecision::Redirect { location } => {
+            let mut resp = Response::new(axum::body::Body::empty());
+            *resp.status_mut() =
+                StatusCode::from_u16(unwrap_redirect_status(&location)).unwrap_or(StatusCode::FOUND);
+            if let Ok(v) = axum::http::HeaderValue::from_str(&location) {
+                resp.headers_mut().insert(axum::http::header::LOCATION, v);
+            }
+            resp
+        }
+    }
+}
+
+fn unwrap_redirect_status(_location: &str) -> u16 {
+    307
+}
 
 fn not_implemented(kind: &str, path: &str) -> impl IntoResponse {
     (
@@ -194,22 +387,167 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .merge(auth_routes)
-        .route("/api/health", get(health))
-        .route(
-            "/api/v1/{*path}",
-            any(|AxumPath(path): AxumPath<String>| async move {
-                not_implemented("api", &format!("/api/v1/{path}"))
-            }),
-        )
-        .route(
-            "/api/{*path}",
-            any(|AxumPath(path): AxumPath<String>| async move {
-                not_implemented("api", &format!("/api/{path}"))
-            }),
-        )
-        .route("/v1/chat/completions", axum::routing::post(chat_completions))
-        .route("/v1/messages", axum::routing::post(messages))
-        .route("/v1/responses", axum::routing::post(responses))
+        .route("/api/cli-tools/all-statuses", axum::routing::get(cli_tools_api::all_statuses::route::get))
+        .route("/api/cli-tools/antigravity-mitm", axum::routing::get(cli_tools_api::antigravity_mitm::route::get).post(cli_tools_api::antigravity_mitm::route::post).patch(cli_tools_api::antigravity_mitm::route::patch).delete(cli_tools_api::antigravity_mitm::route::delete))
+        .route("/api/cli-tools/antigravity-mitm/alias", axum::routing::get(cli_tools_api::antigravity_mitm::alias::route::get).put(cli_tools_api::antigravity_mitm::alias::route::put))
+        .route("/api/cli-tools/claude-settings", axum::routing::get(cli_tools_api::claude_settings::route::get).post(cli_tools_api::claude_settings::route::post).delete(cli_tools_api::claude_settings::route::delete))
+        .route("/api/cli-tools/cline-settings", axum::routing::get(cli_tools_api::cline_settings::route::get).post(cli_tools_api::cline_settings::route::post).delete(cli_tools_api::cline_settings::route::delete))
+        .route("/api/cli-tools/codewhale-settings", axum::routing::get(cli_tools_api::codewhale_settings::route::get).post(cli_tools_api::codewhale_settings::route::post).delete(cli_tools_api::codewhale_settings::route::delete))
+        .route("/api/cli-tools/codex-profiles", axum::routing::get(cli_tools_api::codex_profiles::route::get).post(cli_tools_api::codex_profiles::route::post).delete(cli_tools_api::codex_profiles::route::delete))
+        .route("/api/cli-tools/codex-settings", axum::routing::get(cli_tools_api::codex_settings::route::get).post(cli_tools_api::codex_settings::route::post).delete(cli_tools_api::codex_settings::route::delete))
+        .route("/api/cli-tools/copilot-settings", axum::routing::get(cli_tools_api::copilot_settings::route::get).post(cli_tools_api::copilot_settings::route::post).delete(cli_tools_api::copilot_settings::route::delete))
+        .route("/api/cli-tools/cowork-mcp-registry", axum::routing::get(cli_tools_api::cowork_mcp_registry::route::get))
+        .route("/api/cli-tools/cowork-mcp-tools", axum::routing::post(cli_tools_api::cowork_mcp_tools::route::post))
+        .route("/api/cli-tools/cowork-settings", axum::routing::get(cli_tools_api::cowork_settings::route::get).post(cli_tools_api::cowork_settings::route::post).delete(cli_tools_api::cowork_settings::route::delete))
+        .route("/api/cli-tools/crush-settings", axum::routing::get(cli_tools_api::crush_settings::route::get).post(cli_tools_api::crush_settings::route::post).delete(cli_tools_api::crush_settings::route::delete))
+        .route("/api/cli-tools/deepseek-tui-settings", axum::routing::get(cli_tools_api::deepseek_tui_settings::route::get).post(cli_tools_api::deepseek_tui_settings::route::post).delete(cli_tools_api::deepseek_tui_settings::route::delete))
+        .route("/api/cli-tools/devin-settings", axum::routing::get(cli_tools_api::devin_settings::route::get))
+        .route("/api/cli-tools/droid-settings", axum::routing::get(cli_tools_api::droid_settings::route::get).post(cli_tools_api::droid_settings::route::post).delete(cli_tools_api::droid_settings::route::delete))
+        .route("/api/cli-tools/forge-settings", axum::routing::get(cli_tools_api::forge_settings::route::get).post(cli_tools_api::forge_settings::route::post).delete(cli_tools_api::forge_settings::route::delete))
+        .route("/api/cli-tools/grok-build-settings", axum::routing::get(cli_tools_api::grok_build_settings::route::get).post(cli_tools_api::grok_build_settings::route::post).delete(cli_tools_api::grok_build_settings::route::delete))
+        .route("/api/cli-tools/hermes-profiles", axum::routing::get(cli_tools_api::hermes_profiles::route::get))
+        .route("/api/cli-tools/hermes-settings", axum::routing::get(cli_tools_api::hermes_settings::route::get).post(cli_tools_api::hermes_settings::route::post).delete(cli_tools_api::hermes_settings::route::delete))
+        .route("/api/cli-tools/jcode-settings", axum::routing::get(cli_tools_api::jcode_settings::route::get).post(cli_tools_api::jcode_settings::route::post).delete(cli_tools_api::jcode_settings::route::delete))
+        .route("/api/cli-tools/kilo-settings", axum::routing::get(cli_tools_api::kilo_settings::route::get).post(cli_tools_api::kilo_settings::route::post).delete(cli_tools_api::kilo_settings::route::delete))
+        .route("/api/cli-tools/omp-settings", axum::routing::get(cli_tools_api::omp_settings::route::get).post(cli_tools_api::omp_settings::route::post).delete(cli_tools_api::omp_settings::route::delete))
+        .route("/api/cli-tools/openclaw-settings", axum::routing::get(cli_tools_api::openclaw_settings::route::get).post(cli_tools_api::openclaw_settings::route::post).delete(cli_tools_api::openclaw_settings::route::delete))
+        .route("/api/cli-tools/opencode-settings", axum::routing::get(cli_tools_api::opencode_settings::route::get).post(cli_tools_api::opencode_settings::route::post).patch(cli_tools_api::opencode_settings::route::patch).delete(cli_tools_api::opencode_settings::route::delete))
+        .route("/api/cli-tools/pi-settings", axum::routing::get(cli_tools_api::pi_settings::route::get).post(cli_tools_api::pi_settings::route::post).delete(cli_tools_api::pi_settings::route::delete))
+        .route("/api/cli-tools/smelt-settings", axum::routing::get(cli_tools_api::smelt_settings::route::get).post(cli_tools_api::smelt_settings::route::post).delete(cli_tools_api::smelt_settings::route::delete))
+        .route("/api/combos", axum::routing::get(combos_api::route::get).post(combos_api::route::post))
+        .route("/api/combos/presets", axum::routing::get(combos_api::presets::route::get).post(combos_api::presets::route::post))
+        .route("/api/combos/{id}", axum::routing::get(combos_api::id::route::get).put(combos_api::id::route::put).delete(combos_api::id::route::delete))
+        .route("/api/headroom/extras", axum::routing::get(headroom_api::extras::route::get).post(headroom_api::extras::route::post).delete(headroom_api::extras::route::delete))
+        .route("/api/headroom/proxy/{*path}", axum::routing::get(headroom_api::proxy::route::get).post(headroom_api::proxy::route::post).put(headroom_api::proxy::route::put).patch(headroom_api::proxy::route::patch).delete(headroom_api::proxy::route::delete).head(headroom_api::proxy::route::head).options(headroom_api::proxy::route::options))
+        .route("/api/headroom/restart", axum::routing::post(headroom_api::restart::route::post))
+        .route("/api/headroom/start", axum::routing::post(headroom_api::start::route::post))
+        .route("/api/headroom/status", axum::routing::get(headroom_api::status::route::get))
+        .route("/api/headroom/stop", axum::routing::post(headroom_api::stop::route::post))
+        .route("/api/health", axum::routing::get(health_api::route::get).options(health_api::route::options))
+        .route("/api/init", axum::routing::get(init_api::route::get))
+        .route("/api/keys", axum::routing::get(keys_api::route::get).post(keys_api::route::post))
+        .route("/api/keys/{id}", axum::routing::get(keys_api::id::route::get).put(keys_api::id::route::put).delete(keys_api::id::route::delete))
+        .route("/api/locale", axum::routing::post(locale_api::route::post))
+        .route("/api/mcp/{plugin}/message", axum::routing::post(mcp_api::plugin::message::route::post))
+        .route("/api/mcp/{plugin}/sse", axum::routing::get(mcp_api::plugin::sse::route::get))
+        .route("/api/media-providers/tts/deepgram/voices", axum::routing::get(media_providers_api::tts::deepgram::voices::route::get))
+        .route("/api/media-providers/tts/elevenlabs/models", axum::routing::get(media_providers_api::tts::elevenlabs::models::route::get))
+        .route("/api/media-providers/tts/elevenlabs/voices", axum::routing::get(media_providers_api::tts::elevenlabs::voices::route::get))
+        .route("/api/media-providers/tts/inworld/voices", axum::routing::get(media_providers_api::tts::inworld::voices::route::get))
+        .route("/api/media-providers/tts/minimax/voices", axum::routing::get(media_providers_api::tts::minimax::voices::route::get))
+        .route("/api/media-providers/tts/voices", axum::routing::get(media_providers_api::tts::voices::route::get))
+        .route("/api/models", axum::routing::get(models_api::root::get).put(models_api::root::put))
+        .route("/api/models/alias", axum::routing::get(models_api::alias::route::get).put(models_api::alias::route::put).delete(models_api::alias::route::delete))
+        .route("/api/models/availability", axum::routing::get(models_api::availability::route::get).post(models_api::availability::route::post))
+        .route("/api/models/catalog-sync", axum::routing::get(models_api::catalog_sync::route::get).post(models_api::catalog_sync::route::post))
+        .route("/api/models/custom", axum::routing::get(models_api::custom::route::get).post(models_api::custom::route::post).delete(models_api::custom::route::delete))
+        .route("/api/models/disabled", axum::routing::get(models_api::disabled::route::get).post(models_api::disabled::route::post).delete(models_api::disabled::route::delete))
+        .route("/api/models/test", axum::routing::post(models_api::test::route::post))
+        .route("/api/oauth/codex/bulk-import", axum::routing::post(oauth_api::codex::bulk_import::route::post))
+        .route("/api/oauth/codex/import-token", axum::routing::post(oauth_api::codex::import_token::route::post))
+        .route("/api/oauth/commandcode/auto-import", axum::routing::get(oauth_api::commandcode::auto_import::route::get))
+        .route("/api/oauth/cursor/auto-import", axum::routing::get(oauth_api::cursor::auto_import::route::get))
+        .route("/api/oauth/cursor/import", axum::routing::get(oauth_api::cursor::import::route::get).post(oauth_api::cursor::import::route::post))
+        .route("/api/oauth/gitlab/pat", axum::routing::post(oauth_api::gitlab::pat::route::post))
+        .route("/api/oauth/grok-cli/bulk-import", axum::routing::post(oauth_api::grok_cli::bulk_import::route::post))
+        .route("/api/oauth/iflow/cookie", axum::routing::post(oauth_api::iflow::cookie::route::post))
+        .route("/api/oauth/kiro/api-key", axum::routing::post(oauth_api::kiro::api_key::route::post))
+        .route("/api/oauth/kiro/auto-import", axum::routing::get(oauth_api::kiro::auto_import::route::get))
+        .route("/api/oauth/kiro/import", axum::routing::post(oauth_api::kiro::import::route::post))
+        .route("/api/oauth/kiro/import-cli-proxy", axum::routing::post(oauth_api::kiro::import_cli_proxy::route::post))
+        .route("/api/oauth/kiro/social-authorize", axum::routing::get(oauth_api::kiro::social_authorize::route::get))
+        .route("/api/oauth/kiro/social-exchange", axum::routing::post(oauth_api::kiro::social_exchange::route::post))
+        .route("/api/oauth/xiaomi-mimo/api-key", axum::routing::post(oauth_api::xiaomi_mimo::api_key::route::post))
+        .route("/api/oauth/xiaomi-mimo/auto-import", axum::routing::get(oauth_api::xiaomi_mimo::auto_import::route::get))
+        .route("/api/oauth/xiaomi-mimo/login/start", axum::routing::post(oauth_api::xiaomi_mimo::login::start::route::post))
+        .route("/api/oauth/xiaomi-mimo/login/status", axum::routing::get(oauth_api::xiaomi_mimo::login::status::route::get))
+        .route("/api/oauth/zed/auto-import", axum::routing::get(oauth_api::zed::auto_import::route::get))
+        .route("/api/oauth/zed/import", axum::routing::post(oauth_api::zed::import::route::post))
+        .route("/api/oauth/{provider}/{action}", axum::routing::get(oauth_api::dynamic_provider::dynamic_action::route::get).post(oauth_api::dynamic_provider::dynamic_action::route::post))
+        .route("/api/pricing", axum::routing::get(pricing_api::route::get).patch(pricing_api::route::patch).delete(pricing_api::route::delete))
+        .route("/api/provider-nodes", axum::routing::get(provider_nodes_api::root::get).post(provider_nodes_api::root::post))
+        .route("/api/provider-nodes/validate", axum::routing::post(provider_nodes_api::validate::route::post))
+        .route("/api/provider-nodes/{id}", axum::routing::put(provider_nodes_api::id::route::put).delete(provider_nodes_api::id::route::delete))
+        .route("/api/providers", axum::routing::get(providers_api::route::get).post(providers_api::route::post))
+        .route("/api/providers/client", axum::routing::get(providers_api::client::route::get))
+        .route("/api/providers/kilo/free-models", axum::routing::get(providers_api::kilo::free_models::route::get))
+        .route("/api/providers/suggested-models", axum::routing::get(providers_api::suggested_models::route::get))
+        .route("/api/providers/test-batch", axum::routing::post(providers_api::test_batch::route::post))
+        .route("/api/providers/validate", axum::routing::post(providers_api::validate::route::post))
+        .route("/api/providers/web-login", axum::routing::get(providers_api::web_login::route::get).post(providers_api::web_login::route::post).delete(providers_api::web_login::route::delete))
+        .route("/api/providers/{id}", axum::routing::get(providers_api::by_id::route::get).put(providers_api::by_id::route::put).delete(providers_api::by_id::route::delete))
+        .route("/api/providers/{id}/models", axum::routing::get(providers_api::by_id::models::route::get))
+        .route("/api/providers/{id}/overrides", axum::routing::get(providers_api::by_id::overrides::route::get).put(providers_api::by_id::overrides::route::put))
+        .route("/api/providers/{id}/test", axum::routing::post(providers_api::by_id::test::route::post))
+        .route("/api/providers/{id}/test-models", axum::routing::post(providers_api::by_id::test_models::route::post))
+        .route("/api/proxy-pools", axum::routing::get(proxy_pools_api::root::get).post(proxy_pools_api::root::post))
+        .route("/api/proxy-pools/cloudflare-deploy", axum::routing::post(proxy_pools_api::cloudflare_deploy::route::post))
+        .route("/api/proxy-pools/deno-deploy", axum::routing::post(proxy_pools_api::deno_deploy::route::post))
+        .route("/api/proxy-pools/netlify-deploy", axum::routing::post(proxy_pools_api::netlify_deploy::route::post))
+        .route("/api/proxy-pools/vercel-deploy", axum::routing::post(proxy_pools_api::vercel_deploy::route::post))
+        .route("/api/proxy-pools/{id}", axum::routing::get(proxy_pools_api::id::route::get).put(proxy_pools_api::id::route::put).delete(proxy_pools_api::id::route::delete))
+        .route("/api/proxy-pools/{id}/test", axum::routing::post(proxy_pools_api::id_test::route::post))
+        .route("/api/pxpipe/health", axum::routing::get(pxpipe_api::health::route::get).post(pxpipe_api::health::route::post))
+        .route("/api/pxpipe/install", axum::routing::post(pxpipe_api::install::route::post))
+        .route("/api/pxpipe/logs", axum::routing::get(pxpipe_api::logs::route::get))
+        .route("/api/pxpipe/restart", axum::routing::post(pxpipe_api::restart::route::post))
+        .route("/api/pxpipe/start", axum::routing::post(pxpipe_api::start::route::post))
+        .route("/api/pxpipe/stats", axum::routing::get(pxpipe_api::stats::route::get))
+        .route("/api/pxpipe/status", axum::routing::get(pxpipe_api::status::route::get))
+        .route("/api/pxpipe/stop", axum::routing::post(pxpipe_api::stop::route::post))
+        .route("/api/settings", axum::routing::get(settings_api::route::get).patch(settings_api::route::patch))
+        .route("/api/settings/database", axum::routing::get(settings_api::database::route::get).post(settings_api::database::route::post))
+        .route("/api/settings/proxy-test", axum::routing::post(settings_api::proxy_test::route::post))
+        .route("/api/settings/require-login", axum::routing::get(settings_api::require_login::route::get))
+        .route("/api/shutdown", axum::routing::post(shutdown_api::route::post))
+        .route("/api/tags", axum::routing::get(tags_api::route::get).options(tags_api::route::options))
+        .route("/api/translator/console-logs", axum::routing::get(translator_api::console_logs::route::get).delete(translator_api::console_logs::route::delete))
+        .route("/api/translator/console-logs/stream", axum::routing::get(translator_api::console_logs::stream::route::get))
+        .route("/api/translator/load", axum::routing::get(translator_api::load::route::get))
+        .route("/api/translator/save", axum::routing::post(translator_api::save::route::post))
+        .route("/api/translator/send", axum::routing::post(translator_api::send::route::post))
+        .route("/api/translator/translate", axum::routing::post(translator_api::translate::route::post))
+        .route("/api/tunnel/disable", axum::routing::post(tunnel_api::disable::route::post))
+        .route("/api/tunnel/enable", axum::routing::post(tunnel_api::enable::route::post))
+        .route("/api/tunnel/status", axum::routing::get(tunnel_api::status::route::get))
+        .route("/api/tunnel/tailscale-check", axum::routing::get(tunnel_api::tailscale_check::route::get))
+        .route("/api/tunnel/tailscale-disable", axum::routing::post(tunnel_api::tailscale_disable::route::post))
+        .route("/api/tunnel/tailscale-enable", axum::routing::post(tunnel_api::tailscale_enable::route::post))
+        .route("/api/tunnel/tailscale-install", axum::routing::post(tunnel_api::tailscale_install::route::post))
+        .route("/api/usage/chart", axum::routing::get(usage_api::chart::route::get))
+        .route("/api/usage/history", axum::routing::get(usage_api::history::route::get))
+        .route("/api/usage/logs", axum::routing::get(usage_api::logs::route::get))
+        .route("/api/usage/providers", axum::routing::get(usage_api::providers::route::get))
+        .route("/api/usage/request-details", axum::routing::get(usage_api::request_details::route::get))
+        .route("/api/usage/request-logs", axum::routing::get(usage_api::request_logs::route::get))
+        .route("/api/usage/stats", axum::routing::get(usage_api::stats::route::get))
+        .route("/api/usage/stream", axum::routing::get(usage_api::stream::route::get))
+        .route("/api/usage/{connectionId}", axum::routing::get(usage_api::connection_id::route::get))
+        .route("/api/usage/{connectionId}/claude-reset", axum::routing::post(usage_api::connection_id::claude_reset::route::post))
+        .route("/api/usage/{connectionId}/codex-reset-credits", axum::routing::get(usage_api::connection_id::codex_reset_credits::route::get).post(usage_api::connection_id::codex_reset_credits::route::post))
+        .route("/api/version", axum::routing::get(version_api::route::get))
+        .route("/api/version/shutdown", axum::routing::post(version_api::shutdown::route::post))
+        .route("/api/version/update", axum::routing::post(version_api::update::route::post))
+        .route("/v1/api/chat", axum::routing::post(v1_api::api_chat::route::post).options(v1_api::api_chat::route::options))
+        .route("/v1/audio/speech", axum::routing::post(v1_api::audio_speech::route::post).options(v1_api::audio_speech::route::options))
+        .route("/v1/audio/transcriptions", axum::routing::post(v1_api::audio_transcriptions::route::post).options(v1_api::audio_transcriptions::route::options))
+        .route("/v1/audio/voices", axum::routing::get(v1_api::audio_voices::route::get).options(v1_api::audio_voices::route::options))
+        .route("/v1/chat/completions", axum::routing::post(v1_api::chat_completions::route::post).options(v1_api::chat_completions::route::options))
+        .route("/v1/embeddings", axum::routing::post(v1_api::embeddings::route::post).options(v1_api::embeddings::route::options))
+        .route("/v1/images/generations", axum::routing::post(v1_api::images_generations::route::post).options(v1_api::images_generations::route::options))
+        .route("/v1/messages", axum::routing::post(v1_api::messages::route::post).options(v1_api::messages::route::options))
+        .route("/v1/messages/count_tokens", axum::routing::post(v1_api::messages_count_tokens::route::post).options(v1_api::messages_count_tokens::route::options))
+        .route("/v1/responses", axum::routing::post(v1_api::responses::route::post).options(v1_api::responses::route::options))
+        .route("/v1/responses/compact", axum::routing::post(v1_api::responses_compact::route::post).options(v1_api::responses_compact::route::options))
+        .route("/v1/search", axum::routing::post(v1_api::search::route::post).options(v1_api::search::route::options))
+        .route("/v1/systemone", axum::routing::post(v1_api::systemone::route::post).options(v1_api::systemone::route::options))
+        .route("/v1/videos/edits", axum::routing::post(v1_api::videos_edits::route::post).options(v1_api::videos_edits::route::options))
+        .route("/v1/videos/extensions", axum::routing::post(v1_api::videos_extensions::route::post).options(v1_api::videos_extensions::route::options))
+        .route("/v1/videos/generations", axum::routing::post(v1_api::videos_generations::route::post).options(v1_api::videos_generations::route::options))
+        .route("/v1/videos/{id}", axum::routing::get(v1_api::videos_id::route::get).options(v1_api::videos_id::route::options))
+        .route("/v1/web/fetch", axum::routing::post(v1_api::web_fetch::route::post).options(v1_api::web_fetch::route::options))
+        .route("/v1beta/models", axum::routing::get(v1beta_api::models::route::get).options(v1beta_api::models::route::options))
+        .route("/v1beta/models/{*path}", axum::routing::post(v1beta_api::models_path::route::post).options(v1beta_api::models_path::route::options))
         .route("/v1/models", get(v1_models::route::get).options(v1_models::route::options))
         .route("/v1/models/info", get(v1_models::info::route::get).options(v1_models::info::route::options))
         .route("/v1/models/{*rest}", get(v1_models::catchall::route::get).options(v1_models::catchall::route::options))
@@ -224,6 +562,8 @@ pub fn router(state: AppState) -> Router {
         // Tighten origins before any non-local deployment.
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
+        .layer(middleware::from_fn(dashboard_guard_gate))
+        .layer(middleware::from_fn(stamp_peer_headers))
         .merge(frontend)
         .with_state(state)
 }

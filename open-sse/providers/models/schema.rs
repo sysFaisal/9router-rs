@@ -37,7 +37,11 @@ pub fn normalize_model_id(model_id: &str) -> String {
         {
             out.push(chars[i]);
             out.push('.');
-            i += 2; // digit terakhir dikonsumsi di iterasi berikutnya
+            // JS regex /\d-\d/g mengonsumsi digit kanan sebagai bagian
+            // match; scan lanjut SETELAH digit kanan (bukan mulai di sana),
+            // sehingga "a1-2-3" -> "a1.2-3" (match kedua tidak terjadi).
+            out.push(chars[i + 2]);
+            i += 3;
             continue;
         }
         out.push(chars[i]);

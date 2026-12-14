@@ -695,8 +695,8 @@ pub async fn parse_response(
     response: reqwest::Response,
     request_body: Option<&JsonValue>,
     stream_to_client: bool,
-    on_usage: Option<&dyn Fn(JsonValue)>,
-    on_request_success: &dyn Fn(),
+    on_usage: Option<&(dyn Fn(JsonValue) + Send + Sync)>,
+    on_request_success: &(dyn Fn() + Send + Sync),
 ) -> Result<ParseOutcome, String> {
     let is_native = request_body
         .map(|b| b.get("prompt").map(|v| !v.is_null()).unwrap_or(false) && b.get("input").is_none())

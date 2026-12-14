@@ -230,6 +230,7 @@ pub fn init_translators() {
     crate::open_sse_translator::request::openai_to_kiro::register_openai_kiro_request();
     crate::open_sse_translator::response::kiro_to_openai::register_kiro_openai_response();
     crate::open_sse_translator::response::kiro_to_claude::register_kiro_claude_response();
+    crate::open_sse_translator::request::openai_to_commandcode::register_openai_commandcode_request();
     register_response_openai_responses();
 }
 
@@ -904,3 +905,8 @@ pub mod open_sse_utils_tag_blocks;
 
 #[path = "webTools.rs"]
 pub mod web_tools;
+
+#[path = "deepseekWebTools.rs"]
+pub mod deepseek_web_tools;
+#[path = "deepseekWebToolBinding.rs"]
+pub mod deepseek_web_tool_binding;
