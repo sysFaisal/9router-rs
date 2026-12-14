@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/GenericCliToolCard.js. Status CLI lokal, Apply/Restore, dan katalog model live asal memanggil API — di slice statis ini diganti state preview lokal; tombol Apply/Remove/Add All disabled/no-op agar tidak pura-pura sukses. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/GenericCliToolCard.js. Katalog model dari GET /v1/models nyata (fallback preview lokal), sama seperti Leptos cli_tools.rs. Status CLI lokal dan Apply/Restore tetap state preview lokal; tombol Apply/Remove/Add All disabled/no-op (backend route apply tidak ada) agar tidak pura-pura sukses. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -18,7 +18,7 @@ const previewProviders = [
   { provider: "gemini", name: "Gemini" },
   { provider: "opencode", name: "OpenCode Zen" },
 ];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback preview lokal; diganti katalog GET /v1/models nyata bila tersedia.
 const previewModels = [
   { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
   { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
@@ -29,6 +29,10 @@ const previewModels = [
   { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
   { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
 ];
+const liveModels = ref([]);
+const liveGroups = ref([]);
+const catalogModels = computed(() => (liveModels.value.length ? liveModels.value : previewModels));
+const catalogGroups = computed(() => (liveGroups.value.length ? liveGroups.value : previewProviders));
 // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
 const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
 // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
@@ -156,9 +160,31 @@ watch(
     if (value) status.value = value;
   },
 );
-onMounted(() => {
+onMounted(async () => {
+  // ponytail: katalog dari GET /v1/models nyata, pola Leptos cli_tools.rs; gagal/kosong tetap preview lokal.
+  try {
+    const res = await fetch("/v1/models", { credentials: "same-origin", cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
+      const mapped = [];
+      const groups = new Map();
+      for (const item of items) {
+        const id = typeof item?.id === "string" ? item.id : "";
+        if (!id.trim()) continue;
+        const provider = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : id.split("/")[0] || "other";
+        const label = id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
+        mapped.push({ value: id, label, provider });
+        if (!groups.has(provider)) groups.set(provider, { provider, name: provider });
+      }
+      if (mapped.length > 0) {
+        liveModels.value = mapped;
+        liveGroups.value = [...groups.values()];
+      }
+    }
+  } catch { /* tetap preview lokal */ }
   if (props.tool.id === "pi") {
-    const first = previewModels[0];
+    const first = catalogModels.value[0] || previewModels[0];
     if (!selectedModels.value.includes(first.value)) {
       selectedModels.value = [first.value];
       modelCaps.value = { ...modelCaps.value, [first.value]: modelCaps.value[first.value] || capsFromModelInfo(previewModelInfo[first.value]) };
@@ -167,7 +193,7 @@ onMounted(() => {
 });
 
 const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
-const hasCatalogModels = computed(() => previewModels.length > 0);
+const hasCatalogModels = computed(() => catalogModels.value.length > 0);
 const keyToUse = computed(() =>
   selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "sk_9router" : "<API_KEY_FROM_DASHBOARD>",
 );
@@ -521,14 +547,14 @@ const manualConfigs = computed(() => {
   <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelModalOpen" title="Select Model" size="lg" @close="modelModalOpen = false">
     <div class="flex flex-col gap-3">
-      <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
+      <div v-for="group in catalogGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
         <div class="flex items-center gap-2 px-2 py-1.5">
           <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
           <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
         </div>
         <div class="grid gap-1.5 sm:grid-cols-2">
           <button
-            v-for="m in previewModels.filter((x) => x.provider === group.provider)"
+            v-for="m in catalogModels.filter((x) => x.provider === group.provider)"
             :key="m.value"
             type="button"
             class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
@@ -539,7 +565,7 @@ const manualConfigs = computed(() => {
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 </template>

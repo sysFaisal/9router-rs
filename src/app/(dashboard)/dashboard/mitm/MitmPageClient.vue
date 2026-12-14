@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router mitm/MitmPageClient.js. Providers/keys/aliases/settings asal di-fetch — di slice statis status MITM hardcoded stopped (serverRunning=false, dnsActive=false), providers/keys dari konstanta lokal. Accordion expand tool lokal dipertahankan. -->
+<!-- ponytail: port 1:1 dari 9router mitm/MitmPageClient.js, sama seperti Leptos mitm.rs. baseUrl dari GET /api/settings (di MitmServerCard); status MITM hardcoded stopped (serverRunning=false, dnsActive=false) karena backend belum punya route MITM — Start/Trust/DNS fail-closed disabled. Providers/keys dari konstanta lokal. Accordion expand tool lokal dipertahankan. -->
 <script setup>
 import { ref } from "vue";
 import { MITM_TOOLS } from "../cli-tools/cliToolsData.vue";

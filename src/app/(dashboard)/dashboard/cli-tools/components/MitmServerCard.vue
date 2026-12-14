@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/MitmServerCard.js. Status MITM statis Stopped dari previewStatus; tombol Start/Stop/Trust Cert, konfirmasi sudo, dan Kill & Start asal memanggil API + spawn proses — dibuat disabled/no-op di slice statis (jangan spawn, jangan sukses palsu). -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/MitmServerCard.js. baseUrl dari GET /api/settings nyata (fallback preview); apiKey tetap preview (settings tak punya field key aman). Status MITM hardcoded stopped (backend belum punya route MITM). Tombol Start/Stop/Trust Cert, konfirmasi sudo, dan Kill & Start fail-closed disabled/no-op (jangan spawn, jangan sukses palsu), sama seperti Leptos mitm.rs. -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -35,6 +35,17 @@ const port443Conflict = ref(null);
 status.value = { ...previewStatus };
 if (previewStatus.mitmRouterBaseUrl) mitmRouterBaseUrl.value = previewStatus.mitmRouterBaseUrl;
 emit("statusChange", status.value);
+
+// ponytail: baseUrl dari GET /api/settings nyata; field key tidak diambil (tak ada di settings) — apiKey tetap preview.
+onMounted(async () => {
+  try {
+    const res = await fetch("/api/settings", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const base = typeof data?.mitmRouterBaseUrl === "string" ? data.mitmRouterBaseUrl : "";
+    if (base) mitmRouterBaseUrl.value = base;
+  } catch { /* pertahankan preview */ }
+});
 
 watch(
   () => props.apiKeys,

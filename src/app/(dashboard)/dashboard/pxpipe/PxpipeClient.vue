@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router pxpipe/PxpipeClient.js. Semua respons API asal (status/stats/logs/health) diganti konstanta preview* null — keadaan awal asal sebelum data dimuat, tanpa polling; grafik recharts asal diganti SVG sepadan tanpa library chart baru, branch-nya dipertahankan untuk saat API terport. -->
+<!-- ponytail: port 1:1 dari 9router pxpipe/PxpipeClient.js. Data nyata dari GET /api/pxpipe/{status,health,stats,logs}; gagal request pertahankan keadaan awal "—" tanpa data palsu. Grafik SVG sepadan recharts asal, tanpa library chart baru. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 
@@ -42,37 +42,57 @@ const REASON_LABELS = {
   not_installed: "Not installed",
 };
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewStatus = null;
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewHealth = null;
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewStats = null;
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewLogs = null;
-// ponytail: tombol Refresh asal memutar ulang pemuatan API; di preview tombolnya disabled.
+const status = ref(null);
+const health = ref(null);
+const stats = ref(null);
+const logs = ref(null);
 const loading = ref(false);
+
+async function getJson(url) {
+  const res = await fetch(url, { credentials: "same-origin" });
+  if (!res.ok) throw new Error(`${url} ${res.status}`);
+  return res.json();
+}
+
+async function load() {
+  loading.value = true;
+  try {
+    const [s, h, st, l] = await Promise.allSettled([
+      getJson("/api/pxpipe/status"),
+      getJson("/api/pxpipe/health"),
+      getJson("/api/pxpipe/stats"),
+      getJson("/api/pxpipe/logs"),
+    ]);
+    if (s.status === "fulfilled") status.value = s.value;
+    if (h.status === "fulfilled") health.value = h.value;
+    if (st.status === "fulfilled") stats.value = st.value;
+    if (l.status === "fulfilled") logs.value = l.value;
+  } finally {
+    loading.value = false;
+  }
+}
+onMounted(load);
 
 const windowId = ref("last7d");
 
-const w = computed(() => previewStats?.windows?.[windowId.value]);
+const w = computed(() => stats.value?.windows?.[windowId.value]);
 const statusLabel = computed(() =>
-  !previewStatus
+  !status.value
     ? "—"
-    : !previewStatus.installed
+    : !status.value.installed
       ? "Not installed"
-      : previewHealth?.healthy
+      : health.value?.healthy
         ? "Healthy"
-        : previewStatus.running
+        : status.value.running
           ? "Running"
           : "Stopped",
 );
 const statusTone = computed(() =>
-  previewHealth?.healthy ? "text-success" : previewStatus?.installed ? "text-warning" : "text-text-muted",
+  health.value?.healthy ? "text-success" : status.value?.installed ? "text-warning" : "text-text-muted",
 );
 
 // Grafik SVG sepadan recharts asal (branch hanya tampil bila timeline punya tabungan > 0).
-const chartData = computed(() => previewStats?.timeline ?? []);
+const chartData = computed(() => stats.value?.timeline ?? []);
 const hasSavings = computed(() => chartData.value.some((d) => d.tokensSavedEst > 0));
 
 const W = 720;
@@ -118,7 +138,7 @@ const xLabels = computed(() =>
 
 const hoverIndex = ref(-1);
 
-const previewRecent = computed(() => (previewStats?.recent || []).slice(0, 50));
+const previewRecent = computed(() => (stats.value?.recent || []).slice(0, 50));
 
 function statusBadgeClass(ev) {
   return ev.applied
@@ -140,7 +160,7 @@ function statusBadgeClass(ev) {
         <a href="/dashboard/token-saver" class="text-xs text-primary underline hover:opacity-80">
           Token Saver settings
         </a>
-        <Button size="sm" variant="ghost" disabled>
+        <Button size="sm" variant="ghost" :disabled="loading" @click="load">
           {{ loading ? "Refreshing…" : "Refresh" }}
         </Button>
       </div>
@@ -151,17 +171,17 @@ function statusBadgeClass(ev) {
         <p class="text-xs text-text-muted uppercase tracking-wide">Status</p>
         <p class="text-xl font-semibold mt-1" :class="statusTone">{{ statusLabel }}</p>
         <p class="text-xs text-text-muted mt-0.5">
-          {{ previewStatus?.enabled ? "Enabled in pipeline" : "Disabled in pipeline" }}
+          {{ status?.enabled ? "Enabled in pipeline" : "Disabled in pipeline" }}
         </p>
       </Card>
       <Card padding="sm">
         <p class="text-xs text-text-muted uppercase tracking-wide">Version</p>
-        <p class="text-xl font-semibold mt-1">{{ previewStatus?.version ? `v${previewStatus.version}` : "—" }}</p>
+        <p class="text-xl font-semibold mt-1">{{ status?.version ? `v${status.version}` : "—" }}</p>
         <p class="text-xs text-text-muted mt-0.5">pxpipe-proxy</p>
       </Card>
       <Card padding="sm">
         <p class="text-xs text-text-muted uppercase tracking-wide">Uptime</p>
-        <p class="text-xl font-semibold mt-1">{{ fmtUptime(previewStatus?.uptimeMs) }}</p>
+        <p class="text-xl font-semibold mt-1">{{ fmtUptime(status?.uptimeMs) }}</p>
         <p class="text-xs text-text-muted mt-0.5">module loaded</p>
       </Card>
       <Card padding="sm">
@@ -364,9 +384,9 @@ function statusBadgeClass(ev) {
     <Card id="logs" padding="sm">
       <h3 class="font-medium mb-3">PXPIPE Logs</h3>
       <pre
-        v-if="previewLogs?.installLog"
+        v-if="logs?.installLog"
         class="rounded bg-black/5 dark:bg-white/5 p-3 text-xs font-mono overflow-x-auto max-h-64 overflow-y-auto whitespace-pre-wrap"
-      >{{ previewLogs.installLog }}</pre>
+      >{{ logs.installLog }}</pre>
       <p v-else class="text-sm text-text-muted">No install log yet.</p>
     </Card>
   </div>
