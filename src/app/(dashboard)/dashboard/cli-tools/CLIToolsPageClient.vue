@@ -1,11 +1,23 @@
-<!-- ponytail: port visual 1:1 dari 9router CLIToolsPageClient.js. Status per tool asal mem-fetch /api/cli-tools/all-statuses — di slice statis status null (label "Unknown" dari ToolSummaryCard, sama seperti render awal asal sebelum fetch selesai). CardSkeleton loading asal diganti grid kosongMap: daftar langsung dirender statis. -->
+<!-- ponytail: port 1:1 dari 9router CLIToolsPageClient.js. Status per tool dari GET /api/cli-tools/all-statuses nyata; gagal fetch tetap null ("Unknown", sama seperti render awal asal). -->
 <script setup>
+import { onMounted, ref } from "vue";
 import { CLI_TOOLS, MITM_TOOLS } from "./cliToolsData.vue";
 import ToolSummaryCard from "./components/ToolSummaryCard.vue";
 import MitmLinkCard from "./components/MitmLinkCard.vue";
 
-defineProps({
+const props = defineProps({
   machineId: { type: String, default: undefined },
+});
+void props;
+
+const statuses = ref(null);
+onMounted(async () => {
+  try {
+    const res = await fetch("/api/cli-tools/all-statuses", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data && typeof data === "object") statuses.value = data;
+  } catch { /* status tetap null (Unknown) */ }
 });
 
 const regularTools = Object.entries(CLI_TOOLS);
@@ -20,7 +32,7 @@ const mitmTools = Object.entries(MITM_TOOLS);
         :key="toolId"
         :tool-id="toolId"
         :tool="tool"
-        :status="null"
+        :status="statuses?.[toolId] || null"
       />
     </div>
     <div class="flex flex-col gap-3 sm:gap-4">
