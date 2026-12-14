@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/index.js (1740 baris). Asal fetch connections/quota/settings/proxy-pools + auto-refresh polling + EditConnectionModal/AutoPingScheduleModal/Tooltip shared — di slice statis: data preview lokal, semua action server (refresh/edit/delete/toggle/reset/bulk/save auto-ping & quota-visibility) dibuat no-op visual tanpa fetch dan tanpa sukses palsu; countdown auto-refresh statis (tanpa interval/polling). Tooltip shared belum terport -> title attr lokal. EditConnectionModal & AutoPingScheduleModal shared belum terport -> Modal lokal non-operasional di file ini (ponytail penunjuk komponen asal). Pagination footer dirender lokal setara asal bila totalPages > 1. -->
+<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/index.js (1740 baris). Connections kini dari GET /api/connections nyata (quotas kosong dari API, jangan fabrikasi angka, pola quota.rs Leptos; gagal -> preview lokal); visibility codex kini GET+PUT /api/settings nyata dengan rollback snapshot. Aksi server lain (refresh/edit/delete/toggle/reset/bulk/save auto-ping & credential) tetap no-op visual tanpa sukses palsu; countdown auto-refresh statis (tanpa interval/polling). Tooltip shared belum terport -> title attr lokal. EditConnectionModal & AutoPingScheduleModal shared belum terport -> Modal lokal non-operasional di file ini (ponytail penunjuk komponen asal). Pagination footer dirender lokal setara asal bila totalPages > 1. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import QuotaTable from "./QuotaTable.vue";
 import Toggle from "@/shared/components/Toggle.vue";
@@ -165,6 +165,56 @@ const previewQuotaData = {
 
 const connections = ref(previewConnections);
 const quotaData = ref(previewQuotaData);
+function connFromApiQuota(v) {
+  if (!v || typeof v !== "object" || typeof v.id !== "string") return null;
+  return {
+    id: v.id,
+    provider: typeof v.provider === "string" ? v.provider : "",
+    name: typeof v.name === "string" ? v.name : "",
+    email: typeof v.email === "string" ? v.email : "",
+    authType: typeof v.authType === "string" ? v.authType.toLowerCase() : "",
+    isActive: v.isActive === undefined || v.isActive === null ? true : v.isActive,
+    testStatus: typeof v.testStatus === "string" ? v.testStatus : undefined,
+    providerSpecificData: v.providerSpecificData && typeof v.providerSpecificData === "object" ? v.providerSpecificData : {},
+    // ponytail: GET /api/connections tidak memproduksi field quota rows; quotas conn nyata kosong, jangan fabrikasi angka.
+    quotas: [],
+  };
+}
+async function fetchQuotaConnections() {
+  let items = null;
+  try {
+    const res = await fetch("/api/connections", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data)) items = data;
+    }
+  } catch {
+    // ponytail: gagal fetch pertahankan preview lokal.
+  }
+  if (!items) return;
+  const next = items.map(connFromApiQuota).filter(Boolean);
+  // ponytail: quotas per-connection nyata tidak tersedia di endpoint ini; pertahankan hanya baris preview untuk id preview.
+  connections.value = next;
+  quotaData.value = Object.fromEntries(Object.entries(quotaData.value).filter(([id]) => next.some((c) => c.id === id)));
+}
+async function fetchQuotaVisibility() {
+  try {
+    const res = await fetch("/api/settings", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (!v || typeof v !== "object" || Array.isArray(v)) return;
+    const hidden = v.quotaVisibility?.codex?.hidden;
+    if (Array.isArray(hidden)) {
+      quotaVisibility.value = { ...quotaVisibility.value, codex: { hidden: hidden.filter((x) => typeof x === "string") } };
+    }
+  } catch {
+    // ponytail: gagal fetch pertahankan preview visibility lama.
+  }
+}
+onMounted(() => {
+  fetchQuotaConnections();
+  fetchQuotaVisibility();
+});
 const autoRefresh = ref(true);
 const countdown = ref(60);
 const autoPingConfigs = ref({
@@ -312,11 +362,26 @@ function handleHideQuota(provider, quota) {
       }
     }
   }
-  // ponytail: quota visibility hanya lokal di slice statis — tidak ada PATCH settings.
+  // ponytail: visibility codex kini PUT /api/settings nyata dengan rollback snapshot (pola quota.rs Leptos); provider lain tetap lokal.
   quotaVisibility.value = {
     ...previous,
     [provider]: { ...providerVisibility, hidden: [...hidden] },
   };
+  if (provider === "codex") {
+    const nextHidden = [...hidden];
+    fetch("/api/settings", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quotaVisibility: { codex: { hidden: nextHidden } } }),
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error("visibility failed");
+      })
+      .catch(() => {
+        quotaVisibility.value = previous;
+      });
+  }
 }
 
 function handleShowQuota(provider, quota) {
@@ -341,6 +406,21 @@ function handleShowQuota(provider, quota) {
     ...previous,
     [provider]: { ...providerVisibility, hidden: [...hidden] },
   };
+  if (provider === "codex") {
+    const nextHidden = [...hidden];
+    fetch("/api/settings", {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ quotaVisibility: { codex: { hidden: nextHidden } } }),
+    })
+      .then((r) => {
+        if (!r.ok) throw new Error("visibility failed");
+      })
+      .catch(() => {
+        quotaVisibility.value = previous;
+      });
+  }
 }
 
 function handleViewClaudeResets(connection, resetCredits) {

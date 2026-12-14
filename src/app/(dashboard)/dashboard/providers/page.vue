@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router providers/page.js. Fetch connections/nodes asal diganti preview lokal (katalog provider + connections kecil); toggle/test-batch asal memanggil API -> lokal no-op visual (tidak ada fetch, tidak ada hasil sukses palsu). Header search/filter store asal dipakai untuk query/filter lokal persis seperti asal. -->
+<!-- ponytail: port visual 1:1 dari 9router providers/page.js. Connections kini dari GET /api/connections nyata dan custom nodes dari GET /api/provider-nodes (gagal -> preview lokal, pola providers.rs Leptos); toggle kartu kini PUT /api/connections/{id} per connection dengan rollback lalu refetch. Test-batch asal memanggil API -> tetap disabled no-op (tidak ada hasil sukses palsu). Header search/filter store asal dipakai untuk query/filter lokal persis seperti asal. -->
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
@@ -156,9 +156,58 @@ const showAddAnthropicCompatibleModal = ref(false);
 const testResults = ref(null);
 const testingMode = ref(null);
 
+function nonEmpty(v) {
+  if (v === null || v === undefined) return false;
+  if (typeof v === "string") return !!v.trim();
+  if (typeof v === "boolean") return v;
+  if (Array.isArray(v)) return v.length > 0;
+  if (typeof v === "object") return Object.keys(v).length > 0;
+  return true;
+}
+function connFromApiList(v) {
+  const provider = String(v.provider || "").trim();
+  if (!provider) return null;
+  const ts = String(v.testStatus || "").toLowerCase();
+  const status = nonEmpty(v.lastError) || nonEmpty(v.errorCode) || ["error", "expired", "unavailable"].includes(ts) ? "error" : "active";
+  return {
+    ...v,
+    id: String(v.id || ""),
+    provider,
+    authType: String(v.authType || "").trim().toLowerCase(),
+    testStatus: status,
+    isActive: v.isActive === undefined || v.isActive === null ? true : v.isActive,
+  };
+}
+async function fetchConnectionsList() {
+  try {
+    const res = await fetch("/api/connections", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (Array.isArray(data)) connections.value = data.map(connFromApiList).filter(Boolean);
+  } catch {
+    // ponytail: gagal fetch pertahankan preview lokal (pola Leptos).
+  }
+}
+async function fetchProviderNodes() {
+  try {
+    const res = await fetch("/api/provider-nodes", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    const items = data && Array.isArray(data.nodes) ? data.nodes : null;
+    if (!items) return;
+    const nodes = items
+      .filter((n) => n && (n.type === "openai-compatible" || n.type === "anthropic-compatible") && String(n.id || "").trim())
+      .map((n) => ({ id: String(n.id), name: String(n.name || n.id), type: n.type, apiType: n.apiType, prefix: n.prefix }));
+    if (nodes.length) providerNodes.value = nodes;
+  } catch {
+    // ponytail: gagal fetch pertahankan preview lokal.
+  }
+}
 onMounted(() => {
   headerSearchStore.register("Search providers...");
   headerFilterStore.register(STATUS_FILTER_OPTIONS, "all");
+  fetchConnectionsList();
+  fetchProviderNodes();
 });
 onBeforeUnmount(() => {
   headerSearchStore.unregister();
@@ -251,12 +300,30 @@ function sortEntries(entries, authType) {
     return (a.name || "").localeCompare(b.name || "");
   });
 }
-// ponytail: toggle/test-batch asal memanggil API; static preview -> state lokal saja / no-op visual.
-function handleToggleProvider(providerId, authType, newActive) {
+// ponytail: toggle kini PUT nyata per connection dengan rollback lalu refetch (pola mod.rs Leptos); test-batch tetap no-op.
+async function handleToggleProvider(providerId, authType, newActive) {
   const authTypes = Array.isArray(authType) ? authType : [authType];
+  const targets = connections.value.filter((c) => c.provider === providerId && authTypes.includes(c.authType) && c.id);
+  const snapshot = [...connections.value];
   connections.value = connections.value.map((c) =>
     c.provider === providerId && authTypes.includes(c.authType) ? { ...c, isActive: newActive } : c,
   );
+  if (!targets.length) return;
+  for (const c of targets) {
+    try {
+      const res = await fetch(`/api/connections/${encodeURIComponent(c.id)}`, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: newActive }),
+      });
+      if (!res.ok) throw new Error("toggle failed");
+    } catch {
+      connections.value = snapshot;
+      return;
+    }
+  }
+  fetchConnectionsList();
 }
 function noop() {}
 
@@ -604,8 +671,8 @@ void testingMode;
     </div>
   </div>
 
-  <AddCompatibleModal variant="openai" :is-open="showAddCompatibleModal" :on-close="() => (showAddCompatibleModal = false)" :on-created="noop" />
-  <AddCompatibleModal variant="anthropic" :is-open="showAddAnthropicCompatibleModal" :on-close="() => (showAddAnthropicCompatibleModal = false)" :on-created="noop" />
+  <AddCompatibleModal variant="openai" :is-open="showAddCompatibleModal" :on-close="() => (showAddCompatibleModal = false)" :on-created="() => { showAddCompatibleModal = false; fetchProviderNodes(); }" />
+  <AddCompatibleModal variant="anthropic" :is-open="showAddAnthropicCompatibleModal" :on-close="() => (showAddAnthropicCompatibleModal = false)" :on-created="() => { showAddAnthropicCompatibleModal = false; fetchProviderNodes(); }" />
 
   <!-- ponytail: Test All asal memanggil API batch-test; panel hasil dirender lokal setara, tidak pernah terisi dari jaringan. -->
   <Modal :is-open="!!testResults" title="Test Results" size="xl" @close="testResults = null">

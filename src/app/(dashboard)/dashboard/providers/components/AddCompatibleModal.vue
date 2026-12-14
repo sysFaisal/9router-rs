@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/AddCompatibleModal.js. Check/Create asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada sukses palsu); modal tetap bisa dibuka/ditutup dan form diisi. Select shared dipakai langsung. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/AddCompatibleModal.js. Create kini POST /api/provider-nodes nyata (body top-level, pola providers.rs Leptos); Check tetap disabled no-op karena tidak ada endpoint validate. Modal tetap bisa dibuka/ditutup dan form diisi. Select shared dipakai langsung. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -81,8 +81,51 @@ watch(
   },
 );
 
-// ponytail: validate/create API asal dibuat no-op visual.
+const creating = ref(false);
+const createError = ref("");
+// ponytail: Check tetap no-op — tidak ada endpoint validate di backend.
 function noop() {}
+async function handleCreate() {
+  if (creating.value) return;
+  const name = String(formData.value.name || "").trim();
+  const prefix = String(formData.value.prefix || "").trim();
+  const baseUrl = String(formData.value.baseUrl || "").trim();
+  if (!name || !prefix || !baseUrl) {
+    createError.value = "Name, prefix, and base URL are required.";
+    return;
+  }
+  const body = { type: config.value.type, name, prefix };
+  if (config.value.hasApiType) body.apiType = formData.value.apiType || "chat";
+  body.baseUrl = baseUrl;
+  creating.value = true;
+  createError.value = "";
+  try {
+    const res = await fetch("/api/provider-nodes", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      let msg = "Tidak dapat terhubung ke server.";
+      try {
+        const data = await res.json();
+        if (data && typeof data.error === "string" && data.error.trim()) msg = data.error;
+      } catch {}
+      createError.value = msg;
+      return;
+    }
+    formData.value = initialFormData();
+    checkKey.value = "";
+    checkModelId.value = "";
+    validationResult.value = null;
+    props.onCreated();
+  } catch {
+    createError.value = "Tidak dapat terhubung ke server.";
+  } finally {
+    creating.value = false;
+  }
+}
 </script>
 
 <template>
@@ -137,9 +180,9 @@ function noop() {}
           </div>
         </template>
       </div>
+      <p v-if="createError" role="alert" class="text-sm text-red-700 dark:text-red-400">{{ createError }}</p>
       <div class="flex flex-col gap-2 sm:flex-row">
-        <!-- ponytail: Create asal membuat node via API; static preview -> disabled no-op. -->
-        <Button full-width disabled @click="noop">
+        <Button full-width :loading="creating" :disabled="creating" @click="handleCreate">
           Create
         </Button>
         <Button variant="ghost" full-width @click="onClose">Cancel</Button>

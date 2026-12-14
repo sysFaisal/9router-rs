@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Fetch connections/nodes/proxy/settings/models/aliases/custom/test asal diganti preview lokal kecil; semua save/delete/test/import/thinking/strategy/autoping action asal memanggil API -> lokal no-op atau state lokal saja (tidak ada fetch, tidak ada sukses palsu, tidak ada token tersimpan). Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard dipakai langsung (aliran OAuth di dalamnya non-operasional di slice statis); Select thinking-mode lokal dipertahankan karena styling pill khusus berbeda dari Select shared; file shared tidak diubah. -->
+<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Connections kini dari GET /api/connections nyata (gagal -> preview lokal); models/disabled kini nyata GET+POST+DELETE dengan rollback snapshot; toggle aktif kini PUT /api/connections/{id} dengan rollback (pola provider_detail.rs Leptos). Fetch nodes/proxy/settings/aliases/custom/test tetap preview lokal kecil; semua save/delete/test/import/thinking/strategy/autoping action asal memanggil API -> lokal no-op atau state lokal saja (tidak ada sukses palsu, tidak ada token tersimpan). Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard dipakai langsung (aliran OAuth di dalamnya non-operasional di slice statis); Select thinking-mode lokal dipertahankan karena styling pill khusus berbeda dari Select shared; file shared tidak diubah. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -341,6 +341,58 @@ const previewProxyPools = [
 ];
 const proxyPools = ref([...previewProxyPools]);
 const connections = ref([]);
+const connFetchSeq = ref(0);
+const disabledFetchSeq = ref(0);
+function isEmptyVal(v) {
+  return v === null || v === undefined || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && v.length === 0) || (typeof v === "object" && !Array.isArray(v) && Object.keys(v).length === 0);
+}
+function connFromApiDetail(v, idx) {
+  const id = String(v.id || "").trim();
+  if (!id) return null;
+  let name = String(v.name || "").trim();
+  if (!name) name = String(v.email || "").trim();
+  const ts = String(v.testStatus || "").toLowerCase();
+  const status = !isEmptyVal(v.lastError) || !isEmptyVal(v.errorCode) || ["error", "expired", "unavailable"].includes(ts) ? "error" : "active";
+  return {
+    ...v,
+    id,
+    name,
+    authType: String(v.authType || "").trim().toLowerCase(),
+    isActive: v.isActive === undefined || v.isActive === null ? true : v.isActive,
+    testStatus: status,
+    priority: typeof v.priority === "number" ? v.priority : idx + 1,
+    providerSpecificData: v.providerSpecificData && typeof v.providerSpecificData === "object" ? v.providerSpecificData : {},
+  };
+}
+async function fetchDetailConnections() {
+  const seq = ++connFetchSeq.value;
+  const id = providerId.value;
+  if (!id || isFreeNoAuth.value) return;
+  try {
+    const filter = JSON.stringify({ provider: id });
+    const res = await fetch(`/api/connections?filter=${encodeURIComponent(filter)}`, { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!Array.isArray(data) || seq !== connFetchSeq.value) return;
+    connections.value = data.map(connFromApiDetail).filter(Boolean);
+  } catch {
+    // ponytail: gagal fetch pertahankan preview lokal (pola Leptos).
+  }
+}
+async function fetchDisabledModels() {
+  const seq = ++disabledFetchSeq.value;
+  const alias = providerStorageAlias.value;
+  if (isCompatible.value || !alias) return;
+  try {
+    const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(alias)}`, { credentials: "same-origin" });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || !Array.isArray(data.ids) || seq !== disabledFetchSeq.value) return;
+    disabledModelIds.value = data.ids.filter((x) => typeof x === "string");
+  } catch {
+    // ponytail: gagal fetch pertahankan state lokal.
+  }
+}
 watch(
   providerId,
   (id) => {
@@ -356,6 +408,8 @@ watch(
     modelTestResults.value = {};
     oneByOneResults.value = {};
     oneByOneSummary.value = null;
+    fetchDetailConnections();
+    fetchDisabledModels();
   },
   { immediate: true },
 );
@@ -475,8 +529,20 @@ function handleSwapPriority(index1, index2) {
   [next[index1], next[index2]] = [next[index2], next[index1]];
   connections.value = next.map((c, idx) => ({ ...c, priority: idx + 1 }));
 }
-function handleUpdateConnectionStatus(id, isActive) {
+async function handleUpdateConnectionStatus(id, isActive) {
+  const snapshot = connections.value;
   connections.value = connections.value.map((c) => (c.id === id ? { ...c, isActive } : c));
+  try {
+    const res = await fetch(`/api/connections/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isActive }),
+    });
+    if (!res.ok) throw new Error("update failed");
+  } catch {
+    connections.value = snapshot;
+  }
 }
 function handleUpdateProxy(connId, proxyPoolId) {
   connections.value = connections.value.map((c) =>
@@ -544,24 +610,61 @@ function handleTestModel(modelId) { void modelId; }
 // ponytail: test-model asal memanggil API -> tidak ada hasil/status palsu yang ditampilkan; tombol hanya no-op lokal.
 function handleRunOneByOneTest() { void noop; }
 function handleStopOneByOneTest() { void noop; }
-function handleDisableModel(modelId) {
-  if (!disabledModelIds.value.includes(modelId)) disabledModelIds.value = [...disabledModelIds.value, modelId];
+function postDisabled(ids) {
+  return fetch("/api/models/disabled", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ providerAlias: providerStorageAlias.value, ids: [...ids] }),
+  }).then((r) => (r.ok ? true : Promise.reject(new Error("disabled failed"))));
 }
-function handleEnableModel(modelId) {
+async function handleDisableModel(modelId) {
+  const snapshot = [...disabledModelIds.value];
+  if (!disabledModelIds.value.includes(modelId)) disabledModelIds.value = [...disabledModelIds.value, modelId];
+  try {
+    await postDisabled([modelId]);
+  } catch {
+    disabledModelIds.value = snapshot;
+  }
+}
+async function handleEnableModel(modelId) {
+  const snapshot = [...disabledModelIds.value];
   disabledModelIds.value = disabledModelIds.value.filter((id) => id !== modelId);
+  try {
+    const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias.value)}&id=${encodeURIComponent(modelId)}`, { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) throw new Error("restore failed");
+  } catch {
+    disabledModelIds.value = snapshot;
+  }
 }
 function handleDisableAll(ids) {
   if (!ids.length) return;
   confirmState.value = {
     title: "Disable All Models",
     message: `Disable all ${ids.length} model(s)?`,
-    onConfirm: () => {
+    onConfirm: async () => {
       confirmState.value = null;
+      const snapshot = [...disabledModelIds.value];
       disabledModelIds.value = [...new Set([...disabledModelIds.value, ...ids])];
+      try {
+        await postDisabled(ids);
+      } catch {
+        disabledModelIds.value = snapshot;
+      }
     },
   };
 }
-function handleEnableAll() { disabledModelIds.value = []; }
+async function handleEnableAll() {
+  const snapshot = [...disabledModelIds.value];
+  if (!snapshot.length) return;
+  disabledModelIds.value = [];
+  try {
+    const res = await fetch(`/api/models/disabled?providerAlias=${encodeURIComponent(providerStorageAlias.value)}&ids=${encodeURIComponent(JSON.stringify(snapshot))}`, { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) throw new Error("restore all failed");
+  } catch {
+    disabledModelIds.value = snapshot;
+  }
+}
 function handleDeleteNode() {
   confirmState.value = {
     title: "Delete Compatible Node",

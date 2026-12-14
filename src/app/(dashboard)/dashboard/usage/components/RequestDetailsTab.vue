@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/components/RequestDetailsTab.js. Asal fetch /api/usage/providers, /api/provider-nodes, /api/usage/request-details + Pagination shared stub — di slice statis diganti data preview lokal, filter/paginasi/drawer visual lokal (tanpa fetch, tanpa sukses palsu). Pagination shared belum terport -> struktur setara dirender lokal di file ini (ponytail penunjuk shared asal). -->
+<!-- ponytail: port visual 1:1 dari 9router usage/components/RequestDetailsTab.js. Providers/details kini dari GET /api/usage/providers + GET /api/usage/request-details nyata (pola usage.rs Leptos: server pagination bila pagination terbaca, filter lokal di atas halaman server); gagal -> preview lokal. Pagination shared belum terport -> struktur setara dirender lokal di file ini (ponytail penunjuk shared asal). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Drawer from "@/shared/components/Drawer.vue";
@@ -79,8 +79,12 @@ const previewDetails = [
   },
 ];
 
-const providers = previewProviders;
-const providerNameCache = previewProviderNames;
+const providers = ref([...previewProviders]);
+const providerNameCache = ref({ ...previewProviderNames });
+const details = ref([...previewDetails]);
+const serverTotal = ref(-1);
+const serverTotalPages = ref(-1);
+const detailsSeq = ref(0);
 
 const page = ref(1);
 const pageSize = ref(20);
@@ -90,20 +94,21 @@ const filters = ref({ provider: "", startDate: "", endDate: "" });
 
 function getProviderName(providerId) {
   if (!providerId) return providerId;
-  return providerNameCache[providerId] || providerId;
+  return providerNameCache.value[providerId] || providerId;
 }
 
 const filteredDetails = computed(() => {
-  let list = previewDetails;
+  let list = details.value;
   if (filters.value.provider) list = list.filter((d) => d.provider === filters.value.provider);
   if (filters.value.startDate) list = list.filter((d) => new Date(d.timestamp) >= new Date(filters.value.startDate));
   if (filters.value.endDate) list = list.filter((d) => new Date(d.timestamp) <= new Date(filters.value.endDate));
   return list;
 });
 
-const totalItems = computed(() => filteredDetails.value.length);
-const totalPages = computed(() => Math.max(1, Math.ceil(totalItems.value / pageSize.value)));
+const totalItems = computed(() => (serverTotal.value >= 0 ? serverTotal.value : filteredDetails.value.length));
+const totalPages = computed(() => (serverTotalPages.value >= 1 ? serverTotalPages.value : Math.max(1, Math.ceil(totalItems.value / pageSize.value))));
 const pagedDetails = computed(() => {
+  if (serverTotal.value >= 0) return filteredDetails.value;
   const start = (page.value - 1) * pageSize.value;
   return filteredDetails.value.slice(start, start + pageSize.value);
 });
@@ -113,14 +118,61 @@ function handleViewDetail(detail) {
   isDrawerOpen.value = true;
 }
 
+async function fetchDetailsPage() {
+  const seq = ++detailsSeq.value;
+  try {
+    const res = await fetch(`/api/usage/request-details?page=${page.value}&pageSize=${pageSize.value}`, { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (seq !== detailsSeq.value) return;
+    if (v && Array.isArray(v.details)) details.value = v.details;
+    const pg = v && v.pagination && typeof v.pagination === "object" ? v.pagination : null;
+    if (pg && typeof pg.totalItems === "number" && typeof pg.totalPages === "number") {
+      serverTotal.value = pg.totalItems;
+      serverTotalPages.value = Math.max(1, pg.totalPages);
+    }
+  } catch {
+    // ponytail: gagal fetch pertahankan data terakhir/preview.
+  }
+}
+
+async function fetchProvidersList() {
+  try {
+    const res = await fetch("/api/usage/providers", { credentials: "same-origin" });
+    if (!res.ok) return;
+    const v = await res.json();
+    if (!Array.isArray(v)) return;
+    const list = v
+      .map((item) => {
+        if (typeof item === "string") return { id: item, name: item };
+        if (item && typeof item === "object" && typeof item.id === "string") return { id: item.id, name: typeof item.name === "string" && item.name ? item.name : item.id };
+        return null;
+      })
+      .filter(Boolean);
+    if (list.length) {
+      providers.value = list;
+      providerNameCache.value = Object.fromEntries(list.map((p) => [p.id, p.name]));
+    }
+  } catch {
+    // ponytail: gagal fetch pertahankan preview lokal.
+  }
+}
+
 function handlePageChange(newPage) {
   page.value = Math.min(Math.max(1, newPage), totalPages.value);
+  if (serverTotal.value >= 0) fetchDetailsPage();
 }
 
 function handlePageSizeChange(newPageSize) {
   pageSize.value = newPageSize;
   page.value = 1;
+  if (serverTotal.value >= 0) fetchDetailsPage();
 }
+
+onMounted(async () => {
+  await fetchProvidersList();
+  await fetchDetailsPage();
+});
 
 function handleClearFilters() {
   filters.value = { provider: "", startDate: "", endDate: "" };
