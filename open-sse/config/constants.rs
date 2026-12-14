@@ -14,12 +14,6 @@
 // Koordinator akan hoist path yang sesuai di main.rs bila perlu.
 pub use crate::registry::ALL as PROVIDERS;
 
-// Fungsi bantu: alias cepat ke provider def xiaomi-tokenplan dari registry
-// (digunakan oleh providers.rs dalam konteks config).
-pub fn config_xiaomi_provider() -> Option<&'static crate::registry::ProviderDef> {
-    crate::registry::by_id("xiaomi-tokenplan")
-}
-
 pub fn module_name() -> &'static str {
     "open-sse/config/constants.js"
 }
