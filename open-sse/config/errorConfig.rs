@@ -3,22 +3,24 @@
 //! ERROR_TYPES, DEFAULT_ERROR_MESSAGES, BACKOFF_CONFIG, klasifikasi error persis asal.
 
 /// OpenAI-compatible error types mapping (client-facing)
-pub const ERROR_TYPES: [(u16; 2); 11] = [
-    (400, 0), // invalid_request_error / bad_request
-    (401, 1), // authentication_error / invalid_api_key
-    (402, 2), // billing_error / payment_required
-    (403, 3), // permission_error / insufficient_quota
-    (404, 4), // invalid_request_error / model_not_found
-    (406, 5), // invalid_request_error / model_not_supported
-    (429, 6), // rate_limit_error / rate_limit_exceeded
-    (500, 7), // server_error / internal_server_error
-    (502, 8), // server_error / bad_gateway
-    (503, 9), // server_error / service_unavailable
-    (504, 10), // server_error / gateway_timeout
+/// Format: (status_code, error_type_string, error_code_string) — persis JS:
+/// `ERROR_TYPES = { 400: { type: "invalid_request_error", code: "bad_request" }, ... }`
+pub const ERROR_TYPES: &[(u16, &str, &str)] = &[
+    (400, "invalid_request_error", "bad_request"),
+    (401, "authentication_error", "invalid_api_key"),
+    (402, "billing_error", "payment_required"),
+    (403, "permission_error", "insufficient_quota"),
+    (404, "invalid_request_error", "model_not_found"),
+    (406, "invalid_request_error", "model_not_supported"),
+    (429, "rate_limit_error", "rate_limit_exceeded"),
+    (500, "server_error", "internal_server_error"),
+    (502, "server_error", "bad_gateway"),
+    (503, "server_error", "service_unavailable"),
+    (504, "server_error", "gateway_timeout"),
 ];
 
 /// Default error messages per status code (client-facing)
-pub const DEFAULT_ERROR_MESSAGES: [(u16, &str); 11] = [
+pub const DEFAULT_ERROR_MESSAGES: &[(u16, &str)] = &[
     (400, "Bad request"),
     (401, "Invalid API key provided"),
     (402, "Payment required"),
@@ -205,12 +207,19 @@ mod tests {
 
     #[test]
     fn test_error_types_contains_all_codes() {
-        let codes: Vec<u16> = ERROR_TYPES.iter().map(|&(code, _)| code).collect();
+        let codes: Vec<u16> = ERROR_TYPES.iter().map(|&(code, _, _)| code).collect();
         assert!(codes.contains(&400));
         assert!(codes.contains(&401));
         assert!(codes.contains(&403));
         assert!(codes.contains(&429));
         assert!(codes.contains(&500));
+    }
+
+    #[test]
+    fn test_error_types_have_strings() {
+        let entries: Vec<(u16, &str, &str)> = ERROR_TYPES.to_vec();
+        assert_eq!(entries[0], (400, "invalid_request_error", "bad_request"));
+        assert_eq!(entries[1].1, "authentication_error");
     }
 
     #[test]
