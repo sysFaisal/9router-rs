@@ -892,3 +892,15 @@ pub fn translate_response(
 pub mod request;
 #[path = "response/mod.rs"]
 pub mod response;
+
+// ponytail (koordinator): helper tool-call web-cookie (bukan translator
+// pair, tanpa registri) — `utils/tagBlocks.rs` dideklarasikan SATU kali
+// lokal di sini agar `webTools.rs` bisa import via
+// `crate::open_sse_translator::open_sse_utils_tag_blocks`; hoist ke
+// deklarasi crate root (`open_sse_utils_tag_blocks`) di `src/main.rs`
+// bila pemakai lain muncul.
+#[path = "../utils/tagBlocks.rs"]
+pub mod open_sse_utils_tag_blocks;
+
+#[path = "webTools.rs"]
+pub mod web_tools;

@@ -84,6 +84,16 @@ pub mod codebuddy_intl;
 #[path = "mimo-free.rs"]
 pub mod mimo_free;
 
+#[path = "xiaomi-mimo.rs"]
+pub mod xiaomi_mimo;
+
+// ponytail (koordinator): helper akun MiMo (`shared/mimoAccount.js`) dipakai
+// xiaomi-mimo — dideklarasikan SATU tempat di tree-root executors ini agar
+// terkompilasi untuk slice ini; hoist ke deklarasi crate root bila pemakai
+// lain (usage endpoint) masuk. Path: `crate::open_sse_executors::mimo_account`.
+#[path = "../shared/mimoAccount.rs"]
+pub mod mimo_account;
+
 #[path = "github.rs"]
 pub mod github;
 
@@ -119,11 +129,50 @@ pub mod uc_web;
 #[path = "veoaifree-web.rs"]
 pub mod veoaifree_web;
 
+#[path = "perplexity-web.rs"]
+pub mod perplexity_web;
+
+// ponytail (koordinator): util SSE (`open-sse/utils/sse.rs`,
+// `open-sse/utils/sseConstants.rs`) belum terdaftar di `src/main.rs` —
+// dideklarasikan SATU kali lokal di tree-root ini (pola batch proxyFetch)
+// agar `perplexity-web.rs` bisa import via `super::open_sse_utils_sse` /
+// `super::open_sse_utils_sse_constants`. Hoist ke deklarasi crate root
+// (`open_sse_utils_sse`, `open_sse_utils_sse_constants`) di main.rs saat
+// koordinator menata; lalu ganti path import di perplexity-web.rs.
+#[path = "../utils/sse.rs"]
+pub mod open_sse_utils_sse;
+
+#[path = "../utils/sseConstants.rs"]
+pub mod open_sse_utils_sse_constants;
+
 // ponytail (koordinator): util klasifikasi browser (bukan executor, tanpa
 // varian Executor/SPECIALIZED_PROVIDERS) — dideklarasikan lokal di sini agar
 // terkompilasi untuk slice ini; hoist ke deklarasi crate root bila perlu.
 #[path = "browserExecutableCheck.rs"]
 pub mod browser_executable_check;
+
+// ponytail (koordinator): helper state machine done-terminator DeepSeek Web
+// (bukan executor, tanpa varian Executor/SPECIALIZED_PROVIDERS/get_executor
+// arm) — dideklarasikan lokal di sini agar terkompilasi untuk slice ini;
+// hoist ke deklarasi crate root bila executor deepseek-web diport.
+#[path = "deepseek-web-done-terminator.rs"]
+pub mod deepseek_web_done_terminator;
+
+// ponytail (koordinator): bridge/helper client-tool Grok Web (bukan executor,
+// tanpa varian Executor/SPECIALIZED_PROVIDERS/get_executor arm) —
+// dideklarasikan lokal SATU tempat di sini agar terkompilasi untuk slice ini;
+// hoist ke deklarasi crate root (`open_sse_executors_grok_web_tools`) di
+// src/main.rs bila executor grok-web diport.
+#[path = "grok-web-tools.rs"]
+pub mod grok_web_tools;
+
+// ponytail (koordinator): helper tool-mode web-cookie (bukan provider
+// executor, tanpa varian Executor/SPECIALIZED_PROVIDERS/get_executor
+// arm) — dideklarasikan lokal di sini agar terkompilasi untuk slice ini;
+// hoist ke deklarasi crate root (`open_sse_executors_chatgpt_web_tools`)
+// di src/main.rs bila executor chatgpt-web/gemini-web diport.
+#[path = "chatgptWebTools.rs"]
+pub mod chatgpt_web_tools;
 
 // zedAuth terdaftar sekali di crate root (`open_sse_shared_zed_auth`).
 
@@ -152,6 +201,7 @@ pub use commandcode::CommandCodeExecutor;
 pub use codebuddy_cn::CodeBuddyExecutor;
 pub use codebuddy_intl::CodeBuddyIntlExecutor;
 pub use mimo_free::MimoFreeExecutor;
+pub use xiaomi_mimo::XiaomiMimoExecutor;
 pub use zed::ZedExecutor;
 pub use github::GithubExecutor;
 pub use bedrock::BedrockExecutor;
@@ -161,6 +211,7 @@ pub use opencode_zen::OpenCodeZenExecutor;
 pub use windsurf::WindsurfExecutor;
 pub use uc_web::UcWebExecutor;
 pub use veoaifree_web::VeoAiFreeWebExecutor;
+pub use perplexity_web::PerplexityWebExecutor;
 
 /// Alias nama modul JS (`./default.js`) di dalam tree ini.
 pub use default_executor as default;
@@ -190,6 +241,7 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "codebuddy-intl",
     "mimo-free",
     "mmf",
+    "xiaomi-mimo",
     "github",
     "zed",
     "bedrock",
@@ -202,6 +254,7 @@ pub const SPECIALIZED_PROVIDERS: &[&str] = &[
     "opencode-zen",
     "veoaifree-web",
     "uc-web",
+    "perplexity-web",
 ];
 
 /// `hasSpecializedExecutor(provider)`.
@@ -253,6 +306,8 @@ pub enum Executor {
     MimoFree(MimoFreeExecutor),
     /// `new MimoFreeExecutor()` (index.js: alias `mmf`).
     MimoFreeAlias(MimoFreeExecutor),
+    /// `new XiaomiMimoExecutor()` (index.js: `xiaomi-mimo`).
+    XiaomiMimo(XiaomiMimoExecutor),
     /// `new GithubExecutor()` (index.js: `github`).
     Github(GithubExecutor),
     /// `new ZedExecutor()` (index.js: `zed`).
@@ -277,6 +332,8 @@ pub enum Executor {
     UcWeb(UcWebExecutor),
     /// `new VeoAiFreeWebExecutor()` (index.js: `veoaifree-web`).
     VeoAiFreeWeb(VeoAiFreeWebExecutor),
+    /// `new PerplexityWebExecutor()` (index.js: `perplexity-web`).
+    PerplexityWeb(PerplexityWebExecutor),
     /// Fallback untuk provider tanpa executor khusus — sama dengan
     /// `DefaultExecutor(provider)` asal (`getExecutor` fallback).
     Fallback(DefaultExecutor),
@@ -305,6 +362,7 @@ impl Executor {
             Executor::CodeBuddyIntl(e) => e.get_provider(),
             Executor::MimoFree(e) => e.get_provider(),
             Executor::MimoFreeAlias(e) => e.get_provider(),
+            Executor::XiaomiMimo(e) => e.get_provider(),
             Executor::Github(e) => e.get_provider(),
             Executor::Zed(e) => e.get_provider(),
             Executor::Bedrock(e) => e.get_provider(),
@@ -317,6 +375,7 @@ impl Executor {
             Executor::OpenCodeZen(e) => e.get_provider(),
             Executor::UcWeb(e) => e.get_provider(),
             Executor::VeoAiFreeWeb(e) => e.get_provider(),
+            Executor::PerplexityWeb(e) => e.get_provider(),
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
@@ -348,6 +407,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::CodeBuddyIntl(e) => e.execute_streaming(req).await,
             Executor::MimoFree(e) => e.execute_streaming(req).await,
             Executor::MimoFreeAlias(e) => e.execute_streaming(req).await,
+            Executor::XiaomiMimo(e) => e.execute_streaming(req).await,
             Executor::Github(e) => e.execute_streaming(req).await,
             Executor::Zed(e) => e.execute_streaming(req).await,
             Executor::Bedrock(e) => e.execute_streaming(req).await,
@@ -360,6 +420,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::OpenCodeZen(e) => e.execute_streaming(req).await,
             Executor::UcWeb(e) => e.execute_streaming(req).await,
             Executor::VeoAiFreeWeb(e) => e.execute_streaming(req).await,
+            Executor::PerplexityWeb(e) => e.execute_streaming(req).await,
             Executor::Fallback(e) => e.execute_streaming(req).await,
         }
     }
@@ -389,6 +450,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::CodeBuddyIntl(e) => e.execute_json(req).await,
             Executor::MimoFree(e) => e.execute_json(req).await,
             Executor::MimoFreeAlias(e) => e.execute_json(req).await,
+            Executor::XiaomiMimo(e) => e.execute_json(req).await,
             Executor::Github(e) => e.execute_json(req).await,
             Executor::Zed(e) => e.execute_json(req).await,
             Executor::Bedrock(e) => e.execute_json(req).await,
@@ -401,6 +463,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::OpenCodeZen(e) => e.execute_json(req).await,
             Executor::UcWeb(e) => e.execute_json(req).await,
             Executor::VeoAiFreeWeb(e) => e.execute_json(req).await,
+            Executor::PerplexityWeb(e) => e.execute_json(req).await,
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
@@ -432,6 +495,7 @@ pub fn get_executor(provider: &str) -> Executor {
         "codebuddy-intl" => Executor::CodeBuddyIntl(CodeBuddyIntlExecutor::new()),
         "mimo-free" => Executor::MimoFree(MimoFreeExecutor::new()),
         "mmf" => Executor::MimoFreeAlias(MimoFreeExecutor::new_alias()),
+        "xiaomi-mimo" => Executor::XiaomiMimo(XiaomiMimoExecutor::new()),
         "github" => Executor::Github(GithubExecutor::new()),
         "zed" => Executor::Zed(ZedExecutor::new()),
         "bedrock" => Executor::Bedrock(BedrockExecutor::new("bedrock")),
@@ -444,6 +508,7 @@ pub fn get_executor(provider: &str) -> Executor {
         "opencode-zen" => Executor::OpenCodeZen(OpenCodeZenExecutor::new()),
         "uc-web" => Executor::UcWeb(UcWebExecutor::new()),
         "veoaifree-web" => Executor::VeoAiFreeWeb(VeoAiFreeWebExecutor::new()),
+        "perplexity-web" => Executor::PerplexityWeb(PerplexityWebExecutor::new()),
         _ if has_specialized_executor(provider) => {
             // unreachable untuk SPECIALIZED_PROVIDERS saat ini; jalur ini
             // menjadi dispatch khusus saat executor baru diport (tambah
