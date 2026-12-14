@@ -13,9 +13,9 @@
 //!   -> `Option` (`null` di JSON dianggap tidak ada, sama seperti asal
 //!   yang membaca `providerOptions?.[key]`).
 //! - `new URL(...)`/`URLSearchParams` -> [`url::Url`] +
-//!   `url::form_urlencoded::Serializer` (crate `url` sudah di cache
-//!   lokal; koordinator perlu menambahkannya ke `Cargo.toml` — lihat
-//!   gap di laporan worker_done).
+//!   `url::form_urlencoded::Serializer` (butuh crate `url = "2"` di
+//!   `Cargo.toml`; sudah ada di cache lokal `~/.cargo/registry` —
+//!   koordinator menambahkannya, lihat worker_done).
 //! - `JSON.stringify(body)` -> `serde_json::to_string`; urutan key
 //!   object JS dipertahankan lewat `serde_json::Map` (preserve_order
 //!   aktif di tree ini karena serde_json dipakai di mana-mana dengan

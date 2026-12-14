@@ -16,7 +16,7 @@
 //!   timeout dibedakan dari error jaringan lewat
 //!   `is_timeout`/`is_connect`/`is_request` reqwest (status sama
 //!   504/502 sesuai asal).
-//! - Angka JS (`usage.total_tokens` dll.) dik coerced: `|| 0` asal
+//! - Angka JS (`usage.total_tokens` dll.) di-coerce: `|| 0` asal
 //!   berarti number 0 / undefined / null -> 0; string numerik tidak
 //!   di-coerce di asal untuk `totalTokenCount` (`||` mengembalikan
 //!   string apa adanya) — di port ini diteruskan apa adanya sebagai
