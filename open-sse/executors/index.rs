@@ -289,6 +289,20 @@ pub mod open_sse_services_grok_tls_client;
 #[path = "grok-web.rs"]
 pub mod grok_web;
 
+// ponytail (worker batch4 TEMP): deklarasi lokal sementara tiga executor
+// web + submodulnya agar terkompilasi untuk test slice ini. Koordinator:
+// hoist ke deklarasi crate root (`open_sse_executors_chatgpt_web`,
+// `open_sse_executors_gemini_web`, `open_sse_executors_deepseek_web` +
+// varian Executor/SPECIALIZED_PROVIDERS/get_executor) di src/main.rs.
+#[path = "chatgpt-web.rs"]
+pub mod chatgpt_web;
+
+#[path = "gemini-web.rs"]
+pub mod gemini_web;
+
+#[path = "deepseek-web.rs"]
+pub mod deepseek_web;
+
 // zedAuth terdaftar sekali di crate root (`open_sse_shared_zed_auth`).
 
 // streamHelpers dan providers/shared terdaftar sekali di crate root
