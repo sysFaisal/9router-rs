@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Fetch asal (combos/providers/settings/presets) diganti preview lokal; create/edit/delete/bulk/strategy/capacity-adapter save dibuat visual/no-op lokal (tidak ada fetch, tidak ada sukses palsu). ModelSelectModal shared tidak dipakai sebagai picker preview (katalog penuh buildModelGroups berbeda dari 9 model preview) -> picker model lokal dipertahankan; Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
+<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Combos kini nyata via /api/combos; preview lokal hanya fallback bila GET gagal. Strategy/capacity-adapter tetap lokal mengikuti Leptos combos.rs. ModelSelectModal shared tidak dipakai sebagai picker preview (katalog penuh buildModelGroups berbeda dari 9 model preview) -> picker model lokal dipertahankan; Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -143,6 +143,8 @@ const editingCombo = ref(null);
 const confirmState = ref(null);
 const selectedIds = ref([]);
 const bulkBusy = ref(false);
+const pageError = ref("");
+const deleteBusy = ref(false);
 const searchQuery = ref("");
 const presetLoading = ref(null);
 const { copied, copy } = useCopyToClipboard();
@@ -213,6 +215,36 @@ function comboCapsOf(combo) {
   return aggregateComboCapabilities(combo.models, comboByName.value);
 }
 
+// ponytail: helper fetch same-origin lokal; error hanya pesan generik server.
+async function apiJson(path, options = {}) {
+  const res = await fetch(path, {
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : "Permintaan gagal. Silakan coba lagi.");
+  return data;
+}
+function apiErrorMessage(e) {
+  return e?.message || "Tidak dapat terhubung ke server.";
+}
+async function loadCombos() {
+  try {
+    const data = await apiJson("/api/combos");
+    if (Array.isArray(data?.combos)) {
+      combos.value = data.combos
+        .filter((c) => c && typeof c.id === "string")
+        .map((c) => ({ id: c.id, name: typeof c.name === "string" ? c.name : "", models: Array.isArray(c.models) ? c.models.filter((m) => typeof m === "string") : [] }));
+    }
+  } catch {
+    // ponytail: fallback preview lokal bila GET gagal/bukan array, mengikuti Leptos.
+  }
+}
+onMounted(() => {
+  void loadCombos();
+});
+
 function toggleSelect(id) {
   selectedIds.value = selectedIds.value.includes(id) ? selectedIds.value.filter((x) => x !== id) : [...selectedIds.value, id];
 }
@@ -229,9 +261,22 @@ function openDeleteConfirm(combo) {
     message: `Delete combo "${combo.name}"?`,
     confirmText: "Confirm",
     variant: "danger",
-    onConfirm: () => {
-      confirmState.value = null;
-      // ponytail: delete combo non-operasional — tidak ada fetch.
+    onConfirm: async () => {
+      if (deleteBusy.value) return;
+      deleteBusy.value = true;
+      bulkBusy.value = true;
+      pageError.value = "";
+      try {
+        await apiJson(`/api/combos/${combo.id}`, { method: "DELETE" });
+        confirmState.value = null;
+        selectedIds.value = selectedIds.value.filter((x) => x !== combo.id);
+        await loadCombos();
+      } catch (e) {
+        pageError.value = apiErrorMessage(e);
+      } finally {
+        deleteBusy.value = false;
+        bulkBusy.value = false;
+      }
     },
   };
 }
@@ -242,9 +287,34 @@ function openBulkDeleteConfirm() {
     message: `Delete ${count} ${count === 1 ? "selected combo" : "selected combos"}? This cannot be undone.`,
     confirmText: "Delete",
     variant: "danger",
-    onConfirm: () => {
+    onConfirm: async () => {
+      if (deleteBusy.value) return;
+      const ids = [...selectedIds.value];
+      if (!ids.length) return;
+      deleteBusy.value = true;
+      bulkBusy.value = true;
+      pageError.value = "";
+      let failed = 0;
+      let firstError = "";
+      for (const id of ids) {
+        try {
+          await apiJson(`/api/combos/${id}`, { method: "DELETE" });
+        } catch (e) {
+          failed += 1;
+          if (!firstError) firstError = apiErrorMessage(e);
+        }
+      }
+      deleteBusy.value = false;
+      bulkBusy.value = false;
       confirmState.value = null;
-      // ponytail: bulk delete non-operasional.
+      if (failed === 0) {
+        selectedIds.value = [];
+      } else if (failed === ids.length) {
+        pageError.value = firstError || "Permintaan gagal. Silakan coba lagi.";
+      } else {
+        pageError.value = `Sebagian penghapusan gagal: ${failed} dari ${ids.length} gagal. ${firstError}`;
+      }
+      await loadCombos();
     },
   };
 }
@@ -433,11 +503,25 @@ function commitEditModel(index) {
 function cancelEditModel() {
   editingModelIndex.value = -1;
 }
-function handleFormSave() {
+async function handleFormSave() {
+  if (form.value.saving) return;
   if (!validateName(form.value.name)) return;
-  // ponytail: create/update combo non-operasional — tidak ada fetch, preview tidak diubah.
-  editingCombo.value = null;
-  showCreateModal.value = false;
+  form.value.saving = true;
+  try {
+    const body = { name: form.value.name.trim(), models: [...form.value.models] };
+    if (editingCombo.value?.id) {
+      await apiJson(`/api/combos/${editingCombo.value.id}`, { method: "PUT", body: JSON.stringify(body) });
+    } else {
+      await apiJson("/api/combos", { method: "POST", body: JSON.stringify(body) });
+    }
+    editingCombo.value = null;
+    showCreateModal.value = false;
+    await loadCombos();
+  } catch (e) {
+    form.value.nameError = apiErrorMessage(e);
+  } finally {
+    form.value.saving = false;
+  }
 }
 function closeForm() {
   editingCombo.value = null;
@@ -477,6 +561,7 @@ function capAddModel(key) {
 
 <template>
   <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
+    <p v-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
     <!-- Header -->
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div class="min-w-0">
@@ -918,8 +1003,8 @@ function capAddModel(key) {
       :message="confirmState?.message"
       :confirm-text="confirmState?.confirmText || 'Confirm'"
       :variant="confirmState?.variant || 'danger'"
-      :loading="!!confirmState?.loading"
-      @close="() => { if (!confirmState?.loading) confirmState = null; }"
+      :loading="deleteBusy || !!confirmState?.loading"
+      @close="() => { if (!deleteBusy && !confirmState?.loading) confirmState = null; }"
       @confirm="confirmState?.onConfirm?.()"
     />
   </div>

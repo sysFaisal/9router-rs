@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyAccessControls.js. ModelSelectModal shared (src/shared/components/ModelSelectModal.vue) membangun katalog penuh buildModelGroups dari activeProviders; picker lokal dipertahankan karena hanya 5 previewModels (2 combo + 3 model value/label) yang tersedia tanpa data baru, sehingga daftar/tampilan picker tidak berubah. onChange di slice statis hanya no-op lokal (tidak ada fetch). -->
+<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyAccessControls.js. Save access kini nyata via PUT /api/keys/{id} di parent; picker memakai opsi dari parent (nama combo nyata dari /api/combos + model preview lokal) bukan katalog penuh buildModelGroups. -->
 <script setup>
 import { computed, ref } from "vue";
 import Toggle from "@/shared/components/Toggle.vue";
@@ -6,7 +6,7 @@ import Modal from "@/shared/components/Modal.vue";
 import Input from "@/shared/components/Input.vue";
 import Button from "@/shared/components/Button.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal hanya bila parent tidak memberi opsi; parent mengisi nama combo nyata dari /api/combos.
 const previewModels = [
   { value: "best-coding-combo", label: "best-coding-combo" },
   { value: "fast-combo", label: "fast-combo" },
@@ -18,6 +18,7 @@ const previewModels = [
 const props = defineProps({
   apiKey: { type: Object, required: true },
   inline: { type: Boolean, default: false },
+  options: { type: Array, default: null },
 });
 
 const emit = defineEmits(["change", "request-restrict"]);
@@ -26,10 +27,11 @@ const pickerOpen = ref(false);
 const pickerSearch = ref("");
 
 const access = computed(() => props.apiKey.access || { restricted: false, allow: [] });
+const modelOptions = computed(() => (Array.isArray(props.options) && props.options.length ? props.options : previewModels));
 const filteredModels = computed(() => {
   const q = pickerSearch.value.trim().toLowerCase();
-  if (!q) return previewModels;
-  return previewModels.filter((m) => m.value.toLowerCase().includes(q));
+  if (!q) return modelOptions.value;
+  return modelOptions.value.filter((m) => m.value.toLowerCase().includes(q));
 });
 
 function setAllow(allow) {
@@ -93,7 +95,7 @@ function onToggleChange(checked) {
       </button>
     </div>
 
-    <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal di bawah dipertahankan karena hanya 5 model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+    <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker di bawah memakai opsi parent (combo nyata + model preview). -->
     <Modal
       :is-open="pickerOpen"
       :title="`Allowed for &quot;${apiKey.name || ''}&quot;`"

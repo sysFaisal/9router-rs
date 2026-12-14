@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Semua fetch origin (keys/settings/tunnel/tailscale/ping) diganti state preview lokal; create/edit/delete/pause key, toggle require-api-key, enable/disable tunnel & tailscale dibuat no-op visual (tidak sukses palsu, tidak ada fetch). Copy-to-clipboard lokal dipertahankan. Shared stub ModelSelectModal ditangani lokal di KeyAccessControls. -->
+<!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Keys/settings kini nyata via /api/keys + /api/settings (PATCH, credentials same-origin); preview lokal hanya fallback bila request gagal. Tunnel/tailscale enable-disable tetap no-op visual mengikuti Leptos endpoint.rs (payload asal tidak ditiru). Copy-to-clipboard lokal dipertahankan. -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -14,7 +14,7 @@ import StatusAlert from "./components/StatusAlert.vue";
 import Tooltip from "./components/Tooltip.vue";
 import SecurityWarning from "./components/SecurityWarning.vue";
 import KeyAccessControls from "./components/KeyAccessControls.vue";
-import KeyLimitFields, { limitFormFromKey, limitFormError } from "./components/KeyLimitFields.vue";
+import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./components/KeyLimitFields.vue";
 import KeyLimitStatus from "./components/KeyLimitStatus.vue";
 
 const API_KEY_NAME_MAX_LENGTH = 100;
@@ -42,6 +42,9 @@ const editName = ref("");
 const editNote = ref("");
 const editError = ref("");
 const editLimits = ref(limitFormFromKey(null));
+const pageError = ref("");
+const creating = ref(false);
+const savingEdit = ref(false);
 
 const requireApiKeyManaged = ref(true);
 const requireLogin = ref(true);
@@ -89,6 +92,84 @@ if (typeof window !== "undefined") {
 
 const { copied, copy } = useCopyToClipboard();
 
+// ponytail: helper fetch same-origin lokal; error hanya pesan generik server, tidak pernah log nilai key/token.
+async function apiJson(path, options = {}) {
+  const res = await fetch(path, {
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : "Tidak dapat terhubung ke server.");
+  return data;
+}
+function apiErrorMessage(e) {
+  return e?.message || "Tidak dapat terhubung ke server.";
+}
+async function loadKeys() {
+  try {
+    const data = await apiJson("/api/keys");
+    if (Array.isArray(data?.keys)) keys.value = data.keys;
+  } catch {
+    // ponytail: fallback preview lokal bila GET gagal/bukan array, mengikuti Leptos.
+  }
+}
+const accessOptions = ref([
+  { value: "cc/claude-sonnet-4-5", label: "cc/claude-sonnet-4-5" },
+  { value: "oc/mimo-v2.6-flash-free", label: "oc/mimo-v2.6-flash-free" },
+  { value: "openai/gpt-5", label: "openai/gpt-5" },
+]);
+async function loadComboNames() {
+  try {
+    const data = await apiJson("/api/combos");
+    const items = Array.isArray(data?.combos) ? data.combos : [];
+    const seen = new Set(accessOptions.value.map((o) => o.value));
+    for (const c of items) {
+      const name = typeof c?.name === "string" ? c.name : "";
+      if (name && !seen.has(name)) {
+        seen.add(name);
+        accessOptions.value = [...accessOptions.value, { value: name, label: name }];
+      }
+    }
+  } catch {
+    // ponytail: opsi picker tetap model preview lokal bila combos gagal dimuat.
+  }
+}
+async function loadSettings() {
+  try {
+    const data = await apiJson("/api/settings");
+    if (typeof data?.requireApiKey === "boolean") requireApiKeyManaged.value = data.requireApiKey;
+    if (typeof data?.requireLogin === "boolean") requireLogin.value = data.requireLogin;
+    if (typeof data?.hasPassword === "boolean") hasPassword.value = data.hasPassword;
+    if (typeof data?.tunnelDashboardAccess === "boolean") tunnelDashboardAccessManaged.value = data.tunnelDashboardAccess;
+  } catch {
+    // ponytail: preview lokal dipertahankan bila settings gagal dimuat.
+  }
+}
+async function handleRequireApiKeyToggle(value) {
+  const prev = requireApiKeyManaged.value;
+  requireApiKeyManaged.value = value;
+  try {
+    await apiJson("/api/settings", { method: "PATCH", body: JSON.stringify({ requireApiKey: value }) });
+  } catch {
+    requireApiKeyManaged.value = prev;
+  }
+}
+async function handleTunnelDashboardAccessToggle(value) {
+  const prev = tunnelDashboardAccessManaged.value;
+  tunnelDashboardAccessManaged.value = value;
+  try {
+    await apiJson("/api/settings", { method: "PATCH", body: JSON.stringify({ tunnelDashboardAccess: value }) });
+  } catch {
+    tunnelDashboardAccessManaged.value = prev;
+  }
+}
+onMounted(() => {
+  void loadKeys();
+  void loadSettings();
+  void loadComboNames();
+});
+
 const isLoginUnsafe = computed(() => !requireLogin.value || !hasPassword.value);
 const unsafeReason = computed(() =>
   !requireLogin.value
@@ -118,41 +199,70 @@ function closeAddModal() {
   createError.value = "";
 }
 
-// ponytail: aksi server dinonaktifkan di slice statis — validasi lokal saja, tidak ada fetch dan tidak ada sukses palsu.
-function handleCreateKey() {
-  if (!newKeyName.value.trim()) return;
+async function handleCreateKey() {
+  if (creating.value || !newKeyName.value.trim()) return;
   const invalid = limitFormError(newKeyLimits.value);
   if (invalid) {
     createError.value = invalid;
     return;
   }
+  creating.value = true;
   createError.value = "";
-  // ponytail: create key non-operasional — modal ditutup tanpa membuat credential palsu.
-  closeAddModal();
+  try {
+    const data = await apiJson("/api/keys", {
+      method: "POST",
+      body: JSON.stringify({ name: newKeyName.value.trim(), ...limitPayloadFromForm(newKeyLimits.value) }),
+    });
+    if (typeof data?.key === "string" && data.key) createdKey.value = data.key;
+    closeAddModal();
+    await loadKeys();
+  } catch (e) {
+    createError.value = apiErrorMessage(e);
+  } finally {
+    creating.value = false;
+  }
 }
 
 function handleDeleteKey(id) {
-  const key = keys.value.find((k) => k.id === id);
   confirmState.value = {
     title: "Delete API Key",
     message: "Delete this API key?",
     variant: "danger",
-    onConfirm: () => {
+    onConfirm: async () => {
       confirmState.value = null;
-      void key;
-      // ponytail: delete key non-operasional — tidak ada fetch, daftar preview tidak diubah.
+      pageError.value = "";
+      try {
+        await apiJson(`/api/keys/${id}`, { method: "DELETE" });
+        keys.value = keys.value.filter((k) => k.id !== id);
+        const next = new Set(visibleKeys.value);
+        next.delete(id);
+        visibleKeys.value = next;
+      } catch (e) {
+        pageError.value = apiErrorMessage(e);
+      }
     },
   };
 }
 
-function handleToggleKey(id, isActive) {
-  void id;
-  void isActive;
-  // ponytail: pause/resume key non-operasional.
+async function handleToggleKey(id, isActive) {
+  pageError.value = "";
+  try {
+    await apiJson(`/api/keys/${id}`, { method: "PUT", body: JSON.stringify({ isActive }) });
+    keys.value = keys.value.map((k) => (k.id === id ? { ...k, isActive } : k));
+  } catch (e) {
+    pageError.value = apiErrorMessage(e);
+    await loadKeys();
+  }
 }
 
-function handleUpdateKeyAccess(id, access) {
-  keys.value = keys.value.map((k) => (k.id === id ? { ...k, access } : k));
+async function handleUpdateKeyAccess(id, access) {
+  try {
+    const data = await apiJson(`/api/keys/${id}`, { method: "PUT", body: JSON.stringify({ access }) });
+    const nextAccess = data?.key?.access || access;
+    keys.value = keys.value.map((k) => (k.id === id ? { ...k, access: nextAccess } : k));
+  } catch (e) {
+    pageError.value = apiErrorMessage(e);
+  }
 }
 
 function handleEditKey(key) {
@@ -163,16 +273,31 @@ function handleEditKey(key) {
   editError.value = "";
 }
 
-function handleSaveKeyEdit() {
-  if (!editKey.value || !editName.value.trim()) return;
+async function handleSaveKeyEdit() {
+  if (!editKey.value || savingEdit.value || !editName.value.trim()) return;
   const invalid = limitFormError(editLimits.value);
   if (invalid) {
     editError.value = invalid;
     return;
   }
+  savingEdit.value = true;
   editError.value = "";
-  // ponytail: save key non-operasional — modal ditutup tanpa fetch.
-  editKey.value = null;
+  try {
+    await apiJson(`/api/keys/${editKey.value.id}`, {
+      method: "PUT",
+      body: JSON.stringify({
+        name: editName.value.trim(),
+        note: editNote.value.trim() || null,
+        ...limitPayloadFromForm(editLimits.value),
+      }),
+    });
+    editKey.value = null;
+    await loadKeys();
+  } catch (e) {
+    editError.value = apiErrorMessage(e);
+  } finally {
+    savingEdit.value = false;
+  }
 }
 
 // ponytail: tunnel/tailscale enable-disable/ping non-operasional di slice statis.
@@ -441,8 +566,7 @@ watch(
       </div>
 
       <div v-if="tunnelEnabled || tsEnabled" class="mt-4 pt-4 border-t border-border flex items-center gap-3">
-        <!-- ponytail: toggle tunnelDashboardAccess hanya visual lokal, tidak ada PATCH. -->
-        <Toggle v-model="tunnelDashboardAccessManaged" />
+        <Toggle :checked="tunnelDashboardAccessManaged" @change="handleTunnelDashboardAccessToggle" />
         <div class="flex items-center gap-1.5">
           <p class="font-medium text-sm">Allow dashboard access via tunnel</p>
           <Tooltip text="When enabled, the dashboard can be accessed through your tunnel or Tailscale URL (login still required). When disabled, dashboard access via tunnel/Tailscale is completely blocked." />
@@ -465,13 +589,13 @@ watch(
           <p class="font-medium">Require API key</p>
           <p class="text-sm text-text-muted">Requests without a valid key will be rejected</p>
         </div>
-        <!-- ponytail: toggle requireApiKey hanya visual lokal, tidak ada PATCH. -->
-        <Toggle v-model="requireApiKeyManaged" />
+        <Toggle :checked="requireApiKeyManaged" @change="handleRequireApiKeyToggle" />
       </div>
 
-      <div v-if="isRemoteHost && !requireApiKeyManaged" class="mb-4 -mt-2">
+      <div v-if="!requireApiKeyManaged" class="mb-4 -mt-2">
         <SecurityWarning message="Endpoint is exposed without an API key." />
       </div>
+      <p v-if="pageError" role="alert" class="mb-3 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
 
       <div v-if="keys.length === 0" class="text-center py-12">
         <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
@@ -552,6 +676,7 @@ watch(
             <KeyAccessControls
               inline
               :api-key="key"
+              :options="accessOptions"
               @change="handleUpdateKeyAccess(key.id, $event)"
               @request-restrict="confirmState = { title: 'Restrict API Key', message: `Restrict API key &quot;${key.name}&quot;?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`, variant: 'danger', onConfirm: () => { confirmState = null; handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] }); } }"
             />
@@ -568,7 +693,7 @@ watch(
         </div>
         <p v-if="createError" class="text-xs text-red-500">{{ createError }}</p>
         <div class="flex gap-2">
-          <Button :disabled="!newKeyName.trim()" full-width @click="handleCreateKey">Create</Button>
+          <Button :disabled="!newKeyName.trim() || creating" :loading="creating" full-width @click="handleCreateKey">Create</Button>
           <Button variant="ghost" full-width @click="closeAddModal">Cancel</Button>
         </div>
       </div>
@@ -594,7 +719,7 @@ watch(
         </div>
         <p v-if="editError" class="text-xs text-red-500">{{ editError }}</p>
         <div class="flex gap-2">
-          <Button :disabled="!editName.trim()" full-width @click="handleSaveKeyEdit">Save</Button>
+          <Button :disabled="!editName.trim() || savingEdit" :loading="savingEdit" full-width @click="handleSaveKeyEdit">Save</Button>
           <Button variant="ghost" full-width @click="editKey = null">Cancel</Button>
         </div>
       </div>
