@@ -225,6 +225,30 @@ Fase 0 (1 agent) ──┬─▶ Fase 1A DB        ──┐
 | 6G–K | Dashboard feature | Fase 2 + API terkait | per area (tabel di atas) |
 | 7 | Pelengkap | MVP jalan | `src/lib/tunnel/**`, `headroom/**`, `pxpipe/**`, `mcp/**`, `updater/**`, `src/mitm/**`, `tests/**` |
 
+## Pola eksekusi batch (dipakai sejak batch 2, diputuskan user)
+
+Penyebab berat sebelumnya bukan branch (objek `.git` dibagi satu repo), tapi
+folder `target/` build yang terduplikasi per worktree (0,4-2,0G tiap worktree).
+Pola sekarang:
+
+- **Satu worktree + satu branch per worker, tetap.** Folder owner tidak berubah,
+  tidak ada tabrakan file, commit/push per worker tetap.
+- **Satu `CARGO_TARGET_DIR` bersama** untuk semua worktree batch (mis.
+  `/data/tmp/opencode/9road-target`). Worker tidak menjalankan `cargo` tanpa
+  env itu. Build antar-worker antre di lock cargo, tapi `target/` hanya satu
+  (~1,5G) dan artefak dep dibagi. Konsekuensi yang wajib diingat worker:
+  dilarang `cargo clean` (akan menghapus target bersama worker lain), dilarang
+  membunuh proses cargo worker lain.
+- **Satu reviewer besar per batch**, bukan reviewer per worker. Setelah semua
+  worker batch selesai, satu reviewer memeriksa semua diff branch batch
+  terhadap folder owner + JS asal, lalu koordinator merge dan wiring tree-root
+  (`src/main.rs`) sekali di `main`.
+- **Worktree langsung dihapus Orca setelah merge** (`orca worktree rm --force`),
+  branch dipertahankan. Worktree batch yang sudah merged tetapi belum dihapus
+  adalah kebocoran storage utama — hapus segera setelah integrasi.
+- Batch yang sedang berjalan saat pola ini ditulis (batch 2) tidak diubah di
+  tengah jalan; pola diterapkan dari batch berikutnya.
+
 ## Aturan main untuk semua agent
 
 - **Jangan edit folder milik agent lain.** Kalau butuh perubahan di luar owner,
