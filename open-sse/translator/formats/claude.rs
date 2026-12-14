@@ -9,10 +9,11 @@
 //!   slice ini membaca quirks lewat `crate::registry` bila ada, selain itu
 //!   menerima parameter/None dan mencatat deferral-nya.
 //! - `applyCloaking`/`resolveSessionId` (`utils/claudeCloaking.js`,
-//!   `utils/sessionManager.js`), `restoreClaudeThinking`/`isKnownClaudeSignature`
-//!   (`services/claudeThinkingStore.js`), `isValidClaudeSignature`
+//!   `utils/sessionManager.js`), `isValidClaudeSignature`
 //!   (`utils/claudeSignature.js`) — masih stub Fase 0; langkah yang bergantung
 //!   padanya dilewati eksplisit dengan komentar `ponytail:` per titik.
+//!   `restoreClaudeThinking`/`isKnownClaudeSignature`
+//!   (`services/claudeThinkingStore.js`) sudah terport penuh dan dipakai langsung.
 //! - `DEFAULT_THINKING_CLAUDE_SIGNATURE` (`config/defaultThinkingSignature.js`)
 //!   dan `DEFAULT_MAX_TOKENS` (`config/runtimeConfig.js`) disalin 1:1 ke modul
 //!   lokal (file lokal di modul ini / `formats/maxTokens.rs`)
@@ -427,14 +428,19 @@ fn handles_thinking_blocks(provider: Option<&str>) -> bool {
 // Keep a signature Anthropic issued through this gateway whatever its format; otherwise fall back
 // to the format check. A dropped one is warned once per prefix so a new format is noticed.
 //
-// ponytail: `isKnownClaudeSignature` (`services/claudeThinkingStore.js`) +
-// `isValidClaudeSignature` (`utils/claudeSignature.js`) masih stub Fase 0 di
-// luar scope slice ini. `is_keepable_claude_signature` di bawah hanya memakai
-// cek format dasar (base64 strict + byte marker 0x12 untuk awalan "E", sesuai
-// cabang E-form `claudeSignature.js` asal) dan warning prefix setara asal;
-// upgrade path: ganti dengan import kedua fungsi itu saat diport.
+// `isKnownClaudeSignature` (`services/claudeThinkingStore.js`) sudah terport:
+// signature yang dikenal store langsung keepable (format apa pun).
+// ponytail: `isValidClaudeSignature` (`utils/claudeSignature.js`) masih stub
+// Fase 0; fallback format di bawah hanya memakai cek dasar (base64 strict +
+// byte marker 0x12 untuk awalan "E", sesuai cabang E-form `claudeSignature.js`
+// asal) dan warning prefix setara asal. Upgrade path: pakai
+// `isValidClaudeSignature` port penuh saat `claudeSignature.rs` diport.
 fn is_keepable_claude_signature(signature: Option<&str>, provider: Option<&str>, model: Option<&str>) -> bool {
-    let _ = (provider, model);
+    // isKnownClaudeSignature asal: signature yang dikeluarkan Anthropic lewat
+    // gateway ini (provider + model sama) selalu keepable, format apa pun.
+    if crate::open_sse_services_claude_thinking_store::is_known_claude_signature(signature, provider, model) {
+        return true;
+    }
     let Some(sig) = signature else { return false };
     let trimmed = sig.trim();
     // stripCachePrefix asal: pisah pada "#" pertama bila ada.
@@ -526,13 +532,54 @@ fn base64_decode_strict(sig: &str) -> Option<Vec<u8>> {
 
 // Splice stored signed thinking back in front of the tool_use it preceded. Only when thinking
 // is on: replaying thinking into a thinking-off request is not something Claude emitted.
-//
-// ponytail: `restoreClaudeThinking` (`services/claudeThinkingStore.js`) masih
-// stub Fase 0 di luar scope — langkah restore dilewati eksplisit, selalu
-// mengembalikan false. Upgrade path: port store tersebut lalu sambungkan di sini
-// (restore_signed_thinking penuh membutuhkan &mut msg + body.provider/model).
-fn restore_signed_thinking_stub() -> bool {
-    false
+fn restore_signed_thinking(msg: &mut Value, thinking_type: Option<&str>, model: Option<&str>, provider: Option<&str>, connection_id: Option<&str>) -> bool {
+    if thinking_type != Some("enabled") && thinking_type != Some("adaptive") {
+        return false;
+    }
+    let Some(content) = msg.get_mut("content").and_then(|c| c.as_array_mut()) else {
+        return false;
+    };
+    let tool_use_ids: Vec<Value> = content
+        .iter()
+        .filter(|b| b.get("type").and_then(|t| t.as_str()) == Some(CLAUDE_BLOCK::TOOL_USE))
+        .filter_map(|b| b.get("id").cloned())
+        .collect();
+    let ids_value = Value::Array(tool_use_ids);
+    let Some(segments) = crate::open_sse_services_claude_thinking_store::restore_claude_thinking(
+        Some(&ids_value),
+        provider,
+        model,
+        connection_id,
+    ) else {
+        return false;
+    };
+    let Some(segments) = segments.as_array() else {
+        return false;
+    };
+    let mut restored = false;
+    let mut cursor = 0usize;
+    for segment in segments {
+        let Some(tool_use_id) = segment.get("toolUseId").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(blocks) = segment.get("blocks").and_then(|v| v.as_array()) else {
+            continue;
+        };
+        let Some(owner) = content[cursor..].iter().position(|b| {
+            b.get("type").and_then(|t| t.as_str()) == Some(CLAUDE_BLOCK::TOOL_USE)
+                && b.get("id").and_then(|v| v.as_str()) == Some(tool_use_id)
+        }) else {
+            continue;
+        };
+        let owner = cursor + owner;
+        let splice_at = cursor;
+        for (offset, block) in blocks.iter().enumerate() {
+            content.insert(splice_at + offset, block.clone());
+        }
+        cursor = owner + blocks.len() + 1;
+        restored = restored || !blocks.is_empty();
+    }
+    restored
 }
 
 fn build_thinking_placeholder(provider: Option<&str>, unsigned: bool) -> Value {
@@ -1249,7 +1296,7 @@ pub fn prepare_claude_request<'a>(
     body: &'a mut Value,
     provider: Option<&str>,
     _api_key: Option<&str>,
-    _connection_id: Option<&str>,
+    connection_id: Option<&str>,
     _raw_headers: Option<&Value>,
     _session_id: Option<&str>,
     params: &PrepareClaudeParams,
@@ -1442,8 +1489,14 @@ pub fn prepare_claude_request<'a>(
         // They carry the same thinking pass-back constraint as the official
         // DeepSeek provider (verified live 2026-08-15, PR #3332 discussion), so
         // they get the identical keep/placeholder handling below.
+        // Extracted before the reverse pass borrows body mutably (restore needs it).
         let deepseek_served = provider == Some("deepseek")
             || (provider == Some("opencode-go") && is_deepseek_model(Some(model_str)));
+        let body_thinking_type = body
+            .get("thinking")
+            .and_then(|t| t.get("type"))
+            .and_then(|t| t.as_str())
+            .map(|s| s.to_string());
         let thinking_enabled = last_is_user
             && (thinking_type.as_deref() == Some("enabled")
                 || (deepseek_served && thinking_type.as_deref() == Some("adaptive")));
@@ -1549,13 +1602,27 @@ pub fn prepare_claude_request<'a>(
                 }
 
                 // Non-Claude clients drop the signed blocks; put back the ones Anthropic issued for this turn.
-                // ponytail: restoreClaudeThinking (services/claudeThinkingStore.js) masih
-                // stub Fase 0 — restore_signed_thinking selalu false, jadi cabang ini
-                // tidak pernah mengambil blocks sampai store-nya diport.
                 let mut has_kept = has_kept_thinking;
                 if is_claude_native && !has_kept && has_tool_use {
-                    // restore_signed_thinking(msg, body, ...) selalu false (lihat stub di atas).
-                    has_kept = has_kept || restore_signed_thinking_stub();
+                    // Scalars extracted up front (msg is a mutable borrow into body).
+                    has_kept = has_kept || restore_signed_thinking(
+                        msg,
+                        body_thinking_type.as_deref(),
+                        Some(model_str),
+                        provider,
+                        connection_id,
+                    );
+                    if has_kept_thinking != has_kept {
+                        // restore mutated msg.content in place (JS: same array);
+                        // sync kept so the final write below does not drop it.
+                        if let Some(restored_content) = msg
+                            .get("content")
+                            .and_then(|c| c.as_array())
+                            .cloned()
+                        {
+                            kept = restored_content;
+                        }
+                    }
                 }
                 has_kept_thinking = has_kept;
 

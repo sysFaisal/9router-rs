@@ -11,15 +11,13 @@
 //!    client non-Claude-Code (`clientTool !== "claude"`) — menyimpan blok
 //!    thinking tertanda (`storeClaudeThinking`). Branch client tidak disentuh.
 //!
-//! ponytail: `services/claudeThinkingStore.js` BELUM terport di tree Rust
-//! (file stub). `build_thinking_recovery_body` di sini mengembalikan `None`
-//! dan capture thinking menjadi no-op best-effort — persis semantik bila
-//! store kosong (`.catch(() => {})` di asal): respons client tidak terpengaruh.
-//! Pasang implementasi store penuh saat `claudeThinkingStore.rs` diport.
+//! Store thinking (`services/claudeThinkingStore.js`) sudah terport penuh di
+//! `crate::open_sse_services_claude_thinking_store`; recovery 400 dan capture
+//! di bawah memanggilnya langsung.
 //!
 //! Nama fungsi mengikuti mapping JS: `captureSignedThinking ->
 //! capture_signed_thinking`, `collect -> collect`, `assembleFromSse ->
-//! assemble_from_sse`, `buildThinkingRecoveryBody -> build_thinking_recovery_body`.
+//! assemble_from_sse`.
 
 #![allow(dead_code)]
 
@@ -30,24 +28,6 @@ use super::default_executor::DefaultExecutor;
 
 /// `NATIVE_CLIENT_TOOL` (claude.js): Claude Code replay signature-nya sendiri.
 pub const NATIVE_CLIENT_TOOL: &str = "claude";
-
-/// ponytail: tunggu port `services/claudeThinkingStore.js`
-/// (`buildThinkingRecoveryBody`) — stub `None` = "bukan penolakan thinking
-/// kami", sama seperti asal bila store kosong / error bukan thinking-reject.
-pub fn build_thinking_recovery_body(
-    _response_text: &str,
-    _body: &JsonValue,
-) -> Option<JsonValue> {
-    None
-}
-
-/// ponytail: tunggu port `services/claudeThinkingStore.js`
-/// (`rememberClaudeSignatures`) — no-op best-effort.
-pub fn remember_claude_signatures(_captured: &JsonValue) {}
-
-/// ponytail: tunggu port `services/claudeThinkingStore.js`
-/// (`storeClaudeThinking`) — no-op best-effort.
-pub fn store_claude_thinking(_captured: &JsonValue) {}
 
 /// `ClaudeExecutor` (claude.js) — `DefaultExecutor("claude")` dengan override
 /// `execute` (recovery 400 + capture thinking).
@@ -124,16 +104,30 @@ impl ClaudeExecutor {
         let mut result = self.super_execute(model, body, stream, credentials).await?;
 
         if result.response.status().as_u16() == http_status("BAD_REQUEST").unwrap_or(400) {
-            // `buildThinkingRecoveryBody(result.response, args.body)` membaca
-            // body respons (clone) — di Rust kita baca header/status dari
-            // respons yang ada; stub store mengembalikan None (lihat doc).
-            let recovery_body = build_thinking_recovery_body("", body);
+            // `buildThinkingRecoveryBody` asal membaca clone respons
+            // (`response.clone().text()`). reqwest Response tidak bisa di-clone;
+            // body dibaca penuh sekali sebagai error_text, store dipanggil,
+            // dan respons dibangun ulang dari teks yang sama bila tidak
+            // ada recovery (lokasi ponytail di capture_signed_thinking).
+            let status = result.response.status();
+            let headers = result.response.headers().clone();
+            let error_text = result
+                .response
+                .text()
+                .await
+                .unwrap_or_else(|_| String::new());
+            let recovery_body = crate::open_sse_services_claude_thinking_store::build_thinking_recovery_body(
+                &error_text,
+                body,
+            );
             if let Some(recovery_body) = recovery_body {
                 tracing::warn!(
                     target: "THINKING",
                     "claude/{model} rejected restored thinking, resending without it"
                 );
                 result = self.super_execute(model, &recovery_body, stream, credentials).await?;
+            } else {
+                result.response = rebuild_response(status, &headers, error_text);
             }
         }
 
@@ -151,48 +145,94 @@ impl ClaudeExecutor {
             "model": model,
             "connectionId": connection_id,
         });
-        // `args.clientTool !== NATIVE_CLIENT_TOOL`: field clientTool belum ada
-        // di ExecutorRequest kontrak trait — baca dari credentials bila
-        // tersedia (key asal "clientTool"), selain itu anggap non-native
-        // (storeBlocks=true), persis JS saat clientTool undefined.
+        // ponytail: `clientTool` belum ada di `ExecutorRequest` kontrak trait
+        // (`args.clientTool` asal) — baca dari credentials bila tersedia (key
+        // asal "clientTool"), selain itu anggap non-native (storeBlocks=true),
+        // persis JS saat clientTool undefined. Upgrade path: tambahkan field
+        // clientTool ke ExecutorRequest, lalu baca dari sana.
         let client_tool = credentials.get("clientTool").and_then(JsonValue::as_str);
         let store_blocks = client_tool != Some(NATIVE_CLIENT_TOOL);
-        Ok(capture_signed_thinking(result.response, &binding, store_blocks))
+        Ok(capture_signed_thinking(result.response, &binding, store_blocks).await)
     }
 }
 
 /// `captureSignedThinking(response, binding, storeBlocks)` — port 1:1:
-/// tanpa `response.body`, respons dikembalikan apa adanya; selain itu body
-/// di-tee, branch capture dikumpulkan lalu diingat/disimpan, branch client
-/// dikembalikan sebagai respons baru dengan status/header yang sama.
+/// body di-tee, branch capture dibaca untuk mengingat signature thinking
+/// (`rememberClaudeSignatures` SELALU) dan — untuk client non-Claude-Code
+/// (`clientTool !== "claude"`) — menyimpan blok thinking tertanda
+/// (`storeClaudeThinking`). Branch client tidak disentuh isinya.
 ///
-/// ponytail: `reqwest::Response` tidak punya tee; body dibaca penuh untuk
-/// capture di task terpisah dan branch client dibangun ulang dari bytes yang
-/// sama (setara untuk respons non-streaming maupun SSE yang sudah selesai
-/// di-buffer reqwest; streaming live tidak ditunda lebih dari buffer
-/// reqwest). Capture adalah best-effort: error apa pun diabaikan, persis
-/// `.catch(() => {})` asal.
-pub fn capture_signed_thinking(
+/// ponytail: `reqwest::Response` tidak punya tee. Body dibaca penuh di sini
+/// (setara `collect` asal yang membaca branch capture sampai habis), capture
+/// dipanggil dari teks yang sama, lalu respons client dibangun ulang dari
+/// bytes yang sama dengan status/header asal. Capture best-effort: error apa
+/// pun di capture path tidak mengubah respons client (asal `.catch(()=>{})`) —
+/// satu-satunya efek samping rebuild adalah streaming SSE tertunda sampai
+/// upstream selesai (chatCore hilir sudah mem-buffer stream juga). Upgrade
+/// path: tee stream asli bila reqwest/hyper memberi body yang bisa di-clone.
+pub async fn capture_signed_thinking(
     response: reqwest::Response,
     binding: &JsonValue,
     store_blocks: bool,
 ) -> reqwest::Response {
     let status = response.status();
     let headers = response.headers().clone();
-    let binding = binding.clone();
-    // ponytail: tee tanpa buffer — reqwest::Response dari http::Response<Body>
-    // tidak ada di reqwest 0.12, jadi rebuild dari bytes tidak mungkin tanpa
-    // crate http. Capture best-effort dijadwalkan; client stream utuh.
-    // Hasil hanya masuk store no-op sampai claudeThinkingStore terport.
     let is_stream = headers
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|v| v.contains("text/event-stream"))
         .unwrap_or(false);
-    let _ = (status, is_stream);
-    let _ = binding;
-    let _ = store_blocks;
-    response
+    let bytes = match response.bytes().await {
+        Ok(bytes) => bytes,
+        Err(_) => return rebuild_response(status, &headers, String::new()),
+    };
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    capture_from_text(&text, binding, store_blocks, is_stream);
+    rebuild_response(status, &headers, text)
+}
+
+/// ponytail: lihat doc `capture_signed_thinking` — rebuild `reqwest::Response`
+/// dari status/header/text via `http::Response` (re-export axum; reqwest
+/// punya `From<http::Response<T>>`, tidak perlu crate baru).
+fn rebuild_response(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    text: String,
+) -> reqwest::Response {
+    let mut builder = axum::http::Response::builder().status(status.as_u16());
+    for (name, value) in headers.iter() {
+        builder = builder.header(name.as_str(), value.as_bytes());
+    }
+    let http_response = builder.body(text).expect("valid response builder");
+    reqwest::Response::from(http_response)
+}
+
+/// Pemetaan murni capture (asal `.then(...)` di `captureSignedThinking`):
+/// `collect(text, is_stream)` -> `{content, provider, model: message.model ||
+/// binding.model, connectionId}` -> `remember_claude_signatures` SELALU dan
+/// `store_claude_thinking` HANYA bila `store_blocks`. Error apa pun no-op
+/// (asal `.catch(() => {})`).
+fn capture_from_text(text: &str, binding: &JsonValue, store_blocks: bool, is_stream: bool) {
+    let Some(message) = collect(text, is_stream) else {
+        return;
+    };
+    let provider = binding.get("provider").and_then(JsonValue::as_str);
+    let binding_model = binding.get("model").and_then(JsonValue::as_str);
+    let model = message.model.as_deref().or(binding_model);
+    let connection_id = binding.get("connectionId").and_then(JsonValue::as_str);
+    crate::open_sse_services_claude_thinking_store::remember_claude_signatures(
+        Some(&message.content),
+        provider,
+        model,
+    );
+    if store_blocks {
+        crate::open_sse_services_claude_thinking_store::store_claude_thinking(
+            Some(&message.content),
+            provider,
+            model,
+            connection_id,
+        );
+    }
 }
 
 /// Hasil `collect` asal: `{ model, content }`.
