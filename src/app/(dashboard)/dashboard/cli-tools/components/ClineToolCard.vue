@@ -228,7 +228,7 @@ return [
                 </div>
         </div>
               <div class="flex flex-wrap items-center gap-2">
-                <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op di slice statis. -->
+                <!-- ponytail: Apply/Reset nyata memanggil API settings (handler handleApply/handleReset); error server ditampilkan via message. -->
 
       <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
         <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>

@@ -1,5 +1,5 @@
-<!-- ponytail: port visual 1:1 dari 9router token-saver/TokenSaverClient.js. Settings kini dari GET+PATCH nyata /api/settings (pola Leptos token_saver.rs; backend Rust meng-expose PATCH, bukan PUT); status proses headroom/pxpipe tetap preview lokal (installed=false), aksi API proses (start/stop/install/remove/recheck) tetap disabled/no-op, tanpa toast sukses palsu. JSX `false &&` PXPIPE asal (hidden dari UI) dipertahankan sebagai v-if="false"; modal PXPIPE asal isOpen=false juga dipertahankan sebagai :is-open="false" agar visual 1:1. -->
-<!-- ponytail: preview headroomStatus.installed=false, jadi blok Compression extras (v-if) dan cabang extras install/uninstall tidak tampil; bloknya dipertahankan persis untuk saat API terport. -->
+<!-- ponytail: port visual 1:1 dari 9router token-saver/TokenSaverClient.js. Settings dari GET+PATCH nyata /api/settings (backend Rust meng-expose PATCH, bukan PUT); status/aksi proses headroom (GET /api/headroom/status|extras, POST start/stop/restart, POST/DELETE extras) dan pxpipe (GET /api/pxpipe/status|health, POST install/start/stop/restart) kini nyata terdaftar di proxy.rs — error server ditampilkan (revert lokal / pesan error), tanpa toast sukses palsu. JSX `false &&` PXPIPE asal (hidden dari UI) dipertahankan sebagai v-if="false"; modal PXPIPE asal isOpen=false juga dipertahankan sebagai :is-open="false" agar visual 1:1. -->
+<!-- ponytail: blok Compression extras (v-if headroomStatus.installed) kini tampil bila status nyata installed=true dari API; bila gagal fetch tetap preview lokal installed=false. -->
 <!-- ponytail: tombol Copy memakai hook useCopyToClipboard yang sudah terport; bukan fetch/API. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
@@ -65,7 +65,7 @@ const headroomUrl = ref(previewSettings.headroomUrl);
 const headroomTimeoutMs = ref(previewSettings.headroomTimeoutMs);
 const headroomStatus = ref(previewHeadroomStatus);
 const showHeadroomInstallModal = ref(false);
-// ponytail: aksi headroom start/stop asal memanggil API; di preview tombolnya disabled.
+// ponytail: aksi headroom start/stop nyata memanggil POST /api/headroom/start|stop (terdaftar di proxy.rs).
 const headroomActionLoading = ref(false);
 const headroomActionError = ref("");
 const headroomExtras = ref(previewHeadroomExtras);
@@ -145,6 +145,8 @@ onMounted(async () => {
     pxpipeEnabled.value = boolOr(v, "pxpipeEnabled", previewSettings.pxpipeEnabled);
     pxpipeMinChars.value = strOr(v, "pxpipeMinChars", String(previewSettings.pxpipeMinChars));
   } catch { /* gagal load -> tetap preview lokal */ }
+  refreshHeadroomStatus();
+  refreshPxpipeStatus();
 });
 
 function handleRtkEnabled(value) {
@@ -203,13 +205,72 @@ function handlePxpipeMinCharsBlur() {
   pxpipeMinChars.value = Math.max(0, Number(pxpipeMinChars.value) || 25000);
   putRevert("pxpipeMinChars", Number(pxpipeMinChars.value), () => { pxpipeMinChars.value = previewSettings.pxpipeMinChars; });
 }
-// ponytail: tombol aksi proses headroom/pxpipe (start/stop/install/remove/recheck) tetap disabled/no-op lokal persis Leptos; tidak ada fetch.
-function refreshHeadroomStatus() {}
-function handleHeadroomStart() {}
-function handleHeadroomStop() {}
-function refreshPxpipeStatus() {}
-function runPxpipeHealth() {}
-function pxpipeAction() {}
+function serverErrorText(data, fallback) {
+  const err = data?.error;
+  if (typeof err === "string" && err) return err;
+  if (typeof err?.message === "string" && err.message) return err.message;
+  return fallback;
+}
+async function refreshHeadroomStatus() {
+  try {
+    const res = await fetch("/api/headroom/status", { credentials: "same-origin", cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data && typeof data === "object") headroomStatus.value = { ...headroomStatus.value, ...data };
+    }
+    const exRes = await fetch("/api/headroom/extras", { credentials: "same-origin", cache: "no-store" });
+    if (exRes.ok) {
+      const ex = await exRes.json().catch(() => null);
+      if (ex && typeof ex === "object") headroomExtras.value = { ...headroomExtras.value, ...ex };
+    }
+  } catch { /* tetap preview lokal bila gagal */ }
+}
+async function handleHeadroomStart() {
+  headroomActionLoading.value = true; headroomActionError.value = "";
+  try {
+    const res = await fetch("/api/headroom/start", { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) headroomActionError.value = serverErrorText(data, "Failed to start Headroom");
+    else refreshHeadroomStatus();
+  } catch (e) { headroomActionError.value = e?.message || "Failed to start Headroom"; }
+  finally { headroomActionLoading.value = false; }
+}
+async function handleHeadroomStop() {
+  headroomActionLoading.value = true; headroomActionError.value = "";
+  try {
+    const res = await fetch("/api/headroom/stop", { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) headroomActionError.value = serverErrorText(data, "Failed to stop Headroom");
+    else refreshHeadroomStatus();
+  } catch (e) { headroomActionError.value = e?.message || "Failed to stop Headroom"; }
+  finally { headroomActionLoading.value = false; }
+}
+async function refreshPxpipeStatus() {
+  try {
+    const res = await fetch("/api/pxpipe/status", { credentials: "same-origin", cache: "no-store" });
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data && typeof data === "object") pxpipeStatus.value = { ...pxpipeStatus.value, ...data };
+    }
+  } catch { /* tetap preview lokal bila gagal */ }
+  runPxpipeHealth();
+}
+async function runPxpipeHealth() {
+  try {
+    const res = await fetch("/api/pxpipe/health", { credentials: "same-origin", cache: "no-store" });
+    if (res.ok) pxpipeHealth.value = await res.json().catch(() => null);
+  } catch { /* gagal diam */ }
+}
+async function pxpipeAction(action) {
+  pxpipeActionLoading.value = true; pxpipeActionError.value = "";
+  try {
+    const res = await fetch(`/api/pxpipe/${action}`, { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) pxpipeActionError.value = serverErrorText(data, "PXPIPE action failed");
+    else refreshPxpipeStatus();
+  } catch (e) { pxpipeActionError.value = e?.message || "PXPIPE action failed"; }
+  finally { pxpipeActionLoading.value = false; }
+}
 function togglePendingExtra(extra) {
   pendingExtras.value = pendingExtras.value.includes(extra)
     ? pendingExtras.value.filter((e) => e !== extra)
@@ -229,8 +290,20 @@ function handleInstallExtras() {
   }
   installExtrasConfirmed();
 }
-function installExtrasConfirmed() {
+async function installExtrasConfirmed() {
   extrasConfirm.value = null;
+  extrasActionLoading.value = true; extrasActionError.value = "";
+  try {
+    const res = await fetch("/api/headroom/extras", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ extras: pendingExtras.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) extrasActionError.value = serverErrorText(data, "Failed to install extras");
+    else { pendingExtras.value = []; refreshHeadroomStatus(); }
+  } catch (e) { extrasActionError.value = e?.message || "Failed to install extras"; }
+  finally { extrasActionLoading.value = false; }
 }
 function handleRemoveExtra(extra) {
   extrasConfirm.value = {
@@ -241,8 +314,20 @@ function handleRemoveExtra(extra) {
     onConfirm: () => removeExtraConfirmed(extra),
   };
 }
-function removeExtraConfirmed() {
+async function removeExtraConfirmed(extra) {
   extrasConfirm.value = null;
+  removingExtra.value = extra; extrasActionError.value = "";
+  try {
+    const res = await fetch("/api/headroom/extras", {
+      method: "DELETE", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ extras: [extra] }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) extrasActionError.value = serverErrorText(data, "Failed to remove extra");
+    else refreshHeadroomStatus();
+  } catch (e) { extrasActionError.value = e?.message || "Failed to remove extra"; }
+  finally { removingExtra.value = null; }
 }
 function onExtrasConfirm() {
   const fn = extrasConfirm.value?.onConfirm;
@@ -706,7 +791,7 @@ const ponytailLevelDesc = computed(
       </div>
     </Modal>
 
-    <!-- ponytail: modal PXPIPE asal selalu tertutup (isOpen=false) — dipertahankan persis sebagai modal tidak terbuka; aksi di dalamnya (install/start/stop/restart/recheck) no-op lokal tanpa fetch. -->
+    <!-- ponytail: modal PXPIPE asal selalu tertutup (isOpen=false) — dipertahankan persis sebagai modal tidak terbuka; handler aksi di dalamnya kini nyata ke /api/pxpipe/* (error via pxpipeActionError) bila modal dibuka kelak. -->
     <Modal
       :is-open="false"
       :title="pxpipeStatus.installed ? 'PXPIPE' : 'Setup PXPIPE'"

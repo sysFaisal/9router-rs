@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/TtsExampleCard.js. Static display only: tidak ada koneksi API apa pun (kunci/tunnel/model/suara bahasa asal dari API/disk diganti konstanta lokal); tombol Run asal memanggil API speech -> disabled no-op; tombol Browse bahasa membuka modal lokal berisi daftar statis kecil. Row dari exampleShared.js dirender inline setara. Modal shared terport dipakai. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/TtsExampleCard.js. Run memanggil gateway nyata POST /v1/audio/speech (tanpa prefix /api) dengan respons blob/audio dan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); konfigurasi/model/suara dan daftar bahasa modal tetap fallback lokal karena backend tidak punya route katalog media-providers untuk data itu (route suara yang ada adalah /v1/audio/voices tetapi bentuk responsnya belum diverifikasi terhadap modal ini, jadi daftar lokal dipertahankan tanpa mengarang endpoint). Panel Response contoh tetap teks lokal. Row dari exampleShared.js dirender inline setara. Modal shared terport dipakai. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -9,7 +9,7 @@ const props = defineProps({
   providerId: { type: String, required: true },
 });
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk alias TTS.
 const previewAliases = {
   openai: "openai",
   openrouter: "openrouter",
@@ -31,9 +31,9 @@ const previewAliases = {
   "selfhosted-tts": "selfhosted-tts",
   "ollama-local": "ollama-local",
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal untuk cuplikan curl; fetch Run selalu ke gateway /v1 same-origin.
 const previewEndpoint = "http://localhost:3000";
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk konfigurasi TTS.
 const previewTtsConfig = {
   "edge-tts": { hasBrowseButton: true, voiceSource: "api-language" },
   "google-tts": { hasBrowseButton: true, voiceSource: "hardcoded" },
@@ -55,7 +55,7 @@ const previewTtsConfig = {
   inworld: { hasModelSelector: true, voiceSource: "config" },
   qwen: { hasModelSelector: true, voiceSource: "config" },
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk model TTS.
 const previewTtsModels = {
   openai: [{ id: "tts-1", name: "TTS-1" }, { id: "gpt-4o-mini-tts", name: "GPT-4o Mini TTS" }],
   openrouter: [{ id: "openai/gpt-4o-mini-tts", name: "GPT-4o Mini TTS" }],
@@ -63,13 +63,13 @@ const previewTtsModels = {
   xai: [{ id: "grok-tts", name: "Grok TTS" }],
   nvidia: [{ id: "nvidia/tts", name: "NVIDIA TTS" }],
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal untuk suara awal; daftar bahasa modal di bawah tetap lokal sampai bentuk /v1/audio/voices terverifikasi.
 const previewTtsVoices = {
   openai: [{ id: "alloy", name: "Alloy" }, { id: "echo", name: "Echo" }, { id: "fable", name: "Fable" }],
   "ollama-local": [{ id: "default", name: "Default" }],
   xai: [{ id: "eve", name: "Eve" }, { id: "ara", name: "Ara" }],
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal untuk modal bahasa; pertahankan sampai bentuk respons /v1/audio/voices terverifikasi terhadap modal ini.
 const previewLanguages = [
   { code: "en", name: "English", voices: [{ id: "en-US-AriaNeural", name: "Aria" }, { id: "en-US-GuyNeural", name: "Guy" }] },
   { code: "id", name: "Indonesian", voices: [{ id: "id-ID-ArdiNeural", name: "Ardi" }] },
@@ -178,7 +178,7 @@ const selectedLangName = computed(
   () => languages.value.find((l) => l.code === selectedLang.value)?.name || selectedLang.value,
 );
 
-// ponytail: modal bahasa asal memuat daftar dari API; static preview -> daftar lokal previewLanguages, hanya membuka/menutup modal.
+// ponytail: modal bahasa memakai daftar lokal previewLanguages (fallback; lihat komentar header soal /v1/audio/voices).
 function openModal() {
   modalOpen.value = true;
   modalSearch.value = "";
@@ -211,7 +211,7 @@ async function handleRun() {
   try {
     const headers = { "Content-Type": "application/json" };
     if (apiKey.value) headers["Authorization"] = `Bearer ${apiKey.value}`;
-    const url = `/api/v1/audio/speech${responseFormat.value === "json" ? "?response_format=json" : ""}`;
+    const url = `/v1/audio/speech${responseFormat.value === "json" ? "?response_format=json" : ""}`;
     const res = await fetch(url, { method: "POST", credentials: "same-origin", headers, body: JSON.stringify({ ...ttsBody.value, input: input.value.trim() }) });
     latency.value = Date.now() - start;
     if (!res.ok) { const d = await res.json().catch(() => ({})); error.value = d?.error?.message || d?.error || `HTTP ${res.status}`; return; }
@@ -451,7 +451,7 @@ async function handleRun() {
                 <span class="material-symbols-outlined text-[14px]">{{ copiedCurl === 'curl' ? 'check' : 'content_copy' }}</span>
                 {{ copiedCurl === 'curl' ? 'Copied' : 'Copy' }}
               </button>
-              <!-- ponytail: tombol Run asal memanggil API speech (playback) -> disabled no-op pada static preview. -->
+              <!-- ponytail: tombol Run memanggil gateway nyata POST /v1/audio/speech (blob/audio + Authorization dari input bila diisi). -->
               <button
                 type="button"
                 :disabled="running"

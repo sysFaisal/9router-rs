@@ -446,7 +446,7 @@ const manualConfigs = computed(() => {
         </div>
 
         <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-          <!-- ponytail: Apply asal memanggil API settings — disabled di slice statis (jangan tampilkan sukses palsu). -->
+          <!-- ponytail: Apply nyata POST /api/cli-tools/hermes-settings; error server ditampilkan via message. -->
 
       <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
         <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
@@ -455,11 +455,11 @@ const manualConfigs = computed(() => {
           <Button variant="primary" size="md" :disabled="!canApply" class="w-full sm:w-auto" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
-          <!-- ponytail: Apply to All Profiles asal memanggil API settings — disabled di slice statis. -->
+          <!-- ponytail: Apply to All nyata POST /api/cli-tools/hermes-settings {applyToAll:true}; error server ditampilkan. -->
           <Button v-if="profiles.length > 1" variant="secondary" size="sm" :disabled="applying" title="Set the endpoint and API key on every profile that routes through 9router. Each profile keeps its own model." class="w-full sm:w-auto" @click="handleApplyAll">
             <span class="material-symbols-outlined text-[14px] mr-1">groups</span>Apply to All Profiles
           </Button>
-          <!-- ponytail: Reset asal memanggil API settings — disabled di slice statis. -->
+          <!-- ponytail: Reset nyata DELETE /api/cli-tools/hermes-settings?profile=...; error server ditampilkan. -->
           <Button variant="secondary" size="md" :disabled="!hermesStatus?.has9Router && !hermesStatus?.has9RouterStt" class="w-full sm:w-auto" @click="handleReset">
             <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
           </Button>

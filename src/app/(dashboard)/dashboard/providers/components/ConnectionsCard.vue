@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/ConnectionsCard.js (+ CooldownTimer/ConnectionRow/AddApiKeyModal inline asal). Fetch connections/proxy/settings asal diganti preview lokal; swap/toggle/proxy/delete/save/strategy asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada sukses palsu). EditConnectionModal/Select shared dipakai langsung; modal Add lokal dipertahankan karena asal adalah AddApiKeyModal inline file ini (bukan shared), hanya <select> proxynya kini Select shared. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/ConnectionsCard.js (+ CooldownTimer/ConnectionRow/AddApiKeyModal inline asal). Fetch connections/proxy/settings, swap/toggle/proxy/delete/save/strategy kini nyata ke /api/providers,/api/proxy-pools,/api/settings (gagal fetch -> preview lokal). EditConnectionModal/Select shared dipakai langsung; modal Add lokal dipertahankan karena asal adalah AddApiKeyModal inline file ini (bukan shared), hanya <select> proxynya kini Select shared. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -276,7 +276,7 @@ void hasProxyPools;
           </div>
           <div class="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
             <div class="flex flex-wrap gap-1">
-              <!-- ponytail: proxy update asal memanggil API; preview lokal hanya mengubah state baris ini. -->
+              <!-- ponytail: proxy update nyata PUT /api/providers/{id} {proxyPoolId} (updateProxy). -->
               <button
                 v-if="hasProxyPools"
                 type="button"
@@ -313,7 +313,7 @@ void hasProxyPools;
       <div class="flex gap-2">
         <Input label="API Key" type="password" :model-value="addForm.apiKey" class-name="flex-1" @update:model-value="addForm.apiKey = $event" />
         <div class="pt-6">
-          <!-- ponytail: Check/Save asal memanggil API; static preview -> disabled no-op. -->
+          <!-- ponytail: Check/Save nyata POST /api/providers/validate + POST /api/providers (handleValidate/handleSaveConnection); error server ditampilkan. apiKey tidak di-log. -->
           <Button variant="secondary" :disabled="validating" @click="handleValidate">{{ validating ? "Checking..." : "Check" }}</Button>
         </div>
       </div>

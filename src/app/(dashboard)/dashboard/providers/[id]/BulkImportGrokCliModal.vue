@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/BulkImportGrokCliModal.js. Import asal memanggil API -> lokal no-op (tidak ada fetch, tidak ada token yang disimpan, tidak ada sukses palsu); baca file lokal + parse error lokal dipertahankan. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/BulkImportGrokCliModal.js. Import All POST /api/oauth/grok-cli/bulk-import (route terdaftar di proxy.rs.rs). Token hanya dikirim ke endpoint itu dan tidak pernah ditampilkan/dilog. -->
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -111,8 +111,8 @@ function handleDrop(e) {
   if (e.dataTransfer?.files?.length > 0) processFiles(e.dataTransfer.files);
 }
 
-// ponytail: import API asal dibuat no-op visual; validasi JSON lokal dipertahankan untuk menampilkan error parse.
-function handleSubmit(e) { void e;
+async function handleSubmit(e) { void e;
+  if (submitting.value) return;
   parseError.value = "";
   result.value = null;
   let accounts;
@@ -126,7 +126,26 @@ function handleSubmit(e) { void e;
     parseError.value = "No accounts found in input";
     return;
   }
-  result.value = null;
+  submitting.value = true;
+  try {
+    const res = await fetch("/api/oauth/grok-cli/bulk-import", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(accounts),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      parseError.value = data.error || `Import failed (${res.status})`;
+      return;
+    }
+    result.value = data;
+    if (data.failed === 0 && data.success > 0) props.onSuccess?.();
+  } catch (err) {
+    parseError.value = err?.message || "Import failed";
+  } finally {
+    submitting.value = false;
+  }
 }
 
 const failedItems = computed(() => result.value?.results?.filter((r) => !r.ok) || []);
@@ -194,9 +213,12 @@ const failedItems = computed(() => result.value?.results?.filter((r) => !r.ok) |
         </ul>
       </div>
 
+      <div v-if="result && result.failed === 0 && result.success > 0" class="text-sm font-medium text-green-600 dark:text-green-400">
+        ✓ {{ result.success }} added
+      </div>
+
       <div class="flex gap-2">
-        <!-- ponytail: Import All asal memanggil API bulk-import; static preview -> disabled no-op. -->
-        <Button full-width :disabled="submitting || !jsonText.trim()">
+        <Button full-width :loading="submitting" :disabled="submitting || !jsonText.trim()" @click="handleSubmit">
           {{ submitting ? "Importing..." : "Import All" }}
         </Button>
         <Button variant="ghost" full-width :disabled="submitting" @click="handleClose">

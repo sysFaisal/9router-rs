@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router src/app/(dashboard)/dashboard/media-providers/[kind]/page.js. Connections dari GET /api/connections nyata (fallback preview lokal), toggle provider PUT /api/connections/{id} nyata per connection dengan rollback signal lokal bila gagal; custom nodes dari GET /api/provider-nodes (fallback []); combos tetap lokal [] (backend /api/combos ada tapi Leptos referensi tidak memuatnya di halaman ini); Create Combo tetap disabled no-op mengikuti Leptos. -->
+<!-- ponytail: port visual 1:1 dari 9router src/app/(dashboard)/dashboard/media-providers/[kind]/page.js. Connections dari GET /api/connections nyata (fallback preview lokal), toggle provider PUT /api/connections/{id} nyata per connection dengan rollback signal lokal bila gagal; custom nodes dari GET /api/provider-nodes (fallback []); daftar combos tetap lokal [] karena halaman ini tidak memuat /api/combos (backend punya route itu, tetapi tidak ada pemanggilan di halaman ini); Create Combo sudah nyata POST /api/combos tetapi saat ini tidak tampil karena COMBO_KINDS kosong. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -27,7 +27,7 @@ const MEDIA_PROVIDER_KINDS = [
 const COMBO_KINDS = new Set([]);
 const COMBO_BASE_NAMES = { image: "image-combo", tts: "tts-combo" };
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk daftar provider per kind.
 const previewProviders = [
   { id: "openrouter", name: "OpenRouter", color: "#F97316", textIcon: "OR", priority: 10, serviceKinds: ["llm", "embedding", "tts", "imageToText", "video", "systemone"], previewConnections: [{ id: "conn-openrouter-1", testStatus: "active", isActive: true }] },
   { id: "openai", name: "OpenAI", color: "#10A37F", textIcon: "OA", priority: 30, serviceKinds: ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"], previewConnections: [{ id: "conn-openai-1", testStatus: "active", isActive: true }, { id: "conn-openai-2", testStatus: "error", isActive: true }] },
@@ -52,15 +52,15 @@ const route = useRoute();
 const router = useRouter();
 const kind = computed(() => String(route.params.kind || "embedding"));
 
-// ponytail: koneksi preview diturunkan dari previewProviders (field previewConnections); toggle hanya mengubah state lokal ini.
+// ponytail: koneksi fallback diturunkan dari previewProviders (field previewConnections); bila data berasal dari API, toggle melakukan PUT nyata.
 const connections = ref(previewProviders.flatMap((p) => (p.previewConnections || []).map((c) => ({ ...c, provider: p.id }))));
-// ponytail: combos/customNodes lokal kosong menggantikan respons API asal pada static preview.
+// ponytail: combos lokal kosong (halaman ini tidak memuat /api/combos); customNodes diisi nyata dari /api/provider-nodes bila berhasil.
 const customNodes = ref([]);
 const combos = ref([]);
 const showAddCustomEmbedding = ref(false);
 
 
-// ponytail: logika getProvidersByKind asal diterapkan ke konstanta lokal previewProviders (pengganti katalog AI_PROVIDERS asal).
+// ponytail: logika getProvidersByKind asal diterapkan ke konstanta lokal previewProviders (fallback katalog; backend tidak punya route katalog media-providers).
 function getProvidersByKind(kindVal) {
   return previewProviders
     .filter((p) => {
@@ -132,7 +132,7 @@ async function loadConnections() {
     }
     connections.value = mapped;
   } catch {
-    // ponytail: preview lokal tetap tampil.
+    // ponytail: fallback lokal tetap tampil bila /api/connections gagal.
   }
 }
 
@@ -148,7 +148,7 @@ async function loadCustomNodes() {
 }
 onMounted(() => { loadConnections(); loadCustomNodes(); });
 
-// ponytail: toggle provider kini PUT nyata per connection bila data dari API dengan rollback; fallback konstanta tetap lokal (Leptos).
+// ponytail: toggle provider PUT nyata per connection bila data dari API dengan rollback; fallback konstanta tetap lokal.
 async function handleToggleProvider(providerId, newActive) {
   const snapshot = connections.value;
   const mine = connections.value.filter((c) => c.provider === providerId);

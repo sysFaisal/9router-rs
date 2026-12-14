@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Katalog provider tetap konstanta lokal (backend tidak punya route katalog media-providers selain voices); Connections transport kini dari GET /api/connections nyata dengan fallback konstanta lokal (ConnectionsCard shared di folder providers milik worker lain masih preview lokal, jadi daftar koneksi nyata dirender lokal di sini mengikuti Leptos); opsi proxy pool dari GET /api/proxy-pools; tombol Delete custom node kini DELETE /api/provider-nodes/{id} nyata lalu navigasi kembali ke kind; tombol API lain tetap disabled/no-op mengikuti Leptos. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Katalog provider tetap konstanta lokal (backend tidak punya route katalog media-providers selain voices); daftar koneksi nyata dirender lokal dari GET /api/connections bila ada (fallback ke ConnectionsCard shared); opsi proxy pool dari GET /api/proxy-pools (fallback konstanta lokal); tombol Delete custom node nyata DELETE /api/provider-nodes/{id} lalu navigasi kembali ke kind; kartu contoh Run memanggil gateway /v1/... nyata (lihat komponennya). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -19,7 +19,7 @@ import SttExampleCard from "./components/SttExampleCard.vue";
 import TtsExampleCard from "./components/TtsExampleCard.vue";
 
 // Media provider kinds — salin dari 9router src/shared/constants/providers.js MEDIA_PROVIDER_KINDS
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
 const previewKinds = [
   { id: "embedding", label: "Embedding", icon: "data_array", endpoint: { method: "POST", path: "/v1/embeddings" } },
   { id: "image", label: "Text to Image", icon: "brush", endpoint: { method: "POST", path: "/v1/images/generations" } },
@@ -34,7 +34,7 @@ const previewKinds = [
 ];
 
 // Provider ringkas untuk header/preview — salin dari konstanta tetangga [kind]/page.vue (previewProviders)
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
 const previewProviders = [
   { id: "openrouter", name: "OpenRouter", color: "#F97316", textIcon: "OR", alias: "openrouter", serviceKinds: ["llm", "embedding", "tts", "imageToText", "video", "systemone"] },
   { id: "openai", name: "OpenAI", color: "#10A37F", textIcon: "OA", alias: "openai", serviceKinds: ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"] },
@@ -58,25 +58,25 @@ const previewProviders = [
   { id: "exa", name: "Exa", color: "#2563EB", textIcon: "EX", alias: "exa", serviceKinds: ["webSearch"] },
   { id: "firecrawl", name: "Firecrawl", color: "#F59E0B", textIcon: "FC", alias: "firecrawl", serviceKinds: ["webFetch"], fetchConfig: { formats: ["markdown", "text", "html"], maxCharacters: 100000 } },
 ];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
 const previewOauthProviderIds = ["codex", "gemini"];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
 const previewWebLoginProviderIds = ["chatgpt-web", "gemini-web", "grok-web", "muse-web", "deepseek-web", "uc-web"];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
 const previewCustomNode = { id: "custom-embedding-voyage", name: "Custom Embedding", prefix: "voyage", color: "#6366F1", textIcon: "CE" };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
 const previewProxyPools = [
   { id: "pool-1", name: "Default Pool" },
   { id: "pool-2", name: "EU Pool" },
 ];
 // ponytail: SEARCH_VIA_CHAT_CONFIG asal dari providers searchViaChat — diringkas untuk ProviderInfoCard lokal.
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
 const previewSearchViaChatConfig = { mode: "chat-completions", defaultModel: "claude-3-opus", pricingUrl: "https://anthropic.com", freeTier: "available" };
 
 const NONE_PROXY_POOL_VALUE = "__none__";
 
 const route = useRoute();
-// ponytail: routing dinamis kind/id dibaca dari route params Vue (pola halaman tetangga [kind]/page.vue useRoute); penyederhanaan preview: provider tak dikenal -> fallback provider pertama yang cocok dengan kind bila ada, bukan notFound asal.
+// ponytail: routing dinamis kind/id dibaca dari route params Vue (pola halaman tetangga [kind]/page.vue useRoute); provider tak dikenal -> fallback provider pertama yang cocok dengan kind bila ada, bukan notFound asal.
 const routeKind = computed(() => String(route.params.kind || ""));
 const routeId = computed(() => String(route.params.id || ""));
 const kindConfig = computed(() => previewKinds.find((k) => k.id === routeKind.value) || previewKinds[0]);
@@ -106,10 +106,10 @@ const providerInfoConfig = computed(() => {
   if (kind === "systemone") return p.systemoneConfig;
   return p.searchConfig || (p.searchViaChat ? { mode: "chat-completions", defaultModel: p.searchViaChat?.defaultModel, pricingUrl: p.searchViaChat?.pricingUrl, freeTier: p.searchViaChat?.freeTier } : previewSearchViaChatConfig);
 });
-// ponytail: kondisi asal menampilkan ProviderInfoCard hanya bila ada config; static preview menampilkan kartu untuk semua provider non-custom memakai previewSearchViaChatConfig sebagai fallback config.
+// ponytail: ProviderInfoCard ditampilkan untuk semua provider non-custom memakai previewSearchViaChatConfig sebagai fallback config lokal (backend tidak punya route katalog untuk config ini).
 const showProviderInfo = computed(() => !isCustom.value);
 
-// NoAuthProxyCard shared dipakai langsung (di bawah). ponytail: Leptos referensi juga hanya state lokal proxyPoolId/rotateStrategy di halaman ini (penyimpanan proxy ada di halaman proxy-pools); opsi pool kini dari GET /api/proxy-pools nyata, fallback previewProxyPools.
+// NoAuthProxyCard shared dipakai langsung (di bawah). ponytail: state lokal proxyPoolId/rotateStrategy di halaman ini (penyimpanan proxy ada di halaman proxy-pools); opsi pool dari GET /api/proxy-pools nyata, fallback previewProxyPools.
 const showEditCustomEmbedding = ref(false);
 const proxyPoolId = ref(NONE_PROXY_POOL_VALUE);
 const rotateStrategy = ref("none");
@@ -138,7 +138,7 @@ async function loadProxyPools() {
         .filter((p) => p && typeof p.id === "string" && p.id.trim())
         .map((p) => ({ id: p.id, name: typeof p.name === "string" ? p.name : p.id }));
     }
-  } catch { /* ponytail: fallback preview */ }
+  } catch { /* ponytail: fallback konstanta lokal tetap dipakai. */ }
 }
 
 async function loadDetailConnections() {
@@ -158,11 +158,11 @@ async function loadDetailConnections() {
       mapped.push({ id, status, isActive: v.isActive !== false });
     }
     detailConnections.value = mapped;
-  } catch { /* ponytail: fallback teks statis */ }
+  } catch { /* ponytail: fallback ke ConnectionsCard shared bila /api/connections gagal. */ }
 }
 onMounted(() => { loadProxyPools(); loadDetailConnections(); });
 
-// ponytail: Delete custom node kini nyata (Leptos masih disabled di slice statis).
+// ponytail: Delete custom node nyata DELETE /api/provider-nodes/{id}.
 async function handleDeleteCustom() {
   if (deleteBusy.value) return;
   deleteBusy.value = true;
@@ -263,7 +263,7 @@ async function handleDeleteCustom() {
       <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
       <RouterLink :to="`/dashboard/providers/${routeId}`" class="text-primary hover:underline">Manage OAuth connections →</RouterLink>
     </Card>
-    <!-- ponytail: ConnectionsCard shared (folder providers, milik worker lain) masih preview lokal; daftar koneksi nyata dari GET /api/connections dirender lokal mengikuti Leptos. -->
+    <!-- ponytail: daftar koneksi nyata dari GET /api/connections dirender lokal bila ada; selain itu fallback ke ConnectionsCard shared. -->
     <Card v-else-if="detailConnections && detailConnections.length > 0">
       <h2 class="text-lg font-semibold mb-3">Connections</h2>
       <div class="flex flex-col gap-2 text-sm">

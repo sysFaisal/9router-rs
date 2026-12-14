@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/XiaomiMimoAuthModal.js. Detect/import lokal dan login browser server-side asal memanggil API, membuka jendela login, dan polling status — semuanya dibuat non-operasional di slice statis: tidak ada jaringan, tidak ada buka browser, tidak ada polling, tidak ada sukses palsu; daftar cluster hanya konstanta tampilan dan state hanya lokal. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/XiaomiMimoAuthModal.js. Detect lokal GET /api/oauth/xiaomi-mimo/auto-import lalu import POST /api/oauth/xiaomi-mimo/api-key (keduanya terdaftar di proxy.rs.rs). Browser login tetap disabled: POST login/start hanya mengembalikan pageUrl path + cookie HttpOnly yang tidak dapat dibuka/dipolling aman dari browser (status kini fail-closed expired), jadi tidak ada window.open/polling/sesi palsu dibuat. -->
 <script setup>
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Button from "@/shared/components/Button.vue";
 import { translate } from "@/i18n/runtime.js";
@@ -13,7 +13,7 @@ const props = defineProps({
 
 const emit = defineEmits(["close", "success", "update:isOpen"]);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: daftar cluster adalah konstanta tampilan (id cocok upstream_base di login/start); tidak ada katalog cluster dari API.
 const previewClusters = [
   { id: "cn", flag: "🇨🇳", name: "China (Mainland)", host: "mimo-server-cn" },
   { id: "sgp", flag: "🇸🇬", name: "Singapore", host: "mimo-server-sgp" },
@@ -39,13 +39,68 @@ function handleClose() {
   emit("close");
 }
 
-// ponytail: import lokal asal mengirim kredensial desktop ke API — dibuat disabled no-op di slice statis; tidak ada jaringan dan tidak ada sukses palsu.
-function handleImportLocal() {
-  if (!detectResult.value?.apiKey) return;
+async function runDetect() {
+  phase.value = "detecting";
   error.value = null;
+  try {
+    const res = await fetch("/api/oauth/xiaomi-mimo/auto-import", { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (data.found && data.apiKey) {
+      detectResult.value = data;
+      phase.value = "found";
+    } else {
+      phase.value = "not-found";
+      if (data.error && res.ok) error.value = null;
+    }
+  } catch {
+    phase.value = "not-found";
+  }
 }
 
-// ponytail: login server-side asal memulai sesi, membuka jendela browser, lalu polling status — dibuat no-op di slice statis; tombol cluster disabled dan tidak membuka browser.
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) runDetect();
+  },
+  { immediate: true },
+);
+
+async function handleImportLocal() {
+  if (!detectResult.value?.apiKey || sessBusy.value) return;
+  sessBusy.value = true;
+  error.value = null;
+  phase.value = "importing";
+  try {
+    const body = { apiKey: detectResult.value.apiKey };
+    if (detectResult.value.uid) body.uid = String(detectResult.value.uid);
+    if (detectResult.value.baseUrl) body.baseUrl = String(detectResult.value.baseUrl);
+    if (detectResult.value.mimoPassToken) body.mimoPassToken = String(detectResult.value.mimoPassToken);
+    if (detectResult.value.mimoUserId) body.mimoUserId = String(detectResult.value.mimoUserId);
+    if (detectResult.value.mimoCUserId) body.mimoCUserId = String(detectResult.value.mimoCUserId);
+    const res = await fetch("/api/oauth/xiaomi-mimo/api-key", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      error.value = data.error || `Import failed (${res.status})`;
+      phase.value = "found";
+      return;
+    }
+    props.onSuccess?.(data.connection);
+    emit("success", data.connection);
+    handleClose();
+  } catch {
+    error.value = "Import failed";
+    phase.value = "found";
+  } finally {
+    sessBusy.value = false;
+  }
+}
+
+// ponytail: tombol cluster tetap disabled (lihat komentar header). Handler ini hanya mencatat region pilihan, tanpa POST login/start, tanpa window.open, tanpa polling.
 function startSessionLogin(region) {
   sessRegion.value = region;
   sessError.value = null;
@@ -111,8 +166,7 @@ function startSessionLogin(region) {
         </div>
 
         <div class="flex gap-2">
-          <!-- ponytail: Connect lokal asal mengirim kredensial ke API — dibuat disabled no-op di slice statis. -->
-          <Button variant="outline" full-width disabled @click="handleImportLocal">
+          <Button variant="outline" full-width :loading="sessBusy" :disabled="sessBusy" @click="handleImportLocal">
             {{ existingConnection ? "Re-sync local credentials" : "Connect with local credentials" }}
           </Button>
           <Button variant="ghost" full-width @click="handleClose">
@@ -142,7 +196,7 @@ function startSessionLogin(region) {
             <Button variant="outline" size="sm" full-width disabled>
               Waiting for login...
             </Button>
-            <!-- ponytail: Reopen login asal membuka jendela browser login — dibuat disabled no-op di slice statis (tidak ada polling/buka browser). -->
+            <!-- ponytail: disabled — login/start mengembalikan pageUrl path SPA + cookie HttpOnly; status kini fail-closed, jadi tidak ada jendela/polling yang dapat dijalankan aman dari browser. -->
             <Button v-if="sessPageUrl" variant="ghost" size="sm" full-width disabled>
               Reopen login window
             </Button>
@@ -180,7 +234,7 @@ function startSessionLogin(region) {
             <Button variant="outline" size="sm" full-width disabled>
               Waiting for login...
             </Button>
-            <!-- ponytail: Reopen login asal membuka jendela browser login — dibuat disabled no-op di slice statis (tidak ada polling/buka browser). -->
+            <!-- ponytail: disabled — login/start mengembalikan pageUrl path SPA + cookie HttpOnly; status kini fail-closed, jadi tidak ada jendela/polling yang dapat dijalankan aman dari browser. -->
             <Button v-if="sessPageUrl" variant="ghost" size="sm" full-width disabled>
               Reopen login window
             </Button>
@@ -218,7 +272,7 @@ function startSessionLogin(region) {
           <p class="text-xs text-text-muted">Choose the region cluster of your Xiaomi account:</p>
 
           <div class="flex flex-col gap-2">
-            <!-- ponytail: pilih cluster asal memulai login server-side + membuka browser — dibuat disabled no-op di slice statis; daftar cluster dari previewClusters lokal. -->
+            <!-- ponytail: disabled — pilih cluster tidak memanggil login/start dan tidak membuka browser; transport sesi (cookie jar + polling status) tidak tersedia aman di frontend ini. -->
             <button
               v-for="c in previewClusters"
               :key="c.id"

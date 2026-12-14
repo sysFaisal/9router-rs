@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/SttExampleCard.js. Static display only: tidak ada koneksi API apa pun (kunci/tunnel/model kustom asal dari API diganti konstanta lokal); tombol Run asal memanggil API transcriptions -> disabled no-op; Copy hanya menyalin teks curl lokal. Row dari exampleShared.js dirender inline setara. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/SttExampleCard.js. Run memanggil gateway nyata POST /v1/audio/transcriptions (tanpa prefix /api) dengan FormData dan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); daftar alias/model dan panel Response contoh tetap fallback lokal karena backend tidak punya route katalog media-providers untuk data itu. Row dari exampleShared.js dirender inline setara. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -8,7 +8,7 @@ const props = defineProps({
   providerId: { type: String, required: true },
 });
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk alias STT.
 const previewAliases = {
   openai: "openai",
   groq: "groq",
@@ -16,9 +16,9 @@ const previewAliases = {
   elevenlabs: "el",
   assemblyai: "assemblyai",
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal untuk cuplikan curl; fetch Run selalu ke gateway /v1 same-origin.
 const previewEndpoint = "http://localhost:3000";
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk model STT.
 const previewSttModels = {
   openai: [{ id: "whisper-1", name: "Whisper 1", params: ["language", "prompt", "temperature", "response_format"], responseFormats: ["json", "text", "srt", "verbose_json", "vtt"] }],
   groq: [{ id: "whisper-large-v3-turbo", name: "Whisper Large v3 Turbo", params: ["language", "response_format"] }],
@@ -86,7 +86,7 @@ async function handleRun() {
     if (allowedParams.value.includes("num_speakers") && !diarize.value && numSpeakers.value) fd.append("num_speakers", numSpeakers.value);
     const headers = {};
     if (apiKey.value) headers["Authorization"] = `Bearer ${apiKey.value}`;
-    const res = await fetch("/api/v1/audio/transcriptions", { method: "POST", credentials: "same-origin", headers, body: fd });
+    const res = await fetch("/v1/audio/transcriptions", { method: "POST", credentials: "same-origin", headers, body: fd });
     const latencyMs = Date.now() - start;
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { error.value = data?.error?.message || data?.error || `HTTP ${res.status}`; return; }
@@ -275,7 +275,7 @@ async function handleRun() {
               <span class="material-symbols-outlined text-[14px]">{{ copiedCurl === 'curl' ? 'check' : 'content_copy' }}</span>
               {{ copiedCurl === 'curl' ? 'Copied' : 'Copy' }}
             </button>
-            <!-- ponytail: tombol Run asal memanggil API transcriptions (upload file) -> disabled no-op pada static preview. -->
+            <!-- ponytail: tombol Run memanggil gateway nyata POST /v1/audio/transcriptions dengan FormData. -->
             <button
               type="button"
               :disabled="running || !audioFile"

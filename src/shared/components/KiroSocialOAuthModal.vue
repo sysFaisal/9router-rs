@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/KiroSocialOAuthModal.js. Inisialisasi asal memuat authUrl dari API lalu membuka browser OAuth, dan Connect asal menukar code ke API — keduanya dibuat non-operasional di slice statis: tidak ada jaringan, tidak ada buka browser, tidak ada sukses palsu; langkah awal hanya tampilan statis dan callback URL hanya state lokal. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/KiroSocialOAuthModal.js. Init memuat authUrl dari GET /api/oauth/kiro/social-authorize tanpa membuka browser (user menyalin URL sendiri), lalu Connect POST /api/oauth/kiro/social-exchange dengan code+codeVerifier. Keduanya terdaftar di proxy.rs.rs. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -20,10 +20,39 @@ const authData = ref(null);
 const callbackUrl = ref("");
 const error = ref(null);
 const copied = ref(null);
+const connecting = ref(false);
+
+async function loadAuthorizeUrl() {
+  step.value = "loading";
+  error.value = null;
+  try {
+    const res = await fetch(`/api/oauth/kiro/social-authorize?provider=${encodeURIComponent(props.provider)}`, { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.authUrl) {
+      step.value = "error";
+      error.value = data.error || `Failed to initialize ${providerName.value} authentication (${res.status})`;
+      return;
+    }
+    authUrl.value = data.authUrl;
+    authData.value = data;
+    step.value = "input";
+  } catch {
+    step.value = "error";
+    error.value = `Failed to initialize ${providerName.value} authentication`;
+  }
+}
+
+watch(
+  () => [props.isOpen, props.provider],
+  ([open]) => {
+    if (open) loadAuthorizeUrl();
+  },
+  { immediate: true },
+);
 
 const providerName = computed(() => (props.provider === "google" ? "Google" : "GitHub"));
 
-// ponytail: salin authUrl asal memakai useCopyToClipboard — di slice statis tanpa jaringan; clipboard hanya dari navigator lokal bila tersedia.
+// ponytail: salin authUrl memakai clipboard navigator lokal; tidak ada jaringan tambahan.
 function copy(text, key) {
   if (navigator?.clipboard?.writeText) {
     navigator.clipboard.writeText(text).catch(() => {});
@@ -37,10 +66,59 @@ function handleClose() {
   emit("close");
 }
 
-// ponytail: Connect asal menukar code dari callback URL ke API — dibuat disabled no-op di slice statis; handler tidak memanggil jaringan dan tidak menampilkan sukses palsu.
-function handleManualSubmit() {
-  if (!callbackUrl.value.trim()) return;
+function extractCodeFromCallback(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  try {
+    const url = new URL(text);
+    return url.searchParams.get("code") || "";
+  } catch {
+    const match = /[?&]code=([^&#\s]+)/.exec(text);
+    return match ? decodeURIComponent(match[1]) : text;
+  }
+}
+
+async function handleManualSubmit() {
+  if (connecting.value) return;
+  const raw = callbackUrl.value.trim();
+  if (!raw) return;
+  const code = extractCodeFromCallback(raw);
+  const verifier = authData.value?.codeVerifier;
+  if (!code) {
+    error.value = "Could not find authorization code in the callback URL";
+    step.value = "error";
+    return;
+  }
+  if (!verifier) {
+    // ponytail: tanpa codeVerifier dari authorize, exchange pasti gagal di server; tampilkan error lokal apa adanya, jangan kirim request karangan.
+    error.value = "Missing codeVerifier — reopen this dialog to initialize authorization again.";
+    step.value = "error";
+    return;
+  }
+  connecting.value = true;
   error.value = null;
+  try {
+    const res = await fetch("/api/oauth/kiro/social-exchange", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, codeVerifier: verifier, provider: props.provider }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      error.value = data.error || `Connection failed (${res.status})`;
+      step.value = "error";
+      return;
+    }
+    step.value = "success";
+    props.onSuccess?.(data.connection);
+    emit("success", data.connection);
+  } catch {
+    error.value = "Connection failed";
+    step.value = "error";
+  } finally {
+    connecting.value = false;
+  }
 }
 </script>
 
@@ -65,7 +143,7 @@ function handleManualSubmit() {
             <p class="text-sm font-medium mb-2">Step 1: Open this URL in your browser</p>
             <div class="flex gap-2">
               <Input :model-value="authUrl" readonly class-name="flex-1 font-mono text-xs" />
-              <!-- ponytail: Copy authUrl saja (state lokal, tanpa jaringan); authUrl kosong di slice statis sehingga tombol disabled. -->
+              <!-- ponytail: Copy authUrl dari social-authorize; user membuka URL sendiri di browser (tidak ada window.open dari modal). -->
               <Button
                 variant="secondary"
                 :icon="copied === 'auth_url' ? 'check' : 'content_copy'"
@@ -90,9 +168,12 @@ function handleManualSubmit() {
           </div>
         </div>
 
+        <div v-if="error" class="bg-red-50 dark:bg-red-900/20 p-3 rounded-lg border border-red-200 dark:border-red-800">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+        </div>
+
         <div class="flex gap-2">
-          <!-- ponytail: Connect asal menukar code ke API — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width disabled @click="handleManualSubmit">
+          <Button full-width :loading="connecting" :disabled="connecting" @click="handleManualSubmit">
             Connect
           </Button>
           <Button variant="ghost" full-width @click="handleClose">
@@ -121,7 +202,7 @@ function handleManualSubmit() {
         <h3 class="text-lg font-semibold mb-2">Connection Failed</h3>
         <p class="text-sm text-red-600 mb-4">{{ error }}</p>
         <div class="flex gap-2">
-          <Button variant="secondary" full-width @click="step = 'input'">
+          <Button variant="secondary" full-width @click="loadAuthorizeUrl">
             Try Again
           </Button>
           <Button variant="ghost" full-width @click="handleClose">

@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Connections kini dari GET /api/connections nyata (gagal -> preview lokal); models/disabled kini nyata GET+POST+DELETE dengan rollback snapshot; toggle aktif kini PUT /api/connections/{id} dengan rollback (pola provider_detail.rs Leptos). Fetch nodes/proxy/settings/aliases/custom/test tetap preview lokal kecil; semua save/delete/test/import/thinking/strategy/autoping action asal memanggil API -> lokal no-op atau state lokal saja (tidak ada sukses palsu, tidak ada token tersimpan). Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard dipakai langsung (aliran OAuth di dalamnya non-operasional di slice statis); Select thinking-mode lokal dipertahankan karena styling pill khusus berbeda dari Select shared; file shared tidak diubah. -->
+<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Connections kini dari GET /api/connections nyata (gagal -> preview lokal); models/disabled kini nyata GET+POST+DELETE dengan rollback snapshot; toggle aktif kini PUT /api/connections/{id} dengan rollback (pola provider_detail.rs Leptos). Save/delete/test/import/aliases/custom kini nyata (POST /api/providers, DELETE /api/providers/{id}, POST /api/providers/{id}/test, GET+POST+DELETE /api/models/alias|custom, import via GET /api/providers/{id}/models + POST /api/models/custom); fetch nodes/proxy/settings tetap preview lokal kecil; thinking-mode & round-robin strategy & auto-ping save tetap state lokal (tidak ada sukses palsu, tidak ada token tersimpan). Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard dipakai langsung (aliran OAuth di dalamnya non-operasional di slice statis); Select thinking-mode lokal dipertahankan karena styling pill khusus berbeda dari Select shared; file shared tidak diubah. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -937,7 +937,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
           <Button size="sm" icon="add" class-name="w-full sm:w-auto" @click="addConnectionError = ''; showAddApiKeyModal = true">Add API Key</Button>
           <Button size="sm" variant="secondary" icon="edit" class-name="w-full sm:w-auto" @click="showEditNodeModal = true">Edit</Button>
-          <!-- ponytail: Delete node asal memanggil API + navigasi; static preview -> confirm lokal lalu kembali ke list tanpa fetch. -->
+          <!-- ponytail: Delete node masih confirm lokal lalu kembali ke list TANPA fetch — route DELETE /api/provider-nodes/{id} terdaftar di proxy.rs; wire butuh keputusan navigasi (di luar audit komentar ini, lihat laporan). -->
           <Button size="sm" variant="secondary" icon="delete" class-name="w-full sm:w-auto" @click="handleDeleteNode">Delete</Button>
         </div>
       </div>
@@ -958,7 +958,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
             <Button v-if="selectedConnectionIds.length > 0" size="sm" variant="secondary" icon="delete" @click="handleBulkDelete">
               Delete Selected ({{ selectedConnectionIds.length }})
             </Button>
-            <!-- ponytail: Test One-by-One asal memanggil API test per connection; static preview -> disabled no-op (tidak ada hasil palsu). -->
+            <!-- ponytail: Test One-by-One nyata POST /api/providers/{id}/test per connection (handleRunOneByOneTest). -->
             <Button size="sm" variant="secondary" icon="sync" :disabled="oneByOneRunning" @click="handleRunOneByOneTest">
               {{ oneByOneRunning ? "Testing One-by-One..." : "Test One-by-One" }}
             </Button>
@@ -1170,7 +1170,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
           Add Model
         </button>
 
-        <!-- ponytail: Import Qoder/Cline asal memanggil API models; static preview -> disabled no-op. -->
+        <!-- ponytail: Import Qoder/Cline nyata memuat /api/providers/{id}/models lalu POST /api/models/custom (handleImportQoderModels/handleImportClineModels). -->
         <button
           v-if="(providerId === 'qoder' || providerId === 'qoder-cn') && connections.some((c) => c.isActive !== false)"
           type="button"

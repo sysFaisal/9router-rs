@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/PassthroughModelsSection.js. Add/delete/test asal memanggil API -> lokal no-op (tidak ada fetch); copy lokal dipertahankan. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/PassthroughModelsSection.js. Add/delete memakai callback parent (onAddCustomModel/onDeleteCustomModel/onDeleteAlias); baris berasal hanya dari props, tanpa model preview palsu. -->
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -32,26 +32,25 @@ const allModels = computed(() => {
 
 const newModel = ref("");
 const duplicateError = ref("");
+const adding = ref(false);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModels = computed(() =>
-  allModels.value.length
-    ? allModels.value
-    : [
-        { id: "anthropic/claude-3-opus", fullModel: `${props.providerAlias}/anthropic/claude-3-opus`, alias: undefined, source: "custom" },
-        { id: "openai/gpt-4o", fullModel: `${props.providerAlias}/openai/gpt-4o`, alias: undefined, source: "custom" },
-      ],
-);
-
-// ponytail: add/delete asal memanggil API -> no-op visual; validasi duplikat lokal dipertahankan.
-function handleAdd() {
+async function handleAdd() {
   duplicateError.value = "";
-  if (!newModel.value.trim()) return;
-  if (previewModels.value.some((model) => model.id === newModel.value.trim())) {
+  const id = newModel.value.trim();
+  if (!id || adding.value) return;
+  if (allModels.value.some((model) => model.id === id)) {
     duplicateError.value = "Model already exists for this provider.";
     return;
   }
-  newModel.value = "";
+  adding.value = true;
+  try {
+    await props.onAddCustomModel(id);
+    newModel.value = "";
+  } catch (err) {
+    duplicateError.value = err?.message || "Failed to add custom model";
+  } finally {
+    adding.value = false;
+  }
 }
 </script>
 
@@ -74,15 +73,16 @@ function handleAdd() {
           @keydown.enter="handleAdd"
         />
       </div>
-      <Button size="sm" icon="add" :disabled="!newModel.trim()" @click="handleAdd">
+      <Button size="sm" icon="add" :loading="adding" :disabled="!newModel.trim() || adding" @click="handleAdd">
         Add
       </Button>
     </div>
     <p v-if="duplicateError" class="text-xs text-red-500">{{ duplicateError }}</p>
 
     <div class="flex flex-col gap-3">
+      <p v-if="!allModels.length" class="text-sm text-text-muted">No custom models yet.</p>
       <div
-        v-for="row in previewModels"
+        v-for="row in allModels"
         :key="`${row.source}-${row.fullModel}`"
         class="flex items-center gap-3 p-3 rounded-lg border border-border hover:bg-sidebar/50"
       >
@@ -101,7 +101,6 @@ function handleAdd() {
             </div>
           </div>
         </div>
-        <!-- ponytail: delete asal memanggil API -> no-op visual. -->
         <button type="button" class="p-1 hover:bg-red-50 rounded text-red-500" title="Remove model" @click="row.source === 'custom' ? onDeleteCustomModel(row.id) : onDeleteAlias(row.alias)">
           <span class="material-symbols-outlined text-sm">delete</span>
         </button>

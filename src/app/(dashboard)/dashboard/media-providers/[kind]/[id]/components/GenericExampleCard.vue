@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/GenericExampleCard.js. Static display only: tidak ada koneksi API apa pun (kunci/tunnel/koneksi/model asal dari API diganti konstanta lokal); tombol Run asal memanggil API media -> disabled no-op; Copy hanya menyalin teks curl lokal; upload gambar hanya membaca file lokal ke data URL teks. Row dari exampleShared.js dirender inline setara. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/GenericExampleCard.js. Run memanggil gateway nyata (path /v1/... sudah termasuk prefix, fetch tanpa tambahan /api) termasuk streaming text/event-stream dan respons binary image/ yang sudah ada; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); upload gambar hanya membaca file lokal ke data URL teks; panel Response contoh tetap teks lokal dari exampleShared. Alias/model/format/koneksi tetap fallback lokal karena backend tidak punya route katalog media-providers untuk data itu. Row dari exampleShared.js dirender inline setara. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -13,13 +13,13 @@ const props = defineProps({
 const CLOUDFLARE_TEST_IMAGE_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog.png";
 const CLOUDFLARE_TEST_MASK_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog-mask.png";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk alias, jadi konstanta ini dipertahankan.
 const previewAliases = { openai: "openai", codex: "cx", xai: "xai", gemini: "gemini", huggingface: "huggingface", "cloudflare-ai": "cloudflare-ai", firecrawl: "firecrawl", exa: "exa", brave: "brave" };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal untuk cuplikan curl; fetch Run selalu ke gateway /v1 same-origin.
 const previewEndpoint = "http://localhost:3000";
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: tidak ada input API key di kartu ini; header Authorization hanya dikirim bila nilai ini terisi.
 const previewKey = "";
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: daftar endpoint gateway dipertahankan sebagai konstanta; path sudah berprefix /v1/... dan dipakai langsung oleh fetch Run.
 const previewKindEndpoints = {
   webSearch: { method: "POST", path: "/v1/search" },
   webFetch: { method: "POST", path: "/v1/web/fetch" },
@@ -32,7 +32,7 @@ const previewKindEndpoints = {
   tts: { method: "POST", path: "/v1/audio/speech" },
   stt: { method: "POST", path: "/v1/audio/transcriptions" },
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk model per kind.
 const previewModelsByProviderKind = {
   "openai:image": [{ id: "dall-e-3", name: "DALL·E 3", params: ["n", "size", "quality", "style", "response_format"] }],
   "codex:image": [{ id: "gpt-image-1", name: "GPT Image 1", params: ["n", "size", "quality", "background", "output_format"], capabilities: ["edit"] }],
@@ -43,9 +43,9 @@ const previewModelsByProviderKind = {
   "huggingface:image": [{ id: "black-forest-labs/FLUX.1-dev", name: "FLUX.1 Dev", params: ["image"], capabilities: ["edit"] }],
   "xai:video": [{ id: "grok-imagine-video", name: "Grok Imagine Video", params: ["image"] }],
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk format per provider.
 const previewFormatsByProvider = { firecrawl: ["markdown", "text", "html"] };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: fallback lokal untuk daftar koneksi yang bisa di-pin; backend tidak punya route katalog media-providers untuk data ini.
 const previewConnectionsByProvider = {
   codex: [
     { id: "conn-codex-1", email: "work@example.com", name: "work@example.com", providerSpecificData: { chatgptPlanType: "plus" } },
@@ -226,7 +226,7 @@ async function handleRun() {
     if (pinnedConnectionId.value) headers["x-connection-id"] = pinnedConnectionId.value;
     if (useStreaming.value) headers["Accept"] = "text/event-stream";
     const body = { ...requestBody.value, model: modelFull.value };
-    const res = await fetch(`/api${apiPathWithQuery.value}`, { method: (kindConfig.value?.method || "POST"), credentials: "same-origin", headers, body: JSON.stringify(body) });
+    const res = await fetch(apiPathWithQuery.value, { method: (kindConfig.value?.method || "POST"), credentials: "same-origin", headers, body: JSON.stringify(body) });
     const latencyMs = Date.now() - start;
     if (!res.ok) { const d = await res.json().catch(() => ({})); error.value = d?.error?.message || d?.error || `HTTP ${res.status}`; return; }
     const ctype = res.headers.get("content-type") || "";
@@ -505,7 +505,7 @@ async function handleRun() {
               <span class="material-symbols-outlined text-[14px]">{{ copiedCurl === 'curl' ? 'check' : 'content_copy' }}</span>
               {{ copiedCurl === 'curl' ? 'Copied' : 'Copy' }}
             </button>
-            <!-- ponytail: tombol Run asal memanggil API media (termasuk streaming/binary) -> disabled no-op pada static preview. -->
+            <!-- ponytail: tombol Run memanggil gateway nyata (termasuk streaming/binary bila ada). -->
             <button
               type="button"
               :disabled="running"

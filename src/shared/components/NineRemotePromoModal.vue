@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/NineRemotePromoModal.js memakai Modal shared terport (Teleport di dalam Modal). CTA Get 9Remote asal membuka https://9remote.cc -> disabled no-op berponytail (tanpa navigasi browser). -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/NineRemotePromoModal.js memakai Modal shared terport (Teleport di dalam Modal). CTA Get 9Remote adalah link eksternal nyata ke https://9remote.cc (target=_blank rel=noopener noreferrer); tidak ada navigasi palsu. -->
 <script setup>
 import Modal from "@/shared/components/Modal.vue";
 
@@ -20,16 +20,9 @@ const BULLETS = [
   { icon: "devices", text: "Works on any device" },
 ];
 
-// ponytail: URL promo asal https://9remote.cc dipertahankan sebagai teks; CTA disabled/no-op di template (tanpa navigasi).
-
 function onClose() {
   emit("update:isOpen", false);
   emit("close");
-}
-
-// ponytail: CTA asal membuka https://9remote.cc -> no-op lokal; tombol disabled di template, handler ini bukan navigasi browser.
-function handleGet9Remote() {
-  // no-op: static display only.
 }
 </script>
 
@@ -74,18 +67,16 @@ function handleGet9Remote() {
         </div>
       </div>
 
-      <!-- ponytail: CTA asal membuka https://9remote.cc -> disabled/no-op (handler lokal handleGet9Remote). -->
-      <button
-        type="button"
-        disabled
-        aria-disabled="true"
+      <a
+        href="https://9remote.cc"
+        target="_blank"
+        rel="noopener noreferrer"
         title="https://9remote.cc"
-        class="w-full py-3 flex items-center justify-center gap-2 text-sm font-semibold text-white rounded-[10px] bg-[#e56a4a] hover:bg-[#c24a2f] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-        @click="handleGet9Remote"
+        class="w-full py-3 flex items-center justify-center gap-2 text-sm font-semibold text-white rounded-[10px] bg-[#e56a4a] hover:bg-[#c24a2f] active:scale-[0.98] transition-all"
       >
         <span class="material-symbols-outlined text-base">open_in_new</span>
         Get 9Remote
-      </button>
+      </a>
     </div>
   </Modal>
 </template>

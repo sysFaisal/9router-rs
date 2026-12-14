@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/WebLoginButton.js. Start/cancel/poll asal memanggil API web-login -> disabled/no-op lokal (tidak ada fetch/polling, tidak ada cookie/localStorage disimpan, tidak ada sukses palsu); modal profil tetap bisa dibuka/dipilih lokal. WEB_LOGIN_PROVIDERS asal diekspor ulang via blok script biasa di file ini (pola Card.vue). -->
+<!-- ponytail: port 1:1 dari 9router providers/components/WebLoginButton.js. Start/cancel/poll nyata ke /api/providers/web-login (POST start, GET polling, DELETE cancel — terdaftar di proxy.rs); cookie sesi tidak disimpan di frontend. WEB_LOGIN_PROVIDERS asal diekspor ulang via blok script biasa di file ini (pola Card.vue). -->
 <script setup>
 import { computed, onBeforeUnmount, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -191,7 +191,7 @@ export const WEB_LOGIN_PROVIDERS = new Set([
         <Button v-if="phase === 'success'" full-width @click="handleClose">Done</Button>
         <Button v-else-if="busy" variant="ghost" full-width @click="handleCancel">Cancel</Button>
         <template v-else>
-          <!-- ponytail: Open Browser & Login asal membuka browser + polling API; static preview -> disabled no-op. -->
+          <!-- ponytail: Open Browser & Login nyata handleStart (POST /api/providers/web-login + polling GET). -->
           <Button full-width @click="handleStart">
             Open Browser &amp; Login
           </Button>

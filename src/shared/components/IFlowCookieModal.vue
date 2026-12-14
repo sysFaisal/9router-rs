@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/IFlowCookieModal.js. Authenticate asal mengirim cookie ke API untuk mendapatkan API key — dibuat non-operasional di slice statis: tidak ada jaringan, cookie hanya state lokal form dan tidak disimpan/dikirim, tidak ada sukses palsu. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/IFlowCookieModal.js. Authenticate POST /api/oauth/iflow/cookie (route terdaftar di proxy.rs.rs). Cookie hanya dikirim ke endpoint itu dan tidak pernah ditampilkan/dilog. -->
 <script setup>
 import { ref } from "vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -17,13 +17,34 @@ const loading = ref(false);
 const error = ref(null);
 const success = ref(false);
 
-// ponytail: Authenticate asal mengirim cookie ke API — dibuat disabled no-op di slice statis; handler tidak mengirim cookie dan tidak menampilkan sukses palsu.
-function handleSubmit() {
+async function handleSubmit() {
   if (!cookie.value.trim()) {
     error.value = "Please paste your cookie";
     return;
   }
+  if (loading.value) return;
+  loading.value = true;
   error.value = null;
+  try {
+    const res = await fetch("/api/oauth/iflow/cookie", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cookie: cookie.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success !== true) {
+      error.value = data.error || `Authentication failed (${res.status})`;
+      return;
+    }
+    success.value = true;
+    props.onSuccess?.(data.connection);
+    emit("success", data.connection);
+  } catch {
+    error.value = "Authentication failed";
+  } finally {
+    loading.value = false;
+  }
 }
 
 function handleClose() {
@@ -91,8 +112,7 @@ function handleClose() {
           <Button variant="secondary" full-width :disabled="loading" @click="handleClose">
             Cancel
           </Button>
-          <!-- ponytail: Authenticate asal mengirim cookie ke API — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width :loading="loading" disabled @click="handleSubmit">
+          <Button full-width :loading="loading" :disabled="loading" @click="handleSubmit">
             Authenticate
           </Button>
         </div>

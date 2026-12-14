@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/PricingModal.js. Load/Save/Reset asal memanggil API pricing — di slice statis data hanya dari prop `pricingData`; Save/Reset dibuat disabled/no-op (tidak ada penyimpanan, tidak ada alert palsu). Input angka tetap dirender lokal setara asal dan hanya mengubah state lokal saat diedit. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/PricingModal.js. Load GET /api/pricing saat dibuka (fallback ke prop pricingData bila gagal), Save PATCH /api/pricing, Reset DELETE /api/pricing — ketiganya terdaftar di proxy.rs.rs. Error server ditampilkan apa adanya. -->
 <script setup>
-import { computed, reactive, ref, watch } from "vue";
+import { computed, onMounted, reactive, ref, watch } from "vue";
 import { useDialogBehavior } from "@/shared/utils/dialog.js";
 
 const props = defineProps({
@@ -12,17 +12,53 @@ const emit = defineEmits(["close", "save", "update:isOpen", "update:pricingData"
 
 const panelRef = ref(null);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: data awal dari prop pricingData; saat modal dibuka, GET /api/pricing menimpanya bila backend merespons.
 const previewPricingData = reactive({});
+const loadingPricing = ref(false);
+const savingPricing = ref(false);
+const resettingPricing = ref(false);
+const pricingError = ref("");
+const pricingNotice = ref("");
+
+function replacePricingData(value) {
+  for (const key of Object.keys(previewPricingData)) delete previewPricingData[key];
+  Object.assign(previewPricingData, value && typeof value === "object" && !Array.isArray(value) ? value : {});
+}
 
 watch(
   () => props.pricingData,
-  (value) => {
-    for (const key of Object.keys(previewPricingData)) delete previewPricingData[key];
-    Object.assign(previewPricingData, value || {});
-  },
+  (value) => replacePricingData(value),
   { immediate: true, deep: true },
 );
+
+async function loadPricing() {
+  loadingPricing.value = true;
+  pricingError.value = "";
+  try {
+    const res = await fetch("/api/pricing", { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      pricingError.value = data.error || `Failed to load pricing (${res.status})`;
+      return;
+    }
+    replacePricingData(data);
+  } catch {
+    pricingError.value = "Failed to load pricing";
+  } finally {
+    loadingPricing.value = false;
+  }
+}
+
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) loadPricing();
+  },
+);
+
+onMounted(() => {
+  if (props.isOpen) loadPricing();
+});
 
 const allProviders = computed(() => Object.keys(previewPricingData).sort());
 const pricingFields = ["input", "output", "cached", "reasoning", "cache_creation"];
@@ -32,14 +68,76 @@ function onClose() {
   emit("close");
 }
 
-// ponytail: edit harga asal mengubah state lokal lalu Save memanggil API — perubahan lokal hanya memperbarui tampilan dalam slice statis, tidak disimpan/dikirim.
+// ponytail: edit harga mengubah state lokal; Save yang mengirim PATCH /api/pricing.
 function handlePricingChange(provider, model, field, value) {
   const numValue = parseFloat(value);
   if (Number.isNaN(numValue) || numValue < 0) return;
   if (!previewPricingData[provider]) previewPricingData[provider] = {};
   if (!previewPricingData[provider][model]) previewPricingData[provider][model] = {};
   previewPricingData[provider][model][field] = numValue;
-  emit("update:pricingData", previewPricingData);
+  pricingNotice.value = "";
+  emit("update:pricingData", { ...previewPricingData });
+}
+
+async function handleSave() {
+  if (savingPricing.value) return;
+  savingPricing.value = true;
+  pricingError.value = "";
+  pricingNotice.value = "";
+  try {
+    const body = {};
+    for (const [provider, models] of Object.entries(previewPricingData)) {
+      body[provider] = {};
+      for (const [model, pricing] of Object.entries(models || {})) {
+        body[provider][model] = {};
+        for (const field of pricingFields) {
+          const v = pricing?.[field];
+          if (typeof v === "number" && Number.isFinite(v) && v >= 0) body[provider][model][field] = v;
+        }
+      }
+    }
+    const res = await fetch("/api/pricing", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      pricingError.value = data.error || `Failed to save pricing (${res.status})`;
+      return;
+    }
+    replacePricingData(data);
+    emit("save", data);
+    emit("update:pricingData", data);
+    pricingNotice.value = "Saved.";
+  } catch {
+    pricingError.value = "Failed to save pricing";
+  } finally {
+    savingPricing.value = false;
+  }
+}
+
+async function handleReset() {
+  if (resettingPricing.value) return;
+  resettingPricing.value = true;
+  pricingError.value = "";
+  pricingNotice.value = "";
+  try {
+    const res = await fetch("/api/pricing", { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      pricingError.value = data.error || `Failed to reset pricing (${res.status})`;
+      return;
+    }
+    replacePricingData(data);
+    emit("update:pricingData", data);
+    pricingNotice.value = "Reset to defaults.";
+  } catch {
+    pricingError.value = "Failed to reset pricing";
+  } finally {
+    resettingPricing.value = false;
+  }
 }
 
 useDialogBehavior({
@@ -73,6 +171,9 @@ useDialogBehavior({
       </div>
 
       <div class="flex-1 overflow-auto p-4">
+        <p v-if="pricingError" class="mb-3 rounded border border-red-200 bg-red-50 p-3 text-sm text-red-600 dark:border-red-800 dark:bg-red-900/20 dark:text-red-400">{{ pricingError }}</p>
+        <p v-if="pricingNotice" class="mb-3 rounded border border-green-200 bg-green-50 p-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-900/20 dark:text-green-300">{{ pricingNotice }}</p>
+        <p v-if="loadingPricing" class="mb-3 text-sm text-text-muted">Loading pricing…</p>
         <div class="space-y-6">
           <div class="bg-surface-2 border border-border rounded-lg p-3 text-sm">
             <p class="font-medium mb-1">Pricing Rates Format</p>
@@ -130,13 +231,13 @@ useDialogBehavior({
       </div>
 
       <div class="p-4 border-t border-border flex items-center justify-between gap-2">
-        <!-- ponytail: Reset asal menghapus pricing via API — static preview -> disabled no-op. -->
         <button
           type="button"
-          disabled
+          :disabled="resettingPricing || savingPricing || loadingPricing"
           class="px-4 py-2 text-sm text-red-700 dark:text-red-400 hover:bg-red-500/10 rounded border border-red-500/20 transition-colors disabled:opacity-50"
+          @click="handleReset"
         >
-          Reset to Defaults
+          {{ resettingPricing ? "Resetting…" : "Reset to Defaults" }}
         </button>
         <div class="flex gap-2">
           <button
@@ -146,13 +247,13 @@ useDialogBehavior({
           >
             Cancel
           </button>
-          <!-- ponytail: Save asal menyimpan pricing via API — static preview -> disabled no-op. -->
           <button
             type="button"
-            disabled
+            :disabled="savingPricing || resettingPricing || loadingPricing"
             class="px-4 py-2 text-sm bg-[#e56a4a] text-white rounded hover:bg-[#c24a2f] transition-colors disabled:opacity-50"
+            @click="handleSave"
           >
-            Save Changes
+            {{ savingPricing ? "Saving…" : "Save Changes" }}
           </button>
         </div>
       </div>

@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status/Apply/Reset/profil nyata ke /api/cli-tools/codex-settings + /api/cli-tools/codex-profiles (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status/Apply/Reset/profil nyata ke /api/cli-tools/codex-settings + /api/cli-tools/codex-profiles terdaftar di proxy.rs (POST/DELETE codex-settings & codex-profiles seam 501: error server ditampilkan apa adanya, jangan sukses palsu). SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
 import { computed, ref, watch, onMounted } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -69,12 +69,24 @@ async function checkStatus() {
     if (res.ok) codexStatus.value = await res.json().catch(() => codexStatus.value);
   } catch { /* preview lokal */ }
 }
+function serverErrorText(data, fallback) {
+  const err = data?.error;
+  if (typeof err === "string" && err) return err;
+  if (typeof err?.message === "string" && err.message) return err.message;
+  return fallback;
+}
 async function fetchProfiles() {
   try {
     const res = await fetch("/api/cli-tools/codex-profiles", { credentials: "same-origin" });
     if (res.ok) {
       const data = await res.json().catch(() => ({}));
-      if (Array.isArray(data?.profiles)) profiles.value = data.profiles;
+      // Backend GET mengembalikan nama profil string[]; normalisasi ke objek tampilan lokal.
+      if (Array.isArray(data?.profiles)) {
+        profiles.value = data.profiles.map((x) => {
+          if (typeof x === "string") return { name: x, model: "", command: `codex -p ${x}` };
+          return x;
+        });
+      }
     }
   } catch { /* preview lokal */ }
 }
@@ -90,7 +102,7 @@ async function handleApply() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied!" }; checkStatus(); }
-    else message.value = { type: "error", text: data.error || "Failed to apply settings" };
+    else message.value = { type: "error", text: serverErrorText(data, "Failed to apply settings") };
   } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings" }; }
   finally { applying.value = false; }
 }
@@ -100,7 +112,7 @@ async function handleReset() {
     const res = await fetch("/api/cli-tools/codex-settings", { method: "DELETE", credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
     if (res.ok) { message.value = { type: "success", text: data.message || "Settings reset!" }; checkStatus(); }
-    else message.value = { type: "error", text: data.error || "Failed to reset settings" };
+    else message.value = { type: "error", text: serverErrorText(data, "Failed to reset settings") };
   } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
   finally { restoring.value = false; }
 }
@@ -116,7 +128,7 @@ async function handleAddProfile() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) { aliasInput.value = ""; modelInput.value = ""; fetchProfiles(); }
-    else message.value = { type: "error", text: data.error || "Failed to add profile" };
+    else message.value = { type: "error", text: serverErrorText(data, "Failed to add profile") };
   } catch (e) { message.value = { type: "error", text: e?.message || "Failed to add profile" }; }
 }
 const message = ref(null);
@@ -216,8 +228,14 @@ function copyCommand(cmd) {
   copiedCommand.value = cmd;
   setTimeout(() => { copiedCommand.value = ""; }, 2000);
 }
-function deleteProfileLocal(name) {
-  profiles.value = profiles.value.filter((p) => p.name !== name);
+async function deleteProfile(name) {
+  // Backend DELETE /api/cli-tools/codex-profiles seam 501; tampilkan error server apa adanya, hanya hapus lokal bila sukses.
+  try {
+    const res = await fetch(`/api/cli-tools/codex-profiles?name=${encodeURIComponent(name)}`, { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { profiles.value = profiles.value.filter((p) => p.name !== name); }
+    else message.value = { type: "error", text: serverErrorText(data, "Failed to delete profile") };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to delete profile" }; }
 }
 
 const manualConfigs = computed(() => {
@@ -350,7 +368,7 @@ default_subagent_model = "${effectiveSubagentModel}"
         </div>
 
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-          <!-- ponytail: Apply asal memanggil API settings — disabled di slice statis (jangan tampilkan sukses palsu). -->
+          <!-- ponytail: Apply nyata POST /api/cli-tools/codex-settings (seam 501 di backend; error server ditampilkan via message). -->
 
       <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
         <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
@@ -359,7 +377,7 @@ default_subagent_model = "${effectiveSubagentModel}"
           <Button variant="primary" size="md" :disabled="!canApply || applying" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
-          <!-- ponytail: Reset asal memanggil API settings — disabled di slice statis. -->
+          <!-- ponytail: Reset nyata DELETE /api/cli-tools/codex-settings (seam 501; error server ditampilkan). -->
           <Button variant="secondary" size="md" :disabled="restoring" @click="handleReset">
             <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
           </Button>
@@ -408,7 +426,7 @@ default_subagent_model = "${effectiveSubagentModel}"
               >
                 Select Model
               </button>
-              <!-- ponytail: Add profil asal memanggil API codex-profiles — disabled di slice statis. -->
+              <!-- ponytail: Add profil nyata POST /api/cli-tools/codex-profiles (seam 501; error server ditampilkan). -->
               <Button variant="primary" size="md" :disabled="!aliasInput.trim() || !modelInput.trim()" class="whitespace-nowrap" @click="handleAddProfile">
                 <span class="material-symbols-outlined text-[15px] mr-1">add</span>
                 Add
@@ -449,7 +467,7 @@ default_subagent_model = "${effectiveSubagentModel}"
                   :aria-label="`Delete profile ${p.name}`"
                   class="p-1 text-text-muted hover:text-red-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 transition-opacity rounded"
                   title="Delete model"
-                  @click="deleteProfileLocal(p.name)"
+                  @click="deleteProfile(p.name)"
                 >
                   <span class="material-symbols-outlined text-[15px]">close</span>
                 </button>
