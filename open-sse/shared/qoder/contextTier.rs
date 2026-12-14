@@ -25,7 +25,7 @@
 
 use serde_json::{Map, Value as JsonValue};
 
-use super::constants::{modes, QODER_CONTEXT_TIER_HEADROOM};
+use crate::open_sse_shared_qoder_constants::{modes, QODER_CONTEXT_TIER_HEADROOM};
 
 const UNIT_K: i64 = 1_000;
 const UNIT_M: i64 = 1_000_000;

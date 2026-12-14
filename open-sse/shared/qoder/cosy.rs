@@ -55,7 +55,7 @@ use sha2::{Digest, Sha256};
 
 use crate::open_sse_executors::base::Headers;
 
-use super::constants::{
+use crate::open_sse_shared_qoder_constants::{
     QODER_CLIENT_TYPE, QODER_DATA_POLICY, QODER_IDE_VERSION, QODER_LOGIN_VERSION, QODER_MACHINE_OS,
     QODER_MACHINE_TYPE, QODER_RSA_PUBLIC_KEY,
 };

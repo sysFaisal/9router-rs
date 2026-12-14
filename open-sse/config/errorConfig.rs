@@ -59,46 +59,77 @@ pub const ERROR_RULES: &[ErrorRule] = &[
     ErrorRule {
         provider: Some("codex"),
         text: Some("model is not supported when using codex with a chatgpt account"),
-        cooldownMs: MAX_RATE_LIMIT_COOLDOWN_MS,
+        cooldownMs: Some(MAX_RATE_LIMIT_COOLDOWN_MS),
+        status: None,
+        backoff: false,
+        modelScoped: false,
     },
     // Intl gateway blocks affect the account/IP, so let the connection back off.
     ErrorRule {
         provider: Some("codebuddy-intl"),
         text: Some("request illegal"),
         backoff: true,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         provider: Some("codebuddy-intl"),
         text: Some("conversation id missing"),
         backoff: true,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     // NVIDIA NIM returns 400 with "degraded" when specific model cluster is unhealthy.
     // Lock only the degraded model (modelScoped: true) without locking the API key.
     ErrorRule {
         provider: Some("nvidia"),
         text: Some("degraded"),
-        cooldownMs: 15 * 60 * 1000,
+        cooldownMs: Some(15 * 60 * 1000),
         modelScoped: true,
+        status: None,
+        backoff: false,
     },
     ErrorRule {
         text: Some("no credentials"),
-        cooldownMs: COOLDOWN_LONG,
+        cooldownMs: Some(COOLDOWN_LONG),
+        provider: None,
+        status: None,
+        backoff: false,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("request not allowed"),
-        cooldownMs: COOLDOWN_SHORT,
+        cooldownMs: Some(COOLDOWN_SHORT),
+        provider: None,
+        status: None,
+        backoff: false,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("improperly formed request"),
-        cooldownMs: COOLDOWN_LONG,
+        cooldownMs: Some(COOLDOWN_LONG),
+        provider: None,
+        status: None,
+        backoff: false,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("rate limit"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("too many requests"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     // Groq reports a per-minute token quota (TPM) as HTTP 413 with its own
     // `rate_limit_exceeded` code in the body (#5981). Without these rules the 413
@@ -108,14 +139,26 @@ pub const ERROR_RULES: &[ErrorRule] = &[
     ErrorRule {
         text: Some("rate_limit_exceeded"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("tokens per minute"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("requests per minute"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     // Canonical Gemini/OpenAI quota wording (#5982) — "quota exceeded" never
     // matches "You exceeded your current quota", so a quota error surfacing
@@ -124,48 +167,92 @@ pub const ERROR_RULES: &[ErrorRule] = &[
     ErrorRule {
         text: Some("exceeded your current quota"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("quota exceeded"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("insufficient credit"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("credit balance is too low"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("capacity"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
     ErrorRule {
         text: Some("overloaded"),
         backoff: true,
+        provider: None,
+        status: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
 
     // --- Status-based rules (fallback when text doesn't match) ---
     ErrorRule {
         status: Some(401),
-        cooldownMs: COOLDOWN_LONG,
+        cooldownMs: Some(COOLDOWN_LONG),
+        provider: None,
+        text: None,
+        backoff: false,
+        modelScoped: false,
     },
     ErrorRule {
         status: Some(402),
-        cooldownMs: COOLDOWN_LONG,
+        cooldownMs: Some(COOLDOWN_LONG),
+        provider: None,
+        text: None,
+        backoff: false,
+        modelScoped: false,
     },
     ErrorRule {
         status: Some(403),
-        cooldownMs: COOLDOWN_LONG,
+        cooldownMs: Some(COOLDOWN_LONG),
+        provider: None,
+        text: None,
+        backoff: false,
+        modelScoped: false,
     },
     ErrorRule {
         status: Some(404),
-        cooldownMs: COOLDOWN_LONG,
+        cooldownMs: Some(COOLDOWN_LONG),
+        provider: None,
+        text: None,
+        backoff: false,
+        modelScoped: false,
     },
     ErrorRule {
         status: Some(429),
         backoff: true,
+        provider: None,
+        text: None,
+        cooldownMs: None,
+        modelScoped: false,
     },
 ];
 
@@ -183,7 +270,7 @@ pub struct ErrorRule {
     pub provider: Option<&'static str>,
     pub text: Option<&'static str>,
     pub status: Option<u16>,
-    pub cooldownMs: u64,
+    pub cooldownMs: Option<u64>,
     pub backoff: bool,
     pub modelScoped: bool,
 }
@@ -213,6 +300,7 @@ mod tests {
         assert!(codes.contains(&403));
         assert!(codes.contains(&429));
         assert!(codes.contains(&500));
+
     }
 
     #[test]

@@ -18,7 +18,7 @@ pub const kiro_sdk_clients: &[KiroSdkClient] = &[
         api: "codewhispererruntime",
         metrics: "N,E",
     },
-}
+];
 
 #[derive(Clone, Copy)]
 pub struct KiroSdkClient {
