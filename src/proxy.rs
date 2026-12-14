@@ -385,6 +385,7 @@ async fn responses(
 
 pub fn router(state: AppState) -> Router {
     // ponytail: static dir checked at startup; restart after `trunk build` (frontend Leptos, crates/frontend/dist) — jalur dist root dipertahankan.
+    // ponytail: WASM frontend ~5 MB mentah; gzip di sub-router ini saja (API/streaming /v1 tidak ikut terbuffer).
     let frontend: Router<AppState> = if Path::new("crates/frontend/dist/index.html").exists() {
         Router::new().fallback_service(
             ServeDir::new("crates/frontend/dist").fallback(ServeFile::new("crates/frontend/dist/index.html")),
@@ -596,6 +597,6 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn(dashboard_guard_gate))
         .layer(middleware::from_fn(stamp_peer_headers))
-        .merge(frontend)
+        .merge(frontend.layer(tower_http::compression::CompressionLayer::new()))
         .with_state(state)
 }
