@@ -81,6 +81,8 @@ pub mod concerns_param_support;
 pub mod concerns_system_prompt;
 #[path = "concerns/thinking.rs"]
 pub mod concerns_thinking;
+#[path = "concerns/kiroConversation.rs"]
+pub mod concerns_kiro_conversation;
 #[path = "concerns/modality.rs"]
 pub mod concerns_modality;
 
