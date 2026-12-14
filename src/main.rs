@@ -38,9 +38,13 @@ pub mod providers_capabilities;
 
 #[path = "../open-sse/services/thoughtSignatureStore.rs"]
 pub mod open_sse_services_thought_signature_store;
+#[path = "../open-sse/services/claudeThinkingStore.rs"]
+pub mod open_sse_services_claude_thinking_store;
 
 #[path = "../open-sse/config/kiroConstants.rs"]
 pub mod open_sse_config_kiro_constants;
+#[path = "../open-sse/config/mediaConfig.rs"]
+pub mod open_sse_config_media_config;
 #[path = "../open-sse/utils/sessionManager.rs"]
 pub mod open_sse_utils_session_manager;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]

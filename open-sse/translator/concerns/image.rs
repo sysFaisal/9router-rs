@@ -1,45 +1,65 @@
-//! Port dari 9router `open-sse/translator/concerns/image.js` — fungsi murni saja.
+//! Port dari 9router `open-sse/translator/concerns/image.js`.
 //! Mapping nama JS->Rust: `encodeDataUri` -> `encode_data_uri`,
 //! `parseDataUri` -> `parse_data_uri`, `detectImageMime` -> `detect_image_mime`,
-//! `isPrivateIp` -> `is_private_ip`. Konstanta `IMAGE_SIGNATURES` disalin inline
-//! dari `open-sse/config/mediaConfig.js` asal (PNG/JPEG/GIF/WEBP+verify RIFF..WEBP/BMP)
-//! — jangan port `mediaConfig.rs` utuh; pindahkan ke import config saat file itu
-//! diport. Parameter `Option<&str>` mewakili `undefined`/non-string JS.
+//! `isPrivateIp` -> `is_private_ip`, `resolvePinnedIps` -> `resolve_pinned_ips`,
+//! `fetchImageAsBase64(imageUrl, options{signal,timeoutMs,maxBytes})` ->
+//! `fetch_image_as_base64` dengan [`FetchImageOptions`].
+//! `IMAGE_SIGNATURES` lokal adalah re-eksport persis dari
+//! `config/mediaConfig.rs` (`open_sse_config_media_config::IMAGE_SIGNATURES`,
+//! urutan/nilai diverifikasi sama dengan asal); import config memakai
+//! deklarasi crate-root tunggal `open_sse_config_media_config` di
+//! `src/main.rs` (deklarasi translator-tree dihapus koordinator agar file
+//! tidak terkompilasi dua kali). Parameter `Option<&str>` mewakili
+//! `undefined`/non-string JS.
 //!
-//! ponytail: `fetchImageAsBase64` + `resolvePinnedIps` SENGAJA tidak diport di slice
-//! ini. Ketiganya butuh (a) `mediaConfig` (`MAX_IMAGE_BYTES` 10MB,
-//! `FETCH_TIMEOUT_MS` 10000, `BLOCKED_HOSTS` — daftar host yang tidak boleh
-//! di-fetch), (b) DNS pinning anti-TOCTOU (`resolvePinnedIps`: resolve sekali,
-//! tolak bila ADA record privat/reserved, lalu pin koneksi ke IP tervalidasi
-//! lewat undici Agent `lookup` override — lookup kedua bisa rebind ke IP
-//! privat), dan (c) stream-read dengan hard byte cap. Membuat versi fetch
-//! tanpa DNS pinning adalah lubang SSRF baru, jadi fetch diskip total sampai
-//! ada pemilik `open-sse/utils/proxyFetch` atau `mediaConfig`. Upgrade path:
-//! port kedua file itu lalu port dua fungsi ini di atasnya (panic-free,
-//! fail-closed: gagal resolve / redirect manual / payload bukan gambar -> None).
+//! Fetch remote gambar DNS-pinned (anti-TOCTOU):
+//! - `resolve_pinned_ips(hostname)`: hostname kosong / huruf-kecil termasuk
+//!   [`BLOCKED_HOSTS`] -> `None`; resolve sekali lewat
+//!   `tokio::net::lookup_host((hostname, 0))`; `None`/error/kosong -> `None`;
+//!   bila ADA record yang `is_private_ip` true -> seluruh hasil `None`
+//!   (menolak multi-A rebinding seperti asal). Semua record diperiksa sebelum
+//!   pemilih; hasil hanya IP pertama yang tervalidasi.
+//! - `fetch_image_as_base64(image_url, options)`: hanya `http://`/`https://`;
+//!   URL parse gagal -> `None`; wajib `resolve_pinned_ips` sebelum fetch; host
+//!   literal IP privat/blocked ditolak (lewat resolver + pemeriksaan literal).
+//!   Koneksi dipin via `reqwest::Client::builder().resolve(host, socket_addr)`
+//!   (hostname/port dari URL) agar SNI/cert host tetap nama asli; tidak fetch
+//!   ke IP literal sebagai URL dan tidak ada DNS resolve kedua.
+//!   `redirect(Policy::none())` (= `redirect:"manual"` asal); status
+//!   redirect/3xx/4xx/5xx/tanpa body -> `None`; timeout gabungan
+//!   `options.signal`/`timeout_ms` dan `max_bytes` default 10MiB; stream-read
+//!   dengan hard cap (total > max -> batalkan, `None`; tidak `bytes()` penuh
+//!   tanpa cap); `detect_image_mime` wajib cocok; sukses ->
+//!   `Some(FetchedImage)` dengan url = `encode_data_uri(mime, base64)`.
+//!   HTTPS cert validation tetap aktif (tanpa `danger_accept_invalid_certs`);
+//!   proxy env/URL client dimatikan (`no_proxy()`) agar fetch ini tidak
+//!   dialihkan. Semua kegagalan fail-closed `None`, tanpa panic.
+//!
+//! Upgrade/fallback status: `signal` memakai
+//! `Option<std::sync::Arc<std::sync::atomic::AtomicBool>>` (tidak ada pola
+//! CancellationToken di tree dan slice ini tidak menambah dependency); flag
+//! diperiksa sebelum / selama stream-read dan dikombinasikan dengan timeout
+//! keseluruhan. Wiring caller chatCore di luar scope slice ini — caller lama
+//! tidak diubah.
+//! `ponytail:` signal-AtomicBool — naikkan ke token bersama bila tree sudah
+//! punya abstraction pembatalan; jangan longgarkan guard demi itu.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use futures_util::StreamExt;
+
+use crate::open_sse_config_media_config::{BLOCKED_HOSTS, FETCH_TIMEOUT_MS, MAX_IMAGE_BYTES};
 
 /// Satu entri `IMAGE_SIGNATURES` (`config/mediaConfig.js` asal).
-#[derive(Debug, Clone, Copy)]
-pub struct ImageSignature {
-    /// `sig` — magic bytes yang dicocokkan.
-    pub sig: &'static [u8],
-    /// `offset` — posisi sig di buffer (0 kecuali container).
-    pub offset: usize,
-    /// `mime` — mime type hasil deteksi.
-    pub mime: &'static str,
-    /// `verifyWebp` — true hanya untuk WEBP (RIFF....WEBP, byte 8..11).
-    pub verify_webp: bool,
-}
+pub use crate::open_sse_config_media_config::ImageSignature;
 
-/// `IMAGE_SIGNATURES` (`config/mediaConfig.js` asal) — disalin inline di slice
-/// ini; mediaConfig.rs belum diport (lihat header).
-pub const IMAGE_SIGNATURES: &[ImageSignature] = &[
-    ImageSignature { sig: &[0x89, 0x50, 0x4e, 0x47], offset: 0, mime: "image/png", verify_webp: false },
-    ImageSignature { sig: &[0xff, 0xd8, 0xff], offset: 0, mime: "image/jpeg", verify_webp: false },
-    ImageSignature { sig: &[0x47, 0x49, 0x46, 0x38], offset: 0, mime: "image/gif", verify_webp: false },
-    ImageSignature { sig: &[0x52, 0x49, 0x46, 0x46], offset: 0, mime: "image/webp", verify_webp: true },
-    ImageSignature { sig: &[0x42, 0x4d], offset: 0, mime: "image/bmp", verify_webp: false },
-];
+/// `IMAGE_SIGNATURES` — re-eksport persis dari `config/mediaConfig.rs`
+/// (nilai diverifikasi sama dengan asal; lihat header file).
+pub use crate::open_sse_config_media_config::IMAGE_SIGNATURES;
 
 /// `encodeDataUri(mimeType, base64)` — template persis asal:
 /// `` `data:${mimeType};base64,${base64}` ``.
@@ -121,6 +141,177 @@ pub fn is_private_ip(ip: Option<&str>) -> bool {
         return true; // CGNAT
     }
     false
+}
+
+/// Pilih IP tervalidasi atau `None`: semua record diperiksa; bila ADA yang
+/// privat/reserved -> `None` (menolak multi-A rebinding). Helper murni untuk
+/// seam test deterministik; `resolve_pinned_ips` memakainya setelah lookup.
+fn select_validated_ip(addrs: &[SocketAddr]) -> Option<IpAddr> {
+    if addrs.is_empty() || addrs.iter().any(|a| is_private_ip(Some(&a.ip().to_string()))) {
+        return None;
+    }
+    addrs.first().map(|a| a.ip())
+}
+
+/// `resolvePinnedIps(hostname)` — resolve sekali, verifikasi semua record,
+/// kembalikan hanya IP pertama yang tervalidasi (host kosong/blocked -> `None`).
+pub async fn resolve_pinned_ips(hostname: &str) -> Option<IpAddr> {
+    if hostname.is_empty() {
+        return None;
+    }
+    let lower = hostname.to_ascii_lowercase();
+    if BLOCKED_HOSTS.contains(&lower.as_str()) {
+        return None;
+    }
+    let host: &str = if lower.starts_with('[') && lower.ends_with(']') {
+        lower.trim_start_matches('[').trim_end_matches(']')
+    } else {
+        &lower
+    };
+    if host.is_empty() || BLOCKED_HOSTS.contains(&host) {
+        return None;
+    }
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        if is_private_ip(Some(&ip.to_string())) {
+            return None;
+        }
+        return select_validated_ip(&[SocketAddr::new(ip, 0)]);
+    }
+    let mut addrs = match tokio::net::lookup_host((host, 0)).await {
+        Ok(a) => a,
+        Err(_) => return None,
+    };
+    let list: Vec<SocketAddr> = std::iter::from_fn(|| addrs.next()).collect();
+    select_validated_ip(&list)
+}
+
+#[cfg(test)]
+pub(crate) fn select_validated_ip_for_test(addrs: &[SocketAddr]) -> Option<IpAddr> {
+    select_validated_ip(addrs)
+}
+
+#[cfg(test)]
+pub(crate) async fn fetch_image_with_pinned_override_for_test(
+    image_url: &str,
+    options: FetchImageOptions,
+    pinned: IpAddr,
+) -> Option<FetchedImage> {
+    fetch_image_as_base64_inner(image_url, options, Some(pinned)).await
+}
+
+/// Options `fetchImageAsBase64(imageUrl, options)` asal
+/// (`{ signal, timeoutMs, maxBytes }`). Bentuk Rust minimal slice ini:
+/// `signal` = `Option<Arc<AtomicBool>>` (true = batal; tidak ada pola
+/// CancellationToken di tree — lihat header), `timeout_ms` default
+/// [`FETCH_TIMEOUT_MS`], `max_bytes` default [`MAX_IMAGE_BYTES`].
+#[derive(Clone, Default)]
+pub struct FetchImageOptions {
+    /// `signal` asal — flag pembatalan bersama; JS AbortSignal tidak dipport.
+    /// `ponytail:` naikkan ke token bersama bila tree sudah memilikinya.
+    pub signal: Option<Arc<AtomicBool>>,
+    /// `timeoutMs` asal (default JS: `FETCH_TIMEOUT_MS`).
+    pub timeout_ms: Option<u64>,
+    /// `maxBytes` asal (default JS: `MAX_IMAGE_BYTES`).
+    pub max_bytes: Option<usize>,
+}
+
+/// Hasil sukses `fetchImageAsBase64` asal `{ url, mimeType }`.
+#[derive(Debug, Clone)]
+pub struct FetchedImage {
+    /// `url` asal — data URI `data:{mime};base64,{base64}`.
+    pub url: String,
+    /// `mimeType` asal.
+    pub mime_type: &'static str,
+}
+
+/// `fetchImageAsBase64(imageUrl, options)` — fetch gambar remote dengan DNS
+/// pinning (lihat header modul). Fail-closed: semua kegagalan -> `None`.
+pub async fn fetch_image_as_base64(image_url: &str, options: FetchImageOptions) -> Option<FetchedImage> {
+    fetch_image_as_base64_inner(image_url, options, None).await
+}
+
+async fn fetch_image_as_base64_inner(
+    image_url: &str,
+    options: FetchImageOptions,
+    pinned_override: Option<IpAddr>,
+) -> Option<FetchedImage> {
+    if image_url.is_empty()
+        || !(image_url.starts_with("http://") || image_url.starts_with("https://"))
+    {
+        return None;
+    }
+    let url = reqwest::Url::parse(image_url).ok()?;
+    let host_str = url.host_str()?;
+    if host_str.is_empty() {
+        return None;
+    }
+    let scheme = url.scheme();
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let port = url
+        .port_or_known_default()
+        .or_else(|| if scheme == "https" { Some(443) } else { Some(80) })?;
+    if options
+        .signal
+        .as_ref()
+        .is_some_and(|s| s.load(Ordering::Relaxed))
+    {
+        return None;
+    }
+    let timeout_ms = options.timeout_ms.unwrap_or(FETCH_TIMEOUT_MS);
+    let max_bytes = options.max_bytes.unwrap_or(MAX_IMAGE_BYTES);
+    let pinned = match pinned_override {
+        Some(p) => p,
+        None => resolve_pinned_ips(host_str).await?,
+    };
+    let sock = SocketAddr::new(pinned, port);
+    let host_for_resolve = if host_str.contains(':') {
+        format!("[{host_str}]")
+    } else {
+        host_str.to_string()
+    };
+    let client = reqwest::Client::builder()
+        .resolve(&host_for_resolve, sock)
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .timeout(Duration::from_millis(timeout_ms))
+        .build()
+        .ok()?;
+    let resp = match client.get(url.clone()).send().await {
+        Ok(r) => r,
+        Err(_) => return None,
+    };
+    if !resp.status().is_success() {
+        return None;
+    }
+    let mut stream = resp.bytes_stream();
+    let mut buf: Vec<u8> = Vec::new();
+    let mut total: usize = 0;
+    while let Some(item) = stream.next().await {
+        if options
+            .signal
+            .as_ref()
+            .is_some_and(|s| s.load(Ordering::Relaxed))
+        {
+            return None;
+        }
+        let chunk = match item {
+            Ok(c) => c,
+            Err(_) => return None,
+        };
+        total = total.checked_add(chunk.len())?;
+        if total > max_bytes {
+            return None;
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    let mime_type = detect_image_mime(&buf)?;
+    let b64 = STANDARD.encode(&buf);
+    Some(FetchedImage {
+        url: encode_data_uri(mime_type, &b64),
+        mime_type,
+    })
 }
 
 /// `detectImageMime(buf)` — Verifikasi magic bytes terhadap `IMAGE_SIGNATURES`;
