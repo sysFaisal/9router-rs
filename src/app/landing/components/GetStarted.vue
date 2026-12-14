@@ -13,6 +13,7 @@ function handleCopy(text) {
   <section class="py-24 px-6 bg-[#1a1a1a]">
     <div class="max-w-7xl mx-auto">
       <div class="flex flex-col lg:flex-row gap-16 items-start">
+        <!-- Left: Steps -->
         <div class="flex-1">
           <h2 class="text-3xl md:text-4xl font-bold mb-6">Get Started in 30 Seconds</h2>
           <p class="text-white/60 text-lg mb-8">
@@ -46,8 +47,10 @@ function handleCopy(text) {
           </div>
         </div>
 
+        <!-- Right: Code block -->
         <div class="flex-1 w-full">
           <div class="rounded-xl overflow-hidden bg-[#1e1e1e] border border-[#3a3a3a] shadow-2xl">
+            <!-- Terminal header -->
             <div class="flex items-center gap-2 px-4 py-3 bg-[#252526] border-b border-gray-700">
               <div class="w-3 h-3 rounded-full bg-red-500" />
               <div class="w-3 h-3 rounded-full bg-yellow-500" />
@@ -55,6 +58,7 @@ function handleCopy(text) {
               <div class="ml-2 text-xs text-white/50 font-mono">terminal</div>
             </div>
 
+            <!-- Terminal content -->
             <div class="p-6 font-mono text-sm leading-relaxed overflow-x-auto">
               <div class="flex items-center gap-2 mb-4 group cursor-pointer" @click="handleCopy('npx 9router')">
                 <span class="text-green-400">$</span>

@@ -13,8 +13,10 @@
       </div>
 
       <div class="grid grid-cols-1 md:grid-cols-3 gap-8 relative">
+        <!-- Connection line -->
         <div class="hidden md:block absolute top-12 left-[16%] right-[16%] h-[2px] bg-linear-to-r from-gray-700 via-[#e56a4a] to-gray-700 -z-10" />
 
+        <!-- Step 1: CLI & SDKs -->
         <div class="flex flex-col gap-6 relative group">
           <div class="w-24 h-24 rounded-2xl bg-[#1a1a1a] border border-[#3a3a3a] flex items-center justify-center shadow-xl group-hover:border-gray-500 transition-colors z-10 mx-auto md:mx-0">
             <span class="material-symbols-outlined text-4xl text-white/70">terminal</span>
@@ -27,6 +29,7 @@
           </div>
         </div>
 
+        <!-- Step 2: 9Router Hub -->
         <div class="flex flex-col gap-6 relative group md:items-center md:text-center">
           <div class="w-24 h-24 rounded-2xl bg-[#1a1a1a] border-2 border-[#e56a4a] flex items-center justify-center shadow-[var(--shadow-soft)] z-10 mx-auto">
             <span class="material-symbols-outlined text-4xl text-[#e56a4a] animate-pulse">hub</span>
@@ -39,6 +42,7 @@
           </div>
         </div>
 
+        <!-- Step 3: AI Providers -->
         <div class="flex flex-col gap-6 relative group md:items-end md:text-right">
           <div class="w-24 h-24 rounded-2xl bg-[#1a1a1a] border border-[#3a3a3a] flex items-center justify-center shadow-xl group-hover:border-gray-500 transition-colors z-10 mx-auto md:mx-0">
             <div class="grid grid-cols-2 gap-2">

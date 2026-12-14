@@ -14,7 +14,9 @@ const router = useRouter();
 
 <template>
   <div class="relative text-white font-sans overflow-x-hidden antialiased selection:bg-[#e56a4a] selection:text-white">
+    <!-- Animated Background -->
     <div class="fixed inset-0 z-0 overflow-hidden pointer-events-none bg-[#1a1a1a]">
+      <!-- Grid pattern -->
       <div
         class="absolute inset-0 opacity-[0.06]"
         :style="{
@@ -22,9 +24,11 @@ const router = useRouter();
           backgroundSize: '50px 50px',
         }"
       />
+      <!-- Animated gradient orbs -->
       <div class="absolute top-0 left-1/4 w-[700px] h-[700px] bg-[#e56a4a]/12 rounded-full blur-[130px] animate-blob" />
       <div class="absolute top-1/3 right-1/4 w-[600px] h-[600px] bg-purple-500/10 rounded-full blur-[130px] animate-blob" style="animation-delay: 2s; animation-duration: 22s" />
       <div class="absolute bottom-0 left-1/2 w-[650px] h-[650px] bg-blue-500/8 rounded-full blur-[130px] animate-blob" style="animation-delay: 4s; animation-duration: 25s" />
+      <!-- Vignette effect -->
       <div class="absolute inset-0" :style="{ background: 'radial-gradient(circle at center, transparent 0%, rgba(24, 20, 17, 0.4) 100%)' }" />
     </div>
 
@@ -32,6 +36,7 @@ const router = useRouter();
       <Navigation />
 
       <main>
+        <!-- Hero with Flow Animation -->
         <div class="relative">
           <HeroSection />
           <div class="flex justify-center pb-20">
@@ -43,6 +48,7 @@ const router = useRouter();
         <HowItWorks />
         <Features />
 
+        <!-- CTA Section -->
         <section class="py-32 px-6 relative overflow-hidden">
           <div class="absolute inset-0 bg-linear-to-t from-[#e56a4a]/5 to-transparent pointer-events-none" />
           <div class="max-w-4xl mx-auto text-center relative z-10">
@@ -73,6 +79,7 @@ const router = useRouter();
   </div>
 </template>
 
+<!-- Global styles for keyframes -->
 <style>
 @keyframes float {
   0%, 100% { transform: translateY(0); }
