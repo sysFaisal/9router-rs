@@ -1,5 +1,209 @@
-//! ponytail: port dari 9router `src/lib/tunnel/shared/state.js` — stub 1:1, isi menyusul.
+//! Port dari 9router `src/lib/tunnel/shared/state.js` (1:1).
+//!
+//! ponytail: `DATA_DIR` dibaca via `crate::db::paths::data_dir()` (satu-satunya
+//! resolver runtime di repo Rust) dan di-cache di OnceLock — panggilan pertama
+//! sama seperti query module-level `const TUNNEL_DIR = path.join(DATA_DIR, …)`
+//! di JS asal. Seam settings (localDb) ada di modul ini supaya manager
+//! cloudflare/tailscale tidak bergantung ke stub di luar owner; koordinator
+//! me-wire ke `crate::db::repos::settings` saat integrasi (fail-closed default
+//! di bawah, bukan sukses palsu).
 
-pub fn module_name() -> &'static str {
-    "src/lib/tunnel/shared/state.js"
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{OnceLock, RwLock};
+
+use getrandom::fill as getrandom_fill;
+use serde_json::Value;
+
+const SHORT_ID_LENGTH: usize = 6;
+const SHORT_ID_CHARS: &[u8] = b"abcdefghijklmnpqrstuvwxyz23456789";
+
+fn data_dir() -> PathBuf {
+    crate::db::paths::data_dir()
+}
+
+pub fn tunnel_dir() -> PathBuf {
+    data_dir().join("tunnel")
+}
+
+fn state_file() -> PathBuf {
+    tunnel_dir().join("state.json")
+}
+
+pub fn ensure_tunnel_dir() {
+    let dir = tunnel_dir();
+    if !dir.exists() {
+        let _ = std::fs::create_dir_all(&dir);
+    }
+}
+
+pub fn load_state() -> Option<Value> {
+    let file = state_file();
+    if file.exists() {
+        if let Ok(content) = std::fs::read_to_string(&file) {
+            return serde_json::from_str(&content).ok();
+        }
+    }
+    None
+}
+
+pub fn save_state(state: &Value) {
+    ensure_tunnel_dir();
+    if let Ok(text) = serde_json::to_string_pretty(state) {
+        let _ = std::fs::write(state_file(), text);
+    }
+}
+
+pub fn save_state_map(state: &HashMap<String, Value>) {
+    let obj: serde_json::Map<String, Value> = state.clone().into_iter().collect();
+    save_state(&Value::Object(obj));
+}
+
+pub fn clear_state() {
+    let file = state_file();
+    if file.exists() {
+        let _ = std::fs::remove_file(&file);
+    }
+}
+
+pub fn generate_short_id() -> String {
+    let mut buf = [0u8; SHORT_ID_LENGTH];
+    let mut id = String::with_capacity(SHORT_ID_LENGTH);
+    if getrandom_fill(&mut buf).is_ok() {
+        for &b in &buf {
+            let idx = (b as usize * SHORT_ID_CHARS.len()) >> 8;
+            id.push(SHORT_ID_CHARS[idx] as char);
+        }
+        return id;
+    }
+    // ponytail: getrandom gagal hampir mustahil; fallback deterministik dari
+    // waktu sistem supaya tidak crash (JS memakai Math.random tanpa cek).
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut x = seed ^ 0x9E3779B97F4A7C15;
+    for _ in 0..SHORT_ID_LENGTH {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        let idx = (x % SHORT_ID_CHARS.len() as u64) as usize;
+        id.push(SHORT_ID_CHARS[idx] as char);
+    }
+    id
+}
+
+/// Seam ke `localDb.getSettings/updateSettings` (di luar owner batch ini).
+///
+/// ponytail: koordinator me-wire hook ini ke `crate::db::repos::settings`
+/// saat integrasi (`set_settings_hooks`). Default fail-closed: getSettings
+/// mengembalikan object kosong (semua flag `=== true` false, sama seperti
+/// settings null/undefined di JS asal untuk jalur tunnel), updateSettings
+/// no-op — TIDAK pernah mengaku sukses menyimpan.
+static SETTINGS_HOOKS: OnceLock<RwLock<SettingsHooks>> = OnceLock::new();
+
+#[derive(Clone)]
+pub struct SettingsHooks {
+    pub get: fn() -> HashMap<String, Value>,
+    pub update: fn(&HashMap<String, Value>),
+}
+
+fn default_get() -> HashMap<String, Value> {
+    HashMap::new()
+}
+
+fn default_update(_patch: &HashMap<String, Value>) {}
+
+pub fn set_settings_hooks(hooks: SettingsHooks) {
+    let _ = SETTINGS_HOOKS.set(RwLock::new(hooks));
+}
+
+fn hooks() -> SettingsHooks {
+    let cell = SETTINGS_HOOKS.get_or_init(|| {
+        RwLock::new(SettingsHooks {
+            get: default_get,
+            update: default_update,
+        })
+    });
+    cell.read().map(|g| g.clone()).unwrap_or(SettingsHooks {
+        get: default_get,
+        update: default_update,
+    })
+}
+
+/// `getSettings()` — object settings (fail-closed kosong bila belum di-wire).
+pub fn get_settings() -> HashMap<String, Value> {
+    (hooks().get)()
+}
+
+/// `updateSettings(patch)` — merge patch ke settings.
+pub fn update_settings(patch: &HashMap<String, Value>) {
+    (hooks().update)(patch);
+}
+
+pub fn setting_bool(settings: &HashMap<String, Value>, key: &str) -> bool {
+    settings.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
+pub fn setting_str(settings: &HashMap<String, Value>, key: &str) -> String {
+    settings
+        .get(key)
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Path helper untuk pid.rs (TUNNEL_DIR/cloudflared.pid).
+pub fn tunnel_dir_path() -> PathBuf {
+    tunnel_dir()
+}
+
+pub fn state_file_path() -> PathBuf {
+    state_file()
+}
+
+pub fn data_dir_path() -> PathBuf {
+    data_dir()
+}
+
+/// `ensureTunnelDir` untuk path arbitrer (dipakai pid.rs via TUNNEL_DIR).
+pub fn ensure_dir(path: &Path) {
+    if !path.exists() {
+        let _ = std::fs::create_dir_all(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn generate_short_id_shape() {
+        let id = generate_short_id();
+        assert_eq!(id.len(), SHORT_ID_LENGTH);
+        assert!(id.bytes().all(|b| SHORT_ID_CHARS.contains(&b)));
+    }
+
+    #[test]
+    fn load_state_roundtrip_in_temp_dir() {
+        // DATA_DIR env dibaca per panggilan data_dir(); test memakai dir tmp
+        // lewat env (serial-safe untuk 1 test ini karena env global).
+        let base = std::env::temp_dir().join(format!("9road-state-test-{}", std::process::id()));
+        let prev = std::env::var("DATA_DIR").ok();
+        std::env::set_var("DATA_DIR", &base);
+        // Sekali jalan: pastikan tidak ada state lama.
+        clear_state();
+        assert!(load_state().is_none());
+        save_state(&json!({"shortId": "abc123", "tunnelUrl": null}));
+        let loaded = load_state().expect("state saved");
+        assert_eq!(loaded["shortId"], "abc123");
+        clear_state();
+        assert!(load_state().is_none());
+        match prev {
+            Some(v) => std::env::set_var("DATA_DIR", v),
+            None => std::env::remove_var("DATA_DIR"),
+        }
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
