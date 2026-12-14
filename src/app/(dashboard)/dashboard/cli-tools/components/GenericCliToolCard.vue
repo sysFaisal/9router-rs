@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router cli-tools/components/GenericCliToolCard.js. Katalog model dari GET /v1/models nyata (fallback preview lokal), sama seperti Leptos cli_tools.rs. Status CLI lokal dan Apply/Restore tetap state preview lokal; tombol Apply/Remove/Add All disabled/no-op (backend route apply tidak ada) agar tidak pura-pura sukses. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/GenericCliToolCard.js. Status/Apply/Remove nyata ke /api/cli-tools/{tool.id}-settings + Add All dari /api/providers+/api/models/alias seperti asal (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -68,6 +68,76 @@ const props = defineProps({
 const emit = defineEmits(["toggle"]);
 
 const status = ref(props.initialStatus || previewStatus);
+
+async function checkStatus() {
+  try {
+    const res = await fetch(`/api/cli-tools/${props.tool.id}-settings`, { credentials: "same-origin" });
+    if (res.ok) status.value = await res.json().catch(() => status.value);
+  } catch { /* preview lokal */ }
+}
+onMounted(checkStatus);
+watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
+async function handleApply() {
+  applying.value = true; message.value = null;
+  try {
+    const key = (selectedApiKey.value && selectedApiKey.value.trim()) ? selectedApiKey.value : (!props.cloudEnabled ? "sk_9router" : selectedApiKey.value);
+    const payload = { baseUrl: effectiveBaseUrl.value, apiKey: key };
+    if (props.tool.id === "pi") {
+      payload.models = (selectedModels.value.length > 0 ? selectedModels.value : ["provider/model-id"]).map((id) => buildPiModelEntry(id, modelCaps.value[id]));
+    } else {
+      payload.model = selectedModel.value;
+    }
+    const res = await fetch(`/api/cli-tools/${props.tool.id}-settings`, {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied successfully!" }; checkStatus(); }
+    else message.value = { type: "error", text: (typeof data.error === "string" ? data.error : data.error?.message) || "Failed to apply settings." };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings." }; }
+  finally { applying.value = false; }
+}
+async function handleReset() {
+  restoring.value = true; message.value = null;
+  try {
+    const res = await fetch(`/api/cli-tools/${props.tool.id}-settings`, { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings removed successfully." }; checkStatus(); }
+    else message.value = { type: "error", text: (typeof data.error === "string" ? data.error : data.error?.message) || "Failed to reset settings." };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings." }; }
+  finally { restoring.value = false; }
+}
+const addingAll = ref(false);
+async function handleAddAllActiveModels() {
+  addingAll.value = true; message.value = null;
+  try {
+    const readJson = async (url) => {
+      try { const r = await fetch(url, { credentials: "same-origin", cache: "no-store" }); return r.ok ? await r.json() : null; }
+      catch { return null; }
+    };
+    const [providersData, aliasData] = await Promise.all([readJson("/api/providers"), readJson("/api/models/alias")]);
+    const allConnections = providersData?.connections ?? props.activeProviders ?? [];
+    const connections = (Array.isArray(allConnections) ? allConnections : []).filter((c) => c && c.isActive !== false);
+    const values = [];
+    for (const conn of connections) {
+      const pid = conn.provider || conn.providerId || conn.id;
+      const models = conn.models || [];
+      for (const mo of models) {
+        const mid = typeof mo === "string" ? mo : (mo.id || mo.name);
+        if (mid) values.push(`${pid}/${mid}`);
+      }
+    }
+    void aliasData;
+    if (values.length === 0) { message.value = { type: "error", text: "No active models found to add." }; return; }
+    selectedModels.value = Array.from(new Set([...selectedModels.value, ...values]));
+    message.value = { type: "success", text: `Added ${values.length} active model(s).` };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to add active models" }; }
+  finally { addingAll.value = false; }
+}
+const message = ref(null);
+const applying = ref(false);
+const restoring = ref(false);
 const showInstallGuide = ref(false);
 const showManual = ref(false);
 const modelModalOpen = ref(false);
@@ -220,8 +290,6 @@ const configStatus = computed(() => {
 });
 const isInstalled = computed(() => status.value?.installed === true);
 
-// ponytail: Apply/Restore/Add All asal memanggil API settings/katalog — disabled/no-op di slice statis (jangan tampilkan sukses palsu).
-function noopServerAction() {}
 
 function handleToggle() {
   if (typeof props.onToggle === "function") props.onToggle();
@@ -496,7 +564,7 @@ const manualConfigs = computed(() => {
                   Add Model
                 </Button>
                 <!-- ponytail: Add All Active Models asal memuat katalog live via API — disabled di slice statis. -->
-                <Button type="button" size="sm" variant="ghost" disabled title="Add All Active Models asal memanggil API — non-operasional di preview statis" class="text-xs text-primary hover:text-primary-hover" @click="noopServerAction">
+                <Button type="button" size="sm" variant="ghost" :disabled="addingAll" class="text-xs text-primary hover:text-primary-hover" @click="handleAddAllActiveModels">
                   + Add All Active Models
                 </Button>
                 <button v-if="selectedModels.length > 0" type="button" class="text-xs text-text-muted hover:text-red-500 ml-auto" @click="selectedModels = []">
@@ -524,11 +592,16 @@ const manualConfigs = computed(() => {
         <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
           <div class="flex items-center gap-2">
             <!-- ponytail: Apply Settings asal memanggil API settings — disabled di slice statis (jangan tampilkan sukses palsu). -->
-            <Button variant="primary" size="sm" disabled title="Apply Settings belum tersedia di preview statis" @click="noopServerAction">
+
+      <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
+        <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
+        <span>{{ message.text }}</span>
+      </div>
+            <Button variant="primary" size="sm" :disabled="applying" @click="handleApply">
               Apply Settings
             </Button>
             <!-- ponytail: Remove from Tool asal memanggil API settings — disabled di slice statis. -->
-            <Button v-if="status?.has9Router" variant="outline" size="sm" disabled title="Remove from Tool belum tersedia di preview statis" class="text-red-500 hover:text-red-600 hover:border-red-500/50" @click="noopServerAction">
+            <Button v-if="status?.has9Router" variant="outline" size="sm" :disabled="restoring" class="text-red-500 hover:text-red-600 hover:border-red-500/50" @click="handleReset">
               Remove from Tool
             </Button>
           </div>

@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/HermesToolCard.js. Status CLI lokal, Apply/Reset/ApplyAll, profil, dan alias model asal memanggil API — di slice statis ini diganti state preview lokal; tombol Apply/Reset/ApplyAll disabled/no-op agar tidak pura-pura sukses. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/HermesToolCard.js. Status/Apply/ApplyAll/Reset nyata ke /api/cli-tools/hermes-settings + /api/cli-tools/hermes-profiles (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, onMounted } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -72,6 +72,67 @@ const props = defineProps({
 const emit = defineEmits(["toggle"]);
 
 const hermesStatus = ref(props.initialStatus || previewStatus);
+
+async function checkStatus() {
+  try {
+    const res = await fetch(`/api/cli-tools/hermes-settings?profile=${encodeURIComponent(activeProfile.value || "default")}`, { credentials: "same-origin" });
+    if (res.ok) hermesStatus.value = await res.json().catch(() => hermesStatus.value);
+  } catch { /* preview lokal */ }
+}
+async function fetchProfiles() {
+  try {
+    const res = await fetch("/api/cli-tools/hermes-profiles", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (Array.isArray(data?.profiles)) profiles.value = data.profiles.map((x) => (typeof x === "string" ? x : x.name || x.id)).filter(Boolean);
+    }
+  } catch { /* preview lokal */ }
+}
+onMounted(() => { checkStatus(); fetchProfiles(); });
+watch(() => props.isExpanded, (v) => { if (v) { checkStatus(); fetchProfiles(); } });
+async function handleApply() {
+  applying.value = true; message.value = null;
+  try {
+    const selections = [{ role: "default", model: selectedModel.value },
+      ...Object.entries(roleModels.value || {}).filter(([, mo]) => (mo || "").trim()).map(([role, mo]) => ({ role, model: mo.trim() }))];
+    const res = await fetch("/api/cli-tools/hermes-settings", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile: activeProfile.value, baseUrl: effectiveBaseUrl.value, apiKey: keyToUse.value, selections, audio: { enabled: audioEnabled.value, model: sttModel.value.trim() } }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied!" }; checkStatus(); fetchProfiles(); }
+    else message.value = { type: "error", text: data.error || "Failed to apply settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings" }; }
+  finally { applying.value = false; }
+}
+async function handleApplyAll() {
+  applying.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/hermes-settings", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ applyToAll: true, baseUrl: effectiveBaseUrl.value, apiKey: keyToUse.value, model: selectedModel.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Applied to all profiles!" }; checkStatus(); fetchProfiles(); }
+    else message.value = { type: "error", text: data.error || "Failed to apply to all profiles" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply to all profiles" }; }
+  finally { applying.value = false; }
+}
+async function handleReset() {
+  restoring.value = true; message.value = null;
+  try {
+    const res = await fetch(`/api/cli-tools/hermes-settings?profile=${encodeURIComponent(activeProfile.value || "default")}`, { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings reset!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to reset settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
+  finally { restoring.value = false; }
+}
+const message = ref(null);
+const applying = ref(false);
+const restoring = ref(false);
 const showManual = ref(false);
 const modelModalOpen = ref(false);
 const modelModalTitle = ref("Select Model for Hermes Agent");
@@ -154,8 +215,6 @@ function profileStatus(p) {
 const activeProfileCommand = computed(() => profiles.value.find((p) => p.name === activeProfile.value)?.command || "hermes");
 const canApply = computed(() => !!(selectedModel.value && !(audioEnabled.value && !sttModel.value.trim())));
 
-// ponytail: Apply/Reset/ApplyAll asal memanggil API settings — disabled/no-op di slice statis (jangan tampilkan sukses palsu).
-function noopServerAction() {}
 
 function handleToggle() {
   if (typeof props.onToggle === "function") props.onToggle();
@@ -388,15 +447,20 @@ const manualConfigs = computed(() => {
 
         <div class="flex flex-col sm:flex-row sm:items-center gap-2">
           <!-- ponytail: Apply asal memanggil API settings — disabled di slice statis (jangan tampilkan sukses palsu). -->
-          <Button variant="primary" size="md" :disabled="!canApply" :title="audioEnabled && !sttModel.trim() ? 'Select an STT model first' : 'Apply belum tersedia di preview statis'" class="w-full sm:w-auto" @click="noopServerAction">
+
+      <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
+        <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
+        <span>{{ message.text }}</span>
+      </div>
+          <Button variant="primary" size="md" :disabled="!canApply" class="w-full sm:w-auto" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
           <!-- ponytail: Apply to All Profiles asal memanggil API settings — disabled di slice statis. -->
-          <Button v-if="profiles.length > 1" variant="secondary" size="sm" disabled title="Set the endpoint and API key on every profile that routes through 9router. Each profile keeps its own model." class="w-full sm:w-auto" @click="noopServerAction">
+          <Button v-if="profiles.length > 1" variant="secondary" size="sm" :disabled="applying" title="Set the endpoint and API key on every profile that routes through 9router. Each profile keeps its own model." class="w-full sm:w-auto" @click="handleApplyAll">
             <span class="material-symbols-outlined text-[14px] mr-1">groups</span>Apply to All Profiles
           </Button>
           <!-- ponytail: Reset asal memanggil API settings — disabled di slice statis. -->
-          <Button variant="secondary" size="md" :disabled="!hermesStatus?.has9Router && !hermesStatus?.has9RouterStt" title="Reset belum tersedia di preview statis" class="w-full sm:w-auto" @click="noopServerAction">
+          <Button variant="secondary" size="md" :disabled="!hermesStatus?.has9Router && !hermesStatus?.has9RouterStt" class="w-full sm:w-auto" @click="handleReset">
             <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
           </Button>
           <Button variant="ghost" size="md" class="w-full sm:w-auto" @click="showManual = true">

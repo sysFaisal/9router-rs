@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/ClineToolCard.js. Status CLI lokal asal (fetch status/settings) tidak dipanggil di slice statis ini — tahap "installed" dirender statis; tombol Apply/Reset server dibuat disabled (handler no-op) agar tidak pura-pura sukses. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/ClineToolCard.js. Status/Apply/Reset nyata ke /api/cli-tools/cline-settings (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya dikirim ke route *-settings lokal, tidak di-log. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -57,6 +57,43 @@ const selectedModel = ref("");
 const selectedModels = ref([]);
 const copiedField = ref(null);
 
+const message = ref(null);
+const applying = ref(false);
+const restoring = ref(false);
+const liveStatus = ref(null);
+async function checkStatus() {
+  try {
+    const res = await fetch("/api/cli-tools/cline-settings", { credentials: "same-origin" });
+    if (res.ok) liveStatus.value = await res.json().catch(() => null);
+  } catch { /* status preview lokal tetap dipakai */ }
+}
+onMounted(checkStatus);
+watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
+async function handleApply() {
+  applying.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/cline-settings", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: effectiveBaseUrl.value, apiKey: keyToUse.value, model: selectedModel.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to apply settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings" }; }
+  finally { applying.value = false; }
+}
+async function handleReset() {
+  restoring.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/cline-settings", { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings reset!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to reset settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
+  finally { restoring.value = false; }
+}
+
 const { copy } = useCopyToClipboard();
 
 const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
@@ -70,8 +107,6 @@ const effectiveBaseUrl = computed(() => {
 const displayBaseUrl = computed(() => customBaseUrl.value || `${props.baseUrl}/v1`);
 const catalogModelCount = computed(() => previewModels.length);
 
-// ponytail: Apply/Reset asal selalu memanggil API settings tool ini — dibuat non-operasional di slice statis (jangan tampilkan sukses palsu).
-function noopServerAction() {}
 
 function openModelPicker(target, title) {
   modelTarget.value = target;
@@ -194,8 +229,13 @@ return [
         </div>
               <div class="flex flex-wrap items-center gap-2">
                 <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op di slice statis. -->
-                <Button variant="primary" size="md" disabled title="Apply belum tersedia di preview statis"><span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply</Button>
-                <Button variant="secondary" size="md" disabled @click="noopServerAction"><span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset</Button>
+
+      <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
+        <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
+        <span>{{ message.text }}</span>
+      </div>
+                <Button variant="primary" size="md" :disabled="applying" @click="handleApply"><span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply</Button>
+                <Button variant="secondary" size="md" :disabled="restoring" @click="handleReset"><span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset</Button>
                 
                 <Button variant="ghost" size="md" @click="showManual = true"><span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config</Button>
               </div>

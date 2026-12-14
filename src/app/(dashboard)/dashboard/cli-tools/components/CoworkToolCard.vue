@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/CoworkToolCard.js. Asal fetch status/alias/apply/reset/combo tidak dipanggil di slice statis ini — status asal diganti previewCoworkStatus lokal, tombol Apply/Reset/Combo asal dibuat disabled/no-op lokal (tanpa sukses palsu), input lokal boleh diubah sebagai state lokal. Shared ModelSelectModal/McpMarketplaceModal/ComboFormModal asal tidak dipakai langsung di slice statis ini (picker/combo/marketplace lokal setara; lihat komentar ponytail di tiap modal). -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/CoworkToolCard.js. Status/Apply/Reset/Create-combo nyata ke /api/cli-tools/cowork-settings + POST /api/combos (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -111,7 +111,60 @@ const props = defineProps({
 
 defineEmits(["toggle", "modelMappingChange"]);
 
-const status = computed(() => props.initialStatus || previewCoworkStatus);
+const status = computed(() => liveStatus.value || props.initialStatus || previewCoworkStatus);
+
+const liveStatus = ref(null);
+const applying = ref(false);
+const restoring = ref(false);
+async function checkStatus() {
+  try {
+    const res = await fetch("/api/cli-tools/cowork-settings", { credentials: "same-origin" });
+    if (res.ok) liveStatus.value = await res.json().catch(() => null);
+  } catch { /* preview lokal */ }
+}
+onMounted(checkStatus);
+watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
+async function handleApply() {
+  if (selectedModels.value.length === 0) { message.value = { type: "error", text: "Please select at least one model" }; return; }
+  applying.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/cowork-settings", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: getEffectiveBaseUrl.value, apiKey: keyToUse.value, models: selectedModels.value, plugins: plugins.value, localPlugins: localPlugins.value, customPlugins: customPlugins.value }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to apply settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings" }; }
+  finally { applying.value = false; }
+}
+async function handleReset() {
+  restoring.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/cowork-settings", { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings reset!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to reset settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
+  finally { restoring.value = false; }
+}
+async function handleCreateCombo() {
+  const name = comboFullName.value;
+  const models = comboModels.value && comboModels.value.length ? comboModels.value : selectedModels.value;
+  try {
+    const res = await fetch("/api/combos", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name, models }),
+    });
+    const err = await res.json().catch(() => ({}));
+    if (!res.ok) { message.value = { type: "error", text: err.error || "Failed to create combo" }; return; }
+    if (!selectedModels.value.includes(name)) selectedModels.value = [...selectedModels.value, name];
+    comboModalOpen.value = false;
+    message.value = { type: "success", text: `Combo "${name}" created and added.` };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to create combo" }; }
+}
 const checking = ref(false);
 const message = ref(null);
 const selectedApiKey = ref("");
@@ -211,10 +264,6 @@ const marketplaceFiltered = computed(() => {
 });
 const addedPluginNames = computed(() => new Set(plugins.value.map((plugin) => plugin.name)));
 
-// ponytail: tombol Apply/Reset asal mem-POST/DELETE endpoint cowork-settings — dibuat disabled/no-op lokal di slice statis (jangan tampilkan sukses palsu).
-function noopServerAction() {}
-// ponytail: pembuatan combo asal mem-POST /api/combos — tombolnya dibuat disabled lokal di slice statis (jangan tampilkan sukses palsu).
-function noopComboAction() {}
 
 function handleRemoveModel(model) {
   selectedModels.value = selectedModels.value.filter((item) => item !== model);
@@ -557,10 +606,10 @@ const manualConfigs = computed(() => {
 
         <div class="flex flex-col sm:flex-row sm:items-center gap-2">
           <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op lokal di slice statis. -->
-          <Button variant="primary" size="md" :disabled="selectedModels.length === 0" title="Apply belum tersedia di preview statis" class="w-full sm:w-auto" @click="noopServerAction">
+          <Button variant="primary" size="md" :disabled="selectedModels.length === 0" class="w-full sm:w-auto" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
-          <Button variant="secondary" size="md" :disabled="!status.has9Router" title="Reset belum tersedia di preview statis" class="w-full sm:w-auto" @click="noopServerAction">
+          <Button variant="secondary" size="md" :disabled="!status.has9Router" class="w-full sm:w-auto" @click="handleReset">
             <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
           </Button>
           <Button variant="ghost" size="md" class="w-full sm:w-auto" @click="showManualConfigModal = true">
@@ -659,7 +708,7 @@ const manualConfigs = computed(() => {
       <div class="flex flex-col gap-2 pt-1 sm:flex-row">
         <Button variant="ghost" size="sm" full-width @click="comboModalOpen = false">Cancel</Button>
         <!-- ponytail: penyimpanan combo asal mem-POST /api/combos — tombol server dibuat disabled/no-op lokal di slice statis. -->
-        <Button variant="primary" size="sm" full-width disabled title="Simpan combo belum tersedia di preview statis" @click="noopComboAction">Create</Button>
+        <Button variant="primary" size="sm" full-width :disabled="!comboName.trim() || !!comboNameError" @click="handleCreateCombo">Create</Button>
         <Button variant="secondary" size="sm" full-width :disabled="!comboName.trim() || !!comboNameError" @click="submitLocalCombo">Add locally</Button>
       </div>
     </div>

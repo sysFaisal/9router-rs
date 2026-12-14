@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/components/DroidToolCard.js. Asal fetch status/alias/apply/reset tidak dipanggil di slice statis ini — status asal diganti previewDroidStatus lokal, tombol Apply/Reset dan aksi chip asal dibuat disabled/no-op lokal (tanpa sukses palsu), input lokal boleh diubah sebagai state lokal. Shared -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/DroidToolCard.js. Status/Apply/Reset nyata ke /api/cli-tools/droid-settings (backend branch); error server ditampilkan apa adanya. SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -72,7 +72,43 @@ const props = defineProps({
 
 defineEmits(["toggle"]);
 
-const droidStatus = computed(() => props.initialStatus || previewDroidStatus);
+const droidStatus = computed(() => liveStatus.value || props.initialStatus || previewDroidStatus);
+
+const liveStatus = ref(null);
+const applying = ref(false);
+const restoring = ref(false);
+async function checkStatus() {
+  try {
+    const res = await fetch("/api/cli-tools/droid-settings", { credentials: "same-origin" });
+    if (res.ok) liveStatus.value = await res.json().catch(() => null);
+  } catch { /* preview lokal */ }
+}
+onMounted(checkStatus);
+watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
+async function handleApply() {
+  applying.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/droid-settings", {
+      method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl: getEffectiveBaseUrl.value, apiKey: keyToUse.value, models: modelList.value, activeModel: modelList.value[0] || "" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings applied!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to apply settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to apply settings" }; }
+  finally { applying.value = false; }
+}
+async function handleReset() {
+  restoring.value = true; message.value = null;
+  try {
+    const res = await fetch("/api/cli-tools/droid-settings", { method: "DELETE", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) { message.value = { type: "success", text: data.message || "Settings reset!" }; checkStatus(); }
+    else message.value = { type: "error", text: data.error || "Failed to reset settings" };
+  } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
+  finally { restoring.value = false; }
+}
 const checkingDroid = ref(false);
 const message = ref(null);
 const selectedApiKey = ref("");
@@ -140,8 +176,6 @@ const modelGroups = computed(() =>
   })),
 );
 
-// ponytail: tombol Apply/Reset asal mem-POST/DELETE endpoint droid-settings — dibuat disabled/no-op lokal di slice statis (jangan tampilkan sukses palsu).
-function noopServerAction() {}
 
 function addModel() {
   const value = modelInput.value.trim();
@@ -328,10 +362,10 @@ const manualConfigs = computed(() => {
 
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
           <!-- ponytail: Apply/Reset asal memanggil API settings — disabled/no-op lokal di slice statis. -->
-          <Button variant="primary" size="md" :disabled="modelList.length === 0" title="Apply belum tersedia di preview statis" @click="noopServerAction">
+          <Button variant="primary" size="md" :disabled="modelList.length === 0" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
-          <Button variant="secondary" size="md" :disabled="!droidStatus?.has9Router" title="Reset belum tersedia di preview statis" @click="noopServerAction">
+          <Button variant="secondary" size="md" :disabled="!droidStatus?.has9Router" @click="handleReset">
             <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
           </Button>
           <Button variant="ghost" size="md" @click="showManualConfigModal = true">
