@@ -119,6 +119,12 @@ pub mod uc_web;
 #[path = "veoaifree-web.rs"]
 pub mod veoaifree_web;
 
+// ponytail (koordinator): util klasifikasi browser (bukan executor, tanpa
+// varian Executor/SPECIALIZED_PROVIDERS) — dideklarasikan lokal di sini agar
+// terkompilasi untuk slice ini; hoist ke deklarasi crate root bila perlu.
+#[path = "browserExecutableCheck.rs"]
+pub mod browser_executable_check;
+
 // zedAuth terdaftar sekali di crate root (`open_sse_shared_zed_auth`).
 
 // streamHelpers dan providers/shared terdaftar sekali di crate root
