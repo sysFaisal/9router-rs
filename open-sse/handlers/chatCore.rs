@@ -23,11 +23,18 @@ use axum::{
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value as JsonValue};
 
+use crate::open_sse_translator::concerns_image::FetchImageOptions;
+use crate::open_sse_translator::concerns_modality::{strip_unsupported_modalities, ModalityCaps};
+use crate::open_sse_translator::concerns_prefetch::prefetch_remote_images;
+use crate::open_sse_translator::concerns_thinking_unified::strip_thinking_suffix;
+use crate::open_sse_translator::formats::claude::normalize_claude_passthrough;
 use crate::open_sse_translator::formats::FORMATS;
 use crate::open_sse_translator::{
     init_state as translator_init_state, init_translators, translate_request, translate_response,
     TranslateRequestParams, TranslatorState,
 };
+
+// clientDetector terdaftar sekali di crate root (`open_sse_utils_client_detector`).
 
 /// Satu panggilan upstream ke executor (mirror argumen `executor.execute()` JS).
 #[derive(Debug, Clone)]
@@ -621,12 +628,16 @@ fn translate_sse_stream(
 
 /// `handleChatCore()` — detectFormat -> translateRequest -> executor ->
 /// translateResponse (streaming / JSON) -> SSE/JSON ke client.
+/// Modality strip + prefetch + passthrough native terwiring (urutan persis
+/// chatCore.js:186-200): bila bukan passthrough, modality strip dan
+/// `prefetch_remote_images` jalan sebelum `translate_request`; bila
+/// passthrough, body diteruskan tanpa translator (model = strip suffix).
 /// ponytail: SKIP eksplisit (belum diport, jangan setengah jalan) —
 /// RTK/headroom/caveman/ponytail/pxpipe token savers, retry + token refresh
-/// saat 401/403, bypass naming, modality strip, request logging/usage detail,
-/// passthrough native (`isNativePassthrough`), forced-SSE-to-JSON untuk
-/// provider forceStream (handler terpisah di asal), fallback family OpenCode
-/// (`opencodeFamilyFormats`/`isMuseSparkModel` masih stub). Pair translator
+/// saat 401/403, bypass naming, request logging/usage detail,
+/// forced-SSE-to-JSON untuk provider forceStream (handler terpisah di asal),
+/// fallback family OpenCode (`opencodeFamilyFormats`/`isMuseSparkModel`
+/// masih stub). Pair translator
 /// yang belum ada di registry -> 400 `unsupported_format` sebelum dispatch
 /// (bukan body salah format ke upstream). Target format dari transport
 /// (`runtimeTransport`) tidak divalidasi terhadap executor khusus — semua
@@ -648,11 +659,44 @@ pub async fn handle_chat_core<E: ChatExecutor>(
             obj.insert("runtimeTransport".to_string(), rt);
         }
     }
+    // Native passthrough + modality/prefetch — urutan persis asal
+    // (chatCore.js:179-196). Headers dibaca dari `credentials.rawHeaders`
+    // (asal menaruhnya di sana; signature handler tidak berubah di slice ini).
+    let raw_headers: Map<String, JsonValue> = credentials
+        .get("rawHeaders")
+        .and_then(JsonValue::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let client_tool = crate::open_sse_utils_client_detector::detect_client_tool(&raw_headers, &body);
+    let passthrough = crate::open_sse_utils_client_detector::is_native_passthrough(client_tool, provider);
+    if !passthrough {
+        // Auto-strip media blocks the model can't read (vision/audio/pdf) before translation.
+        let caps = crate::providers_capabilities::get_capabilities_for_model(Some(provider), model);
+        let modality_caps = ModalityCaps {
+            vision: Some(caps.vision),
+            audio_input: Some(caps.audio_input),
+            pdf: Some(caps.pdf),
+        };
+        strip_unsupported_modalities(&mut body, source_format, Some(&modality_caps));
+        // Convert remote image URLs to base64 for targets that can't fetch URLs.
+        // Fail-open persis asal (`catch` -> log warn, lanjut): error apa pun
+        // dibuang, JANGAN gagalkan request karena prefetch. Fungsi fetch sudah
+        // fail-closed (DNS pinning) — jangan longgarkan.
+        let _ = prefetch_remote_images(
+            &mut body,
+            source_format,
+            &target_format,
+            &FetchImageOptions::default(),
+        )
+        .await;
+    }
     // Pair yang belum diport ditolak sebelum dispatch: pipeline pivot asal
     // melewatkan langkah yang hilang secara diam-diam, yang di gateway
-    // berarti body salah format terkirim ke upstream.
-    if !crate::open_sse_translator::has_request_translation(source_format, &target_format)
-        || !crate::open_sse_translator::has_response_translation(&target_format, source_format)
+    // berarti body salah format terkirim ke upstream. Passthrough tidak lewat
+    // translator sama sekali (asal: translatedBody = {...body, model}).
+    if !passthrough
+        && (!crate::open_sse_translator::has_request_translation(source_format, &target_format)
+        || !crate::open_sse_translator::has_response_translation(&target_format, source_format))
     {
         return Ok(error_response(
             StatusCode::BAD_REQUEST,
@@ -667,23 +711,44 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         strip_list,
         ..TranslateRequestParams::default()
     };
-    let mut translated = translate_request(source_format, &target_format, model, &body, stream, &params);
-    // `translatedBody._toolNameMap` / `_customToolNames` asal dibaca lalu
-    // dihapus sebelum dispatch; state response membawa toolNameMap.
+    // Native passthrough: CLI tool dan provider satu ekosistem — body
+    // diteruskan tanpa translator/normalisasi (asal chatCore.js:201-217).
+    // ponytail: `upstreamModel` asal adalah hasil parse combo/provider; di
+    // signature Rust saat ini hanya ada `model` — `model` dipakai apa adanya
+    // (strip suffix thinking saja). Cabang codex `suffixThinking`
+    // (chatCore.js:204-215) di-skip: `applyThinking`
+    // (concerns/thinkingUnified.rs) belum diport. Upgrade path: port
+    // apply_thinking lalu terapkan reasoning_effort di sini.
     let mut tool_name_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    if let Some(obj) = translated.as_object_mut() {
-        if let Some(map) = obj.remove("_toolNameMap").and_then(|v| v.as_object().cloned()) {
-            for (k, v) in map {
-                if let Some(s) = v.as_str() {
-                    tool_name_map.insert(k, s.to_string());
+    let mut translated;
+    if passthrough {
+        let mut b = body.clone();
+        if let Some(obj) = b.as_object_mut() {
+            obj.insert("model".to_string(), JsonValue::String(strip_thinking_suffix(model)));
+        }
+        if client_tool == Some("claude") {
+            let stripped = strip_thinking_suffix(model);
+            normalize_claude_passthrough(&mut b, &stripped, Some(provider));
+        }
+        translated = b;
+    } else {
+        translated = translate_request(source_format, &target_format, model, &body, stream, &params);
+        // `translatedBody._toolNameMap` / `_customToolNames` asal dibaca lalu
+        // dihapus sebelum dispatch; state response membawa toolNameMap.
+        if let Some(obj) = translated.as_object_mut() {
+            if let Some(map) = obj.remove("_toolNameMap").and_then(|v| v.as_object().cloned()) {
+                for (k, v) in map {
+                    if let Some(s) = v.as_str() {
+                        tool_name_map.insert(k, s.to_string());
+                    }
                 }
             }
+            obj.remove("_customToolNames");
+            obj.insert("model".to_string(), JsonValue::String(model.to_string()));
+            obj.insert("stream".to_string(), JsonValue::Bool(stream));
         }
-        obj.remove("_customToolNames");
-        obj.insert("model".to_string(), JsonValue::String(model.to_string()));
-        obj.insert("stream".to_string(), JsonValue::Bool(stream));
+        strip_continuity_fields(&mut translated);
     }
-    strip_continuity_fields(&mut translated);
     let req = ExecutorRequest {
         provider: provider.to_string(),
         model: model.to_string(),
@@ -859,9 +924,9 @@ mod format_checks {
             get_target_format("openai-compatible-responses-1", &JsonValue::Null),
             FORMATS::OPENAI_RESPONSES
         );
-        // Pair guard: responses->openai terdaftar (slice translator), claude->openai belum.
+        // Pair guard: responses->openai dan claude->openai terdaftar.
         init_translators();
         assert!(crate::open_sse_translator::has_request_translation(FORMATS::OPENAI_RESPONSES, FORMATS::OPENAI));
-        assert!(!crate::open_sse_translator::has_request_translation(FORMATS::CLAUDE, FORMATS::OPENAI));
+        assert!(crate::open_sse_translator::has_request_translation(FORMATS::CLAUDE, FORMATS::OPENAI));
     }
 }

@@ -85,6 +85,8 @@ pub mod concerns_thinking;
 pub mod concerns_kiro_conversation;
 #[path = "concerns/modality.rs"]
 pub mod concerns_modality;
+#[path = "concerns/prefetch.rs"]
+pub mod concerns_prefetch;
 
 pub use formats::FORMATS;
 

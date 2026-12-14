@@ -47,6 +47,10 @@ pub mod open_sse_config_kiro_constants;
 pub mod open_sse_config_media_config;
 #[path = "../open-sse/utils/sessionManager.rs"]
 pub mod open_sse_utils_session_manager;
+#[path = "../open-sse/utils/clientDetector.rs"]
+pub mod open_sse_utils_client_detector;
+#[path = "../open-sse/services/kimi.rs"]
+pub mod open_sse_services_kimi;
 #[path = "../open-sse/utils/kiroSessionReplay.rs"]
 pub mod open_sse_utils_kiro_session_replay;
 
