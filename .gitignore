@@ -2,5 +2,6 @@
 node_modules/
 package-lock.json
 crates/frontend/dist/
+crates/frontend/assets.css
 crates/frontend/target/
 target/
