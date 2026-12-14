@@ -1,7 +1,7 @@
 //! Port statis dari `usage/page.vue` + `usage/components/*.vue` + shared UsageStats/RequestLogger.
 //!
-//! ponytail: fetch/SSE asal diganti preview lokal; sort/filter/paginasi/toggle chart
-//! adalah state lokal saja (tanpa router/fetch/polling). RequestLogger digabung
+//! ponytail: logs dari request-details nyata dengan fallback preview; account hanya connectionId.
+//! Sort/filter/paginasi/toggle chart tetap state lokal saja. RequestLogger digabung
 //! lokal (tanpa polling). ProviderLimits tidak di-port: tidak dipakai usage/page.vue.
 //! ProviderTopology digabung sebagai SVG statis setara (tanpa ReactFlow pan/zoom);
 //! animasi particlenya dilewati (display statis). UsageChart/ProviderBarChart/
@@ -32,262 +32,166 @@ const TABLE_OPTIONS: &[(&str, &str)] = &[
     ("endpoint", "Usage by Endpoint"),
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ProviderStat {
-    id: &'static str,
+    id: String,
     prompt: i64,
     completion: i64,
     requests: i64,
     cost: f64,
 }
-const BY_PROVIDER: &[ProviderStat] = &[
-    ProviderStat {
-        id: "claude",
-        prompt: 3210000,
-        completion: 842000,
-        requests: 1642,
-        cost: 21.4,
-    },
-    ProviderStat {
-        id: "codex",
-        prompt: 2140000,
-        completion: 618000,
-        requests: 1187,
-        cost: 11.9,
-    },
-    ProviderStat {
-        id: "gemini",
-        prompt: 1210000,
-        completion: 402000,
-        requests: 764,
-        cost: 4.6,
-    },
-    ProviderStat {
-        id: "kiro",
-        prompt: 680000,
-        completion: 211000,
-        requests: 402,
-        cost: 2.8,
-    },
-    ProviderStat {
-        id: "qwen",
-        prompt: 390000,
-        completion: 126000,
-        requests: 238,
-        cost: 1.48,
-    },
-];
+fn preview_by_provider() -> Vec<ProviderStat> {
+    [
+        ("claude", 3210000, 842000, 1642, 21.4),
+        ("codex", 2140000, 618000, 1187, 11.9),
+        ("gemini", 1210000, 402000, 764, 4.6),
+        ("kiro", 680000, 211000, 402, 2.8),
+        ("qwen", 390000, 126000, 238, 1.48),
+    ]
+    .into_iter()
+    .map(|(id, prompt, completion, requests, cost)| ProviderStat {
+        id: id.to_string(),
+        prompt,
+        completion,
+        requests,
+        cost,
+    })
+    .collect()
+}
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ModelStat {
-    raw_model: &'static str,
-    provider: &'static str,
+    raw_model: String,
+    provider: String,
     requests: i64,
     prompt: i64,
     completion: i64,
     cached: i64,
     cost: f64,
-    last_label: &'static str,
+    last_label: String,
 }
-const BY_MODEL: &[ModelStat] = &[
-    ModelStat {
-        raw_model: "claude-sonnet-4-5",
-        provider: "claude",
-        requests: 612,
-        prompt: 1820000,
-        completion: 441000,
-        cached: 640000,
-        cost: 12.3,
-        last_label: "12m ago",
-    },
-    ModelStat {
-        raw_model: "gpt-5-codex",
-        provider: "codex",
-        requests: 489,
-        prompt: 1260000,
-        completion: 358000,
-        cached: 420000,
-        cost: 9.1,
-        last_label: "1h ago",
-    },
-    ModelStat {
-        raw_model: "gemini-2.5-pro",
-        provider: "gemini",
-        requests: 356,
-        prompt: 940000,
-        completion: 287000,
-        cached: 180000,
-        cost: 4.2,
-        last_label: "3h ago",
-    },
-    ModelStat {
-        raw_model: "deepseek-v4-flash",
-        provider: "qwen",
-        requests: 274,
-        prompt: 612000,
-        completion: 173000,
-        cached: 96000,
-        cost: 1.1,
-        last_label: "6h ago",
-    },
-    ModelStat {
-        raw_model: "claude-haiku-4-5",
-        provider: "claude",
-        requests: 198,
-        prompt: 388000,
-        completion: 118000,
-        cached: 142000,
-        cost: 0.9,
-        last_label: "9h ago",
-    },
-];
+fn preview_by_model() -> Vec<ModelStat> {
+    [
+        ("claude-sonnet-4-5", "claude", 612, 1820000, 441000, 640000, 12.3, "12m ago"),
+        ("gpt-5-codex", "codex", 489, 1260000, 358000, 420000, 9.1, "1h ago"),
+        ("gemini-2.5-pro", "gemini", 356, 940000, 287000, 180000, 4.2, "3h ago"),
+        ("deepseek-v4-flash", "qwen", 274, 612000, 173000, 96000, 1.1, "6h ago"),
+        ("claude-haiku-4-5", "claude", 198, 388000, 118000, 142000, 0.9, "9h ago"),
+    ]
+    .into_iter()
+    .map(|(raw_model, provider, requests, prompt, completion, cached, cost, last_label)| ModelStat {
+        raw_model: raw_model.to_string(),
+        provider: provider.to_string(),
+        requests,
+        prompt,
+        completion,
+        cached,
+        cost,
+        last_label: last_label.to_string(),
+    })
+    .collect()
+}
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct AccountStat {
-    account_name: &'static str,
-    raw_model: &'static str,
-    provider: &'static str,
+    account_name: String,
+    raw_model: String,
+    provider: String,
     requests: i64,
     prompt: i64,
     completion: i64,
     cached: i64,
     cost: f64,
-    last_label: &'static str,
+    last_label: String,
 }
-const BY_ACCOUNT: &[AccountStat] = &[
-    AccountStat {
-        account_name: "claude-preview@example.com",
-        raw_model: "claude-sonnet-4-5",
-        provider: "claude",
-        requests: 420,
-        prompt: 1240000,
-        completion: 301000,
-        cached: 440000,
-        cost: 8.4,
-        last_label: "12m ago",
-    },
-    AccountStat {
-        account_name: "claude-work@example.com",
-        raw_model: "claude-sonnet-4-5",
-        provider: "claude",
-        requests: 192,
-        prompt: 580000,
-        completion: 140000,
-        cached: 200000,
-        cost: 3.9,
-        last_label: "2h ago",
-    },
-    AccountStat {
-        account_name: "Codex Preview",
-        raw_model: "gpt-5-codex",
-        provider: "codex",
-        requests: 489,
-        prompt: 1260000,
-        completion: 358000,
-        cached: 420000,
-        cost: 9.1,
-        last_label: "1h ago",
-    },
-    AccountStat {
-        account_name: "Gemini Preview",
-        raw_model: "gemini-2.5-pro",
-        provider: "gemini",
-        requests: 356,
-        prompt: 940000,
-        completion: 287000,
-        cached: 180000,
-        cost: 4.2,
-        last_label: "3h ago",
-    },
-];
+fn preview_by_account() -> Vec<AccountStat> {
+    [
+        ("claude-preview@example.com", "claude-sonnet-4-5", "claude", 420, 1240000, 301000, 440000, 8.4, "12m ago"),
+        ("claude-work@example.com", "claude-sonnet-4-5", "claude", 192, 580000, 140000, 200000, 3.9, "2h ago"),
+        ("Codex Preview", "gpt-5-codex", "codex", 489, 1260000, 358000, 420000, 9.1, "1h ago"),
+        ("Gemini Preview", "gemini-2.5-pro", "gemini", 356, 940000, 287000, 180000, 4.2, "3h ago"),
+    ]
+    .into_iter()
+    .map(|(account_name, raw_model, provider, requests, prompt, completion, cached, cost, last_label)| AccountStat {
+        account_name: account_name.to_string(),
+        raw_model: raw_model.to_string(),
+        provider: provider.to_string(),
+        requests,
+        prompt,
+        completion,
+        cached,
+        cost,
+        last_label: last_label.to_string(),
+    })
+    .collect()
+}
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ApiKeyStat {
-    key_name: &'static str,
-    masked: &'static str,
-    raw_model: &'static str,
-    provider: &'static str,
+    key_name: String,
+    masked: String,
+    raw_model: String,
+    provider: String,
     requests: i64,
     prompt: i64,
     completion: i64,
     cached: i64,
     cost: f64,
-    last_label: &'static str,
+    last_label: String,
 }
-const BY_APIKEY: &[ApiKeyStat] = &[
-    ApiKeyStat {
-        key_name: "Default Key",
-        masked: "sk-9ro••0001",
-        raw_model: "claude-sonnet-4-5",
-        provider: "claude",
-        requests: 612,
-        prompt: 1820000,
-        completion: 441000,
-        cached: 640000,
-        cost: 12.3,
-        last_label: "12m ago",
-    },
-    ApiKeyStat {
-        key_name: "Production Key",
-        masked: "sk-9ro••0002",
-        raw_model: "gpt-5-codex",
-        provider: "codex",
-        requests: 489,
-        prompt: 1260000,
-        completion: 358000,
-        cached: 420000,
-        cost: 9.1,
-        last_label: "1h ago",
-    },
-];
+fn preview_by_apikey() -> Vec<ApiKeyStat> {
+    [
+        ("Default Key", "sk-9ro••0001", "claude-sonnet-4-5", "claude", 612, 1820000, 441000, 640000, 12.3, "12m ago"),
+        ("Production Key", "sk-9ro••0002", "gpt-5-codex", "codex", 489, 1260000, 358000, 420000, 9.1, "1h ago"),
+    ]
+    .into_iter()
+    .map(|(key_name, masked, raw_model, provider, requests, prompt, completion, cached, cost, last_label)| ApiKeyStat {
+        key_name: key_name.to_string(),
+        masked: masked.to_string(),
+        raw_model: raw_model.to_string(),
+        provider: provider.to_string(),
+        requests,
+        prompt,
+        completion,
+        cached,
+        cost,
+        last_label: last_label.to_string(),
+    })
+    .collect()
+}
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct EndpointStat {
-    endpoint: &'static str,
-    raw_model: &'static str,
-    provider: &'static str,
+    endpoint: String,
+    raw_model: String,
+    provider: String,
     requests: i64,
     prompt: i64,
     completion: i64,
     cached: i64,
     cost: f64,
-    last_label: &'static str,
+    last_label: String,
 }
-const BY_ENDPOINT: &[EndpointStat] = &[
-    EndpointStat {
-        endpoint: "/v1/chat/completions",
-        raw_model: "claude-sonnet-4-5",
-        provider: "claude",
-        requests: 612,
-        prompt: 1820000,
-        completion: 441000,
-        cached: 640000,
-        cost: 12.3,
-        last_label: "12m ago",
-    },
-    EndpointStat {
-        endpoint: "/v1/responses",
-        raw_model: "gpt-5-codex",
-        provider: "codex",
-        requests: 489,
-        prompt: 1260000,
-        completion: 358000,
-        cached: 420000,
-        cost: 9.1,
-        last_label: "1h ago",
-    },
-    EndpointStat {
-        endpoint: "/v1/messages",
-        raw_model: "gemini-2.5-pro",
-        provider: "gemini",
-        requests: 356,
-        prompt: 940000,
-        completion: 287000,
-        cached: 180000,
-        cost: 4.2,
-        last_label: "3h ago",
-    },
-];
+fn preview_by_endpoint() -> Vec<EndpointStat> {
+    [
+        ("/v1/chat/completions", "claude-sonnet-4-5", "claude", 612, 1820000, 441000, 640000, 12.3, "12m ago"),
+        ("/v1/responses", "gpt-5-codex", "codex", 489, 1260000, 358000, 420000, 9.1, "1h ago"),
+        ("/v1/messages", "gemini-2.5-pro", "gemini", 356, 940000, 287000, 180000, 4.2, "3h ago"),
+    ]
+    .into_iter()
+    .map(|(endpoint, raw_model, provider, requests, prompt, completion, cached, cost, last_label)| EndpointStat {
+        endpoint: endpoint.to_string(),
+        raw_model: raw_model.to_string(),
+        provider: provider.to_string(),
+        requests,
+        prompt,
+        completion,
+        cached,
+        cost,
+        last_label: last_label.to_string(),
+    })
+    .collect()
+}
 
 const PREVIEW_LOGS: &[(&str, &str, &str, &str, &str, &str, &str)] = &[
     (
@@ -352,6 +256,140 @@ fn fmt_chart_f(v: f64) -> String {
 
 fn fmt_cost4(v: f64) -> String {
     format!("${v:.4}")
+}
+
+fn stat_i64(v: &serde_json::Value, field: &str) -> i64 {
+    v.get(field).and_then(serde_json::Value::as_f64).unwrap_or(0.0) as i64
+}
+
+fn stat_f64(v: &serde_json::Value, field: &str) -> f64 {
+    v.get(field).and_then(serde_json::Value::as_f64).unwrap_or(0.0)
+}
+
+fn stat_text(v: &serde_json::Value, field: &str) -> String {
+    v.get(field).and_then(serde_json::Value::as_str).unwrap_or("").to_string()
+}
+
+fn stats_group_rows(v: &serde_json::Value, group: &str) -> Option<Vec<(String, serde_json::Value)>> {
+    let obj = v.get(group)?.as_object()?;
+    Some(obj.iter().map(|(k, value)| (k.clone(), value.clone())).collect())
+}
+
+fn by_provider_from_api(v: &serde_json::Value) -> Option<Vec<ProviderStat>> {
+    stats_group_rows(v, "byProvider").map(|rows| {
+        rows.into_iter()
+            .map(|(id, row)| ProviderStat {
+                id,
+                prompt: stat_i64(&row, "promptTokens"),
+                completion: stat_i64(&row, "completionTokens"),
+                requests: stat_i64(&row, "requests"),
+                cost: stat_f64(&row, "cost"),
+            })
+            .collect()
+    })
+}
+
+fn by_model_from_api(v: &serde_json::Value) -> Option<Vec<ModelStat>> {
+    stats_group_rows(v, "byModel").map(|rows| {
+        rows.into_iter()
+            .map(|(_key, row)| ModelStat {
+                raw_model: stat_text(&row, "rawModel"),
+                provider: stat_text(&row, "provider"),
+                requests: stat_i64(&row, "requests"),
+                prompt: stat_i64(&row, "promptTokens"),
+                completion: stat_i64(&row, "completionTokens"),
+                cached: stat_i64(&row, "cachedTokens"),
+                cost: stat_f64(&row, "cost"),
+                last_label: stat_text(&row, "lastUsed"),
+            })
+            .collect()
+    })
+}
+
+fn by_account_from_api(v: &serde_json::Value) -> Option<Vec<AccountStat>> {
+    stats_group_rows(v, "byAccount").map(|rows| {
+        rows.into_iter()
+            .map(|(_key, row)| AccountStat {
+                account_name: stat_text(&row, "accountName"),
+                raw_model: stat_text(&row, "rawModel"),
+                provider: stat_text(&row, "provider"),
+                requests: stat_i64(&row, "requests"),
+                prompt: stat_i64(&row, "promptTokens"),
+                completion: stat_i64(&row, "completionTokens"),
+                cached: stat_i64(&row, "cachedTokens"),
+                cost: stat_f64(&row, "cost"),
+                last_label: stat_text(&row, "lastUsed"),
+            })
+            .collect()
+    })
+}
+
+fn by_apikey_from_api(v: &serde_json::Value) -> Option<Vec<ApiKeyStat>> {
+    stats_group_rows(v, "byApiKey").map(|rows| {
+        rows.into_iter()
+            .map(|(_key, row)| ApiKeyStat {
+                key_name: stat_text(&row, "keyName"),
+                masked: stat_text(&row, "apiKeyMasked"),
+                raw_model: stat_text(&row, "rawModel"),
+                provider: stat_text(&row, "provider"),
+                requests: stat_i64(&row, "requests"),
+                prompt: stat_i64(&row, "promptTokens"),
+                completion: stat_i64(&row, "completionTokens"),
+                cached: stat_i64(&row, "cachedTokens"),
+                cost: stat_f64(&row, "cost"),
+                last_label: stat_text(&row, "lastUsed"),
+            })
+            .collect()
+    })
+}
+
+fn by_endpoint_from_api(v: &serde_json::Value) -> Option<Vec<EndpointStat>> {
+    stats_group_rows(v, "byEndpoint").map(|rows| {
+        rows.into_iter()
+            .map(|(_key, row)| EndpointStat {
+                endpoint: stat_text(&row, "endpoint"),
+                raw_model: stat_text(&row, "rawModel"),
+                provider: stat_text(&row, "provider"),
+                requests: stat_i64(&row, "requests"),
+                prompt: stat_i64(&row, "promptTokens"),
+                completion: stat_i64(&row, "completionTokens"),
+                cached: stat_i64(&row, "cachedTokens"),
+                cost: stat_f64(&row, "cost"),
+                last_label: stat_text(&row, "lastUsed"),
+            })
+            .collect()
+    })
+}
+
+fn recent_from_api(v: &serde_json::Value) -> Option<Vec<RecentReq>> {
+    let items = v.get("recentRequests")?.as_array()?;
+    Some(
+        items
+            .iter()
+            .map(|row| RecentReq {
+                model: stat_text(row, "model"),
+                prompt: stat_i64(row, "promptTokens"),
+                completion: stat_i64(row, "completionTokens"),
+                status: stat_text(row, "status"),
+                when: stat_text(row, "timestamp"),
+            })
+            .collect(),
+    )
+}
+
+fn chart_from_api(v: &serde_json::Value) -> Option<Vec<ChartPoint>> {
+    let items = v.as_array()?;
+    Some(
+        items
+            .iter()
+            .map(|row| ChartPoint {
+                label: stat_text(row, "label"),
+                tokens: stat_i64(row, "tokens"),
+                requests: stat_i64(row, "requests"),
+                cost: stat_f64(row, "cost"),
+            })
+            .collect(),
+    )
 }
 
 // --- OverviewCards (usage/components/OverviewCards.vue) ---
@@ -486,47 +524,34 @@ fn ProviderTopology() -> impl IntoView {
         </div>
     }
 }
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct RecentReq {
-    model: &'static str,
+    model: String,
     prompt: i64,
     completion: i64,
-    status: &'static str,
-    when: &'static str,
+    status: String,
+    when: String,
 }
-const RECENT: &[RecentReq] = &[
-    RecentReq {
-        model: "claude-sonnet-4-5",
-        prompt: 18432,
-        completion: 2048,
-        status: "success",
-        when: "6m ago",
-    },
-    RecentReq {
-        model: "gpt-5-codex",
-        prompt: 9120,
-        completion: 1344,
-        status: "success",
-        when: "24m ago",
-    },
-    RecentReq {
-        model: "gemini-2.5-pro",
-        prompt: 5120,
-        completion: 0,
-        status: "error",
-        when: "1h ago",
-    },
-    RecentReq {
-        model: "deepseek-v4-flash",
-        prompt: 6340,
-        completion: 812,
-        status: "success",
-        when: "2h ago",
-    },
-];
+fn preview_recent() -> Vec<RecentReq> {
+    [
+        ("claude-sonnet-4-5", 18432, 2048, "success", "6m ago"),
+        ("gpt-5-codex", 9120, 1344, "success", "24m ago"),
+        ("gemini-2.5-pro", 5120, 0, "error", "1h ago"),
+        ("deepseek-v4-flash", 6340, 812, "success", "2h ago"),
+    ]
+    .into_iter()
+    .map(|(model, prompt, completion, status, when)| RecentReq {
+        model: model.to_string(),
+        prompt,
+        completion,
+        status: status.to_string(),
+        when: when.to_string(),
+    })
+    .collect()
+}
 
 #[component]
-fn RecentRequests() -> impl IntoView {
+fn RecentRequests(#[prop(into)] recent: Signal<Vec<RecentReq>>) -> impl IntoView {
     view! {
         <Card pad=Pad::Sm class="flex min-w-0 flex-col overflow-hidden">
             <div style="height:480px" class="flex min-w-0 flex-col">
@@ -544,18 +569,19 @@ fn RecentRequests() -> impl IntoView {
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-border/50">
-                            {RECENT.iter().map(|r| view! {
+                            {move || recent.get().into_iter().map(|r| {
+                                view! {
                                 <tr class="transition-colors hover:bg-surface-2">
                                     <td class="py-1.5"><span class=format!("block h-1.5 w-1.5 rounded-full {}", if r.status == "success" { "bg-success" } else { "bg-error" }) /></td>
-                                    <td class="max-w-[120px] truncate py-1.5 font-mono" title=r.model>{r.model}</td>
+                                    <td class="max-w-[120px] truncate py-1.5 font-mono" title=r.model.clone()>{r.model.clone()}</td>
                                     <td class="whitespace-nowrap py-1.5 text-right">
                                         <span class="text-primary">{format!("{}↑", fmt_int(r.prompt))}</span>" "
                                         <span class="text-success">{format!("{}↓", fmt_int(r.completion))}</span>
                                     </td>
                                     // ponytail: TimeAgo asal interval tiap detik; di sini teks statis dari preview (tanpa timer).
-                                    <td class="whitespace-nowrap py-1.5 text-right text-text-muted">{r.when}</td>
+                                    <td class="whitespace-nowrap py-1.5 text-right text-text-muted">{r.when.clone()}</td>
                                 </tr>
-                            }).collect_view()}
+                            }}).collect_view()}
                         </tbody>
                     </table>
                 </div>
@@ -565,90 +591,40 @@ fn RecentRequests() -> impl IntoView {
 }
 
 // --- UsageChart (SVG area) ---
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ChartPoint {
-    label: &'static str,
+    label: String,
     tokens: i64,
     requests: i64,
     cost: f64,
 }
-const CHART_DATA: &[ChartPoint] = &[
-    ChartPoint {
-        label: "00:00",
-        tokens: 184000,
-        requests: 96,
-        cost: 0.42,
-    },
-    ChartPoint {
-        label: "02:00",
-        tokens: 132000,
-        requests: 71,
-        cost: 0.31,
-    },
-    ChartPoint {
-        label: "04:00",
-        tokens: 98000,
-        requests: 54,
-        cost: 0.23,
-    },
-    ChartPoint {
-        label: "06:00",
-        tokens: 156000,
-        requests: 83,
-        cost: 0.36,
-    },
-    ChartPoint {
-        label: "08:00",
-        tokens: 342000,
-        requests: 178,
-        cost: 0.79,
-    },
-    ChartPoint {
-        label: "10:00",
-        tokens: 518000,
-        requests: 264,
-        cost: 1.18,
-    },
-    ChartPoint {
-        label: "12:00",
-        tokens: 476000,
-        requests: 241,
-        cost: 1.09,
-    },
-    ChartPoint {
-        label: "14:00",
-        tokens: 559000,
-        requests: 289,
-        cost: 1.27,
-    },
-    ChartPoint {
-        label: "16:00",
-        tokens: 623000,
-        requests: 317,
-        cost: 1.41,
-    },
-    ChartPoint {
-        label: "18:00",
-        tokens: 498000,
-        requests: 255,
-        cost: 1.13,
-    },
-    ChartPoint {
-        label: "20:00",
-        tokens: 387000,
-        requests: 197,
-        cost: 0.88,
-    },
-    ChartPoint {
-        label: "22:00",
-        tokens: 264000,
-        requests: 139,
-        cost: 0.61,
-    },
-];
+fn preview_chart() -> Vec<ChartPoint> {
+    [
+        ("00:00", 184000, 96, 0.42),
+        ("02:00", 132000, 71, 0.31),
+        ("04:00", 98000, 54, 0.23),
+        ("06:00", 156000, 83, 0.36),
+        ("08:00", 342000, 178, 0.79),
+        ("10:00", 518000, 264, 1.18),
+        ("12:00", 476000, 241, 1.09),
+        ("14:00", 559000, 289, 1.27),
+        ("16:00", 623000, 317, 1.41),
+        ("18:00", 498000, 255, 1.13),
+        ("20:00", 387000, 197, 0.88),
+        ("22:00", 264000, 139, 0.61),
+    ]
+    .into_iter()
+    .map(|(label, tokens, requests, cost)| ChartPoint {
+        label: label.to_string(),
+        tokens,
+        requests,
+        cost,
+    })
+    .collect()
+}
 
 #[component]
-fn UsageChart() -> impl IntoView {
+fn UsageChart(#[prop(into)] chart: Signal<Vec<ChartPoint>>) -> impl IntoView {
     let (view_mode, set_view_mode) = signal("tokens".to_string());
     // ponytail: hover SVG asal memakai ref indeks; diganti signal lokal (title attr tetap memberi info tanpa hover).
     let (hover, set_hover) = signal(-1i64);
@@ -667,25 +643,28 @@ fn UsageChart() -> impl IntoView {
     let (w, h, pl, pr, pt, pb) = (720.0f64, 220.0f64, 52.0f64, 8.0f64, 8.0f64, 24.0f64);
     let max_v = Signal::derive(move || {
         let key = cfg.get().0;
-        CHART_DATA
+        chart
+            .get()
             .iter()
             .map(|p| val_of(p, key))
             .fold(1.0f64, f64::max)
     });
-    let x_at = move |i: usize| -> f64 {
-        if CHART_DATA.len() <= 1 {
+    let x_at = move |i: usize, n: usize| -> f64 {
+        if n <= 1 {
             pl
         } else {
-            pl + (i as f64 * (w - pl - pr)) / ((CHART_DATA.len() - 1) as f64)
+            pl + (i as f64 * (w - pl - pr)) / ((n - 1) as f64)
         }
     };
     let y_at = move |v: f64| -> f64 { pt + (1.0 - v / max_v.get()) * (h - pt - pb) };
     let line_path = Signal::derive(move || {
         let key = cfg.get().0;
-        let pts: Vec<String> = CHART_DATA
+        let points = chart.get();
+        let n = points.len();
+        let pts: Vec<String> = points
             .iter()
             .enumerate()
-            .map(|(i, p)| format!("{:.1},{:.1}", x_at(i), y_at(val_of(p, key))))
+            .map(|(i, p)| format!("{:.1},{:.1}", x_at(i, n), y_at(val_of(p, key))))
             .collect();
         if pts.is_empty() {
             String::new()
@@ -698,9 +677,10 @@ fn UsageChart() -> impl IntoView {
         if lp.is_empty() {
             String::new()
         } else {
+            let n = chart.get().len();
             format!(
                 "{lp} L{:.1},{} L{pl},{} Z",
-                x_at(CHART_DATA.len() - 1),
+                x_at(n.saturating_sub(1), n),
                 h - pb,
                 h - pb
             )
@@ -747,23 +727,31 @@ fn UsageChart() -> impl IntoView {
                     }).collect_view()}
                     <path d=move || area_path.get() fill=move || format!("url(#usage-{})", cfg.get().2) stroke="none" />
                     <path d=move || line_path.get() fill="none" stroke=move || cfg.get().1 stroke-width="2" />
-                    {CHART_DATA.iter().enumerate().map(|(i, p)| view! {
+                    {move || {
+                        let points = chart.get();
+                        let n = points.len();
+                        points.into_iter().enumerate().map(|(i, p)| view! {
                         <g>
-                            <rect x=(x_at(i) - 10.0) y=pt width="20" height=(h - pt - pb) fill="transparent" on:mouseenter=move |_| set_hover.set(i as i64)>
-                                <title>{format!("{}: {} {}", p.label, fmt_v(val_of(p, cfg.get().0)), label_of())}</title>
+                            <rect x=(x_at(i, n) - 10.0) y=pt width="20" height=(h - pt - pb) fill="transparent" on:mouseenter=move |_| set_hover.set(i as i64)>
+                                <title>{format!("{}: {} {}", p.label, fmt_v(val_of(&p, cfg.get().0)), label_of())}</title>
                             </rect>
                         </g>
-                    }).collect_view()}
-                    {CHART_DATA.iter().enumerate().filter(|(i, _)| i % 2 == 0 || *i == CHART_DATA.len() - 1).map(|(i, p)| view! {
-                        <text x=x_at(i) y=(h - 6.0) text-anchor="middle" font-size="10" fill="currentColor" fill-opacity="0.5">{p.label}</text>
-                    }).collect_view()}
+                        }).collect_view()
+                    }}
+                    {move || {
+                        let points = chart.get();
+                        let n = points.len();
+                        points.into_iter().enumerate().filter(|(i, _)| i % 2 == 0 || *i == n.saturating_sub(1)).map(|(i, p)| view! {
+                        <text x=x_at(i, n) y=(h - 6.0) text-anchor="middle" font-size="10" fill="currentColor" fill-opacity="0.5">{p.label.clone()}</text>
+                        }).collect_view()
+                    }}
                 </svg>
                 <Show when=move || { hover.get() >= 0 }>
                     <div class="pointer-events-none absolute top-1 z-10 rounded-xl border px-2.5 py-1.5 text-xs shadow-lg"
-                        style=move || format!("left:{}%;background-color:var(--color-surface);border-color:var(--color-border);color:var(--color-text-main)", (x_at(hover.get().max(0) as usize) / w * 100.0 - 6.0).clamp(2.0, 88.0))>
-                        <span class="font-medium">{move || CHART_DATA.get(hover.get() as usize).map(|p| p.label).unwrap_or("")}</span>
+                        style=move || format!("left:{}%;background-color:var(--color-surface);border-color:var(--color-border);color:var(--color-text-main)", (x_at(hover.get().max(0) as usize, chart.get().len()) / w * 100.0 - 6.0).clamp(2.0, 88.0))>
+                        <span class="font-medium">{move || chart.get().get(hover.get() as usize).map(|p| p.label.clone()).unwrap_or_default()}</span>
                         <span class="text-text-muted">{move || format!(" · {}: ", label_of())}</span>
-                        <span class="tabular-nums font-semibold">{move || CHART_DATA.get(hover.get() as usize).map(|p| fmt_v(val_of(p, cfg.get().0))).unwrap_or_default()}</span>
+                        <span class="tabular-nums font-semibold">{move || chart.get().get(hover.get() as usize).map(|p| fmt_v(val_of(p, cfg.get().0))).unwrap_or_default()}</span>
                     </div>
                 </Show>
             </div>
@@ -773,11 +761,12 @@ fn UsageChart() -> impl IntoView {
 
 // --- ProviderBarChart ---
 #[component]
-fn ProviderBarChart() -> impl IntoView {
+fn ProviderBarChart(#[prop(into)] providers: Signal<Vec<ProviderStat>>) -> impl IntoView {
     let (view_mode, set_view_mode) = signal("tokens".to_string());
     let (hover, set_hover) = signal(-1i64);
     let idx_of = |id: &str| -> f64 {
-        BY_PROVIDER
+        providers
+            .get_untracked()
             .iter()
             .position(|p| p.id == id)
             .map(|i| i as f64)
@@ -786,11 +775,12 @@ fn ProviderBarChart() -> impl IntoView {
     let _ = idx_of;
     let data = Signal::derive(move || {
         let mode_tokens = view_mode.get() == "tokens";
-        let mut rows: Vec<(&str, i64)> = BY_PROVIDER
+        let mut rows: Vec<(String, i64)> = providers
+            .get()
             .iter()
             .map(|p| {
                 (
-                    p.id,
+                    p.id.clone(),
                     if mode_tokens {
                         p.prompt + p.completion
                     } else {
@@ -865,7 +855,7 @@ fn ProviderBarChart() -> impl IntoView {
                     </svg>
                     <Show when=move || { hover.get() >= 0 }>
                         <div class="pointer-events-none absolute top-1 right-2 z-10 rounded-xl border px-2.5 py-1.5 text-xs shadow-lg" style="background-color:var(--color-surface);border-color:var(--color-border);color:var(--color-text-main)">
-                            <span class="font-medium">{move || data.get().get(hover.get() as usize).map(|d| d.0).unwrap_or("")}</span>
+                            <span class="font-medium">{move || data.get().get(hover.get() as usize).map(|d| d.0.clone()).unwrap_or_default()}</span>
                             <span class="text-text-muted">{move || format!(" · {}: ", lbl())}</span>
                             <span class="tabular-nums font-semibold">{move || data.get().get(hover.get() as usize).map(|d| fmtv(d.1)).unwrap_or_default()}</span>
                         </div>
@@ -878,7 +868,7 @@ fn ProviderBarChart() -> impl IntoView {
 
 // --- TopModelsChart ---
 #[component]
-fn TopModelsChart() -> impl IntoView {
+fn TopModelsChart(#[prop(into)] models: Signal<Vec<ModelStat>>) -> impl IntoView {
     let (view_mode, set_view_mode) = signal("tokens".to_string());
     let (hover, set_hover) = signal(-1i64);
     const COLORS: &[&str] = &["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6"];
@@ -892,11 +882,12 @@ fn TopModelsChart() -> impl IntoView {
     };
     let data = Signal::derive(move || {
         let mode_tokens = view_mode.get() == "tokens";
-        let mut rows: Vec<(String, i64)> = BY_MODEL
+        let mut rows: Vec<(String, i64)> = models
+            .get()
             .iter()
             .map(|m| {
                 (
-                    trunc(m.raw_model),
+                    trunc(&m.raw_model),
                     if mode_tokens {
                         m.prompt + m.completion
                     } else {
@@ -1075,6 +1066,10 @@ fn UsageTableView(
     #[prop(into)] view_mode: Signal<String>,
     #[prop(into)] sort_by: Signal<String>,
     #[prop(into)] sort_order: Signal<String>,
+    #[prop(into)] by_model: Signal<Vec<ModelStat>>,
+    #[prop(into)] by_account: Signal<Vec<AccountStat>>,
+    #[prop(into)] by_apikey: Signal<Vec<ApiKeyStat>>,
+    #[prop(into)] by_endpoint: Signal<Vec<EndpointStat>>,
     #[prop(optional)] on_sort: Option<Callback<String>>,
 ) -> impl IntoView {
     let (expanded, set_expanded) = signal(Vec::<String>::new());
@@ -1163,18 +1158,19 @@ fn UsageTableView(
         };
         match view.as_str() {
             "account" => {
-                let rows: Vec<RowItem> = BY_ACCOUNT
+                let rows: Vec<RowItem> = by_account
+                    .get()
                     .iter()
                     .map(|a| {
                         make_row(
-                            vec![a.account_name.to_string(), a.raw_model.to_string()],
-                            a.provider,
+                            vec![a.account_name.clone(), a.raw_model.clone()],
+                            &a.provider,
                             a.requests,
                             a.prompt,
                             a.cached,
                             a.completion,
                             a.cost,
-                            a.last_label,
+                            &a.last_label,
                         )
                     })
                     .collect();
@@ -1183,22 +1179,23 @@ fn UsageTableView(
                 })
             }
             "apiKey" => {
-                let rows: Vec<RowItem> = BY_APIKEY
+                let rows: Vec<RowItem> = by_apikey
+                    .get()
                     .iter()
                     .map(|a| {
                         make_row(
                             vec![
                                 format!("{} ({})", a.key_name, a.masked),
-                                a.masked.to_string(),
-                                a.raw_model.to_string(),
+                                a.masked.clone(),
+                                a.raw_model.clone(),
                             ],
-                            a.provider,
+                            &a.provider,
                             a.requests,
                             a.prompt,
                             a.cached,
                             a.completion,
                             a.cost,
-                            a.last_label,
+                            &a.last_label,
                         )
                     })
                     .collect();
@@ -1207,18 +1204,19 @@ fn UsageTableView(
                 })
             }
             "endpoint" => {
-                let rows: Vec<RowItem> = BY_ENDPOINT
+                let rows: Vec<RowItem> = by_endpoint
+                    .get()
                     .iter()
                     .map(|a| {
                         make_row(
-                            vec![a.endpoint.to_string(), a.raw_model.to_string()],
-                            a.provider,
+                            vec![a.endpoint.clone(), a.raw_model.clone()],
+                            &a.provider,
                             a.requests,
                             a.prompt,
                             a.cached,
                             a.completion,
                             a.cost,
-                            a.last_label,
+                            &a.last_label,
                         )
                     })
                     .collect();
@@ -1227,18 +1225,19 @@ fn UsageTableView(
                 })
             }
             _ => {
-                let rows: Vec<RowItem> = BY_MODEL
+                let rows: Vec<RowItem> = by_model
+                    .get()
                     .iter()
                     .map(|m| {
                         make_row(
-                            vec![m.raw_model.to_string()],
-                            m.provider,
+                            vec![m.raw_model.clone()],
+                            &m.provider,
                             m.requests,
                             m.prompt,
                             m.cached,
                             m.completion,
                             m.cost,
-                            m.last_label,
+                            &m.last_label,
                         )
                     })
                     .collect();
@@ -1397,16 +1396,95 @@ fn UsageTableView(
     }
 }
 
-// --- RequestLogger (tab logs; tanpa polling) ---
+#[derive(Clone)]
+struct LogRow {
+    datetime: String,
+    model: String,
+    provider: String,
+    account: String,
+    in_: String,
+    out: String,
+    status: String,
+}
+
+fn preview_logs() -> Vec<LogRow> {
+    PREVIEW_LOGS
+        .iter()
+        .map(|l| LogRow {
+            datetime: l.0.to_string(),
+            model: l.1.to_string(),
+            provider: l.2.to_string(),
+            account: l.3.to_string(),
+            in_: l.4.to_string(),
+            out: l.5.to_string(),
+            status: l.6.to_string(),
+        })
+        .collect()
+}
+
+fn log_row_from_detail(d: &Detail) -> LogRow {
+    let datetime = if d.ts.is_empty() {
+        String::new()
+    } else {
+        let replaced = d.ts.replace('T', " ");
+        if replaced.chars().count() >= 19 {
+            replaced.chars().take(19).collect()
+        } else {
+            replaced
+        }
+    };
+    let status = match d.status.as_str() {
+        "success" => "OK".to_string(),
+        "error" => "FAILED".to_string(),
+        other => other.to_string(),
+    };
+    LogRow {
+        datetime,
+        model: d.model.clone(),
+        provider: d.provider.clone(),
+        account: d.connection_id.clone(),
+        in_: d.prompt.to_string(),
+        out: d.completion.to_string(),
+        status,
+    }
+}
+
+// --- RequestLogger (tab logs; dari request-details nyata, account hanya connectionId) ---
 #[component]
 fn RequestLoggerView() -> impl IntoView {
     let (auto_refresh, set_auto_refresh) = signal(true);
+    let (log_rows, set_log_rows) = signal(preview_logs());
+    // ponytail: logs dimuat sekali dari request-details nyata; gagal pertahankan preview.
+    let logs_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if logs_fired.get_untracked() {
+            return;
+        }
+        logs_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/api/usage/request-details?page=1&pageSize=50").await {
+                if let Some(list) = v
+                    .get("details")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(detail_from_api)
+                            .map(|d| log_row_from_detail(&d))
+                            .collect::<Vec<_>>()
+                    })
+                {
+                    set_log_rows.set(list);
+                }
+            }
+        });
+    });
     view! {
         <div class="flex flex-col gap-4">
             <div class="flex items-center justify-between">
                 <h2 class="text-xl font-semibold">"Request Logs"</h2>
                 <div class="flex items-center gap-2">
-                    // ponytail: tanpa polling; toggle hanya state lokal, tidak memicu jaringan.
+                    // ponytail: tanpa polling nyata; gloo-timers tidak terinstal, toggle hanya state lokal.
                     <ToggleBtn checked=auto_refresh small=true label="Auto Refresh (3s)".to_string() on_change=Callback::new(move |v: bool| set_auto_refresh.set(v)) />
                 </div>
             </div>
@@ -1425,15 +1503,15 @@ fn RequestLoggerView() -> impl IntoView {
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-border/50">
-                            {PREVIEW_LOGS.iter().map(|l| view! {
+                            {move || log_rows.get().into_iter().map(|l| view! {
                                 <tr class="hover:bg-primary/5 transition-colors">
-                                    <td class="px-3 py-1.5 border-r border-border text-text-muted">{l.0}</td>
-                                    <td class="px-3 py-1.5 border-r border-border font-medium">{l.1}</td>
-                                    <td class="px-3 py-1.5 border-r border-border"><span class="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-[10px] uppercase font-bold">{l.2}</span></td>
-                                    <td class="px-3 py-1.5 border-r border-border truncate max-w-[150px]" title=l.3>{l.3}</td>
-                                    <td class="px-3 py-1.5 border-r border-border text-right text-primary">{l.4}</td>
-                                    <td class="px-3 py-1.5 border-r border-border text-right text-success">{l.5}</td>
-                                    <td class=format!("px-3 py-1.5 font-bold {}", if l.6.contains("OK") { "text-success" } else if l.6.contains("FAILED") { "text-error" } else { "text-primary animate-pulse" })>{l.6}</td>
+                                    <td class="px-3 py-1.5 border-r border-border text-text-muted">{l.datetime.clone()}</td>
+                                    <td class="px-3 py-1.5 border-r border-border font-medium">{l.model.clone()}</td>
+                                    <td class="px-3 py-1.5 border-r border-border"><span class="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-[10px] uppercase font-bold">{l.provider.clone()}</span></td>
+                                    <td class="px-3 py-1.5 border-r border-border truncate max-w-[150px]" title=l.account.clone()>{l.account.clone()}</td>
+                                    <td class="px-3 py-1.5 border-r border-border text-right text-primary">{l.in_.clone()}</td>
+                                    <td class="px-3 py-1.5 border-r border-border text-right text-success">{l.out.clone()}</td>
+                                    <td class=format!("px-3 py-1.5 font-bold {}", if l.status.contains("OK") { "text-success" } else if l.status.contains("FAILED") { "text-error" } else { "text-primary animate-pulse" })>{l.status.clone()}</td>
                                 </tr>
                             }).collect_view()}
                         </tbody>
@@ -1481,13 +1559,13 @@ fn DrawerView(
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Detail {
-    id: &'static str,
-    ts: &'static str,
-    model: &'static str,
-    provider: &'static str,
-    status: &'static str,
+    id: String,
+    ts: String,
+    model: String,
+    provider: String,
+    status: String,
     prompt: i64,
     completion: i64,
     cached: i64,
@@ -1495,17 +1573,51 @@ struct Detail {
     ttft: i64,
     total: i64,
     pxpipe_applied: Option<bool>,
-    px_reason: &'static str,
-    px_detail: &'static str,
+    px_reason: String,
+    px_detail: String,
+    connection_id: String,
 }
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const DETAILS: &[Detail] = &[
+fn tok_i64(v: &serde_json::Value, fields: &[&str]) -> i64 {
+    // ponytail: semantik || Vue (tokenDisplay) — field berikutnya hanya bila sebelumnya 0/absen.
+    fields
+        .iter()
+        .filter_map(|f| v.get(*f).and_then(serde_json::Value::as_i64))
+        .find(|x| *x != 0)
+        .unwrap_or(0)
+}
+fn detail_from_api(v: &serde_json::Value) -> Option<Detail> {
+    let tokens = v.get("tokens").cloned().unwrap_or(serde_json::json!({}));
+    let latency = v.get("latency").cloned().unwrap_or(serde_json::json!({}));
+    let px = v.get("pxpipe").cloned().unwrap_or(serde_json::Value::Null);
+    let prompt_raw = tok_i64(&tokens, &["prompt_tokens", "input_tokens"]);
+    let cached = tok_i64(&tokens, &["cached_tokens", "cache_read_input_tokens"]);
+    Some(Detail {
+        id: stat_text(v, "id"),
+        ts: stat_text(v, "timestamp"),
+        model: stat_text(v, "model"),
+        provider: stat_text(v, "provider"),
+        status: stat_text(v, "status"),
+        prompt: prompt_raw.max(cached),
+        completion: tok_i64(&tokens, &["completion_tokens", "output_tokens"]),
+        cached,
+        cache_creation: tok_i64(&tokens, &["cache_creation_input_tokens"]),
+        ttft: tok_i64(&latency, &["ttft"]),
+        total: tok_i64(&latency, &["total"]),
+        pxpipe_applied: px.get("applied").and_then(serde_json::Value::as_bool),
+        px_reason: stat_text(&px, "reason"),
+        px_detail: stat_text(&px, "detail"),
+        connection_id: stat_text(v, "connectionId"),
+    })
+}
+// ponytail: preview lokal tampil selama loading; diganti GET /api/usage/request-details bila sukses.
+fn preview_details() -> Vec<Detail> {
+    vec![
     Detail {
-        id: "preview-req-001",
-        ts: "2026-12-14T10:24:31.000Z",
-        model: "claude-sonnet-4-5",
-        provider: "claude",
-        status: "success",
+        id: "preview-req-001".to_string(),
+        ts: "2026-12-14T10:24:31.000Z".to_string(),
+        model: "claude-sonnet-4-5".to_string(),
+        provider: "claude".to_string(),
+        status: "success".to_string(),
         prompt: 18432,
         completion: 2048,
         cached: 9216,
@@ -1513,15 +1625,16 @@ const DETAILS: &[Detail] = &[
         ttft: 412,
         total: 2860,
         pxpipe_applied: None,
-        px_reason: "",
-        px_detail: "",
+        px_reason: String::new(),
+        px_detail: String::new(),
+        connection_id: String::new(),
     },
     Detail {
-        id: "preview-req-002",
-        ts: "2026-12-14T10:21:07.000Z",
-        model: "gpt-5-codex",
-        provider: "codex",
-        status: "success",
+        id: "preview-req-002".to_string(),
+        ts: "2026-12-14T10:21:07.000Z".to_string(),
+        model: "gpt-5-codex".to_string(),
+        provider: "codex".to_string(),
+        status: "success".to_string(),
         prompt: 9120,
         completion: 1344,
         cached: 4096,
@@ -1529,15 +1642,16 @@ const DETAILS: &[Detail] = &[
         ttft: 288,
         total: 1915,
         pxpipe_applied: None,
-        px_reason: "",
-        px_detail: "",
+        px_reason: String::new(),
+        px_detail: String::new(),
+        connection_id: String::new(),
     },
     Detail {
-        id: "preview-req-003",
-        ts: "2026-12-14T10:18:44.000Z",
-        model: "gemini-2.5-pro",
-        provider: "gemini",
-        status: "error",
+        id: "preview-req-003".to_string(),
+        ts: "2026-12-14T10:18:44.000Z".to_string(),
+        model: "gemini-2.5-pro".to_string(),
+        provider: "gemini".to_string(),
+        status: "error".to_string(),
         prompt: 5120,
         completion: 0,
         cached: 0,
@@ -1545,15 +1659,16 @@ const DETAILS: &[Detail] = &[
         ttft: 0,
         total: 1240,
         pxpipe_applied: Some(false),
-        px_reason: "no_image",
-        px_detail: "No images in request",
+        px_reason: "no_image".to_string(),
+        px_detail: "No images in request".to_string(),
+        connection_id: String::new(),
     },
     Detail {
-        id: "preview-req-004",
-        ts: "2026-12-14T10:15:02.000Z",
-        model: "claude-sonnet-4-5",
-        provider: "claude",
-        status: "success",
+        id: "preview-req-004".to_string(),
+        ts: "2026-12-14T10:15:02.000Z".to_string(),
+        model: "claude-sonnet-4-5".to_string(),
+        provider: "claude".to_string(),
+        status: "success".to_string(),
         prompt: 24576,
         completion: 3102,
         cached: 12288,
@@ -1561,23 +1676,47 @@ const DETAILS: &[Detail] = &[
         ttft: 505,
         total: 3420,
         pxpipe_applied: Some(true),
-        px_reason: "",
-        px_detail: "",
+        px_reason: String::new(),
+        px_detail: String::new(),
+        connection_id: String::new(),
     },
-];
-const DETAIL_PROVIDERS: &[(&str, &str)] = &[
-    ("claude", "Claude"),
-    ("codex", "Codex"),
-    ("gemini", "Gemini"),
-    ("kiro", "Kiro"),
-];
+    ]
+}
 
-fn provider_name(id: &str) -> &str {
-    DETAIL_PROVIDERS
+fn preview_detail_providers() -> Vec<(String, String)> {
+    [
+        ("claude", "Claude"),
+        ("codex", "Codex"),
+        ("gemini", "Gemini"),
+        ("kiro", "Kiro"),
+    ]
+    .into_iter()
+    .map(|(id, name)| (id.to_string(), name.to_string()))
+    .collect()
+}
+
+fn detail_providers_from_api(v: &serde_json::Value) -> Option<Vec<(String, String)>> {
+    let items = v.as_array()?;
+    fn as_pair(item: &serde_json::Value) -> Option<(String, String)> {
+        if let Some(s) = item.as_str() {
+            return Some((s.to_string(), s.to_string()));
+        }
+        let obj = item.as_object()?;
+        let id = obj.get("id").and_then(serde_json::Value::as_str)?;
+        let name = obj
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(id);
+        Some((id.to_string(), name.to_string()))
+    }
+    Some(items.iter().filter_map(as_pair).collect())
+}
+fn provider_name(providers: &[(String, String)], id: &str) -> String {
+    providers
         .iter()
-        .find(|(k, _)| *k == id)
-        .map(|(_, n)| *n)
-        .unwrap_or(id)
+        .find(|(k, _)| k == id)
+        .map(|(_, n)| n.clone())
+        .unwrap_or_else(|| id.to_string())
 }
 
 #[component]
@@ -1617,22 +1756,64 @@ fn RequestDetailsTab() -> impl IntoView {
     let (sec_prov_req, set_sec_prov_req) = signal(false);
     let (sec_prov_resp, set_sec_prov_resp) = signal(false);
     let (sec_client_resp, set_sec_client_resp) = signal(true);
+    let (details, set_details) = signal(preview_details());
+    let (providers, set_providers) = signal(preview_detail_providers());
+    let (server_total, set_server_total) = signal(-1i64);
+    let (server_total_pages, set_server_total_pages) = signal(-1i64);
+    // ponytail: Details dimuat sekali saat tab dibuka; pagination server menyusul hanya bila terbaca.
+    let details_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if details_fired.get_untracked() {
+            return;
+        }
+        details_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/api/usage/providers").await {
+                if let Some(list) = detail_providers_from_api(&v) {
+                    set_providers.set(list);
+                }
+            }
+            let path = format!(
+                "/api/usage/request-details?page={}&pageSize={}",
+                page.get_untracked(),
+                page_size.get_untracked()
+            );
+            if let Ok(v) = crate::api::get_json(&path).await {
+                if let Some(list) = v
+                    .get("details")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|items| items.iter().filter_map(detail_from_api).collect::<Vec<_>>())
+                {
+                    set_details.set(list);
+                }
+                if let Some(pg) = v.get("pagination") {
+                    if let (Some(t), Some(tp)) = (
+                        pg.get("totalItems").and_then(serde_json::Value::as_i64),
+                        pg.get("totalPages").and_then(serde_json::Value::as_i64),
+                    ) {
+                        set_server_total.set(t);
+                        set_server_total_pages.set(tp.max(1));
+                    }
+                }
+            }
+        });
+    });
 
     let filtered = Signal::derive(move || -> Vec<Detail> {
         let pf = provider_filter.get();
         let sd = start_date.get();
         let ed = end_date.get();
-        DETAILS
-            .iter()
-            .copied()
+        details
+            .get()
+            .into_iter()
             .filter(|d| {
                 if !pf.is_empty() && d.provider != pf {
                     return false;
                 }
-                if !sd.is_empty() && d.ts < sd.as_str() {
+                if !sd.is_empty() && d.ts.as_str() < sd.as_str() {
                     return false;
                 }
-                if !ed.is_empty() && d.ts > ed.as_str() {
+                if !ed.is_empty() && d.ts.as_str() > ed.as_str() {
                     return false;
                 }
                 true
@@ -1645,19 +1826,31 @@ fn RequestDetailsTab() -> impl IntoView {
             || !end_date.get().is_empty()
     });
     let total_pages = Signal::derive(move || {
-        ((filtered.get().len() as i64) + page_size.get() - 1).max(1) / page_size.get().max(1)
+        let sp = server_total_pages.get();
+        if sp >= 1 {
+            sp
+        } else {
+            ((filtered.get().len() as i64) + page_size.get() - 1).max(1) / page_size.get().max(1)
+        }
     });
-    let paged = Signal::derive(move || {
-        let start = (((page.get() - 1) * page_size.get()).max(0)) as usize;
-        let list = filtered.get();
-        list.iter()
-            .skip(start)
-            .take(page_size.get().max(1) as usize)
-            .copied()
-            .collect::<Vec<_>>()
+    let paged = Signal::derive(move || -> Vec<Detail> {
+        if server_total.get() >= 0 {
+            filtered.get()
+        } else {
+            let start = (((page.get() - 1) * page_size.get()).max(0)) as usize;
+            let list = filtered.get();
+            list.into_iter()
+                .skip(start)
+                .take(page_size.get().max(1) as usize)
+                .collect::<Vec<_>>()
+        }
     });
-    let selected =
-        Signal::derive(move || DETAILS.iter().find(|d| d.id == selected_id.get()).copied());
+    let selected = Signal::derive(move || {
+        details
+            .get()
+            .into_iter()
+            .find(|d| d.id == selected_id.get())
+    });
 
     view! {
         <div class="flex min-w-0 flex-col gap-6">
@@ -1669,7 +1862,7 @@ fn RequestDetailsTab() -> impl IntoView {
                             prop:value=move || provider_filter.get()
                             on:change=move |ev| { set_provider_filter.set(event_target_value(&ev)); set_page.set(1); }>
                             <option value="">"All Providers"</option>
-                            {DETAIL_PROVIDERS.iter().map(|(id, name)| view! { <option value=*id>{*name}</option> }).collect_view()}
+                            {move || providers.get().into_iter().map(|(id, name)| view! { <option value=id.clone()>{name.clone()}</option> }).collect_view()}
                         </select>
                     </div>
                     <div class="flex min-w-0 flex-col gap-2">
@@ -1708,25 +1901,37 @@ fn RequestDetailsTab() -> impl IntoView {
                         <tbody>
                             {move || if paged.get().is_empty() { view! {
                                 <tr><td colspan="9" class="p-8 text-center text-text-muted">"No request details found"</td></tr>
-                            }.into_any() } else { paged.get().into_iter().map(|d| view! {
+                            }.into_any() } else { paged.get().into_iter().map(|d| {
+                                let ts = d.ts.clone();
+                                let model = d.model.clone();
+                                let prov_name = provider_name(&providers.get(), &d.provider);
+                                let prompt = d.prompt;
+                                let cached = d.cached;
+                                let cache_creation = d.cache_creation;
+                                let completion = d.completion;
+                                let ttft = d.ttft;
+                                let total = d.total;
+                                let did = d.id.clone();
+                                view! {
                                 <tr class="border-b border-black/5 transition-colors last:border-b-0 hover:bg-black/[0.02] dark:border-white/5 dark:hover:bg-white/[0.02]">
-                                    <td class="whitespace-nowrap p-4 text-sm text-text-main">{d.ts}</td>
-                                    <td class="max-w-[260px] truncate p-4 font-mono text-sm text-text-main">{d.model}</td>
-                                    <td class="max-w-[180px] truncate p-4 text-sm text-text-main"><span class="font-medium">{provider_name(d.provider)}</span></td>
-                                    <td class="p-4 text-right font-mono text-sm text-text-main">{fmt_int(d.prompt)}</td>
-                                    <td class="p-4 text-right font-mono text-sm text-text-main">{if d.cached > 0 { fmt_int(d.cached) } else { "—".to_string() }}</td>
-                                    <td class="p-4 text-right font-mono text-sm text-text-main">{if d.cache_creation > 0 { fmt_int(d.cache_creation) } else { "—".to_string() }}</td>
-                                    <td class="p-4 text-right font-mono text-sm text-text-main">{fmt_int(d.completion)}</td>
+                                    <td class="whitespace-nowrap p-4 text-sm text-text-main">{ts}</td>
+                                    <td class="max-w-[260px] truncate p-4 font-mono text-sm text-text-main">{model}</td>
+                                    <td class="max-w-[180px] truncate p-4 text-sm text-text-main"><span class="font-medium">{prov_name}</span></td>
+                                    <td class="p-4 text-right font-mono text-sm text-text-main">{fmt_int(prompt)}</td>
+                                    <td class="p-4 text-right font-mono text-sm text-text-main">{if cached > 0 { fmt_int(cached) } else { "—".to_string() }}</td>
+                                    <td class="p-4 text-right font-mono text-sm text-text-main">{if cache_creation > 0 { fmt_int(cache_creation) } else { "—".to_string() }}</td>
+                                    <td class="p-4 text-right font-mono text-sm text-text-main">{fmt_int(completion)}</td>
                                     <td class="p-4 text-sm text-text-muted">
                                         <div class="flex flex-col gap-0.5">
-                                            <div>"TTFT: "<span class="font-mono">{format!("{}ms", d.ttft)}</span></div>
-                                            <div>"Total: "<span class="font-mono">{format!("{}ms", d.total)}</span></div>
+                                            <div>"TTFT: "<span class="font-mono">{format!("{}ms", ttft)}</span></div>
+                                            <div>"Total: "<span class="font-mono">{format!("{}ms", total)}</span></div>
                                         </div>
                                     </td>
                                     <td class="p-4 text-center">
-                                        <Btn variant=BtnVariant::Outline size=BtnSize::Sm on_click=Callback::new(move |_| { set_selected_id.set(d.id.to_string()); set_drawer_open.set(true); })>"Detail"</Btn>
+                                        <Btn variant=BtnVariant::Outline size=BtnSize::Sm on_click=Callback::new(move |_| { set_selected_id.set(did.clone()); set_drawer_open.set(true); })>"Detail"</Btn>
                                     </td>
                                 </tr>
+                                }
                             }).collect_view().into_any() }}
                         </tbody>
                     </table>
@@ -1736,7 +1941,8 @@ fn RequestDetailsTab() -> impl IntoView {
                     <div class="border-t border-black/5 dark:border-white/5">
                         <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                             <span class="text-xs text-text-muted">{move || {
-                                let total = filtered.get().len() as i64;
+                                let st = server_total.get();
+                                let total = if st >= 0 { st } else { filtered.get().len() as i64 };
                                 let from = if total == 0 { 0 } else { (page.get() - 1) * page_size.get() + 1 };
                                 let to = (page.get() * page_size.get()).min(total);
                                 format!("Showing {from}-{to} of {total}")
@@ -1747,9 +1953,47 @@ fn RequestDetailsTab() -> impl IntoView {
                                     on:change=move |ev| { set_page_size.set(event_target_value(&ev).parse().unwrap_or(20)); set_page.set(1); }>
                                     {[(10, "10 / page"), (20, "20 / page"), (50, "50 / page"), (100, "100 / page")].into_iter().map(|(v, l)| view! { <option value=v.to_string()>{l}</option> }).collect_view()}
                                 </select>
-                                <Btn variant=BtnVariant::Outline size=BtnSize::Sm disabled=Signal::derive(move || page.get() <= 1) on_click=Callback::new(move |_| set_page.update(|p| *p = (*p - 1).max(1)))>"Prev"</Btn>
+                                <Btn variant=BtnVariant::Outline size=BtnSize::Sm disabled=Signal::derive(move || page.get() <= 1) on_click=Callback::new(move |_| {
+                                    let np = (page.get_untracked() - 1).max(1);
+                                    set_page.set(np);
+                                    if server_total.get_untracked() >= 0 {
+                                        leptos::task::spawn_local(async move {
+                                            let path = format!("/api/usage/request-details?page={np}&pageSize={}", page_size.get_untracked());
+                                            if let Ok(v) = crate::api::get_json(&path).await {
+                                                if let Some(list) = v.get("details").and_then(serde_json::Value::as_array).map(|items| items.iter().filter_map(detail_from_api).collect::<Vec<_>>()) {
+                                                    set_details.set(list);
+                                                }
+                                                if let Some(pg) = v.get("pagination") {
+                                                    if let (Some(t), Some(tp)) = (pg.get("totalItems").and_then(serde_json::Value::as_i64), pg.get("totalPages").and_then(serde_json::Value::as_i64)) {
+                                                        set_server_total.set(t);
+                                                        set_server_total_pages.set(tp.max(1));
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
+                                })>"Prev"</Btn>
                                 <span class="text-xs text-text-muted">{move || format!("Page {} / {}", page.get(), total_pages.get())}</span>
-                                <Btn variant=BtnVariant::Outline size=BtnSize::Sm disabled=Signal::derive(move || page.get() >= total_pages.get()) on_click=Callback::new(move |_| set_page.update(|p| *p = (*p + 1).min(total_pages.get())))>"Next"</Btn>
+                                <Btn variant=BtnVariant::Outline size=BtnSize::Sm disabled=Signal::derive(move || page.get() >= total_pages.get()) on_click=Callback::new(move |_| {
+                                    let np = (page.get_untracked() + 1).min(total_pages.get_untracked());
+                                    set_page.set(np);
+                                    if server_total.get_untracked() >= 0 {
+                                        leptos::task::spawn_local(async move {
+                                            let path = format!("/api/usage/request-details?page={np}&pageSize={}", page_size.get_untracked());
+                                            if let Ok(v) = crate::api::get_json(&path).await {
+                                                if let Some(list) = v.get("details").and_then(serde_json::Value::as_array).map(|items| items.iter().filter_map(detail_from_api).collect::<Vec<_>>()) {
+                                                    set_details.set(list);
+                                                }
+                                                if let Some(pg) = v.get("pagination") {
+                                                    if let (Some(t), Some(tp)) = (pg.get("totalItems").and_then(serde_json::Value::as_i64), pg.get("totalPages").and_then(serde_json::Value::as_i64)) {
+                                                        set_server_total.set(t);
+                                                        set_server_total_pages.set(tp.max(1));
+                                                    }
+                                                }
+                                            }
+                                        });
+                                    }
+                                })>"Next"</Btn>
                             </div>
                         </div>
                     </div>
@@ -1759,22 +2003,38 @@ fn RequestDetailsTab() -> impl IntoView {
             <DrawerView open=drawer_open title="Request Details".to_string() on_close=Callback::new(move |_| set_drawer_open.set(false))>
                 <Show when=move || selected.get().is_some()>
                     {move || selected.get().map(|s| {
+                        let sid = s.id.clone();
+                        let stext = s.ts.clone();
+                        let sprov = provider_name(&providers.get(), &s.provider);
+                        let smodel = s.model.clone();
+                        let smodel_client = smodel.clone();
+                        let smodel_prov = smodel.clone();
+                        let sstatus = s.status.clone();
+                        let sttft = s.ttft;
+                        let stotal = s.total;
+                        let sprompt = s.prompt;
+                        let scached = s.cached;
+                        let scache_creation = s.cache_creation;
+                        let scompletion = s.completion;
+                        let spx = s.pxpipe_applied;
+                        let spx_reason = s.px_reason.clone();
+                        let spx_detail = s.px_detail.clone();
                         let pre = "max-h-[300px] max-w-full overflow-auto rounded-lg border border-black/5 bg-black/5 p-3 font-mono text-xs text-text-main dark:border-white/5 dark:bg-white/5 sm:p-4";
                         view! {
                             <div class="space-y-6">
                                 <div class="grid min-w-0 grid-cols-1 gap-4 text-sm sm:grid-cols-2">
-                                    <div><span class="text-text-muted">"ID:"</span>" "<span class="break-all font-mono text-text-main">{s.id}</span></div>
-                                    <div><span class="text-text-muted">"Timestamp:"</span>" "<span class="text-text-main">{s.ts}</span></div>
-                                    <div><span class="text-text-muted">"Provider:"</span>" "<span class="font-medium text-text-main">{provider_name(s.provider)}</span></div>
-                                    <div><span class="text-text-muted">"Model:"</span>" "<span class="font-mono text-text-main">{s.model}</span></div>
-                                    <div><span class="text-text-muted">"Status:"</span>" "<span class=format!("font-medium {}", if s.status == "success" { "text-green-600" } else { "text-red-600" })>{s.status}</span></div>
-                                    <div><span class="text-text-muted">"Latency:"</span>" "<span class="font-mono text-text-main">{format!("TTFT {}ms / Total {}ms", s.ttft, s.total)}</span></div>
-                                    <div><span class="text-text-muted">"Input Tokens:"</span>" "<span class="font-mono text-text-main">{fmt_int(s.prompt)}</span></div>
-                                    {(s.cached > 0).then(|| view! { <div><span class="text-text-muted">"Cached Tokens:"</span>" "<span class="font-mono text-text-main">{fmt_int(s.cached)}</span></div> })}
-                                    {(s.cache_creation > 0).then(|| view! { <div><span class="text-text-muted">"Cache Creation:"</span>" "<span class="font-mono text-text-main">{fmt_int(s.cache_creation)}</span></div> })}
-                                    <div><span class="text-text-muted">"Output Tokens:"</span>" "<span class="font-mono text-text-main">{fmt_int(s.completion)}</span></div>
+                                    <div><span class="text-text-muted">"ID:"</span>" "<span class="break-all font-mono text-text-main">{sid.clone()}</span></div>
+                                    <div><span class="text-text-muted">"Timestamp:"</span>" "<span class="text-text-main">{stext.clone()}</span></div>
+                                    <div><span class="text-text-muted">"Provider:"</span>" "<span class="font-medium text-text-main">{sprov.clone()}</span></div>
+                                    <div><span class="text-text-muted">"Model:"</span>" "<span class="font-mono text-text-main">{smodel.clone()}</span></div>
+                                    <div><span class="text-text-muted">"Status:"</span>" "<span class=format!("font-medium {}", if sstatus == "success" { "text-green-600" } else { "text-red-600" })>{sstatus.clone()}</span></div>
+                                    <div><span class="text-text-muted">"Latency:"</span>" "<span class="font-mono text-text-main">{format!("TTFT {}ms / Total {}ms", sttft, stotal)}</span></div>
+                                    <div><span class="text-text-muted">"Input Tokens:"</span>" "<span class="font-mono text-text-main">{fmt_int(sprompt)}</span></div>
+                                    {(scached > 0).then(|| view! { <div><span class="text-text-muted">"Cached Tokens:"</span>" "<span class="font-mono text-text-main">{fmt_int(scached)}</span></div> })}
+                                    {(scache_creation > 0).then(|| view! { <div><span class="text-text-muted">"Cache Creation:"</span>" "<span class="font-mono text-text-main">{fmt_int(scache_creation)}</span></div> })}
+                                    <div><span class="text-text-muted">"Output Tokens:"</span>" "<span class="font-mono text-text-main">{fmt_int(scompletion)}</span></div>
                                 </div>
-                                {s.pxpipe_applied.map(|applied| view! {
+                                {spx.map(|applied| view! {
                                     <div class="rounded-lg border border-black/5 p-4 dark:border-white/5">
                                         <div class="mb-2 flex items-center gap-2">
                                             <span class="material-symbols-outlined text-[18px] text-text-muted">"image"</span>
@@ -1790,22 +2050,22 @@ fn RequestDetailsTab() -> impl IntoView {
                                             </div>
                                         })}
                                         {(!applied).then(|| view! {
-                                            <p class="text-sm text-text-muted">"Reason: "<span class="font-mono">{s.px_reason}</span>" — "{s.px_detail}</p>
+                                            <p class="text-sm text-text-muted">"Reason: "<span class="font-mono">{spx_reason.clone()}</span>" — "{spx_detail.clone()}</p>
                                         })}
                                     </div>
                                 })}
                                 <div class="space-y-4">
                                     <SectionView icon="input" title="1. Client Request (Input)" open=sec_client_req on_toggle=Callback::new(move |_| set_sec_client_req.update(|v| *v = !*v))>
-                                        <pre class=pre>{format!("{{\n  \"model\": \"{}\"\n}}", s.model)}</pre>
+                                        <pre class=pre>{format!("{{\n  \"model\": \"{}\"\n}}", smodel_client)}</pre>
                                     </SectionView>
                                     <SectionView icon="translate" title="2. Provider Request (Translated)" open=sec_prov_req on_toggle=Callback::new(move |_| set_sec_prov_req.update(|v| *v = !*v))>
-                                        <pre class=pre>{format!("{{\n  \"model\": \"{}\"\n}}", s.model)}</pre>
+                                        <pre class=pre>{format!("{{\n  \"model\": \"{}\"\n}}", smodel_prov)}</pre>
                                     </SectionView>
                                     <SectionView icon="data_object" title="3. Provider Response (Raw)" open=sec_prov_resp on_toggle=Callback::new(move |_| set_sec_prov_resp.update(|v| *v = !*v))>
                                         <pre class=pre>{format!("{{\"id\": \"preview-resp\"}}")}</pre>
                                     </SectionView>
                                     <SectionView icon="output" title="4. Client Response (Final)" open=sec_client_resp on_toggle=Callback::new(move |_| set_sec_client_resp.update(|v| *v = !*v))>
-                                        {(s.id == "preview-req-001").then(|| view! {
+                                        {(sid == "preview-req-001").then(|| view! {
                                             <div class="mb-4">
                                                 <h4 class="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-text-main opacity-70">
                                                     <span class="material-symbols-outlined text-[16px]">"psychology"</span>"Thinking Process"
@@ -1831,6 +2091,13 @@ fn RequestDetailsTab() -> impl IntoView {
 fn UsageOverview(
     #[prop(into)] sort_by: Signal<String>,
     #[prop(into)] sort_order: Signal<String>,
+    #[prop(into)] by_provider: Signal<Vec<ProviderStat>>,
+    #[prop(into)] by_model: Signal<Vec<ModelStat>>,
+    #[prop(into)] by_account: Signal<Vec<AccountStat>>,
+    #[prop(into)] by_apikey: Signal<Vec<ApiKeyStat>>,
+    #[prop(into)] by_endpoint: Signal<Vec<EndpointStat>>,
+    #[prop(into)] recent: Signal<Vec<RecentReq>>,
+    #[prop(into)] chart: Signal<Vec<ChartPoint>>,
     #[prop(optional)] on_sort: Option<Callback<String>>,
 ) -> impl IntoView {
     let (table_view, set_table_view) = signal("model".to_string());
@@ -1840,12 +2107,12 @@ fn UsageOverview(
             <OverviewCards />
             <div class="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
                 <ProviderTopology />
-                <RecentRequests />
+                <RecentRequests recent=recent />
             </div>
-            <UsageChart />
+            <UsageChart chart=chart />
             <div class="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
-                <ProviderBarChart />
-                <TopModelsChart />
+                <ProviderBarChart providers=by_provider />
+                <TopModelsChart models=by_model />
             </div>
             <div class="flex flex-col gap-3">
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1862,7 +2129,7 @@ fn UsageOverview(
                         }).collect_view()}
                     </div>
                 </div>
-                <UsageTableView table_view=table_view view_mode=view_mode sort_by=sort_by sort_order=sort_order on_sort=Callback::new(move |f: String| { if let Some(cb) = on_sort { cb.run(f); } }) />
+                <UsageTableView table_view=table_view view_mode=view_mode sort_by=sort_by sort_order=sort_order by_model=by_model by_account=by_account by_apikey=by_apikey by_endpoint=by_endpoint on_sort=Callback::new(move |f: String| { if let Some(cb) = on_sort { cb.run(f); } }) />
             </div>
         </div>
     }
@@ -1875,6 +2142,48 @@ pub fn UsagePage() -> impl IntoView {
     let (period, set_period) = signal("today".to_string());
     let (sort_by, set_sort_by) = signal("rawModel".to_string());
     let (sort_order, set_sort_order) = signal("asc".to_string());
+    let (by_provider, set_by_provider) = signal(preview_by_provider());
+    let (by_model, set_by_model) = signal(preview_by_model());
+    let (by_account, set_by_account) = signal(preview_by_account());
+    let (by_apikey, set_by_apikey) = signal(preview_by_apikey());
+    let (by_endpoint, set_by_endpoint) = signal(preview_by_endpoint());
+    let (recent, set_recent) = signal(preview_recent());
+    let (chart, set_chart) = signal(preview_chart());
+    // ponytail: mount + ganti periode fetch SEQUENTIAL stats lalu chart; gagal satu bagian mempertahankan data lama bagian itu.
+    Effect::new(move |_| {
+        let p = period.get();
+        leptos::task::spawn_local(async move {
+            if let Ok(stats) =
+                crate::api::get_json(&format!("/api/usage/stats?period={p}")).await
+            {
+                if let Some(v) = by_provider_from_api(&stats) {
+                    set_by_provider.set(v);
+                }
+                if let Some(v) = by_model_from_api(&stats) {
+                    set_by_model.set(v);
+                }
+                if let Some(v) = by_account_from_api(&stats) {
+                    set_by_account.set(v);
+                }
+                if let Some(v) = by_apikey_from_api(&stats) {
+                    set_by_apikey.set(v);
+                }
+                if let Some(v) = by_endpoint_from_api(&stats) {
+                    set_by_endpoint.set(v);
+                }
+                if let Some(v) = recent_from_api(&stats) {
+                    set_recent.set(v);
+                }
+            }
+            if let Ok(chart_json) =
+                crate::api::get_json(&format!("/api/usage/chart?period={p}")).await
+            {
+                if let Some(v) = chart_from_api(&chart_json) {
+                    set_chart.set(v);
+                }
+            }
+        });
+    });
     let _ = PERIODS;
     let tab_options: Vec<(String, String)> = TAB_OPTIONS
         .iter()
@@ -1907,6 +2216,13 @@ pub fn UsagePage() -> impl IntoView {
                 <UsageOverview
                     sort_by=sort_by
                     sort_order=sort_order
+                    by_provider=by_provider
+                    by_model=by_model
+                    by_account=by_account
+                    by_apikey=by_apikey
+                    by_endpoint=by_endpoint
+                    recent=recent
+                    chart=chart
                     on_sort=Callback::new(move |field: String| {
                         // ponytail: toggleSort asal menulis URL; static preview -> state lokal saja.
                         if sort_by.get() == field {

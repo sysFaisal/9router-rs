@@ -19,7 +19,6 @@ use super::tools::{
 };
 use super::{
     provider_icon_src, BadgeVariant, Btn, BtnSize, BtnVariant, Card, Modal, ModalSize, Pad,
-    ProviderIconImg,
 };
 
 fn note_style(typ: &str) -> (&'static str, &'static str, &'static str, &'static str) {
@@ -184,6 +183,55 @@ pub(crate) fn GenericToolCard(
     let (open, set_open) = signal(expanded);
     let (show_manual, set_show_manual) = signal(false);
     let (show_guide, set_show_guide) = signal(false);
+    let (models_list, set_models_list) = signal(
+        PREVIEW_MODELS
+            .iter()
+            .map(|(id, name, alias)| (id.to_string(), name.to_string(), alias.to_string()))
+            .collect::<Vec<_>>(),
+    );
+    let (models_is_preview, set_models_is_preview) = signal(true);
+    // ponytail: kini dari GET /v1/models nyata dengan fallback preview.
+    let models_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if models_fired.get_untracked() {
+            return;
+        }
+        models_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/v1/models").await {
+                if !v.is_object() {
+                    return;
+                }
+                let Some(items) = v.get("data").and_then(serde_json::Value::as_array) else {
+                    return;
+                };
+                let mut mapped: Vec<(String, String, String)> = Vec::new();
+                for item in items {
+                    let Some(id) = item.get("id").and_then(serde_json::Value::as_str) else {
+                        continue;
+                    };
+                    if id.trim().is_empty() {
+                        continue;
+                    }
+                    let alias = item
+                        .get("owned_by")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| id.split('/').next().unwrap_or(id).to_string());
+                    let name = id
+                        .split_once('/')
+                        .map(|(_, rest)| rest.to_string())
+                        .unwrap_or_else(|| id.to_string());
+                    mapped.push((id.to_string(), name, alias));
+                }
+                if !mapped.is_empty() {
+                    set_models_list.set(mapped);
+                    set_models_is_preview.set(false);
+                }
+            }
+        });
+    });
     let copied = RwSignal::new(None::<String>);
     let (base_url_sig, _set_base_url) = signal(PREVIEW_BASE_URL.to_string());
     let (api_key_sig, _set_api_key) = signal(PREVIEW_API_KEY.to_string());
@@ -240,7 +288,8 @@ pub(crate) fn GenericToolCard(
         .map(|s| {
             let copy_id = format!("{}-{}", s.step, s.title);
             let val = tool.replace_vars(s.value);
-            let copied_now = move || copied.get().as_deref() == Some(copy_id.as_str());
+            let copy_id_now = copy_id.clone();
+            let copied_now = move || copied.get().as_deref() == Some(copy_id_now.as_str());
             view! {
                 <div class="flex items-start gap-4">
                     <div class="size-8 rounded-full flex items-center justify-center shrink-0 text-sm font-semibold text-white" style=format!("background-color:{}", tool.color)>{s.step}</div>
@@ -378,9 +427,9 @@ pub(crate) fn GenericToolCard(
                                 <Btn variant=BtnVariant::Outline disabled=true icon="content_copy".to_string() on_click=Callback::new(move |_| set_show_manual.set(true))>"Manual Config"</Btn>
                             </div>
                             <div class="flex flex-col gap-1 px-2">
-                                <p class="text-[11px] text-text-muted">"Available models (preview): "</p>
+                                <p class="text-[11px] text-text-muted">{move || if models_is_preview.get() { "Available models (preview): ".to_string() } else { "Available models: ".to_string() }}</p>
                                 <div class="flex flex-wrap gap-1">
-                                    {PREVIEW_MODELS.iter().map(|m| view! { <code class="px-2 py-0.5 rounded bg-black/5 dark:bg-white/5 font-mono text-[11px]">{m.0}</code> }).collect_view()}
+                                    {move || models_list.get().into_iter().map(|m| view! { <code class="px-2 py-0.5 rounded bg-black/5 dark:bg-white/5 font-mono text-[11px]">{m.0.clone()}</code> }).collect_view()}
                                 </div>
                             </div>
                         </div>

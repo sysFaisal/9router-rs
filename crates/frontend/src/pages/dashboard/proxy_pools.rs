@@ -1,8 +1,6 @@
 //! Port statis 1:1 dari `proxy-pools/page.vue`.
 //!
-//! ponytail: fetch asal (`/api/proxy-pools`, test, deploy relay, batch import)
-//! diganti konstanta lokal `previewProxyPools`; handler API save/delete/test/
-//! toggle/bulk/health/deploy/import dibuat disabled/no-op tanpa toast sukses palsu.
+//! ponytail: Save/Delete kini nyata via POST/PUT/DELETE /api/proxy-pools; daftar dari GET nyata dengan fallback preview, sisanya tetap disabled/no-op tanpa toast sukses palsu.
 //! Token relay (Vercel/Cloudflare/Deno/Netlify) hanya state lokal modal, tidak
 //! disimpan/dikirim ke mana pun.
 
@@ -12,30 +10,87 @@ use super::{Badge, BadgeVariant, Btn, BtnSize, BtnVariant, Card, ConfirmModal, M
 
 #[derive(Clone)]
 struct ProxyPool {
-    id: &'static str,
-    name: &'static str,
-    proxy_url: &'static str,
-    no_proxy: &'static str,
+    id: String,
+    name: String,
+    proxy_url: String,
+    no_proxy: String,
     is_active: bool,
-    typ: &'static str,
-    test_status: &'static str,
-    last_tested_at: Option<&'static str>,
-    last_error: &'static str,
+    typ: String,
+    test_status: String,
+    last_tested_at: Option<String>,
+    last_error: String,
     bound_count: i64,
 }
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const PREVIEW_POOLS: &[ProxyPool] = &[
-    ProxyPool { id: "preview-pool-1", name: "Office Proxy", proxy_url: "http://127.0.0.1:7897", no_proxy: "localhost,127.0.0.1,.internal", is_active: true, typ: "manual", test_status: "active", last_tested_at: Some("2026-01-15T10:30:00.000Z"), last_error: "", bound_count: 2 },
-    ProxyPool { id: "preview-pool-2", name: "Vercel Relay", proxy_url: "https://preview-relay.vercel.app", no_proxy: "", is_active: true, typ: "vercel", test_status: "unknown", last_tested_at: None, last_error: "", bound_count: 0 },
-    ProxyPool { id: "preview-pool-3", name: "Backup Proxy", proxy_url: "socks5://127.0.0.1:1080", no_proxy: "", is_active: false, typ: "manual", test_status: "error", last_tested_at: Some("2026-02-20T14:00:00.000Z"), last_error: "Connection timed out", bound_count: 0 },
+// ponytail: fallback persis bila GET /api/proxy-pools gagal atau bukan array.
+const PREVIEW_POOLS: &[(&str, &str, &str, &str, bool, &str, &str, Option<&str>, &str, i64)] = &[
+    ("preview-pool-1", "Office Proxy", "http://127.0.0.1:7897", "localhost,127.0.0.1,.internal", true, "manual", "active", Some("2026-01-15T10:30:00.000Z"), "", 2),
+    ("preview-pool-2", "Vercel Relay", "https://preview-relay.vercel.app", "", true, "vercel", "unknown", None, "", 0),
+    ("preview-pool-3", "Backup Proxy", "socks5://127.0.0.1:1080", "", false, "manual", "error", Some("2026-02-20T14:00:00.000Z"), "Connection timed out", 0),
 ];
+
+fn preview_pools() -> Vec<ProxyPool> {
+    PREVIEW_POOLS
+        .iter()
+        .map(|(id, name, proxy_url, no_proxy, is_active, typ, test_status, last_tested_at, last_error, bound_count)| ProxyPool {
+            id: id.to_string(),
+            name: name.to_string(),
+            proxy_url: proxy_url.to_string(),
+            no_proxy: no_proxy.to_string(),
+            is_active: *is_active,
+            typ: typ.to_string(),
+            test_status: test_status.to_string(),
+            last_tested_at: last_tested_at.map(|s| s.to_string()),
+            last_error: last_error.to_string(),
+            bound_count: *bound_count,
+        })
+        .collect()
+}
+
+fn str_field(v: &serde_json::Value, key: &str) -> String {
+    v.get(key).and_then(serde_json::Value::as_str).unwrap_or("").to_string()
+}
+
+// ponytail: boundCount tidak ada di row_to_pool/create_proxy_pool; data nyata selalu 0 tanpa fabrikasi.
+fn pool_from_api(v: &serde_json::Value) -> Option<ProxyPool> {
+    let id = v.get("id")?.as_str()?.trim();
+    if id.is_empty() {
+        return None;
+    }
+    // ponytail: isActive hilang tak terbaca -> true mengikuti upsert/create (Some(false) saja yang 0).
+    let is_active = v.get("isActive").and_then(serde_json::Value::as_bool).unwrap_or(true);
+    let typ_value = v.get("type").and_then(serde_json::Value::as_str).map(|s| s.trim()).filter(|s| !s.is_empty());
+    Some(ProxyPool {
+        id: id.to_string(),
+        name: str_field(v, "name"),
+        proxy_url: str_field(v, "proxyUrl"),
+        no_proxy: str_field(v, "noProxy"),
+        is_active,
+        typ: typ_value.unwrap_or("http").to_string(),
+        test_status: v.get("testStatus").and_then(serde_json::Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or("unknown").to_string(),
+        last_tested_at: v.get("lastTestedAt").and_then(serde_json::Value::as_str).map(|s| s.to_string()),
+        last_error: str_field(v, "lastError"),
+        bound_count: 0,
+    })
+}
 
 fn status_variant(status: &str) -> BadgeVariant {
     match status {
         "active" => BadgeVariant::Success,
         "error" => BadgeVariant::Error,
         _ => BadgeVariant::Default,
+    }
+}
+
+fn api_error_message(e: &crate::api::ApiError) -> String {
+    match e {
+        crate::api::ApiError::Network(_) => "Tidak dapat terhubung ke server.".to_string(),
+        crate::api::ApiError::Status(_, body) => serde_json::from_str::<serde_json::Value>(body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(serde_json::Value::as_str).map(|s| s.to_string()))
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Permintaan gagal. Silakan coba lagi.".to_string()),
+        _ => e.to_string(),
     }
 }
 
@@ -49,7 +104,34 @@ fn format_date_time(value: Option<&str>) -> String {
 
 #[component]
 pub fn ProxyPoolsPage() -> impl IntoView {
-    let (pools, _set_pools) = signal(PREVIEW_POOLS.to_vec());
+    // ponytail: preview tampil selama loading; diganti GET /api/proxy-pools bila sukses berupa array.
+    let (pools, set_pools) = signal(preview_pools());
+    let saving = RwSignal::new(false);
+    let deleting = RwSignal::new(false);
+    let (form_error, set_form_error) = signal(String::new());
+    let (page_error, set_page_error) = signal(String::new());
+    let (delete_id, set_delete_id) = signal(String::new());
+    let refetch_pools = move || {
+        let set_pools = set_pools;
+        leptos::task::spawn_local(async move {
+            if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/proxy-pools").await {
+                set_pools.set(items.iter().filter_map(pool_from_api).collect());
+            }
+        });
+    };
+    let refetch_pools = StoredValue::new(refetch_pools);
+    let pools_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if pools_fired.get_untracked() {
+            return;
+        }
+        pools_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/proxy-pools").await {
+                set_pools.set(items.iter().filter_map(pool_from_api).collect());
+            }
+        });
+    });
     let (status_filter, set_status_filter) = signal("all".to_string());
     let (selected_ids, set_selected_ids) = signal(Vec::<String>::new());
     let (show_relay_menu, set_show_relay_menu) = signal(false);
@@ -95,6 +177,7 @@ pub fn ProxyPoolsPage() -> impl IntoView {
     let active_count = move || pools.with(|ps| ps.iter().filter(|p| p.is_active).count());
 
     let open_create = move |_| {
+        set_form_error.set(String::new());
         set_editing_id.set(String::new());
         set_form_name.set(String::new());
         set_form_url.set(String::new());
@@ -104,6 +187,7 @@ pub fn ProxyPoolsPage() -> impl IntoView {
         set_show_form.set(true);
     };
     let open_edit = move |pool: ProxyPool| {
+        set_form_error.set(String::new());
         set_editing_id.set(pool.id.to_string());
         set_form_name.set(pool.name.to_string());
         set_form_url.set(pool.proxy_url.to_string());
@@ -113,8 +197,65 @@ pub fn ProxyPoolsPage() -> impl IntoView {
         set_show_form.set(true);
     };
 
+    let handle_save = Callback::new(move |_| {
+        if saving.get_untracked() {
+            return;
+        }
+        saving.set(true);
+        set_form_error.set(String::new());
+        let editing = editing_id.get_untracked();
+        let body = serde_json::json!({
+            "name": form_name.get_untracked(),
+            "proxyUrl": form_url.get_untracked(),
+            "noProxy": form_no_proxy.get_untracked(),
+            "isActive": form_active.get_untracked(),
+            "strictProxy": form_strict.get_untracked(),
+        });
+        leptos::task::spawn_local(async move {
+            let result = if editing.trim().is_empty() {
+                crate::api::post_json("/api/proxy-pools", &body).await
+            } else {
+                crate::api::put_json(&format!("/api/proxy-pools/{editing}"), &body).await
+            };
+            saving.set(false);
+            match result {
+                Ok(_) => {
+                    set_show_form.set(false);
+                    refetch_pools.get_value()();
+                }
+                Err(e) => set_form_error.set(api_error_message(&e)),
+            }
+        });
+    });
+
+    let handle_delete = Callback::new(move |_| {
+        if deleting.get_untracked() {
+            return;
+        }
+        let id_for_delete = delete_id.get_untracked();
+        if id_for_delete.trim().is_empty() {
+            return;
+        }
+        deleting.set(true);
+        leptos::task::spawn_local(async move {
+            let result = crate::api::delete_json(&format!("/api/proxy-pools/{id_for_delete}")).await;
+            deleting.set(false);
+            set_confirm_open.set(false);
+            match result {
+                Ok(_) => refetch_pools.get_value()(),
+                Err(e) => set_page_error.set(api_error_message(&e)),
+            }
+        });
+    });
+
     view! {
         <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
+            {move || {
+                let msg = page_error.get();
+                (!msg.trim().is_empty()).then(|| view! {
+                    <p role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{msg}</p>
+                })
+            }}
             <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                 <div class="min-w-0">
                     <h1 class="text-xl font-semibold sm:text-2xl">"Proxy Pools"</h1>
@@ -184,7 +325,11 @@ pub fn ProxyPoolsPage() -> impl IntoView {
                                 <Btn size=BtnSize::Sm icon="health_and_safety".to_string() disabled=true on_click=noop>"Health Check"</Btn>
                                 <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="toggle_on".to_string() disabled=true on_click=noop>"Activate"</Btn>
                                 <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="toggle_off".to_string() disabled=true on_click=noop>"Deactivate"</Btn>
-                                <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="delete".to_string() disabled=true on_click=noop>"Delete"</Btn>
+                                <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="delete".to_string() on_click=Callback::new(move |_| {
+                                    set_page_error.set(String::new());
+                                    set_delete_id.set(selected_ids.get().first().cloned().unwrap_or_default());
+                                    set_confirm_open.set(true);
+                                })>"Delete"</Btn>
                                 <Btn size=BtnSize::Sm variant=BtnVariant::Ghost on_click=Callback::new(move |_| set_selected_ids.set(Vec::new()))>"Clear"</Btn>
                             </div>
                         </div>
@@ -209,8 +354,9 @@ pub fn ProxyPoolsPage() -> impl IntoView {
                                 {vis.into_iter().map(|pool| {
                                     let pool_c = pool.clone();
                                     let pool_e = pool.clone();
-                                    let checked = move || selected_ids.with(|s| s.iter().any(|x| x == pool.id));
-                                    let relay_badge = match pool.typ {
+                                    let pool_id_for_checked = pool.id.clone();
+                                    let checked = move || selected_ids.with(|s| s.iter().any(|x| x == &pool_id_for_checked));
+                                    let relay_badge = match pool.typ.as_str() {
                                         "vercel" => Some("vercel relay"),
                                         "cloudflare" => Some("cloudflare relay"),
                                         "deno" => Some("deno relay"),
@@ -223,18 +369,21 @@ pub fn ProxyPoolsPage() -> impl IntoView {
                                                 <input type="checkbox" class="mt-1 size-4 shrink-0 rounded border-black/20 dark:border-white/20"
                                                     aria-label=format!("Select {}", pool.name)
                                                     prop:checked=checked
-                                                    on:change=move |ev| {
-                                                        let on = event_target_checked(&ev);
-                                                        if on {
-                                                            set_selected_ids.update(|s| if !s.iter().any(|x| x == pool.id) { s.push(pool.id.to_string()); });
-                                                        } else {
-                                                            set_selected_ids.update(|s| s.retain(|x| x != pool.id));
+                                                    on:change={
+                                                        let pool_id = pool.id.clone();
+                                                        move |ev| {
+                                                            let on = event_target_checked(&ev);
+                                                            if on {
+                                                                set_selected_ids.update(|s| if !s.iter().any(|x| x == &pool_id) { s.push(pool_id.clone()); });
+                                                            } else {
+                                                                set_selected_ids.update(|s| s.retain(|x| x != &pool_id));
+                                                            }
                                                         }
                                                     } />
                                                 <div class="min-w-0 flex-1">
                                                     <div class="flex items-center gap-2 flex-wrap">
                                                         <p class="min-w-0 max-w-full truncate text-sm font-medium sm:max-w-[18rem]">{pool.name}</p>
-                                                        <Badge variant=status_variant(pool.test_status) dot=true>{pool.test_status}</Badge>
+                                                        <Badge variant=status_variant(&pool.test_status) dot=true>{pool.test_status.clone()}</Badge>
                                                         <Badge variant=if pool.is_active { BadgeVariant::Success } else { BadgeVariant::Default }>
                                                             {if pool.is_active { "active" } else { "inactive" }}
                                                         </Badge>
@@ -246,7 +395,7 @@ pub fn ProxyPoolsPage() -> impl IntoView {
                                                         Some(view! { <p class="text-xs text-text-muted truncate">{format!("No proxy: {}", pool.no_proxy)}</p> })
                                                     } else { None }}
                                                     <p class="text-[11px] text-text-muted mt-1">
-                                                        {format!("Last tested: {}", format_date_time(pool.last_tested_at))}
+                                                        {format!("Last tested: {}", format_date_time(pool.last_tested_at.as_deref()))}
                                                         {if !pool.last_error.is_empty() { Some(view! { <span>{format!(" · {}", pool.last_error)}</span> }) } else { None }}
                                                     </p>
                                                 </div>
@@ -260,7 +409,15 @@ pub fn ProxyPoolsPage() -> impl IntoView {
                                                     on:click={let p = pool_e.clone(); move |_| open_edit(p.clone())}>
                                                     <span class="material-symbols-outlined text-[18px]">"edit"</span>
                                                 </button>
-                                                <button type="button" class="p-2 rounded hover:bg-red-500/10 text-red-500" title="Delete" disabled=true on:click=move |_| {}>
+                                                <button type="button" class="p-2 rounded hover:bg-red-500/10 text-red-500" title="Delete"
+                                                    on:click={
+                                                        let pool_id = pool.id.clone();
+                                                        move |_| {
+                                                            set_page_error.set(String::new());
+                                                            set_delete_id.set(pool_id.clone());
+                                                            set_confirm_open.set(true);
+                                                        }
+                                                    }>
                                                     <span class="material-symbols-outlined text-[18px]">"delete"</span>
                                                 </button>
                                             </div>
@@ -419,15 +576,21 @@ pub fn ProxyPoolsPage() -> impl IntoView {
                         </div>
                         <ToggleBtn checked=form_strict on_change=Callback::new(move |v: bool| set_form_strict.set(v)) />
                     </div>
+                    {move || {
+                        let msg = form_error.get();
+                        (!msg.trim().is_empty()).then(|| view! {
+                            <p role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{msg}</p>
+                        })
+                    }}
                     <div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                        <Btn class="w-full" disabled=true on_click=noop>"Save"</Btn>
+                        <Btn class="w-full" disabled=move || saving.get() on_click=handle_save>Save</Btn>
                         <Btn variant=BtnVariant::Ghost class="w-full" on_click=Callback::new(move |_| set_show_form.set(false))>"Cancel"</Btn>
                     </div>
                 </div>
             </Modal>
 
             <ConfirmModal open=confirm_open title="Confirm".to_string() message="".to_string() variant=BadgeVariant::Error
-                on_close=Callback::new(move |_| set_confirm_open.set(false)) on_confirm=noop />
+                on_close=Callback::new(move |_| set_confirm_open.set(false)) on_confirm=handle_delete />
         </div>
     }
 }

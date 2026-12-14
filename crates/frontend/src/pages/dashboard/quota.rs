@@ -1,9 +1,9 @@
 //! Port statis dari `quota/page.vue` + `usage/components/ProviderLimits/*`
 //! (`index.vue`, `QuotaTable.vue`, `utils.vue`, `UsageCredentialModal.vue` digabung lokal).
 //!
-//! ponytail: fetch asal (connections/quota/settings/proxy-pools) + auto-refresh polling
-//! diganti data preview lokal; countdown auto-refresh statis tanpa interval. Semua aksi
-//! server (refresh/edit/delete/toggle/reset/bulk/save auto-ping & quota-visibility,
+//! ponytail: visibility codex kini GET+PUT nyata dengan rollback; auto-ping tetap lokal.
+//! Auto-refresh polling + quota/settings tetap no-op lokal; countdown statis tanpa interval. Semua aksi
+//! server (refresh/edit/delete/toggle/reset/bulk/save auto-ping,
 //! credential save) no-op lokal tanpa fetch dan tanpa sukses palsu. Tooltip shared
 //! dipakai `title` attr lokal. EditConnectionModal/AutoPingScheduleModal shared belum
 //! terport — Modal placeholder lokal non-operasional di file ini. Waktu reset disimpan
@@ -38,14 +38,14 @@ const QUOTA_SORT_OPTIONS: &[(&str, &str)] = &[
 const ACCOUNT_PAGE_SIZE_OPTIONS: &[i64] = &[10, 20, 50, 100];
 const CONNECTIONS_PAGE_SIZE: i64 = 20;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct QuotaRow {
-    name: &'static str,
+    name: String,
     used: f64,
     total: f64,
     remaining_pct: Option<f64>,
     reset_hours: Option<f64>,
-    unit: &'static str,
+    unit: String,
 }
 
 impl QuotaRow {
@@ -76,82 +76,138 @@ impl QuotaRow {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Conn {
-    id: &'static str,
-    provider: &'static str,
-    name: &'static str,
-    email: &'static str,
-    auth_type: &'static str,
+    id: String,
+    provider: String,
+    name: String,
+    email: String,
+    auth_type: String,
     is_active: bool,
-    quotas: &'static [QuotaRow],
-    kiro_method: &'static str,
-    kiro_region: &'static str,
-    kiro_arn: &'static str,
+    quotas: Vec<QuotaRow>,
+    kiro_method: String,
+    kiro_region: String,
+    kiro_arn: String,
 }
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const PREVIEW_CONNS: &[Conn] = &[
-    Conn {
-        id: "preview-claude-1", provider: "claude", name: "claude-preview@example.com",
-        email: "claude-preview@example.com", auth_type: "oauth", is_active: true,
-        quotas: &[
-            QuotaRow { name: "session (5h)", used: 141.0, total: 200.0, remaining_pct: Some(30.0), reset_hours: Some(3.0), unit: "" },
-            QuotaRow { name: "weekly (7d)", used: 612.0, total: 1500.0, remaining_pct: Some(59.0), reset_hours: Some(72.0), unit: "" },
-            QuotaRow { name: "weekly opus (7d)", used: 88.0, total: 400.0, remaining_pct: Some(78.0), reset_hours: Some(72.0), unit: "" },
-        ],
-        kiro_method: "", kiro_region: "", kiro_arn: "",
-    },
-    Conn {
-        id: "preview-codex-1", provider: "codex", name: "Codex Preview", email: "", auth_type: "oauth", is_active: true,
-        quotas: &[
-            QuotaRow { name: "5h", used: 34.0, total: 80.0, remaining_pct: Some(58.0), reset_hours: Some(2.0), unit: "" },
-            QuotaRow { name: "Weekly", used: 470.0, total: 500.0, remaining_pct: Some(6.0), reset_hours: Some(96.0), unit: "" },
-            QuotaRow { name: "Review (Weekly)", used: 12.0, total: 100.0, remaining_pct: Some(88.0), reset_hours: Some(96.0), unit: "" },
-        ],
-        kiro_method: "", kiro_region: "", kiro_arn: "",
-    },
-    Conn {
-        id: "preview-kiro-1", provider: "kiro", name: "Kiro Preview", email: "", auth_type: "oauth", is_active: true,
-        quotas: &[
-            QuotaRow { name: "Requests", used: 820.0, total: 2000.0, remaining_pct: None, reset_hours: Some(120.0), unit: "" },
-            QuotaRow { name: "Credits", used: 41.5, total: 100.0, remaining_pct: None, reset_hours: Some(120.0), unit: "credits" },
-        ],
-        kiro_method: "AWS Builder ID", kiro_region: "us-east-1",
-        kiro_arn: "arn:aws:codewhisperer:us-east-1:000000000000:profile/preview",
-    },
-    Conn {
-        id: "preview-gemini-1", provider: "gemini", name: "Gemini Preview", email: "", auth_type: "oauth", is_active: false,
-        quotas: &[
-            QuotaRow { name: "gemini_session", used: 120.0, total: 1000.0, remaining_pct: Some(88.0), reset_hours: Some(4.0), unit: "" },
-            QuotaRow { name: "gemini_weekly", used: 3000.0, total: 10000.0, remaining_pct: Some(70.0), reset_hours: Some(90.0), unit: "" },
-        ],
-        kiro_method: "", kiro_region: "", kiro_arn: "",
-    },
-    Conn {
-        id: "preview-opendesign-1", provider: "opendesign-go", name: "OpenDesign Go Preview", email: "", auth_type: "apikey", is_active: true,
-        quotas: &[],
-        kiro_method: "", kiro_region: "", kiro_arn: "",
-    },
-];
+fn conn_text(v: &serde_json::Value, field: &str) -> String {
+    v.get(field)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn conn_from_api(v: &serde_json::Value) -> Option<Conn> {
+    let obj = v.as_object()?;
+    let id = obj.get("id").and_then(serde_json::Value::as_str)?;
+    let psd = obj
+        .get("providerSpecificData")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
+    // ponytail: GET /api/connections tidak memproduksi field quota rows; quotas conn nyata kosong, jangan fabrikasi angka.
+    Some(Conn {
+        id: id.to_string(),
+        provider: conn_text(v, "provider"),
+        name: conn_text(v, "name"),
+        email: conn_text(v, "email"),
+        auth_type: conn_text(v, "authType").to_lowercase(),
+        is_active: obj
+            .get("isActive")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true),
+        quotas: Vec::new(),
+        kiro_method: conn_text(&psd, "authMethod"),
+        kiro_region: {
+            let region = conn_text(&psd, "region");
+            if !region.is_empty() {
+                region
+            } else {
+                let arn = conn_text(&psd, "profileArn");
+                if arn.is_empty() {
+                    String::new()
+                } else {
+                    arn.split(':').nth(3).unwrap_or("").to_string()
+                }
+            }
+        },
+        kiro_arn: conn_text(&psd, "profileArn"),
+    })
+}
+
+// ponytail: preview lokal tampil selama loading; diganti GET /api/connections bila sukses array.
+fn preview_conns() -> Vec<Conn> {
+    fn qr(name: &str, used: f64, total: f64, remaining_pct: Option<f64>, reset_hours: Option<f64>, unit: &str) -> QuotaRow {
+        QuotaRow {
+            name: name.to_string(),
+            used,
+            total,
+            remaining_pct,
+            reset_hours,
+            unit: unit.to_string(),
+        }
+    }
+    vec![
+        Conn {
+            id: "preview-claude-1".to_string(), provider: "claude".to_string(), name: "claude-preview@example.com".to_string(),
+            email: "claude-preview@example.com".to_string(), auth_type: "oauth".to_string(), is_active: true,
+            quotas: vec![
+                qr("session (5h)", 141.0, 200.0, Some(30.0), Some(3.0), ""),
+                qr("weekly (7d)", 612.0, 1500.0, Some(59.0), Some(72.0), ""),
+                qr("weekly opus (7d)", 88.0, 400.0, Some(78.0), Some(72.0), ""),
+            ],
+            kiro_method: String::new(), kiro_region: String::new(), kiro_arn: String::new(),
+        },
+        Conn {
+            id: "preview-codex-1".to_string(), provider: "codex".to_string(), name: "Codex Preview".to_string(), email: String::new(), auth_type: "oauth".to_string(), is_active: true,
+            quotas: vec![
+                qr("5h", 34.0, 80.0, Some(58.0), Some(2.0), ""),
+                qr("Weekly", 470.0, 500.0, Some(6.0), Some(96.0), ""),
+                qr("Review (Weekly)", 12.0, 100.0, Some(88.0), Some(96.0), ""),
+            ],
+            kiro_method: String::new(), kiro_region: String::new(), kiro_arn: String::new(),
+        },
+        Conn {
+            id: "preview-kiro-1".to_string(), provider: "kiro".to_string(), name: "Kiro Preview".to_string(), email: String::new(), auth_type: "oauth".to_string(), is_active: true,
+            quotas: vec![
+                qr("Requests", 820.0, 2000.0, None, Some(120.0), ""),
+                qr("Credits", 41.5, 100.0, None, Some(120.0), "credits"),
+            ],
+            kiro_method: "AWS Builder ID".to_string(), kiro_region: "us-east-1".to_string(),
+            kiro_arn: "arn:aws:codewhisperer:us-east-1:000000000000:profile/preview".to_string(),
+        },
+        Conn {
+            id: "preview-gemini-1".to_string(), provider: "gemini".to_string(), name: "Gemini Preview".to_string(), email: String::new(), auth_type: "oauth".to_string(), is_active: false,
+            quotas: vec![
+                qr("gemini_session", 120.0, 1000.0, Some(88.0), Some(4.0), ""),
+                qr("gemini_weekly", 3000.0, 10000.0, Some(70.0), Some(90.0), ""),
+            ],
+            kiro_method: String::new(), kiro_region: String::new(), kiro_arn: String::new(),
+        },
+        Conn {
+            id: "preview-opendesign-1".to_string(), provider: "opendesign-go".to_string(), name: "OpenDesign Go Preview".to_string(), email: String::new(), auth_type: "apikey".to_string(), is_active: true,
+            quotas: Vec::new(),
+            kiro_method: String::new(), kiro_region: String::new(), kiro_arn: String::new(),
+        },
+    ]
+}
 
 fn provider_label(id: &str) -> &'static str {
     AI_PROVIDER_NAMES.iter().find(|(k, _)| *k == id).map(|(_, v)| *v).unwrap_or("Provider")
 }
 
-fn conn_label(c: &Conn) -> Option<&'static str> {
+fn conn_label(c: &Conn) -> Option<String> {
     if !c.name.trim().is_empty() {
-        Some(c.name)
+        Some(c.name.clone())
     } else if !c.email.trim().is_empty() {
-        Some(c.email)
+        Some(c.email.clone())
     } else {
         None
     }
 }
 
-fn conn_secondary(c: &Conn) -> Option<&'static str> {
+fn conn_secondary(c: &Conn) -> Option<String> {
     if !c.email.trim().is_empty() && c.email != c.name {
-        Some(c.email)
+        Some(c.email.clone())
     } else {
         None
     }
@@ -212,7 +268,7 @@ fn availability(c: &Conn) -> &'static str {
 }
 
 fn reset_credit_count(c: &Conn) -> i64 {
-    match c.id {
+    match c.id.as_str() {
         "preview-claude-1" => 2,
         "preview-codex-1" => 1,
         _ => 0,
@@ -240,25 +296,68 @@ pub fn QuotaPage() -> impl IntoView {
     let (page, set_page) = signal(1i64);
     let (page_size, set_page_size) = signal(CONNECTIONS_PAGE_SIZE);
     let (custom_size_input, set_custom_size_input) = signal(CONNECTIONS_PAGE_SIZE.to_string());
-    // ponytail: quota visibility & auto-ping hanya state lokal preview; tidak ada PATCH settings.
+    // ponytail: visibility codex kini GET+PUT nyata dengan rollback; auto-ping tetap lokal.
     let (hidden_codex, set_hidden_codex) = signal(vec!["Weekly".to_string()]);
+    // ponytail: settings visibility terbaca hanya bila quotaVisibility.codex.hidden array string; selain itu preview lama.
+    let visibility_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if visibility_fired.get_untracked() {
+            return;
+        }
+        visibility_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/api/settings").await {
+                if v.is_object() {
+                    if let Some(items) = v
+                        .get("quotaVisibility")
+                        .and_then(|q| q.get("codex"))
+                        .and_then(|c| c.get("hidden"))
+                        .and_then(serde_json::Value::as_array)
+                    {
+                        let list: Vec<String> = items
+                            .iter()
+                            .filter_map(|item| item.as_str().map(|s| s.to_string()))
+                            .collect();
+                        set_hidden_codex.set(list);
+                    }
+                }
+            }
+        });
+    });
     let copied = RwSignal::new(None::<String>);
 
-    let (edit_conn, set_edit_conn) = signal(Option::<&'static str>::None);
-    let (schedule_conn, set_schedule_conn) = signal(Option::<&'static str>::None);
-    let (cred_conn, set_cred_conn) = signal(Option::<&'static str>::None);
+    let (edit_conn, set_edit_conn) = signal(Option::<String>::None);
+    let (schedule_conn, set_schedule_conn) = signal(Option::<String>::None);
+    let (cred_conn, set_cred_conn) = signal(Option::<String>::None);
     let (cred_key, set_cred_key) = signal(String::new());
     let (cred_ws, set_cred_ws) = signal(String::new());
     let (cred_error, set_cred_error) = signal(String::new());
-    let (reset_confirm_id, set_reset_confirm_id) = signal(Option::<&'static str>::None);
+    let (reset_confirm_id, set_reset_confirm_id) = signal(Option::<String>::None);
     // ponytail: modal reset-credits menyimpan id koneksi + jenisnya; data dari konstanta preview.
-    let (credits_conn_id, set_credits_conn_id) = signal(Option::<&'static str>::None);
+    let (credits_conn_id, set_credits_conn_id) = signal(Option::<String>::None);
 
-    let provider_options: Vec<&'static str> = {
-        let mut v: Vec<&'static str> = Vec::new();
-        for c in PREVIEW_CONNS {
+    let (conns, set_conns) = signal(preview_conns());
+    // ponytail: preview lokal tampil selama loading; diganti GET /api/connections bila sukses array.
+    let conns_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if conns_fired.get_untracked() {
+            return;
+        }
+        conns_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(serde_json::Value::Array(items)) =
+                crate::api::get_json("/api/connections").await
+            {
+                set_conns.set(items.iter().filter_map(conn_from_api).collect());
+            }
+        });
+    });
+
+    let provider_options: Vec<String> = {
+        let mut v: Vec<String> = Vec::new();
+        for c in conns.get_untracked() {
             if !v.contains(&c.provider) {
-                v.push(c.provider);
+                v.push(c.provider.clone());
             }
         }
         v
@@ -268,8 +367,9 @@ pub fn QuotaPage() -> impl IntoView {
     let filtered = move || {
         let pf = provider_filter.get();
         let af = account_filter.get();
-        let mut list: Vec<&'static Conn> = PREVIEW_CONNS
-            .iter()
+        let mut list: Vec<Conn> = conns
+            .get()
+            .into_iter()
             .filter(|c| pf == "all" || c.provider == pf.as_str())
             .filter(|c| match af.as_str() {
                 "active" => c.is_active,
@@ -284,27 +384,32 @@ pub fn QuotaPage() -> impl IntoView {
                 let ra = a.quotas.first().map(|q| q.remaining()).unwrap_or(i64::MAX);
                 let rb = b.quotas.first().map(|q| q.remaining()).unwrap_or(i64::MAX);
                 let d = if sm == "remaining-asc" { ra.cmp(&rb) } else { rb.cmp(&ra) };
-                d.then_with(|| conn_label(a).unwrap_or("").cmp(conn_label(b).unwrap_or("")))
+                d.then_with(|| conn_label(a).unwrap_or_default().cmp(&conn_label(b).unwrap_or_default()))
             });
         } else if ef {
             list.sort_by(|a, b| {
                 let (ra, rb) = (earliest_reset(a), earliest_reset(b));
                 ra.partial_cmp(&rb)
                     .unwrap_or(std::cmp::Ordering::Equal)
-                    .then_with(|| a.provider.cmp(b.provider))
-                    .then_with(|| conn_label(a).unwrap_or("").cmp(conn_label(b).unwrap_or("")))
+                    .then_with(|| a.provider.cmp(&b.provider))
+                    .then_with(|| conn_label(a).unwrap_or_default().cmp(&conn_label(b).unwrap_or_default()))
             });
         } else {
             // groupByProviderStable: urutan provider pertama muncul, urutan asli dalam grup.
-            let mut seen: Vec<&'static str> = Vec::new();
-            let mut out: Vec<&'static Conn> = Vec::new();
+            let mut seen: Vec<String> = Vec::new();
+            let mut out: Vec<Conn> = Vec::new();
             for c in list.iter() {
                 if !seen.contains(&c.provider) {
-                    seen.push(c.provider);
+                    seen.push(c.provider.clone());
                 }
             }
             for p in seen {
-                out.extend(list.iter().filter(|c| c.provider == p).copied());
+                out.extend(
+                    list.iter()
+                        .filter(|c| c.provider == p)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                );
             }
             list = out;
         }
@@ -359,6 +464,7 @@ pub fn QuotaPage() -> impl IntoView {
 
     view! {
         {move || {
+            let provider_options2 = provider_options2.clone();
             let (e_icon, e_title, e_desc) = empty_state();
             if filtered().is_empty() {
                 Some(view! {
@@ -413,13 +519,14 @@ pub fn QuotaPage() -> impl IntoView {
                                                     <div class="max-h-72 overflow-y-auto pr-1">
                                                         {provider_options2.iter().map(|p| {
                                                             let p_owned = p.to_string();
+                                                            let p_class = p_owned.clone();
                                                             view! {
                                                                 <button type="button"
-                                                                    class=move || format!("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors {}", if provider_filter.get() == p_owned { "bg-primary/10 text-primary" } else { "text-text-primary hover:bg-black/5 dark:hover:bg-white/10" })
+                                                                    class=move || format!("flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors {}", if provider_filter.get() == p_class { "bg-primary/10 text-primary" } else { "text-text-primary hover:bg-black/5 dark:hover:bg-white/10" })
                                                                     on:click={let s = set_provider; let pv = p.to_string(); move |_| s(pv.clone())}>
                                                                     {let src_i = provider_icon_src(p); let alt_i = p.to_string(); let fb_i = p.chars().take(2).collect::<String>().to_uppercase(); view! { <ProviderIconImg src=src_i alt=alt_i size=24 class="size-6 rounded-md object-contain" fallback_text=fb_i /> }}
                                                                     <span class="font-medium">{provider_label(p)}</span>
-                                                                    {move || if provider_filter.get() == p_owned { Some(view! { <span class="material-symbols-outlined ml-auto text-[20px]">"check"</span> }) } else { None }}
+                                                                    {move || if provider_filter.get() == p_owned.clone() { Some(view! { <span class="material-symbols-outlined ml-auto text-[20px]">"check"</span> }) } else { None }}
                                                                 </button>
                                                             }
                                                         }).collect_view()}
@@ -507,17 +614,40 @@ pub fn QuotaPage() -> impl IntoView {
                         } else { None }}
 
                         <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-                            {move || paged().iter().map(|conn| {
-                                let c: &'static Conn = conn;
+                            {move || paged().into_iter().map(|conn| {
+                                let c = conn;
+                                let cid = c.id.clone();
+                                let cid_reset = cid.clone();
+                                let cid_credits = cid.clone();
+                                let cid_sched = cid.clone();
+                                let cid_edit = cid.clone();
+                                let cid_cred = cid.clone();
+                                let cprovider = c.provider.clone();
+                                let cauth = c.auth_type.clone();
+                                let cactive_view = c.is_active;
+                                let cactive_toggle = c.is_active;
+                                let cprovider_icon = cprovider.clone();
+                                let cprovider_label = cprovider.clone();
+                                let clabel = conn_label(&c);
+                                let csecondary = conn_secondary(&c);
+                                let ckiro_method = c.kiro_method.clone();
+                                let ckiro_region = c.kiro_region.clone();
+                                let ckiro_arn = c.kiro_arn.clone();
+                                let ckiromethod = ckiro_method.clone();
+                                let ckiromregion = ckiro_region.clone();
+                                let ckiromarn = ckiro_arn.clone();
+                                let cid_copy_click = cid.clone();
+                                let cid_copy_icon = cid.clone();
                                 let is_codex_hidden_section = c.provider == "codex";
-                                let visible_quotas: Vec<&QuotaRow> = c.quotas.iter().filter(|q| {
-                                    !(is_codex_hidden_section && hidden_codex.with(|h| h.iter().any(|x| x == q.name)))
-                                }).collect();
-                                let hidden_rows: Vec<&QuotaRow> = c.quotas.iter().filter(|q| {
-                                    is_codex_hidden_section && hidden_codex.with(|h| h.iter().any(|x| x == q.name))
-                                }).collect();
+                                let visible_quotas: Vec<QuotaRow> = c.quotas.iter().filter(|q| {
+                                    !(is_codex_hidden_section && hidden_codex.with(|h| h.iter().any(|x| x == &q.name)))
+                                }).cloned().collect();
+                                let hidden_rows: Vec<QuotaRow> = c.quotas.iter().filter(|q| {
+                                    is_codex_hidden_section && hidden_codex.with(|h| h.iter().any(|x| x == &q.name))
+                                }).cloned().collect();
 
                                 let quota_rows = if visible_quotas.is_empty() && c.quotas.is_empty() {
+                                    // ponytail: conn nyata quotas kosong dari GET /api/connections; baris quota tidak dibuat.
                                     None
                                 } else {
                                     Some(view! {
@@ -536,7 +666,7 @@ pub fn QuotaPage() -> impl IntoView {
                                                     <div class="flex items-center gap-2 hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors py-0.5 px-1.5">
                                                         <div class="flex w-36 min-w-0 items-center gap-1.5">
                                                             <span class="shrink-0 text-[10px]">{emoji}</span>
-                                                            <span class="text-[11px] font-medium text-text-primary truncate">{q.name}</span>
+                                                            <span class="text-[11px] font-medium text-text-primary truncate">{q.name.clone()}</span>
                                                         </div>
                                                         <div class="min-w-0 flex-1 space-y-0.5">
                                                             <div role="progressbar" aria-label=format!("{} remaining", q.name) aria-valuemin="0" aria-valuemax="100"
@@ -561,7 +691,16 @@ pub fn QuotaPage() -> impl IntoView {
                                                         <button type="button"
                                                             class="inline-flex shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-black/5 hover:text-text-primary dark:hover:bg-white/5 h-5 w-5"
                                                             title="Hide this quota row" aria-label=format!("Hide quota {}", q.name)
-                                                            on:click={let n = q.name.to_string(); move |_| set_hidden_codex.update(|h| if !h.contains(&n) { h.push(n.clone()); })}>
+                                                            on:click={let n = q.name.to_string(); move |_| {
+                                                                let snapshot = hidden_codex.get_untracked();
+                                                                set_hidden_codex.update(|h| if !h.contains(&n) { h.push(n.clone()); });
+                                                                let next = hidden_codex.get_untracked();
+                                                                leptos::task::spawn_local(async move {
+                                                                    if crate::api::put_json("/api/settings", &serde_json::json!({"quotaVisibility": {"codex": {"hidden": next}}})).await.is_err() {
+                                                                        set_hidden_codex.set(snapshot);
+                                                                    }
+                                                                });
+                                                            }}>
                                                             <span class="material-symbols-outlined text-[15px]">"visibility_off"</span>
                                                         </button>
                                                     </div>
@@ -571,40 +710,40 @@ pub fn QuotaPage() -> impl IntoView {
                                     }.into_any())
                                 };
 
-                                let is_opendesign_empty = c.provider == "opendesign-go" && c.quotas.is_empty();
-                                let reset_count = reset_credit_count(c);
-                                let show_reset_buttons = c.provider == "codex" || c.id == "preview-claude-1";
+                                let is_opendesign_empty = cprovider == "opendesign-go" && c.quotas.is_empty();
+                                let reset_count = reset_credit_count(&c);
+                                let show_reset_buttons = cprovider == "codex" || cid == "preview-claude-1";
 
                                 view! {
-                                    <Card pad=Pad::None class=if !c.is_active { "min-w-0 opacity-60" } else { "min-w-0" }>
+                                    <Card pad=Pad::None class=if !cactive_view { "min-w-0 opacity-60" } else { "min-w-0" }>
                                         <div class="border-b border-black/10 px-3 py-2 dark:border-white/10">
                                             <div class="flex items-center justify-between gap-2">
                                                 <div class="flex min-w-0 items-center gap-2">
                                                     <div class="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md">
-                                                        {let src_i = provider_icon_src(c.provider); let alt_i = c.provider.to_string(); let fb_i = c.provider.chars().take(2).collect::<String>().to_uppercase(); view! { <ProviderIconImg src=src_i alt=alt_i size=32 class="object-contain" fallback_text=fb_i /> }}
+                                                        {let src_i = provider_icon_src(&cprovider_icon); let alt_i = cprovider_icon.clone(); let fb_i = cprovider_icon.chars().take(2).collect::<String>().to_uppercase(); view! { <ProviderIconImg src=src_i alt=alt_i size=32 class="object-contain" fallback_text=fb_i /> }}
                                                     </div>
                                                     <div class="min-w-0">
-                                                        <h3 class="truncate text-sm font-semibold text-text-primary">{provider_label(c.provider)}</h3>
-                                                        {conn_label(c).map(|l| view! { <p class="truncate text-xs text-text-muted">{l}</p> })}
-                                                        {conn_secondary(c).map(|l| view! { <p class="truncate text-[11px] text-text-muted/80">{l}</p> })}
-                                                        {if c.provider == "kiro" {
+                                                        <h3 class="truncate text-sm font-semibold text-text-primary">{provider_label(&cprovider_label)}</h3>
+                                                        {clabel.clone().map(|l| view! { <p class="truncate text-xs text-text-muted">{l.clone()}</p> })}
+                                                        {csecondary.clone().map(|l| view! { <p class="truncate text-[11px] text-text-muted/80">{l.clone()}</p> })}
+                                                        {if cprovider == "kiro" {
                                                             Some(view! {
                                                                 <div class="mt-1 flex flex-wrap items-center gap-1">
-                                                                    <span class="rounded-full bg-brand-500/10 px-2 py-0.5 text-[10px] font-semibold text-brand-600 dark:text-brand-300">{c.kiro_method}</span>
-                                                                    {if !c.kiro_region.is_empty() {
-                                                                        Some(view! { <span class="rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">{c.kiro_region}</span> })
+                                                                    <span class="rounded-full bg-brand-500/10 px-2 py-0.5 text-[10px] font-semibold text-brand-600 dark:text-brand-300">{ckiromethod.clone()}</span>
+                                                                    {if !ckiromregion.is_empty() {
+                                                                        Some(view! { <span class="rounded-full bg-blue-500/10 px-2 py-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">{ckiromregion.clone()}</span> })
                                                                     } else { None }}
-                                                                    <span class=if !c.is_active { "rounded-full px-2 py-0.5 text-[10px] font-semibold bg-surface-2 text-text-muted" } else { "rounded-full px-2 py-0.5 text-[10px] font-semibold bg-green-500/10 text-green-700 dark:text-green-400" }>
-                                                                        {if !c.is_active { "disabled" } else { "active" }}
+                                                                    <span class=if !cactive_view { "rounded-full px-2 py-0.5 text-[10px] font-semibold bg-surface-2 text-text-muted" } else { "rounded-full px-2 py-0.5 text-[10px] font-semibold bg-green-500/10 text-green-700 dark:text-green-400" }>
+                                                                        {if !cactive_view { "disabled" } else { "active" }}
                                                                     </span>
-                                                                    {if !c.kiro_arn.is_empty() {
-                                                                        let arn = c.kiro_arn;
+                                                                    {if !ckiromarn.is_empty() {
+                                                                        let arn = ckiromarn.clone();
                                                                         Some(view! {
-                                                                            <button type="button" title=arn
+                                                                            <button type="button" title=arn.clone()
                                                                                 class="inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-[10px] text-text-muted transition-colors hover:text-primary"
-                                                                                on:click=move |_| copy_local(arn, copied, c.id)>
-                                                                                <span class="material-symbols-outlined text-[12px]">{move || if copied.with(|x| x.as_deref() == Some(c.id)) { "check" } else { "content_copy" }}</span>
-                                                                                <code class="truncate font-mono">{arn}</code>
+                                                                                on:click={let arn2 = arn.clone(); let id2 = cid_copy_click.clone(); move |_| copy_local(&arn2, copied, &id2)}>
+                                                                                <span class="material-symbols-outlined text-[12px]">{move || if copied.with(|x| x.as_deref() == Some(cid_copy_icon.as_str())) { "check" } else { "content_copy" }}</span>
+                                                                                <code class="truncate font-mono">{arn.clone()}</code>
                                                                             </button>
                                                                         })
                                                                     } else { None }}
@@ -619,30 +758,30 @@ pub fn QuotaPage() -> impl IntoView {
                                                         Some(view! {
                                                             <div class="flex items-center gap-1">
                                                                 <button type="button" disabled=reset_count <= 0
-                                                                    aria-label={if reset_count > 0 { format!("Use one {} reset credit. {} available.", if c.provider == "codex" { "Codex" } else { "Claude limit" }, reset_count) } else { format!("No {} reset credits available", if c.provider == "codex" { "Codex" } else { "Claude limit" }) }}
+                                                                    aria-label={if reset_count > 0 { format!("Use one {} reset credit. {} available.", if cprovider == "codex" { "Codex" } else { "Claude limit" }, reset_count) } else { format!("No {} reset credits available", if cprovider == "codex" { "Codex" } else { "Claude limit" }) }}
                                                                     title={if reset_count > 0 { format!("Use your reset now ({} left) · refills session + weekly limits", reset_count) } else { "No reset credits available".to_string() }}
                                                                     class=format!("flex h-8 min-w-10 items-center justify-center gap-1 rounded-lg border px-2 text-[11px] font-medium tabular-nums transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary/60 disabled:cursor-not-allowed disabled:opacity-60 {}", if reset_count > 0 { "border-primary/30 bg-primary/5 text-primary hover:bg-primary/10" } else { "lg-inset text-text-muted" })
-                                                                    on:click={let id = c.id; move |_| set_reset_confirm_id.set(Some(id))}>
+                                                                    on:click={let id = cid_reset.clone(); move |_| set_reset_confirm_id.set(Some(id.clone()))}>
                                                                     <span class="material-symbols-outlined text-[15px]">"restart_alt"</span>
                                                                     <span>{reset_count}</span>
                                                                 </button>
                                                                 <button type="button"
-                                                                    aria-label={if c.provider == "codex" { "View Codex reset credit expiry" } else { "View Claude Code reset expiry" }}
-                                                                    title={if c.provider == "codex" { "View Codex reset credit expiry" } else { "View Claude Code reset expiry" }}
+                                                                    aria-label={if cprovider == "codex" { "View Codex reset credit expiry" } else { "View Claude Code reset expiry" }}
+                                                                    title={if cprovider == "codex" { "View Codex reset credit expiry" } else { "View Claude Code reset expiry" }}
                                                                     class="flex h-8 w-8 items-center justify-center rounded-lg border border-black/10 text-text-muted transition-colors hover:bg-black/5 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:hover:bg-white/5"
-                                                                    on:click={let id = c.id; move |_| set_credits_conn_id.set(Some(id))}>
+                                                                    on:click={let id = cid_credits.clone(); move |_| set_credits_conn_id.set(Some(id.clone()))}>
                                                                     <span class="material-symbols-outlined text-[17px]">"schedule"</span>
                                                                 </button>
                                                             </div>
                                                         }.into_any())
                                                     } else { None }}
 
-                                                    {if (c.provider == "claude" || c.provider == "codex") && c.auth_type == "oauth" {
+                                                    {if (cprovider == "claude" || cprovider == "codex") && cauth == "oauth" {
                                                         Some(view! {
                                                             <button type="button" aria-label="Configure auto-ping"
-                                                                title=if c.provider == "codex" { "Auto-starts the next 5h Codex window after reset or on schedule. Click to configure." } else { "Auto-starts a new window on quota reset or fixed schedule. Click to configure." }
-                                                                class=if c.id == "preview-claude-1" { "flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 text-primary" } else { "flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 text-text-muted" }
-                                                                on:click={let id = c.id; move |_| set_schedule_conn.set(Some(id))}>
+                                                                title=if cprovider == "codex" { "Auto-starts the next 5h Codex window after reset or on schedule. Click to configure." } else { "Auto-starts a new window on quota reset or fixed schedule. Click to configure." }
+                                                                class=if cid_sched == "preview-claude-1" { "flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 text-primary" } else { "flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 dark:hover:bg-white/5 text-text-muted" }
+                                                                on:click={let id = cid_sched.clone(); move |_| set_schedule_conn.set(Some(id.clone()))}>
                                                                 <span class="material-symbols-outlined text-[18px]">"bolt"</span>
                                                             </button>
                                                         }.into_any())
@@ -654,15 +793,15 @@ pub fn QuotaPage() -> impl IntoView {
                                                     </button>
                                                     <button type="button" title="Edit connection" aria-label="Edit connection"
                                                         class="flex h-8 w-8 items-center justify-center rounded-lg text-text-muted transition-colors hover:bg-black/5 hover:text-primary disabled:opacity-50 dark:hover:bg-white/5"
-                                                        on:click={let id = c.id; move |_| set_edit_conn.set(Some(id))}>
+                                                        on:click={let id = cid_edit.clone(); move |_| set_edit_conn.set(Some(id.clone()))}>
                                                         <span class="material-symbols-outlined text-[18px]">"edit"</span>
                                                     </button>
                                                     <button type="button" title="Delete connection" aria-label="Delete connection"
                                                         class="flex h-8 w-8 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50">
                                                         <span class="material-symbols-outlined text-[18px]">"delete"</span>
                                                     </button>
-                                                    <div class="inline-flex items-center pl-0.5" title=if c.is_active { "Disable connection" } else { "Enable connection" }>
-                                                        <ToggleBtn checked=Signal::derive(move || c.is_active) small=true disabled=true />
+                                                    <div class="inline-flex items-center pl-0.5" title=if cactive_toggle { "Disable connection" } else { "Enable connection" }>
+                                                        <ToggleBtn checked=Signal::derive(move || cactive_toggle) small=true disabled=true />
                                                     </div>
                                                 </div>
                                             </div>
@@ -678,7 +817,7 @@ pub fn QuotaPage() -> impl IntoView {
                                                             "Quota needs the Control Key (vela_ctrl_...), which the web console never shows. Sign in on the provider page to get it automatically, or paste a key you already have."
                                                         </p>
                                                         <Btn size=BtnSize::Sm variant=BtnVariant::Secondary icon="add".to_string()
-                                                            on_click={let id = c.id; move |_| { set_cred_key.set(String::new()); set_cred_ws.set(String::new()); set_cred_error.set(String::new()); set_cred_conn.set(Some(id)); }}>
+                                                            on_click=Callback::new({let id = cid_cred.clone(); move |_| { set_cred_key.set(String::new()); set_cred_ws.set(String::new()); set_cred_error.set(String::new()); set_cred_conn.set(Some(id.clone())); }})>
                                                             "Add Control Key"
                                                         </Btn>
                                                     </div>
@@ -696,8 +835,17 @@ pub fn QuotaPage() -> impl IntoView {
                                                                     <button type="button"
                                                                         class="shrink-0 rounded-md border border-black/10 px-1.5 py-0.5 transition-colors hover:bg-black/5 hover:text-text-primary dark:border-white/10 dark:hover:bg-white/5"
                                                                         title="Show this quota row"
-                                                                        on:click={let n2 = n.clone(); move |_| set_hidden_codex.update(|h| h.retain(|x| x != &n2))}>
-                                                                        {(*q).name}
+                                                                        on:click={let n2 = n.clone(); move |_| {
+                                                                            let snapshot = hidden_codex.get_untracked();
+                                                                            set_hidden_codex.update(|h| h.retain(|x| x != &n2));
+                                                                            let next = hidden_codex.get_untracked();
+                                                                            leptos::task::spawn_local(async move {
+                                                                                if crate::api::put_json("/api/settings", &serde_json::json!({"quotaVisibility": {"codex": {"hidden": next}}})).await.is_err() {
+                                                                                    set_hidden_codex.set(snapshot);
+                                                                                }
+                                                                            });
+                                                                        }}>
+                                                                        {q.name.clone()}
                                                                     </button>
                                                                 }
                                                             }).collect_view()}
@@ -717,7 +865,7 @@ pub fn QuotaPage() -> impl IntoView {
                             let total = filtered().len() as i64;
                             let ps = page_size.get();
                             let start = if total == 0 { 0 } else { (pg - 1) * ps + 1 };
-                            let end = ((pg * ps).min(total));
+                            let end = (pg * ps).min(total);
                             let is_custom = !ACCOUNT_PAGE_SIZE_OPTIONS.contains(&ps);
                             Some(view! {
                                 <div class="rounded-xl border border-border bg-surface-2 px-3 py-2">
@@ -769,7 +917,7 @@ pub fn QuotaPage() -> impl IntoView {
                                                 <span class="material-symbols-outlined text-[16px]">"chevron_right"</span>
                                             </button>
                                             <button type="button" class="flex h-8 items-center rounded-lg border border-black/10 px-3 text-xs text-text-primary transition-colors hover:bg-black/5 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/10 dark:hover:bg-white/5"
-                                                disabled=pg >= tp on:click={let tp2 = tp; move |_| set_page.set(tp2)}>"Last Page"</button>
+                                                disabled=pg >= tp on:click=move |_| set_page.set(tp)>"Last Page"</button>
                                         </div>
                                     </div>
                                 </div>
@@ -778,15 +926,17 @@ pub fn QuotaPage() -> impl IntoView {
 
                         <ConfirmModal open=Signal::derive(move || reset_confirm_id.get().is_some())
                             title=move || {
-                                let id = reset_confirm_id.get().unwrap_or("");
-                                if PREVIEW_CONNS.iter().find(|c| c.id == id).map(|c| c.provider) == Some("claude") { "Reset Claude limits?" } else { "Reset Codex limit?" }
+                                let list = conns.get();
+                                let id = reset_confirm_id.get().unwrap_or_default();
+                                if list.iter().find(|c| c.id == id).map(|c| c.provider.as_str()) == Some("claude") { "Reset Claude limits?" } else { "Reset Codex limit?" }
                             }
                             message=move || {
-                                let id = reset_confirm_id.get().unwrap_or("");
-                                let conn = PREVIEW_CONNS.iter().find(|c| c.id == id);
-                                let label = conn.and_then(conn_label).unwrap_or("this account");
-                                let cnt = conn.map(reset_credit_count).unwrap_or(0);
-                                if conn.map(|c| c.provider) == Some("claude") {
+                                let list = conns.get();
+                                let id = reset_confirm_id.get().unwrap_or_default();
+                                let conn = list.iter().find(|c| c.id == id).cloned();
+                                let label = conn.as_ref().and_then(conn_label).unwrap_or_else(|| "this account".to_string());
+                                let cnt = conn.as_ref().map(reset_credit_count).unwrap_or(0);
+                                if conn.as_ref().map(|c| c.provider.as_str()) == Some("claude") {
                                     format!("Refills your session + weekly limits now for {} · your weekly reset day stays Dec 27, 2026, 12:00 PM. This cannot be undone. Resets left: {}.", label, cnt)
                                 } else {
                                     format!("Use 1 Codex reset credit for {}. This cannot be undone. Remaining credits: {}.", label, cnt)
@@ -800,10 +950,11 @@ pub fn QuotaPage() -> impl IntoView {
                             }) />
 
                         {move || credits_conn_id.get().map(|id| {
-                            let conn = PREVIEW_CONNS.iter().find(|c| c.id == id).copied();
-                            let is_claude = conn.map(|c| c.provider) == Some("claude");
+                            let list = conns.get();
+                            let conn = list.iter().find(|c| c.id == id).cloned();
+                            let is_claude = conn.as_ref().map(|c| c.provider.as_str()) == Some("claude");
                             let title = if is_claude { "Claude Code Limit Resets" } else { "Codex Reset Credit Expiry" };
-                            let sub = conn.and_then(conn_label).unwrap_or(if is_claude { "Claude account" } else { "Codex account" }).to_string();
+                            let sub = conn.as_ref().and_then(conn_label).unwrap_or_else(|| if is_claude { "Claude account".to_string() } else { "Codex account".to_string() });
                             view! {
                                 <div class="fixed inset-0 z-50 flex items-center justify-center px-4">
                                     <div class="absolute inset-0 lg-scrim" aria-hidden="true" on:click=move |_| set_credits_conn_id.set(None) />
@@ -920,8 +1071,9 @@ pub fn QuotaPage() -> impl IntoView {
                             <div class="flex flex-col gap-3">
                                 <p class="text-sm text-text-muted">
                                     {move || {
-                                        let id = edit_conn.get().unwrap_or("");
-                                        PREVIEW_CONNS.iter().find(|c| c.id == id).map(|c| format!("{} — {}", provider_label(c.provider), conn_label(c).unwrap_or(c.id))).unwrap_or_default()
+                                        let list = conns.get();
+                                        let id = edit_conn.get().unwrap_or_default();
+                                        list.iter().find(|c| c.id == id).map(|c| format!("{} — {}", provider_label(&c.provider), conn_label(c).unwrap_or_else(|| c.id.clone()))).unwrap_or_default()
                                     }}
                                 </p>
                                 <p class="text-sm text-text-muted">"Connection editing is not available in this static preview."</p>
@@ -940,8 +1092,9 @@ pub fn QuotaPage() -> impl IntoView {
                             <div class="flex flex-col gap-3">
                                 <p class="text-sm text-text-muted">
                                     {move || {
-                                        let id = schedule_conn.get().unwrap_or("");
-                                        PREVIEW_CONNS.iter().find(|c| c.id == id).map(|c| format!("{} — {}", provider_label(c.provider), conn_label(c).unwrap_or(c.id))).unwrap_or_default()
+                                        let list = conns.get();
+                                        let id = schedule_conn.get().unwrap_or_default();
+                                        list.iter().find(|c| c.id == id).map(|c| format!("{} — {}", provider_label(&c.provider), conn_label(c).unwrap_or_else(|| c.id.clone()))).unwrap_or_default()
                                     }}
                                 </p>
                                 <p class="text-sm text-text-muted">"Auto-ping configuration is not available in this static preview."</p>

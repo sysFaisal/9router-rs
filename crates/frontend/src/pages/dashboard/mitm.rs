@@ -1,10 +1,9 @@
 //! Port statis 1:1 dari `mitm/MitmPageClient.vue` + `MitmServerCard.vue` +
 //! `MitmToolCard.vue` (digabung dari folder cli-tools).
 //!
-//! ponytail: provider/key/alias/settings asal di-fetch — di slice statis status
-//! MITM hardcoded stopped (serverRunning=false, dnsActive=false),
-//! providers/keys dari konstanta lokal. Start/Stop/Trust Cert/Start DNS asal
-//! memanggil API + sudo — disabled/no-op, tanpa sukses palsu. Accordion
+//! ponytail: baseUrl dari GET /api/settings nyata fallback preview; apiKey tetap preview (settings tak punya field key).
+//! Status MITM hardcoded stopped (serverRunning=false, dnsActive=false).
+//! Start/Stop/Trust Cert/Start DNS asal memanggil API + sudo — disabled/no-op, tanpa sukses palsu. Accordion
 //! expand tool lokal dipertahankan.
 
 use leptos::prelude::*;
@@ -18,6 +17,27 @@ use super::{Badge, BadgeVariant, Btn, BtnSize, BtnVariant, Card, Pad};
 fn MitmServerCard() -> impl IntoView {
     let (base_url, set_base_url) = signal(PREVIEW_BASE_URL.to_string());
     let (api_key, set_api_key) = signal(PREVIEW_API_KEY.to_string());
+    // ponytail: settings tak punya field api key yang aman ditampilkan; api_key dipertahankan dari preview.
+    let settings_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if settings_fired.get_untracked() {
+            return;
+        }
+        settings_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/api/settings").await {
+                if v.is_object() {
+                    if let Some(base) = v
+                        .get("mitmRouterBaseUrl")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    {
+                        set_base_url.set(base.to_string());
+                    }
+                }
+            }
+        });
+    });
     let steps: &[(&str, bool)] = &[("Cert", false), ("DNS", false), ("Server", false)];
     view! {
         <Card pad=Pad::Sm class="border-primary/20 bg-primary/5">

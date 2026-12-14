@@ -1,8 +1,8 @@
 //! Port statis 1:1 dari `token-saver/page.vue` + `token-saver/TokenSaverClient.vue`.
 //!
-//! ponytail: semua fetch/polling asal (settings, headroom status/extras, pxpipe
-//! status/health, log polling) diganti konstanta lokal `preview*`; toggle & level
-//! hanya state lokal, aksi API (start/stop/install/remove/recheck) disabled/no-op,
+//! ponytail: settings kini dari GET+PUT nyata; status proses headroom/pxpipe tetap preview
+//! (fetch/polling status/health/log diganti konstanta `preview*`), aksi API proses
+//! (start/stop/install/remove/recheck) tetap disabled/no-op,
 //! tanpa toast sukses palsu. Blok PXPIPE tersembunyi asal (`v-if="false"`) dan
 //! modal PXPIPE asal selalu tertutup (`:is-open="false"`) dipertahankan sebagai
 //! tidak dirender/tertutup. Copy memakai clipboard lokal (bukan jaringan).
@@ -67,10 +67,37 @@ const PREVIEW_HEADROOM_STATUS: (&str, bool, bool, bool, bool, Option<&str>) = ("
 // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
 const PREVIEW_PXPIPE_STATUS: (&str, bool, bool) = ("Not installed", false, false);
 
+fn bool_field(v: &serde_json::Value, key: &str, fallback: bool) -> bool {
+    v.get(key).and_then(serde_json::Value::as_bool).unwrap_or(fallback)
+}
+
+fn str_field(v: &serde_json::Value, key: &str, fallback: &str) -> String {
+    match v.get(key) {
+        Some(serde_json::Value::String(s)) => s.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => fallback.to_string(),
+    }
+}
+
+fn put_revert(
+    field: &'static str,
+    value: serde_json::Value,
+    revert: impl FnOnce() + Send + 'static,
+) {
+    leptos::task::spawn_local(async move {
+        let body = serde_json::json!({ field: value });
+        if crate::api::put_json("/api/settings", &body).await.is_err() {
+            revert();
+        }
+    });
+}
+
 fn level_buttons(
     levels: &'static [(&'static str, &'static str, &'static str)],
     current: RwSignal<String>,
     set: RwSignal<String>,
+    field: &'static str,
+    enabled: RwSignal<bool>,
 ) -> impl IntoView {
     let desc = move || {
         current.with(|c| levels.iter().find(|(id, _, _)| *id == c.as_str()).map(|(_, _, d)| *d).unwrap_or(""))
@@ -81,6 +108,7 @@ fn level_buttons(
                 {levels.iter().map(|(id, label, desc_txt)| {
                     let id_owned = id.to_string();
                     let desc_owned = desc_txt.to_string();
+                    let id_for_class = id_owned.clone();
                     view! {
                         <button
                             type="button"
@@ -89,7 +117,7 @@ fn level_buttons(
                             class=move || {
                                 format!(
                                     "px-3 py-1.5 rounded-full text-xs font-medium border transition-colors {}",
-                                    if current.get() == id_owned.clone() {
+                                    if current.get() == id_for_class.clone() {
                                         "bg-primary/10 text-primary border-primary/40"
                                     } else {
                                         "bg-transparent border-border text-text-muted hover:bg-surface-2"
@@ -98,7 +126,15 @@ fn level_buttons(
                             }
                             on:click={
                                 let id2 = id.to_string();
-                                move |_| set.set(id2.clone())
+                                move |_| {
+                                    let prev = set.get_untracked();
+                                    set.set(id2.clone());
+                                    if enabled.get_untracked() {
+                                        let chosen = id2.clone();
+                                        let set2 = set;
+                                        put_revert(field, serde_json::Value::String(chosen), move || set2.set(prev));
+                                    }
+                                }
                             }
                         >
                             {label.to_string()}
@@ -118,17 +154,46 @@ pub fn TokenSaverPage() -> impl IntoView {
     let (headroom_enabled, set_headroom_enabled) = signal(s.headroom_enabled);
     let (headroom_url, set_headroom_url) = signal(s.headroom_url.to_string());
     let (headroom_timeout, _set_headroom_timeout) = signal(s.headroom_timeout_ms.to_string());
-    let (code_aware, _set_code_aware) = signal(s.headroom_code_aware);
+    let (code_aware, set_code_aware) = signal(s.headroom_code_aware);
     let (kompress, _set_kompress) = signal(s.headroom_kompress);
-    let (caveman_enabled, set_caveman_enabled) = signal(s.caveman_enabled);
+    let caveman_enabled = RwSignal::new(s.caveman_enabled);
     let caveman_level = RwSignal::new(s.caveman_level.to_string());
-    let (ponytail_enabled, set_ponytail_enabled) = signal(s.ponytail_enabled);
+    let ponytail_enabled = RwSignal::new(s.ponytail_enabled);
     let ponytail_level = RwSignal::new(s.ponytail_level.to_string());
     let (custom_enabled, set_custom_enabled) = signal(s.custom_prompt_enabled);
     let (custom_prompt, set_custom_prompt) = signal(s.custom_prompt.to_string());
     let (rea_enabled, set_rea_enabled) = signal(s.rea_allow_enabled);
-    let (pxpipe_enabled, _set_pxpipe_enabled) = signal(s.pxpipe_enabled);
-    let (pxpipe_min_chars, _set_pxpipe_min_chars) = signal(s.pxpipe_min_chars.to_string());
+    let (pxpipe_enabled, set_pxpipe_enabled) = signal(s.pxpipe_enabled);
+    let (pxpipe_min_chars, set_pxpipe_min_chars) = signal(s.pxpipe_min_chars.to_string());
+
+    let settings_loaded = RwSignal::new(false);
+    Effect::new(move |_| {
+        if settings_loaded.get_untracked() {
+            return;
+        }
+        settings_loaded.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/api/settings").await {
+                if v.is_object() {
+                    set_rtk_enabled.set(bool_field(&v, "rtkEnabled", s.rtk_enabled));
+                    set_headroom_enabled.set(bool_field(&v, "headroomEnabled", s.headroom_enabled));
+                    set_headroom_url.set(str_field(&v, "headroomUrl", s.headroom_url));
+                    _set_headroom_timeout.set(str_field(&v, "headroomTimeoutMs", &s.headroom_timeout_ms.to_string()));
+                    set_code_aware.set(bool_field(&v, "headroomCompressUserMessages", s.headroom_code_aware));
+                    // ponytail: kompress tidak punya field settings yang terbaca; tetap preview lokal.
+                    caveman_enabled.set(bool_field(&v, "cavemanEnabled", s.caveman_enabled));
+                    caveman_level.set(str_field(&v, "cavemanLevel", s.caveman_level));
+                    ponytail_enabled.set(bool_field(&v, "ponytailEnabled", s.ponytail_enabled));
+                    ponytail_level.set(str_field(&v, "ponytailLevel", s.ponytail_level));
+                    set_custom_enabled.set(bool_field(&v, "customPromptEnabled", s.custom_prompt_enabled));
+                    set_custom_prompt.set(str_field(&v, "customPrompt", s.custom_prompt));
+                    set_rea_enabled.set(bool_field(&v, "reaAllowEnabled", s.rea_allow_enabled));
+                    set_pxpipe_enabled.set(bool_field(&v, "pxpipeEnabled", s.pxpipe_enabled));
+                    set_pxpipe_min_chars.set(str_field(&v, "pxpipeMinChars", &s.pxpipe_min_chars.to_string()));
+                }
+            }
+        });
+    });
 
     let (show_headroom_modal, set_show_headroom_modal) = signal(false);
     // ponytail: modal PXPIPE asal selalu tertutup (:is-open="false") — dipertahankan tertutup; aksi di dalamnya no-op tanpa fetch.
@@ -160,7 +225,11 @@ pub fn TokenSaverPage() -> impl IntoView {
                         </p>
                         <p class="text-sm text-text-muted">"git/grep/ls/tree/logs → 60-90% fewer input tokens"</p>
                     </div>
-                    <ToggleBtn checked=rtk_enabled on_change=Callback::new(move |v: bool| set_rtk_enabled.set(v)) />
+                    <ToggleBtn checked=rtk_enabled on_change=Callback::new(move |v: bool| {
+                        let prev = rtk_enabled.get_untracked();
+                        set_rtk_enabled.set(v);
+                        put_revert("rtkEnabled", serde_json::Value::Bool(v), move || set_rtk_enabled.set(prev));
+                    }) />
                 </div>
 
                 <div class="flex items-center justify-between py-4 gap-4 flex-wrap">
@@ -176,8 +245,14 @@ pub fn TokenSaverPage() -> impl IntoView {
                         <p class="text-sm text-text-muted mt-1">"Compress prompts via /v1/compress before routing to the model"</p>
                     </div>
                     <ToggleBtn checked=headroom_enabled on_change=Callback::new(move |v: bool| {
+                        let prev = headroom_enabled.get_untracked();
+                        let prev_url = headroom_url.get_untracked();
                         set_headroom_url.update(|u| if u.trim().is_empty() { *u = "http://localhost:8787".to_string(); });
                         set_headroom_enabled.set(v);
+                        put_revert("headroomEnabled", serde_json::Value::Bool(v), move || {
+                            set_headroom_enabled.set(prev);
+                            set_headroom_url.set(prev_url);
+                        });
                     }) />
                 </div>
 
@@ -191,10 +266,14 @@ pub fn TokenSaverPage() -> impl IntoView {
                     </div>
                     <div class="flex items-center gap-3 shrink-0">
                         {move || if caveman_enabled.get() {
-                            let v = level_buttons(PREVIEW_CAVEMAN_LEVELS, caveman_level, caveman_level);
+                            let v = level_buttons(PREVIEW_CAVEMAN_LEVELS, caveman_level, caveman_level, "cavemanLevel", caveman_enabled);
                             Some(v.into_any())
                         } else { None }}
-                        <ToggleBtn checked=caveman_enabled on_change=Callback::new(move |v: bool| set_caveman_enabled.set(v)) />
+                        <ToggleBtn checked=caveman_enabled on_change=Callback::new(move |v: bool| {
+                            let prev = caveman_enabled.get_untracked();
+                            caveman_enabled.set(v);
+                            put_revert("cavemanEnabled", serde_json::Value::Bool(v), move || caveman_enabled.set(prev));
+                        }) />
                     </div>
                 </div>
 
@@ -208,10 +287,14 @@ pub fn TokenSaverPage() -> impl IntoView {
                     </div>
                     <div class="flex items-center gap-3 shrink-0">
                         {move || if ponytail_enabled.get() {
-                            let v = level_buttons(PREVIEW_PONYTAIL_LEVELS, ponytail_level, ponytail_level);
+                            let v = level_buttons(PREVIEW_PONYTAIL_LEVELS, ponytail_level, ponytail_level, "ponytailLevel", ponytail_enabled);
                             Some(v.into_any())
                         } else { None }}
-                        <ToggleBtn checked=ponytail_enabled on_change=Callback::new(move |v: bool| set_ponytail_enabled.set(v)) />
+                        <ToggleBtn checked=ponytail_enabled on_change=Callback::new(move |v: bool| {
+                            let prev = ponytail_enabled.get_untracked();
+                            ponytail_enabled.set(v);
+                            put_revert("ponytailEnabled", serde_json::Value::Bool(v), move || ponytail_enabled.set(prev));
+                        }) />
                     </div>
                 </div>
 
@@ -220,7 +303,18 @@ pub fn TokenSaverPage() -> impl IntoView {
                         <p class="font-medium">"Custom system prompt"</p>
                         <p class="text-sm text-text-muted">"Appends your own instruction to every request, independently of the savers above"</p>
                     </div>
-                    <ToggleBtn checked=custom_enabled on_change=Callback::new(move |v: bool| set_custom_enabled.set(v)) />
+                    <ToggleBtn checked=custom_enabled on_change=Callback::new(move |v: bool| {
+                        let prev = custom_enabled.get_untracked();
+                        set_custom_enabled.set(v);
+                        // ponytail: teks textarea saja tetap lokal; customPrompt ikut PUT saat toggle berubah.
+                        let prompt = custom_prompt.get_untracked();
+                        leptos::task::spawn_local(async move {
+                            let body = serde_json::json!({ "customPromptEnabled": v, "customPrompt": prompt });
+                            if crate::api::put_json("/api/settings", &body).await.is_err() {
+                                set_custom_enabled.set(prev);
+                            }
+                        });
+                    }) />
                 </div>
                 {move || if custom_enabled.get() {
                     Some(view! {
@@ -247,7 +341,11 @@ pub fn TokenSaverPage() -> impl IntoView {
                         </p>
                         <p class="text-sm text-text-muted">"Replaces the built-in security-policy paragraphs with REA reverse-engineering guidance and injects it into requests that carry none"</p>
                     </div>
-                    <ToggleBtn checked=rea_enabled on_change=Callback::new(move |v: bool| set_rea_enabled.set(v)) />
+                    <ToggleBtn checked=rea_enabled on_change=Callback::new(move |v: bool| {
+                        let prev = rea_enabled.get_untracked();
+                        set_rea_enabled.set(v);
+                        put_revert("reaAllowEnabled", serde_json::Value::Bool(v), move || set_rea_enabled.set(prev));
+                    }) />
                 </div>
 
                 // ponytail: blok PXPIPE asal v-if="false" (hidden) — tidak dirender; pxpipe_enabled/pxpipe_min_chars hanya state preview.

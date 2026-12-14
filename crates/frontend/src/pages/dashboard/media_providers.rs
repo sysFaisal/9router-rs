@@ -1,13 +1,15 @@
 //! Port statis 1:1 dari `media-providers/**`: daftar per-kind, web, combo,
 //! detail provider, dan example cards (Embedding/TTS/STT/Generic digabung).
 //!
-//! ponytail: connections/combos/custom nodes dari konstanta lokal; toggle
+//! ponytail: stats connections kini dari GET /api/connections nyata dengan fallback konstanta; combos/custom nodes tetap konstanta lokal, toggle
 //! hanya state lokal; tombol API (Create Combo/Delete/Edit/Add Provider)
 //! disabled no-op. Example cards: Run disabled, Copy hanya menyalin curl/
 //! body preview lokal ke clipboard (tanpa jaringan, tanpa sukses palsu selain
 //! ikon check lokal). AddCustomEmbedding/ProviderInfo/NoAuthProxy/Connections/
 //! Models cards shared asal tidak diport penuh — dirender setara ringkas
 //! (panel info/proxy/connection preview statis).
+
+use std::collections::HashMap;
 
 use leptos::prelude::*;
 
@@ -19,9 +21,69 @@ use super::{
     ModalSize, Pad, ProviderIconImg, TextInput, ToggleBtn,
 };
 
-fn stats(p: &MediaProvider, disabled: &dyn Fn(&str) -> bool) -> (i64, i64, i64, bool) {
+type ConnMap = HashMap<String, Vec<(String, String, bool)>>;
+
+fn non_empty(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Null => false,
+        serde_json::Value::String(s) => !s.trim().is_empty(),
+        serde_json::Value::Bool(b) => *b,
+        serde_json::Value::Array(a) => !a.is_empty(),
+        serde_json::Value::Object(o) => !o.is_empty(),
+        _ => true,
+    }
+}
+
+// ponytail: status diturunkan persis seperti providers.rs dari testStatus/lastError/errorCode.
+fn conn_map_from_api(items: &[serde_json::Value]) -> ConnMap {
+    let mut map: ConnMap = HashMap::new();
+    for v in items {
+        let Some(provider) = v.get("provider").and_then(serde_json::Value::as_str).map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(id) = v.get("id").and_then(serde_json::Value::as_str).map(|s| s.trim()).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let status = if v.get("lastError").is_some_and(non_empty)
+            || v.get("errorCode").is_some_and(non_empty)
+            || matches!(v.get("testStatus").and_then(serde_json::Value::as_str), Some(s) if matches!(s.to_lowercase().as_str(), "error" | "expired" | "unavailable"))
+        {
+            "error".to_string()
+        } else {
+            "active".to_string()
+        };
+        let active = v.get("isActive").and_then(serde_json::Value::as_bool).unwrap_or(true);
+        map.entry(provider.to_string()).or_default().push((id.to_string(), status, active));
+    }
+    map
+}
+
+fn effective_stats(
+    p: &MediaProvider,
+    api_conns: Option<&Vec<(String, String, bool)>>,
+    disabled: &dyn Fn(&str) -> bool,
+) -> (i64, i64, i64, bool) {
     let mut connected = 0i64;
     let mut error = 0i64;
+    if let Some(api) = api_conns {
+        let mut all_disabled = !api.is_empty();
+        for (cid, status, active) in api {
+            let off = disabled(cid);
+            if *active && !off {
+                all_disabled = false;
+            }
+            if status == "active" || status == "success" {
+                connected += 1;
+            }
+            if status == "error" || status == "expired" || status == "unavailable" {
+                error += 1;
+            }
+        }
+        if api.is_empty() {
+            all_disabled = false;
+        }
+        return (connected, error, api.len() as i64, all_disabled);
+    }
     let mut all_disabled = !p.conns.is_empty();
     for (cid, status, active) in p.conns {
         let off = disabled(cid);
@@ -41,16 +103,43 @@ fn stats(p: &MediaProvider, disabled: &dyn Fn(&str) -> bool) -> (i64, i64, i64, 
     (connected, error, p.conns.len() as i64, all_disabled)
 }
 
+fn fetch_conn_map(setter: RwSignal<ConnMap>) {
+    leptos::task::spawn_local(async move {
+        if let Ok(serde_json::Value::Array(items)) = crate::api::get_json("/api/connections").await {
+            setter.set(conn_map_from_api(&items));
+        }
+    });
+}
+
+fn use_connections_map() -> RwSignal<ConnMap> {
+    let map = RwSignal::new(ConnMap::new());
+    let fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if fired.get_untracked() {
+            return;
+        }
+        fired.set(true);
+        fetch_conn_map(map);
+    });
+    map
+}
+
 #[component]
 #[allow(non_snake_case)]
 fn MediaProviderCard(
     #[prop(into)] provider: MediaProvider,
     #[prop(into)] kind: String,
     disabled: RwSignal<Vec<String>>,
+    #[prop(optional)] conn_map: Option<RwSignal<ConnMap>>,
 ) -> impl IntoView {
-    let (connected, error, total, all_disabled) = stats(&provider, &move |cid: &str| {
-        disabled.get().iter().any(|d| d == cid)
+    let provider_id_for_stats = provider.id.to_string();
+    let stats_sig = Signal::derive(move || {
+        let map = conn_map.map(|m| m.get());
+        let off = disabled.get();
+        let api = map.as_ref().and_then(|m| m.get(&provider_id_for_stats));
+        effective_stats(&provider, api, &move |cid: &str| off.iter().any(|d| d == cid))
     });
+    let (_connected, _error, _total, all_disabled) = stats_sig.get_untracked();
     let bg = icon_bg(provider.color);
     let fb = if provider.text_icon.is_empty() {
         provider.id[..2.min(provider.id.len())].to_uppercase()
@@ -60,12 +149,7 @@ fn MediaProviderCard(
     let src = format!("/providers/{}.png", provider.id);
     let href = format!("/dashboard/media-providers/{}/{}", kind, provider.id);
     let pid = provider.id;
-    let checked_sig = Signal::derive(move || {
-        !stats(&provider, &move |cid: &str| {
-            disabled.get().iter().any(|d| d == cid)
-        })
-        .3
-    });
+    let checked_sig = Signal::derive(move || !stats_sig.get().3);
     view! {
         <div class="group relative">
             <a href=href class="block">
@@ -79,30 +163,60 @@ fn MediaProviderCard(
                                 <h3 class="font-semibold text-sm">{provider.name}</h3>
                                 <div class="flex items-center gap-2 mt-0.5 flex-wrap">
                                     {provider.no_auth.then(|| view! { <Badge variant=BadgeVariant::Success>"Ready"</Badge> })}
-                                    {(!provider.no_auth && all_disabled).then(|| view! { <Badge variant=BadgeVariant::Default>"Disabled"</Badge> })}
-                                    {(!provider.no_auth && !all_disabled && total == 0).then(|| view! { <span class="text-xs text-text-muted">"No connections"</span> })}
-                                    {(!provider.no_auth && !all_disabled && total > 0 && connected > 0).then(|| view! { <Badge variant=BadgeVariant::Success dot=true>{format!("{connected} Connected")}</Badge> })}
-                                    {(!provider.no_auth && !all_disabled && total > 0 && error > 0).then(|| view! { <Badge variant=BadgeVariant::Error dot=true>{format!("{error} Error")}</Badge> })}
-                                    {(!provider.no_auth && !all_disabled && total > 0 && connected == 0 && error == 0).then(|| view! { <Badge variant=BadgeVariant::Default>{format!("{total} Added")}</Badge> })}
+                                    {move || (!provider.no_auth && stats_sig.get().3).then(|| view! { <Badge variant=BadgeVariant::Default>"Disabled"</Badge> })}
+                                    {move || { let s = stats_sig.get(); (!provider.no_auth && !s.3 && s.2 == 0).then(|| view! { <span class="text-xs text-text-muted">"No connections"</span> }) }}
+                                    {move || { let s = stats_sig.get(); (!provider.no_auth && !s.3 && s.2 > 0 && s.0 > 0).then(|| view! { <Badge variant=BadgeVariant::Success dot=true>{format!("{} Connected", s.0)}</Badge> }) }}
+                                    {move || { let s = stats_sig.get(); (!provider.no_auth && !s.3 && s.2 > 0 && s.1 > 0).then(|| view! { <Badge variant=BadgeVariant::Error dot=true>{format!("{} Error", s.1)}</Badge> }) }}
+                                    {move || { let s = stats_sig.get(); (!provider.no_auth && !s.3 && s.2 > 0 && s.0 == 0 && s.1 == 0).then(|| view! { <Badge variant=BadgeVariant::Default>{format!("{} Added", s.2)}</Badge> }) }}
                                 </div>
                             </div>
                         </div>
                     </div>
                 </Card>
             </a>
-            {(total > 0).then(|| view! {
+            {move || (stats_sig.get().2 > 0).then(|| view! {
                 <div class="absolute right-3 top-1/2 z-10 -translate-y-1/2 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100">
-                    // ponytail: toggle provider asal memperbarui isActive lewat API; static preview -> hanya state lokal.
+                    // ponytail: toggle kini PUT nyata per connection bila data dari API dengan rollback; fallback konstanta tetap lokal.
                     <ToggleBtn checked=checked_sig small=true title=if all_disabled { "Enable provider".to_string() } else { "Disable provider".to_string() } on_change=Callback::new(move |v: bool| {
+                        let snapshot = disabled.get_untracked();
+                        let (ids, from_api) = if let Some(map_sig) = conn_map {
+                            if let Some(api) = map_sig.get().get(provider.id).cloned() {
+                                (api.into_iter().map(|(cid, _, _)| cid).collect::<Vec<String>>(), true)
+                            } else {
+                                (provider.conns.iter().map(|(cid, _, _)| cid.to_string()).collect::<Vec<String>>(), false)
+                            }
+                        } else {
+                            (provider.conns.iter().map(|(cid, _, _)| cid.to_string()).collect::<Vec<String>>(), false)
+                        };
                         let mut next = disabled.get();
-                        for (cid, _, _) in provider.conns {
+                        for cid in &ids {
                             if v {
                                 next.retain(|d| d != cid);
                             } else if !next.iter().any(|d| d == cid) {
-                                next.push(cid.to_string());
+                                next.push(cid.clone());
                             }
                         }
                         disabled.set(next);
+                        if from_api {
+                            // ponytail: id yang sudah ter-PUT sebelum gagal tidak di-rollback satu per satu; hanya signal lokal dikembalikan.
+                            if let Some(map_sig) = conn_map {
+                                leptos::task::spawn_local(async move {
+                                    let mut failed = false;
+                                    for cid in ids {
+                                        let body = serde_json::json!({ "isActive": v });
+                                        if crate::api::put_json(&format!("/api/connections/{cid}"), &body).await.is_err() {
+                                            failed = true;
+                                            break;
+                                        }
+                                    }
+                                    if failed {
+                                        disabled.set(snapshot);
+                                    } else {
+                                        fetch_conn_map(map_sig);
+                                    }
+                                });
+                            }
+                        }
                         let _ = pid;
                     }) />
                 </div>
@@ -122,6 +236,7 @@ pub fn MediaProvidersPage(
     let kind_id = kind.clone().unwrap_or_else(|| "embedding".to_string());
     let (show_custom, set_show_custom) = signal(false);
     let disabled = RwSignal::new(Vec::<String>::new());
+    let conn_map = use_connections_map();
     let is_embedding = kind_id == "embedding";
 
     if web_mode {
@@ -137,11 +252,11 @@ pub fn MediaProvidersPage(
             .collect();
         let search_cards = web_search_providers
             .iter()
-            .map(|p| view! { <MediaProviderCard provider=*p kind="webSearch".to_string() disabled=disabled /> })
+            .map(|p| view! { <MediaProviderCard provider=*p kind="webSearch".to_string() disabled=disabled conn_map=conn_map /> })
             .collect_view();
         let fetch_cards = web_fetch_providers
             .iter()
-            .map(|p| view! { <MediaProviderCard provider=*p kind="webFetch".to_string() disabled=disabled /> })
+            .map(|p| view! { <MediaProviderCard provider=*p kind="webFetch".to_string() disabled=disabled conn_map=conn_map /> })
             .collect_view();
         let n_search = web_search_providers.len();
         let n_fetch = web_fetch_providers.len();
@@ -188,7 +303,7 @@ pub fn MediaProvidersPage(
         .unwrap_or("Embedding");
     let cards = providers
         .into_iter()
-        .map(|p| view! { <MediaProviderCard provider=*p kind=kind_id.clone() disabled=disabled /> })
+        .map(|p| view! { <MediaProviderCard provider=*p kind=kind_id.clone() disabled=disabled conn_map=conn_map /> })
         .collect_view();
     view! {
         <div class="flex flex-col gap-6">
@@ -219,17 +334,63 @@ fn CustomEmbeddingForm(#[prop(optional)] on_close: Option<Callback<()>>) -> impl
     let (name, set_name) = signal(String::new());
     let (prefix, set_prefix) = signal(String::new());
     let (base_url, set_base_url) = signal(String::new());
+    let (form_error, set_form_error) = signal(String::new());
+    let saving = RwSignal::new(false);
     let close = on_close;
+    let handle_save = Callback::new(move |_| {
+        if saving.get_untracked() {
+            return;
+        }
+        let name_value = name.get_untracked();
+        let prefix_value = prefix.get_untracked();
+        if name_value.trim().is_empty() || prefix_value.trim().is_empty() {
+            return;
+        }
+        saving.set(true);
+        set_form_error.set(String::new());
+        let body = serde_json::json!({
+            "type": "embedding",
+            "name": name_value,
+            "prefix": prefix_value,
+            "baseUrl": base_url.get_untracked(),
+        });
+        let close_after = close;
+        leptos::task::spawn_local(async move {
+            let result = crate::api::post_json("/api/provider-nodes", &body).await;
+            saving.set(false);
+            match result {
+                Ok(_) => {
+                    if let Some(cb) = close_after {
+                        cb.run(());
+                    }
+                }
+                Err(crate::api::ApiError::Status(_, body_text)) => {
+                    let msg = serde_json::from_str::<serde_json::Value>(&body_text)
+                        .ok()
+                        .and_then(|v| v.get("error").and_then(serde_json::Value::as_str).map(|s| s.to_string()))
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or_else(|| "Tidak dapat terhubung ke server.".to_string());
+                    set_form_error.set(msg);
+                }
+                Err(_) => set_form_error.set("Tidak dapat terhubung ke server.".to_string()),
+            }
+        });
+    });
     view! {
         <div class="flex flex-col gap-4">
             <TextInput value=name label="Name".to_string() placeholder="Custom Embedding".to_string() on_input=Callback::new(move |v: String| set_name.set(v)) />
             <TextInput value=prefix label="Prefix".to_string() placeholder="voyage".to_string() on_input=Callback::new(move |v: String| set_prefix.set(v)) />
             <TextInput value=base_url label="Base URL".to_string() placeholder="https://api.example.com/v1".to_string() on_input=Callback::new(move |v: String| set_base_url.set(v)) />
-            <p class="text-xs text-text-muted">"Static preview: saving does not contact the server."</p>
+            {move || {
+                let msg = form_error.get();
+                (!msg.trim().is_empty()).then(|| view! {
+                    <p role="alert" class="text-xs text-red-500">{msg}</p>
+                })
+            }}
             <div class="flex justify-end gap-2">
                 <Btn variant=BtnVariant::Ghost on_click=Callback::new(move |_| { if let Some(cb) = close { cb.run(()); } })>"Cancel"</Btn>
-                // ponytail: save custom embedding asal memanggil API provider-nodes — disabled/no-op di slice statis.
-                <Btn disabled=true>"Save"</Btn>
+                // ponytail: Save kini POST nyata ke /api/provider-nodes; mode edit tetap membuat node baru.
+                <Btn disabled=move || name.get().trim().is_empty() || prefix.get().trim().is_empty() || saving.get() on_click=handle_save>"Save"</Btn>
             </div>
         </div>
     }
@@ -489,6 +650,7 @@ pub fn MediaProviderDetailPage(
     let (show_edit, set_show_edit) = signal(false);
     let (proxy_pool, set_proxy_pool) = signal("__none__".to_string());
     let (rotate, set_rotate) = signal("none".to_string());
+    let detail_conn_map = use_connections_map();
 
     let (p_name, p_color, p_text, p_id_str, _p_alias) = if is_custom {
         (
@@ -523,6 +685,7 @@ pub fn MediaProviderDetailPage(
         vec!["llm", "embedding"]
     };
     let route_kind_v = route_kind.clone();
+    let p_id_for_detail = p_id_str.clone();
     let kinds_badges = kinds_list
         .iter()
         .map(|k| {
@@ -631,7 +794,25 @@ pub fn MediaProviderDetailPage(
             {(!provider.map(|p| p.no_auth).unwrap_or(false) && !is_oauth_shared).then(|| view! {
                 <Card>
                     <h2 class="text-lg font-semibold mb-3">"Connections"</h2>
-                    <p class="text-sm text-text-muted">"No connections yet in static preview. Manage connections from the Providers page."</p>
+                    {move || {
+                        let detail_map = detail_conn_map.get();
+                        let api = detail_map.get(&p_id_for_detail);
+                        match api {
+                            Some(api) if !api.is_empty() => view! {
+                                <div class="flex flex-col gap-2 text-sm">
+                                    {api.iter().map(|(cid, status, active)| view! {
+                                        <div class="flex items-center justify-between gap-3">
+                                            <span class="min-w-0 truncate">{cid.clone()}</span>
+                                            <span class="shrink-0 text-xs text-text-muted">{format!("{} · {}", status, if *active { "active" } else { "inactive" })}</span>
+                                        </div>
+                                    }).collect_view()}
+                                </div>
+                            }.into_any(),
+                            _ => view! {
+                                <p class="text-sm text-text-muted">"No connections yet in static preview. Manage connections from the Providers page."</p>
+                            }.into_any(),
+                        }
+                    }}
                     <div class="mt-3">
                         <a href="/dashboard/providers" class="text-primary hover:underline text-sm">"Open Providers →"</a>
                     </div>

@@ -1,8 +1,6 @@
 //! Port statis 1:1 dari `profile/page.vue`.
 //!
-//! ponytail: respons API asal diganti `previewSettings` lokal; semua save/test/
-//! export/import/shutdown/logout dibuat disabled/no-op visual tanpa panggilan
-//! jaringan dan tanpa sukses palsu (modal konfirmasi shutdown/db-auth visual saja).
+//! ponytail: observability/proxy/sticky kini PUT nyata dengan rollback/abaikan gagal; fallback_rr/combo_rr tetap lokal.
 //! Language picker hanya state lokal (i18n runtime belum terport); upload file
 //! IdP/cert/import hanya membuka modal konfirmasi lokal, isi file tidak dibaca/
 //! disimpan. Kredensial (password/client secret) hanya state lokal, tidak disimpan.
@@ -52,6 +50,8 @@ pub fn ProfilePage() -> impl IntoView {
     let (proxy_enabled, set_proxy_enabled) = signal(false);
     let (proxy_url, set_proxy_url) = signal(String::new());
     let (no_proxy, set_no_proxy) = signal(String::new());
+    let (proxy_error, set_proxy_error) = signal(String::new());
+    let proxy_applying = RwSignal::new(false);
 
     // ponytail: kredensial hanya state lokal; tidak disimpan/dikirim ke mana pun.
     let (cur_pass, set_cur_pass) = signal(String::new());
@@ -75,6 +75,58 @@ pub fn ProfilePage() -> impl IntoView {
     let (oidc_secret, set_oidc_secret) = signal(String::new());
     let (oidc_scopes, set_oidc_scopes) = signal("openid profile email".to_string());
     let (oidc_label, set_oidc_label) = signal("Sign in with OIDC".to_string());
+
+    // ponytail: settings nyata terbaca per field; gagal request semua preview lama; oidcClientSecret/samlCert tak pernah diisi ke DOM.
+    let settings_fired = RwSignal::new(false);
+    Effect::new(move |_| {
+        if settings_fired.get_untracked() {
+            return;
+        }
+        settings_fired.set(true);
+        leptos::task::spawn_local(async move {
+            if let Ok(v) = crate::api::get_json("/api/settings").await {
+                if !v.is_object() {
+                    return;
+                }
+                let set_bool = |field: &str, setter: WriteSignal<bool>| {
+                    if let Some(b) = v.get(field).and_then(serde_json::Value::as_bool) {
+                        setter.set(b);
+                    }
+                };
+                let set_text = |field: &str, setter: WriteSignal<String>| {
+                    if let Some(s) = v.get(field).and_then(serde_json::Value::as_str) {
+                        setter.set(s.to_string());
+                    }
+                };
+                set_bool("requireLogin", set_require_login);
+                set_text("authMode", set_auth_mode);
+                if let Some(n) = v
+                    .get("stickyRoundRobinLimit")
+                    .and_then(serde_json::Value::as_i64)
+                {
+                    set_sticky_limit.set(n.to_string());
+                }
+                if let Some(n) = v
+                    .get("comboStickyRoundRobinLimit")
+                    .and_then(serde_json::Value::as_i64)
+                {
+                    set_combo_sticky.set(n.to_string());
+                }
+                set_bool("enableObservability", set_observability);
+                set_bool("outboundProxyEnabled", set_proxy_enabled);
+                set_text("outboundProxyUrl", set_proxy_url);
+                set_text("outboundNoProxy", set_no_proxy);
+                set_text("samlEntryPoint", set_saml_entry);
+                set_text("samlLoginLabel", set_saml_label);
+                set_text("samlAttributeEmail", set_saml_email_attr);
+                set_text("samlAttributeName", set_saml_name_attr);
+                set_text("oidcIssuerUrl", set_oidc_issuer);
+                set_text("oidcClientId", set_oidc_client_id);
+                set_text("oidcScopes", set_oidc_scopes);
+                set_text("oidcLoginLabel", set_oidc_label);
+            }
+        });
+    });
 
     // ponytail: URL callback statis setara asal (origin tidak dibaca).
     let oidc_redirect = "/api/auth/oidc/callback";
@@ -172,7 +224,21 @@ pub fn ProfilePage() -> impl IntoView {
                                 <p class="font-medium text-sm sm:text-base">"Require login"</p>
                                 <p class="text-xs sm:text-sm text-text-muted">"When ON, dashboard requires password. When OFF, access without login."</p>
                             </div>
-                            <ToggleBtn checked=require_login on_change=Callback::new(move |v: bool| set_require_login.set(v)) />
+                            <ToggleBtn checked=require_login on_change=Callback::new(move |v: bool| {
+                                let old = require_login.get_untracked();
+                                set_require_login.set(v);
+                                leptos::task::spawn_local(async move {
+                                    if crate::api::post_json(
+                                        "/api/settings/require-login",
+                                        &serde_json::json!({"requireLogin": v}),
+                                    )
+                                    .await
+                                    .is_err()
+                                    {
+                                        set_require_login.set(old);
+                                    }
+                                });
+                            }) />
                         </div>
                         {move || if require_login.get() {
                             Some(view! {
@@ -233,10 +299,11 @@ pub fn ProfilePage() -> impl IntoView {
                                     <div class="flex p-1 rounded-full lg-inset">
                                         {["saml", "oidc"].iter().map(|tab| {
                                             let tab_owned = tab.to_string();
+                                            let tab_class = tab_owned.clone();
                                             let label = if *tab == "saml" { "SAML 2.0" } else { "OIDC" };
                                             view! {
                                                 <button type="button" aria-pressed=move || sso_tab.get() == tab_owned
-                                                    class=move || format!("flex-1 py-1.5 px-3 rounded-full font-medium text-xs sm:text-sm transition-all text-center {}", if sso_tab.get() == tab_owned { "bg-[#e56a4a] text-white shadow-sm" } else { "text-text-muted hover:text-text-main" })
+                                                    class=move || format!("flex-1 py-1.5 px-3 rounded-full font-medium text-xs sm:text-sm transition-all text-center {}", if sso_tab.get() == tab_class { "bg-[#e56a4a] text-white shadow-sm" } else { "text-text-muted hover:text-text-main" })
                                                     on:click={let t = tab.to_string(); move |_| set_sso_tab.set(t.clone())}>
                                                     {label}
                                                 </button>
@@ -465,7 +532,18 @@ pub fn ProfilePage() -> impl IntoView {
                                 <p class="font-medium text-sm sm:text-base">"Round Robin"</p>
                                 <p class="text-xs sm:text-sm text-text-muted">"Cycle through accounts to distribute load"</p>
                             </div>
-                            <ToggleBtn checked=fallback_rr on_change=Callback::new(move |v: bool| set_fallback_rr.set(v)) />
+                            <ToggleBtn checked=fallback_rr on_change=Callback::new(move |v: bool| {
+                                set_fallback_rr.set(v);
+                                if v {
+                                    if let Ok(n) = sticky_limit.get_untracked().trim().parse::<i64>() {
+                                        if n > 0 {
+                                            leptos::task::spawn_local(async move {
+                                                let _ = crate::api::put_json("/api/settings", &serde_json::json!({"stickyRoundRobinLimit": n})).await;
+                                            });
+                                        }
+                                    }
+                                }
+                            }) />
                         </div>
                         {move || if fallback_rr.get() {
                             Some(view! {
@@ -484,7 +562,18 @@ pub fn ProfilePage() -> impl IntoView {
                                 <p class="font-medium text-sm sm:text-base">"Combo Round Robin"</p>
                                 <p class="text-xs sm:text-sm text-text-muted">"Cycle through providers in combos instead of always starting with first"</p>
                             </div>
-                            <ToggleBtn checked=combo_rr on_change=Callback::new(move |v: bool| set_combo_rr.set(v)) />
+                            <ToggleBtn checked=combo_rr on_change=Callback::new(move |v: bool| {
+                                set_combo_rr.set(v);
+                                if v {
+                                    if let Ok(n) = combo_sticky.get_untracked().trim().parse::<i64>() {
+                                        if n > 0 {
+                                            leptos::task::spawn_local(async move {
+                                                let _ = crate::api::put_json("/api/settings", &serde_json::json!({"comboStickyRoundRobinLimit": n})).await;
+                                            });
+                                        }
+                                    }
+                                }
+                            }) />
                         </div>
                         {move || if combo_rr.get() {
                             Some(view! {
@@ -530,7 +619,15 @@ pub fn ProfilePage() -> impl IntoView {
                                 <p class="font-medium text-sm sm:text-base">"Outbound Proxy"</p>
                                 <p class="text-xs sm:text-sm text-text-muted">"Enable proxy for OAuth + provider outbound requests."</p>
                             </div>
-                            <ToggleBtn checked=proxy_enabled on_change=Callback::new(move |v: bool| set_proxy_enabled.set(v)) />
+                            <ToggleBtn checked=proxy_enabled on_change=Callback::new(move |v: bool| {
+                                let old = proxy_enabled.get_untracked();
+                                set_proxy_enabled.set(v);
+                                leptos::task::spawn_local(async move {
+                                    if crate::api::put_json("/api/settings", &serde_json::json!({"outboundProxyEnabled": v})).await.is_err() {
+                                        set_proxy_enabled.set(old);
+                                    }
+                                });
+                            }) />
                         </div>
                         {move || if proxy_enabled.get() {
                             Some(view! {
@@ -549,8 +646,40 @@ pub fn ProfilePage() -> impl IntoView {
                                     </div>
                                     <div class="pt-2 border-t border-border/50 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                                         <Btn variant=BtnVariant::Secondary class="w-full sm:w-auto" disabled=true on_click=noop>"Test proxy URL"</Btn>
-                                        <Btn class="w-full sm:w-auto" on_click=noop>"Apply"</Btn>
+                                        <Btn class="w-full sm:w-auto" disabled=Signal::derive(move || proxy_applying.get()) on_click=Callback::new(move |_| {
+                                            if proxy_applying.get_untracked() {
+                                                return;
+                                            }
+                                            let body = serde_json::json!({
+                                                "outboundProxyEnabled": proxy_enabled.get_untracked(),
+                                                "outboundProxyUrl": proxy_url.get_untracked(),
+                                                "outboundNoProxy": no_proxy.get_untracked(),
+                                            });
+                                            proxy_applying.set(true);
+                                            set_proxy_error.set(String::new());
+                                            leptos::task::spawn_local(async move {
+                                                let result = crate::api::put_json("/api/settings", &body).await;
+                                                proxy_applying.set(false);
+                                                if let Err(e) = result {
+                                                    let msg = match &e {
+                                                        crate::api::ApiError::Network(_) => "Tidak dapat terhubung ke server.".to_string(),
+                                                        crate::api::ApiError::Status(_, body) => serde_json::from_str::<serde_json::Value>(body).ok()
+                                                            .and_then(|v| v.get("error").and_then(serde_json::Value::as_str).map(|s| s.to_string()))
+                                                            .filter(|s| !s.trim().is_empty())
+                                                            .unwrap_or_else(|| "Permintaan gagal. Silakan coba lagi.".to_string()),
+                                                        _ => e.to_string(),
+                                                    };
+                                                    set_proxy_error.set(msg);
+                                                }
+                                            });
+                                        })>"Apply"</Btn>
                                     </div>
+                                    {move || {
+                                        let msg = proxy_error.get();
+                                        (!msg.trim().is_empty()).then(|| view! {
+                                            <p role="alert" class="text-xs text-red-500">{msg}</p>
+                                        })
+                                    }}
                                 </div>
                             }.into_any())
                         } else { None }}
@@ -569,7 +698,15 @@ pub fn ProfilePage() -> impl IntoView {
                             <p class="font-medium text-sm sm:text-base">"Enable Observability"</p>
                             <p class="text-xs sm:text-sm text-text-muted">"Record request details for inspection in the logs view"</p>
                         </div>
-                        <ToggleBtn checked=observability on_change=Callback::new(move |v: bool| set_observability.set(v)) />
+                        <ToggleBtn checked=observability on_change=Callback::new(move |v: bool| {
+                            let old = observability.get_untracked();
+                            set_observability.set(v);
+                            leptos::task::spawn_local(async move {
+                                if crate::api::put_json("/api/settings", &serde_json::json!({"enableObservability": v})).await.is_err() {
+                                    set_observability.set(old);
+                                }
+                            });
+                        }) />
                     </div>
                 </Card>
 
