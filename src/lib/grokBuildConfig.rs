@@ -647,7 +647,7 @@ mod tests {
         let next = apply_grok_build_config(
             BASE,
             &ApplyGrokConfig {
-                base_url: "http://localhost:20128/v1".into(),
+                base_url: "http://localhost:20228/v1".into(),
                 api_key: Some("sk-test".into()),
                 model: "cc/claude-sonnet-5".into(),
                 context_window: Some(200000.0),
@@ -656,7 +656,7 @@ mod tests {
         );
         let parsed = parse_grok_build_config(&next);
         assert_eq!(parsed.model.as_ref().unwrap().model.as_deref(), Some("cc/claude-sonnet-5"));
-        assert_eq!(parsed.model.as_ref().unwrap().base_url.as_deref(), Some("http://localhost:20128/v1"));
+        assert_eq!(parsed.model.as_ref().unwrap().base_url.as_deref(), Some("http://localhost:20228/v1"));
         assert_eq!(parsed.model.as_ref().unwrap().api_key.as_deref(), Some("sk-test"));
         assert_eq!(parsed.model.as_ref().unwrap().context_window, Some(200000.0));
         assert_eq!(parsed.default.as_deref(), Some("9router"));
@@ -668,7 +668,7 @@ mod tests {
         let applied = apply_grok_build_config(
             BASE,
             &ApplyGrokConfig {
-                base_url: "http://localhost:20128/v1".into(),
+                base_url: "http://localhost:20228/v1".into(),
                 api_key: None,
                 model: "m1".into(),
                 context_window: None,

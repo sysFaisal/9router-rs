@@ -82,15 +82,15 @@ mod tests {
     #[test]
     fn apply_writes_openai_table() {
         let mut root = toml::Table::new();
-        apply(&mut root, "http://localhost:20128", "sk-test", "provider/model-id").unwrap();
+        apply(&mut root, "http://localhost:20228", "sk-test", "provider/model-id").unwrap();
         let s = toml::to_string(&toml::Value::Table(root.clone())).unwrap();
         assert!(s.contains("[openai]"));
-        assert_eq!(root.get("openai").and_then(|o| o.get("base_url")).and_then(|v| v.as_str()), Some("http://localhost:20128/v1"));
+        assert_eq!(root.get("openai").and_then(|o| o.get("base_url")).and_then(|v| v.as_str()), Some("http://localhost:20228/v1"));
     }
     #[test]
     fn apply_rejects_non_table_openai_and_redacts() {
         let mut root: toml::Table = toml::from_str("openai = \"x\"\n").unwrap();
-        assert!(apply(&mut root, "http://localhost:20128", "sk-test", "m").unwrap_err().contains("field openai bukan tabel"));
+        assert!(apply(&mut root, "http://localhost:20228", "sk-test", "m").unwrap_err().contains("field openai bukan tabel"));
         let mut v = toml_parse("[openai]\napi_key = \"SECRET_FIXTURE\"\n");
         redact_secrets(&mut v);
         assert!(!v.to_string().contains("SECRET_FIXTURE"));

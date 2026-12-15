@@ -1,6 +1,6 @@
 //! Port dari 9router `cli/src/cli/commands/xaiVideo.js` v0.5.123.
 //!
-//! Kontrak 9road: port gateway default 20228 (upstream 20128). Endpoint nyata:
+//! Kontrak 9road: port gateway default project 20228 (upstream 20128). Endpoint nyata:
 //! `POST /v1/videos/generations`, `GET /v1/videos/{request_id}`. Token dan
 //! header Authorization tidak pernah dicetak.
 

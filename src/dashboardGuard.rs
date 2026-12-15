@@ -594,7 +594,7 @@ mod tests {
     fn loopback_hostname_variants() {
         assert!(is_loopback_hostname("localhost"));
         assert!(is_loopback_hostname("127.0.0.1:20128"));
-        assert!(is_loopback_hostname("[::1]:20128"));
+        assert!(is_loopback_hostname("[::1]:20228"));
         assert!(is_loopback_hostname("::ffff:127.0.0.1"));
         assert!(!is_loopback_hostname("example.com"));
         assert!(!is_loopback_hostname(""));
@@ -624,7 +624,7 @@ mod tests {
 
     #[test]
     fn proxy_local_only_blocks_without_token() {
-        let d = proxy("/api/tunnel/enable", &empty_headers(), None, "http://localhost:20128/api/tunnel/enable");
+        let d = proxy("/api/tunnel/enable", &empty_headers(), None, "http://localhost:20228/api/tunnel/enable");
         assert_eq!(
             d,
             GuardDecision::Json {
@@ -636,37 +636,37 @@ mod tests {
 
     #[test]
     fn proxy_always_protected_requires_auth() {
-        let d = proxy("/api/shutdown", &empty_headers(), None, "http://localhost:20128/api/shutdown");
+        let d = proxy("/api/shutdown", &empty_headers(), None, "http://localhost:20228/api/shutdown");
         assert!(matches!(d, GuardDecision::Json { status: 401, .. }));
     }
 
     #[test]
     fn proxy_public_api_passes() {
-        let d = proxy("/api/health", &empty_headers(), None, "http://localhost:20128/api/health");
+        let d = proxy("/api/health", &empty_headers(), None, "http://localhost:20228/api/health");
         assert_eq!(d, GuardDecision::Next);
     }
 
     #[test]
     fn proxy_unknown_api_denied_by_default() {
-        let d = proxy("/api/unknown-thing", &empty_headers(), None, "http://localhost:20128/api/unknown-thing");
+        let d = proxy("/api/unknown-thing", &empty_headers(), None, "http://localhost:20228/api/unknown-thing");
         assert!(matches!(d, GuardDecision::Json { status: 401, .. }));
     }
 
     #[test]
     fn proxy_root_redirects_dashboard() {
-        let d = proxy("/", &empty_headers(), None, "http://localhost:20128/");
+        let d = proxy("/", &empty_headers(), None, "http://localhost:20228/");
         assert!(matches!(d, GuardDecision::Redirect { .. }));
     }
 
     #[test]
     fn proxy_dashboard_redirects_login_without_token() {
-        let d = proxy("/dashboard", &empty_headers(), None, "http://localhost:20128/dashboard");
+        let d = proxy("/dashboard", &empty_headers(), None, "http://localhost:20228/dashboard");
         assert!(matches!(d, GuardDecision::Redirect { ref location } if location.ends_with("/login")));
     }
 
     #[test]
     fn proxy_non_api_passes() {
-        let d = proxy("/some-page", &empty_headers(), None, "http://localhost:20128/some-page");
+        let d = proxy("/some-page", &empty_headers(), None, "http://localhost:20228/some-page");
         assert_eq!(d, GuardDecision::Next);
     }
 }

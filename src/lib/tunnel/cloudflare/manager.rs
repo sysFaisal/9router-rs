@@ -109,7 +109,7 @@ fn state_tunnel_url(state: &Option<Value>) -> String {
         .to_string()
 }
 
-/// `enableTunnel(localPort = 20128)`.
+/// `enableTunnel(localPort = 20228)`.
 pub async fn enable_tunnel(local_port: u16) -> Result<Value, String> {
     tracing::info!("[Tunnel] enable start (port={})", local_port);
     let svc = get_tunnel_service();

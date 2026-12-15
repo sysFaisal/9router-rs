@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router cli-tools/components/cliEndpointPresets.js. Di repo ini disimpan sebagai .vue; fungsi diekspor via blok script biasa (pola endpointConstants). UPDATER_CONFIG.appPort asal dari shared/constants/config.js (20128) — inline setara Sidebar.vue. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/cliEndpointPresets.js. Di repo ini disimpan sebagai .vue; fungsi diekspor via blok script biasa (pola endpointConstants). UPDATER_CONFIG.appPort asal dari shared/constants/config.js (20228) — inline setara Sidebar.vue. -->
 <script>
 // Browser-local preset stores (endpoints, API keys) shared by every CLI tool card
 function createStore({ storageKey, changeEvent, itemField, normalize = (v) => v, defaultName = (v) => v }) {

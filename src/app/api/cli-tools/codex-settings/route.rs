@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn apply_writes_9router_provider() {
         let mut root = toml::Table::new();
-        apply(&mut root, "http://127.0.0.1:20128", "sk-test", "cc/claude-sonnet-4-5", "cx/gpt-5").unwrap();
+        apply(&mut root, "http://127.0.0.1:20228", "sk-test", "cc/claude-sonnet-4-5", "cx/gpt-5").unwrap();
         let s = toml::to_string(&toml::Value::Table(root)).unwrap();
         assert!(s.contains("model_providers.9router"));
         assert!(s.contains("wire_api = \"responses\""));
@@ -120,7 +120,7 @@ mod tests {
     #[test]
     fn apply_rejects_non_table_parent() {
         let mut root: toml::Table = toml::from_str("model_providers = \"x\"\n").unwrap();
-        let err = apply(&mut root, "http://127.0.0.1:20128", "sk-test", "m", "").unwrap_err();
+        let err = apply(&mut root, "http://127.0.0.1:20228", "sk-test", "m", "").unwrap_err();
         assert!(err.contains("model_providers"));
         assert!(err.contains("bukan tabel"));
     }

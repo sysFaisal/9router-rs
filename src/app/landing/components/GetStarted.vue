@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/app/landing/components/GetStarted.js. Teks localhost:20128 dipertahankan apa adanya dari asal (bukan hardcode API call). -->
+<!-- ponytail: port 1:1 dari 9router src/app/landing/components/GetStarted.js. Teks localhost memakai port default project 20228. -->
 <script setup>
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 

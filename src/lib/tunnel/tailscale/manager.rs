@@ -105,7 +105,7 @@ fn throw_if_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
-/// `enableTailscale(localPort = 20128)`.
+/// `enableTailscale(localPort = 20228)`.
 pub async fn enable_tailscale(local_port: u16) -> Result<Value, String> {
     tracing::info!("[Tailscale] enable start (port={})", local_port);
     let svc = get_tailscale_service();
