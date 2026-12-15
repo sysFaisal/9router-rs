@@ -23,8 +23,9 @@
 //!   (deklarasi lokal tree-root karena `runtime_config` di `opencode.rs`
 //!   adalah modul file-local; konstanta asal 2 jam).
 //! - `refreshProviderCredentials`/`shouldRefreshCredentials`
-//!   (services/oauthCredentialManager.js) BELUM terport: `refresh_credentials`
-//!   selalu `None`, `needs_refresh` selalu `false` (preseden `chatgpt.rs`).
+//!   (services/oauthCredentialManager.js) terport:
+//!   `refreshTokenByProvider` nyata + merge manager (lihat
+//!   `refresh_credentials`/`needs_refresh` di bawah).
 //!
 //! Perbedaan yang dipaksa bahasa:
 //! - State JS per-instance (`_currentSessionId`, `_currentReqId`,
