@@ -19,7 +19,7 @@ const props = defineProps({
   toolId: { type: String, default: "" },
   tool: { type: Object, default: () => ({}) },
   isExpanded: { type: Boolean, default: true },
-  baseUrl: { type: String, default: "http://localhost:20128" },
+  baseUrl: { type: String, default: "http://localhost:20228" },
   apiKeys: { type: Array, default: () => [] },
   activeProviders: { type: Array, default: () => [] },
   cloudEnabled: { type: Boolean, default: false },
@@ -43,7 +43,7 @@ const catalogModelCount = computed(() => catalogModels.value.length);
 
 function replaceVars(text) {
   const keyToUse = selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : "your-api-key";
-  const normalizedBaseUrl = props.baseUrl || "http://localhost:20128";
+  const normalizedBaseUrl = props.baseUrl || "http://localhost:20228";
   const baseUrlWithV1 = normalizedBaseUrl.endsWith("/v1") ? normalizedBaseUrl : `${normalizedBaseUrl}/v1`;
   return (text || "")
     .replace(/\{\{baseUrl\}\}/g, baseUrlWithV1)

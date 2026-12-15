@@ -14,10 +14,10 @@ use serde_json::Value;
 
 pub fn router_base() -> String {
     let raw = std::env::var("MITM_ROUTER_BASE")
-        .unwrap_or_else(|_| "http://localhost:20128".to_string());
+        .unwrap_or_else(|_| "http://localhost:20228".to_string());
     let trimmed = raw.trim().trim_end_matches('/').to_string();
     if trimmed.is_empty() {
-        "http://localhost:20128".to_string()
+        "http://localhost:20228".to_string()
     } else {
         trimmed
     }

@@ -28,7 +28,7 @@ const props = defineProps({
   tool: { type: Object, default: () => ({}) },
   isExpanded: { type: Boolean, default: true },
   onToggle: { type: Function, default: null },
-  baseUrl: { type: String, default: "http://localhost:20128" },
+  baseUrl: { type: String, default: "http://localhost:20228" },
   apiKeys: { type: Array, default: () => [] },
   activeProviders: { type: Array, default: () => [] },
   hasActiveProviders: { type: Boolean, default: false },

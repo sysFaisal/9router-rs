@@ -30,7 +30,7 @@ pub const LINGER_AFTER_DONE_MS: u64 = 30000;
 pub const WAIT_FOR_EXIT_MIN_MS: u64 = 5000;
 pub const WAIT_FOR_EXIT_MAX_MS: u64 = 20000;
 pub const WAIT_FOR_EXIT_CHECK_MS: u64 = 500;
-pub const APP_PORT: u16 = 20128;
+pub const APP_PORT: u16 = 20228;
 
 const KILL_TIMEOUT_MS: u64 = 5000;
 const PROCESS_WAIT_MS: u64 = 1500;

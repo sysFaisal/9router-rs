@@ -9,7 +9,7 @@ import Modal from "@/shared/components/Modal.vue";
 
 // ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
 // ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
-const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20128";
+const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20228";
 
 // ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
 // bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.

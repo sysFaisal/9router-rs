@@ -17,7 +17,7 @@ const buildOptions = ({ requiresExternalUrl, tunnelEnabled, tunnelPublicUrl, tai
   const opts = [];
   const wrap = (url) => normalizeUrl(url, withV1);
   if (!requiresExternalUrl) {
-    const localUrl = wrap(`http://127.0.0.1:20128`);
+    const localUrl = wrap(`http://127.0.0.1:20228`);
     opts.push({ value: "local", label: localUrl, url: localUrl });
   }
   if (tunnelEnabled && tunnelPublicUrl) {

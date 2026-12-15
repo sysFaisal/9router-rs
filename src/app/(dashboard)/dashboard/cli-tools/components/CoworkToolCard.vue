@@ -36,7 +36,7 @@ const emptyPlugins = [];
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
   isExpanded: { type: Boolean, default: true },
-  baseUrl: { type: String, default: "http://localhost:20128" },
+  baseUrl: { type: String, default: "http://localhost:20228" },
   apiKeys: { type: Array, default: () => [] },
   activeProviders: { type: Array, default: () => [] },
   hasActiveProviders: { type: Boolean, default: false },

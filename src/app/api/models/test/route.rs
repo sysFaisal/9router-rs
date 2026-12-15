@@ -11,7 +11,7 @@ use axum::{
 use serde_json::{json, Value};
 
 fn default_base_url() -> String {
-    let port = std::env::var("PORT").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "20128".to_string());
+    let port = std::env::var("PORT").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "20228".to_string());
     format!("http://127.0.0.1:{port}")
 }
 
