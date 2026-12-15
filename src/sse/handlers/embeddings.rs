@@ -14,9 +14,8 @@
 //! [`clear_account_error`] yang bekerja di atas `connectionsRepo` persis
 //! seperti `auth.js` asal.
 //!
-//! ponytail #2: `getProviderCredentials` Rust tidak mengembalikan objek
-//! `allRateLimited` (hanya `None`); cabang rate-limited memakai
-//! `lastError`/`lastStatus` lokal sebagai fallback, status 503.
+//! ponytail #2: cabang rate-limited membaca objek `allRateLimited` nyata
+//! dari `get_provider_credentials` (auth.rs sudah port penuh).
 
 #![allow(dead_code)]
 
@@ -74,6 +73,31 @@ fn unavailable_axum(status: u16, message: &str, retry_after: &str, retry_after_h
         }
     }
     resp
+}
+
+/// Cabang `credentials.allRateLimited` persis embeddings.js asal:
+/// `status = lastStatus || Number(credentials.lastErrorCode) || 503`.
+fn all_rate_limited_response(
+    credentials: &Value,
+    last_error: &Option<String>,
+    last_status: Option<u16>,
+    provider: &str,
+    model: &str,
+) -> Response {
+    let limited = |k: &str| credentials.get(k).filter(|v| !v.is_null()).cloned();
+    let msg = last_error
+        .clone()
+        .filter(|s| !s.is_empty())
+        .or_else(|| limited("lastError").and_then(|v| v.as_str().map(str::to_string)))
+        .unwrap_or_else(|| "Unavailable".to_string());
+    let status = last_status
+        .filter(|s| *s != 0)
+        .or_else(|| limited("lastErrorCode").and_then(|v| v.as_u64()).and_then(|n| u16::try_from(n).ok()).filter(|s| *s != 0))
+        .unwrap_or(503);
+    let ra = limited("retryAfter").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    let ra_h = limited("retryAfterHuman").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+    tracing::warn!("[EMBEDDINGS] [{provider}/{model}] {msg} ({ra_h})");
+    unavailable_axum(status, &format!("[{provider}/{model}] {msg}"), &ra, &ra_h)
 }
 
 /// `exactEmbeddingUsage(raw)` asal: hanya usage non-estimated yang valid.
@@ -380,19 +404,12 @@ pub async fn handle_embeddings_with_db(
                 return error_response_axum(500, "Internal Server Error");
             }
         };
-        let Some(credentials) = credentials else {
-            if let Some(msg) = &last_error {
-                // ponytail: objek allRateLimited JS tidak tersedia dari auth.rs
-                // Rust (None saja); status/retry diambil dari kegagalan terakhir.
-                let status = last_status.unwrap_or(503);
-                let retry_after = credentials_retry_after(db, &provider).await;
-                return unavailable_axum(
-                    status,
-                    &format!("[{provider}/{model}] {msg}"),
-                    &retry_after.0,
-                    &retry_after.1,
-                );
+        if let Some(c) = &credentials {
+            if c.get("allRateLimited").and_then(Value::as_bool) == Some(true) {
+                return all_rate_limited_response(c, &last_error, last_status, &provider, &model);
             }
+        }
+        let Some(credentials) = credentials else {
             if exclude_ids.is_empty() {
                 tracing::error!("[AUTH] No credentials for provider: {provider}");
                 return error_response_axum(400, &format!("No credentials for provider: {provider}"));
@@ -505,9 +522,9 @@ pub async fn handle_embeddings_with_db(
     }
 }
 
-/// Retry-after dari lock terdekat (padanan `credentials.retryAfter` JS bila
-/// auth.rs mengembalikan objek allRateLimited; di sini dibaca dari DB).
-/// Alias publik untuk handler SSE lain (seam embeddings).
+/// Retry-after dari lock terdekat — seam legacy untuk handler yang belum
+/// membaca objek `allRateLimited` langsung. Handler yang sudah bermigrasi
+/// memakai field `retryAfter`/`retryAfterHuman` dari auth.rs.
 pub async fn credentials_retry_after_pub(db: &DbPool, provider: &str) -> (String, String) {
     credentials_retry_after(db, provider).await
 }

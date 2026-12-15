@@ -29,9 +29,9 @@ use crate::open_sse_services_combo::{
 };
 use crate::open_sse_utils_error::create_error_result;
 use crate::sse_handlers::embeddings::{
-    clear_account_error, credentials_retry_after_pub, mark_account_unavailable,
+    clear_account_error, mark_account_unavailable,
 };
-use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key};
+use crate::sse_services::auth::{all_rate_limited_fields, extract_api_key, get_provider_credentials, is_valid_api_key};
 use crate::sse_services::key_access::{enforce_key_access, get_key_access_context};
 use crate::sse_services::model::{get_combo_models, get_model_info};
 use std::future::Future;
@@ -123,17 +123,17 @@ pub async fn handle_single_model_tts_inner(
     loop {
         let auth_type = if provider == "xai" { Some("apikey") } else { None };
         let credentials = get_provider_credentials(db, &provider, &exclude, Some(&model), auth_type).await.map_err(|e| e.to_string())?;
-        let Some(credentials) = credentials else {
-            if let Some(msg) = &last_error {
-                let status = last_status.unwrap_or(503);
-                let (ra, ra_h) = credentials_retry_after_pub(db, &provider).await;
-                let u = crate::open_sse_utils_error::unavailable_response(status, &format!("[{provider}/{model}] {msg}"), &ra, &ra_h, None);
+        if let Some(c) = &credentials {
+            if let Some((status, message, ra, ra_h)) = all_rate_limited_fields(c, &last_error, last_status, &format!("[{provider}/{model}]")) {
+                let u = crate::open_sse_utils_error::unavailable_response(status, &message, &ra, &ra_h, None);
                 let mut resp = (axum::http::StatusCode::from_u16(u.status).unwrap_or(axum::http::StatusCode::SERVICE_UNAVAILABLE), Json(u.body)).into_response();
                 for (k, v) in &u.headers {
                     if let (Ok(n), Ok(vv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v)) { resp.headers_mut().insert(n, vv); }
                 }
                 return Ok(resp);
             }
+        }
+        let Some(credentials) = credentials else {
             if exclude_set.is_empty() && provider == "ollama-local" {
                 let result = handle_tts_core(&HandleTtsArgs { provider: &provider, model: Some(&model), input: Some(input), credentials: None, response_format: Some(response_format), language: Some(language), style: Some(style), options: None }).await;
                 if result.success { return Ok(raw_to_response(result.status, &result.headers, result.body)); }

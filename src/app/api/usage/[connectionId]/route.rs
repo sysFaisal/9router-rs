@@ -10,9 +10,8 @@
 //! (re-read latest → needs check → refresh → unrecoverable? → update DB →
 //! return {connection, refreshed}) memakai seam tersebut; proxyOptions JS
 //! diteruskan sebagai JSON ke `get_usage_for_provider` (ProxyOptions::from_json).
-//! `releaseRateLimitFromUsage` belum terport di Rust — di-port lokal di bawah
-//! dari `src/sse/services/auth.js` memakai helper yang sudah ada
-//! (`is_claude_usage_available`).
+//! `releaseRateLimitFromUsage` tinggal di `sse_services::auth` (port penuh
+//! dari `src/sse/services/auth.js`, dedup — tidak ada salinan lokal).
 
 use axum::{
     extract::{Path as AxumPath, Query, State},
@@ -182,121 +181,8 @@ pub async fn refresh_and_update_credentials(
     Ok(json!({ "connection": Value::Object(updated), "refreshed": true }))
 }
 
-// ── releaseRateLimitFromUsage (port lokal dari src/sse/services/auth.js) ──
-
-const MODEL_LOCK_PREFIX: &str = "modelLock_";
-const MODEL_LOCK_ALL: &str = "modelLock___all";
-
-fn get_window_remaining_percent(window: &Value) -> Option<f64> {
-    if !window.is_object() || window.get("unlimited").and_then(Value::as_bool) == Some(true) {
-        return None;
-    }
-    if let Some(r) = window.get("remainingPercentage").and_then(Value::as_f64) {
-        return Some(r);
-    }
-    let total = window.get("total").and_then(Value::as_f64)?;
-    let used = window.get("used").and_then(Value::as_f64)?;
-    if total > 0.0 {
-        Some(((total - used) / total) * 100.0)
-    } else {
-        None
-    }
-}
-
-fn has_quota_capacity(quotas: Option<&Value>) -> bool {
-    let Some(q) = quotas else { return false };
-    let Some(obj) = q.as_object() else { return false };
-    let measured: Vec<f64> = obj.values().filter_map(get_window_remaining_percent).collect();
-    !measured.is_empty() && measured.iter().all(|v| *v > 0.0)
-}
-
-fn is_lock_released_by_usage(provider: &str, usage: &Value, lock_key: &str) -> bool {
-    if provider == "codex" {
-        return usage.get("limitReached").and_then(Value::as_bool) == Some(false);
-    }
-    if provider == "claude" {
-        let model = if lock_key == MODEL_LOCK_ALL {
-            None
-        } else {
-            Some(lock_key.strip_prefix(MODEL_LOCK_PREFIX).unwrap_or(lock_key))
-        };
-        return crate::sse_services::claude_quota_recovery::is_claude_usage_available(Some(usage), model);
-    }
-    has_quota_capacity(usage.get("quotas"))
-}
-
-pub async fn release_rate_limit_from_usage(
-    db: &crate::db::driver::DbPool,
-    connection_id: &str,
-    usage: &Value,
-    read_started_at_ms: i64,
-) -> bool {
-    if usage.get("quotas").is_none() || usage.get("message").is_some_and(|m| !m.is_null()) {
-        return false;
-    }
-    let conn = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, connection_id).await {
-        Ok(Some(c)) => c,
-        _ => return false,
-    };
-    if conn.get("errorCode").and_then(Value::as_i64) != Some(429) {
-        return false;
-    }
-    if parse_ms(conn.get("lastErrorAt")).is_some_and(|t| t > read_started_at_ms) {
-        return false;
-    }
-
-    let provider = str_field(&conn, "provider").unwrap_or("").to_string();
-    let now = chrono::Utc::now().timestamp_millis();
-    let Some(obj) = conn.as_object() else { return false };
-    let lock_keys: Vec<String> = obj
-        .keys()
-        .filter(|k| k.starts_with(MODEL_LOCK_PREFIX) && obj.get(*k).is_some_and(|v| !v.is_null()))
-        .cloned()
-        .collect();
-    let active_locks: Vec<String> = lock_keys
-        .iter()
-        .filter(|k| parse_ms(obj.get(*k)).is_some_and(|t| t > now))
-        .cloned()
-        .collect();
-
-    let released: Vec<String>;
-    if !active_locks.is_empty() {
-        released = active_locks
-            .iter()
-            .filter(|k| is_lock_released_by_usage(&provider, usage, k))
-            .cloned()
-            .collect();
-        if released.is_empty() {
-            return false;
-        }
-    } else {
-        if !is_lock_released_by_usage(&provider, usage, MODEL_LOCK_ALL) {
-            return false;
-        }
-        released = Vec::new();
-    }
-
-    let mut update = Map::new();
-    for k in &lock_keys {
-        if released.contains(k) || !active_locks.contains(k) {
-            update.insert(k.clone(), Value::Null);
-        }
-    }
-    if released.len() == active_locks.len() {
-        update.insert("testStatus".into(), json!("active"));
-        update.insert("lastError".into(), Value::Null);
-        update.insert("errorCode".into(), Value::Null);
-        update.insert("lastErrorAt".into(), Value::Null);
-        update.insert("backoffLevel".into(), json!(0));
-    }
-    let _ = crate::db::repos::connectionsRepo::update_provider_connection(
-        db,
-        connection_id,
-        &Value::Object(update),
-    )
-    .await;
-    true
-}
+// ── releaseRateLimitFromUsage: kini tinggal di auth.rs (port penuh, dedup) ──
+use crate::sse_services::auth::release_rate_limit_from_usage;
 
 /// `handleConnectionUsage(db, connectionId, query)` — badan GET diekstrak
 /// agar lokal non-Send dari cabang refresh tidak masuk future handler axum
@@ -384,13 +270,6 @@ mod tests {
         assert!(is_auth_expired_message(&json!({ "message": "401 Unauthorized" })));
         assert!(!is_auth_expired_message(&json!({ "message": "quota fine" })));
         assert!(!is_auth_expired_message(&json!({})));
-    }
-
-    #[test]
-    fn quota_capacity_requires_measured_positive_windows() {
-        assert!(has_quota_capacity(Some(&json!({ "a": { "remainingPercentage": 50.0 } }))));
-        assert!(!has_quota_capacity(Some(&json!({ "a": { "remainingPercentage": 0.0 } }))));
-        assert!(!has_quota_capacity(Some(&json!({ "a": { "unlimited": true } }))));
     }
 }
 

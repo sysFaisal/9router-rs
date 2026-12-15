@@ -24,10 +24,10 @@ use crate::open_sse_handlers_video_core::{
 };
 use crate::open_sse_utils_error::create_error_result;
 use crate::sse_handlers::embeddings::{
-    clear_account_error, credentials_retry_after_pub, mark_account_unavailable,
+    clear_account_error, mark_account_unavailable,
 };
 use crate::sse_handlers::tts::raw_to_response;
-use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key};
+use crate::sse_services::auth::{all_rate_limited_fields, extract_api_key, get_provider_credentials_with_options, is_valid_api_key, ProviderCredentialsOptions};
 use crate::sse_services::key_access::{enforce_key_access_resolved, get_key_access_context};
 use crate::sse_services::model::get_model_info;
 use crate::sse_services::token_refresh::{check_and_refresh_token, update_provider_credentials};
@@ -117,6 +117,7 @@ pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_b
         } else { raw_body.to_vec() }
     } else { raw_body.to_vec() };
     let idempotency_key = header_str(headers, "idempotency-key");
+    let preferred_connection_id = header_str(headers, "x-connection-id");
     let ct_opt = if content_type.is_empty() { None } else { Some(content_type.as_str()) };
 
     if NO_AUTH_VIDEO_PROVIDERS.contains(&provider.as_str()) {
@@ -131,17 +132,18 @@ pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_b
     let mut last_error: Option<String> = None;
     let mut last_status: Option<u16> = None;
     loop {
-        let credentials = match get_provider_credentials(db, &provider, &exclude, model.as_deref(), None).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
-        let Some(credentials) = credentials else {
-            if let Some(msg) = &last_error {
-                let status = last_status.unwrap_or(503);
-                let (ra, ra_h) = credentials_retry_after_pub(db, &provider).await;
-                let label_model = model.as_deref().unwrap_or("video");
-                let u = crate::open_sse_utils_error::unavailable_response(status, &format!("[{provider}/{label_model}] {msg}"), &ra, &ra_h, None);
+        let cred_opts = ProviderCredentialsOptions { preferred_connection_id: preferred_connection_id.clone(), ..Default::default() };
+        let credentials = match get_provider_credentials_with_options(db, &provider, &exclude, model.as_deref(), &cred_opts).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
+        if let Some(c) = &credentials {
+            let label_model = model.as_deref().unwrap_or("video");
+            if let Some((status, message, ra, ra_h)) = all_rate_limited_fields(c, &last_error, last_status, &format!("[{provider}/{label_model}]")) {
+                let u = crate::open_sse_utils_error::unavailable_response(status, &message, &ra, &ra_h, None);
                 let mut resp = (axum::http::StatusCode::from_u16(u.status).unwrap_or(axum::http::StatusCode::SERVICE_UNAVAILABLE), Json(u.body)).into_response();
                 for (k, v) in &u.headers { if let (Ok(n), Ok(vv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v)) { resp.headers_mut().insert(n, vv); } }
                 return resp;
             }
+        }
+        let Some(credentials) = credentials else {
             if exclude_set.is_empty() { return err_axum(400, &format!("No credentials for provider: {provider}")); }
             return err_axum(last_status.unwrap_or(503), last_error.as_deref().unwrap_or("All accounts unavailable"));
         };
@@ -183,8 +185,12 @@ pub async fn handle_video_get_with_db(db: &DbPool, headers: &HeaderMap, request_
     if request_id.is_empty() { return err_axum(400, "Missing video request id"); }
     let preferred = header_str(headers, "x-connection-id");
     let provider = resolve_get_provider(db, preferred.as_deref(), query.get("provider").map(|s| s.as_str())).await;
-    let credentials = match get_provider_credentials(db, &provider, &[], None, None).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
+    let cred_opts = ProviderCredentialsOptions { preferred_connection_id: preferred.clone(), ..Default::default() };
+    let credentials = match get_provider_credentials_with_options(db, &provider, &[], None, &cred_opts).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
     let Some(credentials) = credentials else { return err_axum(400, &format!("No credentials for provider: {provider}")) };
+    if credentials.get("allRateLimited").and_then(Value::as_bool) == Some(true) {
+        return err_axum(400, &format!("No credentials for provider: {provider}"));
+    }
     let conn_id = credentials.get("connectionId").and_then(Value::as_str).unwrap_or("").to_string();
     let refreshed = check_and_refresh_token(db, &provider, &credentials, false).await;
     let mut creds_mut = refreshed.clone();

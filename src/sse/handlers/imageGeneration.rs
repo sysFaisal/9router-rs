@@ -28,10 +28,10 @@ use crate::open_sse_services_combo::{
 };
 use crate::open_sse_utils_error::create_error_result;
 use crate::sse_handlers::embeddings::{
-    clear_account_error, credentials_retry_after_pub, mark_account_unavailable,
+    clear_account_error, mark_account_unavailable,
 };
 use crate::sse_handlers::tts::raw_to_response;
-use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key};
+use crate::sse_services::auth::{all_rate_limited_fields, extract_api_key, get_provider_credentials_with_options, is_valid_api_key, ProviderCredentialsOptions};
 use crate::sse_services::key_access::{enforce_key_access, get_key_access_context};
 use crate::sse_services::model::{get_combo_models, get_model_info};
 use crate::sse_services::token_refresh::{check_and_refresh_token, update_provider_credentials};
@@ -99,6 +99,7 @@ pub struct ImageSingleArgs {
     pub binary_output: bool,
     pub api_key: Option<String>,
     pub endpoint: String,
+    pub preferred_connection_id: Option<String>,
 }
 
 pub async fn handle_single_model_image_inner(
@@ -125,16 +126,17 @@ pub async fn handle_single_model_image_inner(
     let mut last_error: Option<String> = None;
     let mut last_status: Option<u16> = None;
     loop {
-        let credentials = get_provider_credentials(db, &provider, &exclude, Some(&model), None).await.map_err(|e| e.to_string())?;
-        let Some(credentials) = credentials else {
-            if let Some(msg) = &last_error {
-                let status = last_status.unwrap_or(503);
-                let (ra, ra_h) = credentials_retry_after_pub(db, &provider).await;
-                let u = crate::open_sse_utils_error::unavailable_response(status, &format!("[{provider}/{model}] {msg}"), &ra, &ra_h, None);
+        let cred_opts = ProviderCredentialsOptions { preferred_connection_id: args.preferred_connection_id.clone(), ..Default::default() };
+        let credentials = get_provider_credentials_with_options(db, &provider, &exclude, Some(&model), &cred_opts).await.map_err(|e| e.to_string())?;
+        if let Some(c) = &credentials {
+            if let Some((status, message, ra, ra_h)) = all_rate_limited_fields(c, &last_error, last_status, &format!("[{provider}/{model}]")) {
+                let u = crate::open_sse_utils_error::unavailable_response(status, &message, &ra, &ra_h, None);
                 let mut resp = (axum::http::StatusCode::from_u16(u.status).unwrap_or(axum::http::StatusCode::SERVICE_UNAVAILABLE), Json(u.body)).into_response();
                 for (k, v) in &u.headers { if let (Ok(n), Ok(vv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v)) { resp.headers_mut().insert(n, vv); } }
                 return Ok(resp);
             }
+        }
+        let Some(credentials) = credentials else {
             if exclude_set.is_empty() {
                 return Ok(err_axum(400, &format!("No credentials for provider: {provider}")));
             }
@@ -220,7 +222,7 @@ struct ImageComboHandler { db: DbPool, args: ImageSingleArgs }
 impl ComboModelHandler for ImageComboHandler {
     fn handle_single_model(&self, body: &Value, model_str: &str, _f: bool) -> Pin<Box<dyn Future<Output = Result<ComboResponse, String>> + Send + 'static>> {
         let db = self.db.clone(); let body = body.clone(); let m = model_str.to_string();
-        let args = ImageSingleArgs { wants_stream: self.args.wants_stream, binary_output: self.args.binary_output, api_key: self.args.api_key.clone(), endpoint: self.args.endpoint.clone() };
+        let args = ImageSingleArgs { wants_stream: self.args.wants_stream, binary_output: self.args.binary_output, api_key: self.args.api_key.clone(), endpoint: self.args.endpoint.clone(), preferred_connection_id: self.args.preferred_connection_id.clone() };
         Box::pin(async move {
             // ponytail: image core callbacks tidak Send+Sync sehingga future-nya
             // non-Send; jalankan di blocking thread dengan runtime current-thread.
@@ -248,6 +250,7 @@ pub async fn handle_image_generation_with_db(db: &DbPool, headers: &HeaderMap, r
     let body: Value = match serde_json::from_slice::<Value>(raw_body) { Ok(v) if v.is_object() => v, _ => return err_axum(400, "Invalid JSON body") };
     let binary_output = query.get("response_format").map(|v| v == "binary").unwrap_or(false);
     let wants_stream = headers.get("accept").and_then(|v| v.to_str().ok()).map(|v| v.contains("text/event-stream")).unwrap_or(false);
+    let preferred_connection_id = headers.get("x-connection-id").and_then(|v| v.to_str().ok()).filter(|s| !s.is_empty()).map(str::to_string);
     let model_str = body.get("model").and_then(Value::as_str).unwrap_or("").to_string();
     let api_key = extract_api_key(headers);
     let settings = match settingsRepo::get_settings(db).await { Ok(s) => s, Err(_) => return err_axum(500, "Internal Server Error") };
@@ -259,7 +262,7 @@ pub async fn handle_image_generation_with_db(db: &DbPool, headers: &HeaderMap, r
     if body.get("prompt").map(|v| v.is_null()).unwrap_or(true) { return err_axum(400, "Missing required field: prompt"); }
     let mut key_ctx = match get_key_access_context(db, headers, None).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
     match enforce_key_access(db, key_ctx.as_mut(), &model_str).await { Ok(Some(d)) => return d.to_axum(), Ok(None) => {}, Err(_) => return err_axum(500, "Internal Server Error") }
-    let args = ImageSingleArgs { wants_stream, binary_output, api_key, endpoint: endpoint.to_string() };
+    let args = ImageSingleArgs { wants_stream, binary_output, api_key, endpoint: endpoint.to_string(), preferred_connection_id };
     let combo_models = match get_combo_models(db, &model_str).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
     if let Some(combo_models) = combo_models {
         let strategies = settings.get("comboStrategies").cloned().unwrap_or(json!({}));

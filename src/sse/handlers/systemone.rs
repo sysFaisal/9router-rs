@@ -21,10 +21,10 @@ use crate::open_sse_handlers_systemone_core::{
 };
 use crate::open_sse_utils_error::create_error_result;
 use crate::sse_handlers::embeddings::{
-    clear_account_error, credentials_retry_after_pub, mark_account_unavailable,
+    clear_account_error, mark_account_unavailable,
 };
 use crate::sse_handlers::tts::raw_to_response;
-use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key, mask_key};
+use crate::sse_services::auth::{all_rate_limited_fields, extract_api_key, get_provider_credentials, is_valid_api_key, mask_key};
 use crate::sse_services::key_access::{enforce_key_access_resolved, get_key_access_context};
 use crate::sse_services::model::get_model_info;
 use crate::sse_services::token_refresh::check_and_refresh_token;
@@ -99,16 +99,15 @@ pub async fn handle_systemone_with_db(db: &DbPool, headers: &HeaderMap, raw_body
     let mut last_status: Option<u16> = None;
     loop {
         let credentials = match get_provider_credentials(db, &provider, &exclude, Some(&model), None).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
-        let Some(credentials) = credentials else {
-            if let Some(msg) = &last_error {
-                let status = last_status.unwrap_or(503);
-                let (ra, ra_h) = credentials_retry_after_pub(db, &provider).await;
-                let message = format!("[{provider}/{model}] {msg}");
+        if let Some(c) = &credentials {
+            if let Some((status, message, ra, ra_h)) = all_rate_limited_fields(c, &last_error, last_status, &format!("[{provider}/{model}]")) {
                 let u = crate::open_sse_utils_error::unavailable_response(status, &message, &ra, &ra_h, None);
                 let mut resp = (axum::http::StatusCode::from_u16(u.status).unwrap_or(axum::http::StatusCode::SERVICE_UNAVAILABLE), Json(u.body)).into_response();
                 for (k, v) in &u.headers { if let (Ok(n), Ok(vv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v)) { resp.headers_mut().insert(n, vv); } }
                 return resp;
             }
+        }
+        let Some(credentials) = credentials else {
             if exclude_set.is_empty() { tracing::error!("[AUTH] No credentials for provider: {provider}"); return err_axum(400, &format!("No credentials for provider: {provider}")); }
             return err_axum(last_status.unwrap_or(503), last_error.as_deref().unwrap_or("All accounts unavailable"));
         };
