@@ -2,12 +2,12 @@
 //! getPricing, getPricingForModel, updatePricing, resetPricing,
 //! resetAllPricing. Mapping snake_case seperti repo lain.
 //!
-//! ponytail: JS mengimpor PROVIDER_PRICING statis dari
-//! `open-sse/providers/pricing.js` (Agent E, belum di-port). Di sini tabel
-//! statis diterima sebagai argumen `base_pricing: &Value` dari pemanggil —
+//! JS mengimpor PROVIDER_PRICING statis dari
+//! `open-sse/providers/pricing.js` (kini terport penuh di
+//! `crate::providers_pricing`). Tabel statis diterima sebagai argumen
+//! `base_pricing: &Value` dari pemanggil —
 //! `get_pricing(db, base)` / `get_pricing_for_model(db, provider, model, base)`.
-//! Merge user-pricing (kv scope pricing) persis seperti asal. Bila Agent E
-//! selesai, pemanggil cukup meneruskan PROVIDER_PRICING hasil port.
+//! Merge user-pricing (kv scope pricing) persis seperti asal.
 //! Cache TTL 5s dipertahankan (cache dalam proses).
 #![allow(dead_code)]
 
