@@ -28,6 +28,59 @@ fn reg_to_json(v: &crate::registry::Value) -> Value {
     }
 }
 
+/// Field opsional katalog: disalin dari registry HANYA bila ada di entry.
+/// SECURITY: allowlist eksplisit — field internal (`transport`, `oauth`,
+/// `auth`, clientId/tokenUrl/header) TIDAK PERNAH ikut ke katalog publik.
+const OPTIONAL_FIELDS: &[&str] = &[
+    // uiAlias mentah (alias ter-collapse di atas tetap dipertahankan).
+    "uiAlias",
+    // Display lengkap (frontend butuh icon/textIcon/website/notice/deprecated).
+    "display",
+    // Media (MEDIA_ENTRY_KEYS providers.js asal + objek `media` bila ada).
+    "media",
+    "serviceKinds",
+    "mediaPriority",
+    "hiddenKinds",
+    "ttsConfig",
+    "sttConfig",
+    "embeddingConfig",
+    "imageConfig",
+    "imageToTextConfig",
+    "videoConfig",
+    "musicConfig",
+    "searchViaChat",
+    "searchConfig",
+    "fetchConfig",
+    "credentialFallback",
+    "systemoneConfig",
+    "modelsFetcher",
+    // Auth/feature flags yang dibaca buildProviderEntry + konsumenshared.
+    "hasFree",
+    "passthroughModels",
+    "authType",
+    "authHint",
+    "apiKeyOptionalWith",
+    "usageCredential",
+    "credentialForm",
+    "thinkingConfig",
+    "regions",
+    "defaultRegion",
+    "hasProviderSpecificData",
+];
+
+/// Subkey `display.*` yang aman dipublikasikan (display hanya berisi
+/// metadata UI; tetap allowlist agar tak ada kebocoran bila registry berubah).
+const DISPLAY_KEYS: &[&str] = &[
+    "name",
+    "icon",
+    "color",
+    "textIcon",
+    "website",
+    "notice",
+    "deprecated",
+    "deprecationNotice",
+];
+
 /// `GET /api/providers/catalog`
 pub async fn get(_state: State<crate::AppState>) -> axum::response::Response {
     let mut providers = Vec::new();
@@ -53,11 +106,39 @@ pub async fn get(_state: State<crate::AppState>) -> axum::response::Response {
                 .map(|list| list.iter().map(reg_to_json).collect::<Vec<Value>>())
                 .unwrap_or_default(),
         });
-        if let Some(obj) = entry.as_object_mut() {
-            obj.insert(
-                "directAuthModes".into(),
-                json!(direct_auth_modes(def.category())),
-            );
+        let obj = entry.as_object_mut().expect("entry selalu object");
+        obj.insert(
+            "directAuthModes".into(),
+            json!(direct_auth_modes(def.category())),
+        );
+        // Field opsional allowlist: hanya bila ada di registry entry.
+        for key in OPTIONAL_FIELDS {
+            let Some(v) = def.get(key) else { continue };
+            if *key == "display" {
+                // `display` diproyeksikan per-subkey allowlist (bukan salin
+                // utuh) agar subkey baru di registry tak bocor diam-diam.
+                let mut display = serde_json::Map::new();
+                for sub in DISPLAY_KEYS {
+                    if let Some(sv) = v.get(sub) {
+                        display.insert(sub.to_string(), reg_to_json(sv));
+                    }
+                }
+                obj.insert("display".into(), Value::Object(display));
+            } else {
+                obj.insert(key.to_string(), reg_to_json(v));
+            }
+        }
+        // features: hanya usage/usageApikey (USAGE_SUPPORTED_PROVIDERS asal).
+        if let Some(f) = def.get("features") {
+            let mut features = serde_json::Map::new();
+            for sub in ["usage", "usageApikey"] {
+                if let Some(fv) = f.get(sub) {
+                    features.insert(sub.to_string(), reg_to_json(fv));
+                }
+            }
+            if !features.is_empty() {
+                obj.insert("features".into(), Value::Object(features));
+            }
         }
         providers.push(entry);
     }
@@ -83,5 +164,22 @@ mod tests {
         let def = crate::registry::by_id("claude").expect("claude terdaftar");
         assert_eq!(direct_auth_modes(def.category()), &["oauth"]);
         assert!(!def.models().unwrap_or(&[]).is_empty());
+    }
+
+    #[test]
+    fn catalog_allowlist_exposes_display_and_features_only() {
+        // Display claude membawa deprecationNotice token (frontend resolve
+        // RISK_NOTICE) + features.usage — keduanya sumber field baru katalog.
+        let def = crate::registry::by_id("claude").expect("claude terdaftar");
+        let notice = def.jget(&["display", "deprecationNotice"]);
+        assert_eq!(notice.and_then(|v| v.as_str()), Some("RISK_NOTICE"));
+        assert_eq!(
+            def.jget(&["features", "usage"]).and_then(|v| v.as_bool()),
+            Some(true)
+        );
+        // SECURITY: transport/oauth tidak ada di allowlist katalog publik.
+        assert!(!OPTIONAL_FIELDS.contains(&"transport"));
+        assert!(!OPTIONAL_FIELDS.contains(&"oauth"));
+        assert!(!DISPLAY_KEYS.contains(&"apiKeyUrl"));
     }
 }
