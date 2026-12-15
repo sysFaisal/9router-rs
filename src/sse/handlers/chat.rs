@@ -30,7 +30,9 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::db::driver::DbPool;
-use crate::open_sse_handlers::chat_core::{handle_chat_core, TokenSaverOptions};
+use crate::open_sse_handlers::chat_core::{
+    handle_chat_core, CredentialsRefreshedHook, TokenSaverOptions,
+};
 use crate::open_sse_services_combo::{
     detect_required_capabilities, handle_combo_chat, handle_fusion_chat, ComboModelHandler,
     ComboResponse, FusionTuning, HandleComboOptions, SmartChoiceResolver,
@@ -751,6 +753,36 @@ async fn handle_single_model_chat_ctx(
         // Upgrade path: requestDetail (tab Details) bila jalur itu diprioritaskan.
         crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, true, false);
         let credentials_for_clear = credentials.clone();
+        // `onCredentialsRefreshed` asal (chat.js:347): persist kredensial
+        // hasil refresh 401/403 dengan psd lama + testStatus active.
+        // Token tidak pernah di-log (update_provider_credentials fail-open).
+        let existing_psd = credentials
+            .get("providerSpecificData")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let db_hook = db.clone();
+        let conn_hook = conn_id.clone();
+        let on_credentials_refreshed: CredentialsRefreshedHook = std::sync::Arc::new(
+            move |new_creds: Value| {
+                let db = db_hook.clone();
+                let conn_id = conn_hook.clone();
+                let existing_psd = existing_psd.clone();
+                Box::pin(async move {
+                    let mut payload = new_creds.as_object().cloned().unwrap_or_default();
+                    payload.insert(
+                        "existingProviderSpecificData".to_string(),
+                        existing_psd,
+                    );
+                    payload.insert("testStatus".to_string(), Value::String("active".to_string()));
+                    let _ = update_provider_credentials(
+                        &db,
+                        &conn_id,
+                        &Value::Object(payload),
+                    )
+                    .await;
+                })
+            },
+        );
         let result = handle_chat_core(
             &executor,
             &provider,
@@ -759,6 +791,7 @@ async fn handle_single_model_chat_ctx(
             credentials,
             endpoint,
             saver.clone(),
+            Some(on_credentials_refreshed),
         )
         .await;
 

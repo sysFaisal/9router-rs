@@ -58,11 +58,10 @@ pub enum ResponsesCoreResult {
 /// onCredentialsRefreshed, onRequestSuccess, onDisconnect,
 /// connectionId })` asal.
 ///
-/// Callback `onCredentialsRefreshed`/`onRequestSuccess`/`onDisconnect`
-/// asal tidak punya padanan di signature `handle_chat_core` Rust saat
-/// ini (retry/refresh di dalamnya adalah gap terpisah di chatCore.rs);
-/// parameter diteruskan sebagai closure opsional pemanggil untuk
-/// wiring koordinator. `model`/`credentials` diteruskan apa adanya.
+/// Callback `onCredentialsRefreshed` asal diteruskan sebagai `None` ke
+/// `handle_chat_core` (jalur ini tidak punya DbPool; persist kredensial
+/// refresh 401/403 terjadi di jalur chat utama `src/sse/handlers/chat.rs`).
+/// `model`/`credentials` diteruskan apa adanya.
 pub async fn handle_responses_core<E: ChatExecutor>(
     executor: &E,
     provider: &str,
@@ -94,6 +93,7 @@ pub async fn handle_responses_core<E: ChatExecutor>(
         credentials,
         "/v1/responses",
         saver,
+        None,
     )
     .await?;
 
@@ -233,7 +233,9 @@ mod checks {
             &self,
             _req: ExecutorRequest,
         ) -> Result<reqwest::Response, String> {
-            unreachable!("streaming path tidak dipakai test ini")
+            // Provider `openai` punya forceStream di registry: chatCore kini
+            // memaksa jalur streaming — fake cukup kembalikan Err yang sama.
+            Err("fake executor".to_string())
         }
         async fn execute_json(
             &self,

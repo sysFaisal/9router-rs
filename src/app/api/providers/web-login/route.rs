@@ -1,8 +1,7 @@
 //! Port /api/providers/web-login (1:1 dari 9router).
-//! ponytail: `startWebLogin` Rust membutuhkan `WebLoginRunner` statis — tidak ada
-//! runner browser terdaftar di crate root, jadi POST gagal eksplisit (fail-closed)
-//! alih-alih membuka browser tiruan. GET status + persistence DB identik asal.
-//! Upgrade: daftarkan runner headless nyata lalu panggil `start_web_login`.
+//! POST mendaftarkan `CdpWebLoginRunner` statis (Chrome headed via CDP,
+//! lihat `open-sse/services/webLogin.rs`) ke `start_web_login`. GET status
+//! + persistence DB identik asal.
 use axum::{extract::{Query, State}, http::StatusCode, response::{IntoResponse, Response}, Json};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -121,6 +120,9 @@ pub async fn get(s: State<AppState>, Query(q): Query<HashMap<String, String>>) -
     })).into_response()
 }
 
+static CDP_WEB_LOGIN_RUNNER: crate::open_sse_services_web_login::CdpWebLoginRunner =
+    crate::open_sse_services_web_login::CdpWebLoginRunner;
+
 pub async fn post(Json(b): Json<Value>) -> Response {
     let provider = b.get("provider").and_then(Value::as_str).unwrap_or("").trim().to_string();
     let profile = b.get("profile").and_then(Value::as_str).unwrap_or("").trim().to_string();
@@ -128,9 +130,10 @@ pub async fn post(Json(b): Json<Value>) -> Response {
     if crate::open_sse_services_web_login_config::get_web_login_config(&provider).is_none() {
         return (StatusCode::BAD_REQUEST, Json(json!({"error": format!("Web login not supported for \"{provider}\"")}))).into_response();
     }
-    // ponytail: runner browser (WebLoginRunner) belum terdaftar — fail-closed eksplisit.
-    let _ = profile;
-    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": "Web login runner not available"}))).into_response()
+    match crate::open_sse_services_web_login::start_web_login(&provider, Some(&profile), &CDP_WEB_LOGIN_RUNNER) {
+        Ok(session) => (StatusCode::ACCEPTED, Json(json!({"provider": provider, "profile": session.profile, "status": session.status}))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
+    }
 }
 
 pub async fn delete(Query(q): Query<HashMap<String, String>>) -> Response {

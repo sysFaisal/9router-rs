@@ -105,6 +105,14 @@ fn token_saver_enabled(credentials: &JsonValue) -> bool {
     }
 }
 
+/// `onCredentialsRefreshed(newCredentials)` asal: persist kredensial hasil
+/// refresh 401/403 ke DB oleh pemanggil (SSE handler punya DbPool).
+pub type CredentialsRefreshedHook = std::sync::Arc<
+    dyn Fn(JsonValue) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>
+        + Send
+        + Sync,
+>;
+
 /// Satu panggilan upstream ke executor (mirror argumen `executor.execute()` JS).
 #[derive(Debug, Clone)]
 pub struct ExecutorRequest {
@@ -126,6 +134,21 @@ pub trait ChatExecutor: Send + Sync {
         &self,
         req: ExecutorRequest,
     ) -> impl std::future::Future<Output = Result<reqwest::Response, String>> + Send + '_;
+    /// `executor.noAuth` asal (gate retry 401/403 di `handleChatCore`).
+    /// Default `false` = base JS; implementor nyata (enum `Executor` di
+    /// `executors/index.rs`) menimpa dari `Executor::no_auth` yang sudah ada.
+    fn no_auth(&self) -> bool {
+        false
+    }
+    /// `executor.refreshCredentials(credentials, log)` asal. Default `None`
+    /// = `BaseExecutor.refreshCredentials` JS; implementor nyata menimpa
+    /// dari `Executor::refresh_credentials` (`executors/index.rs`, sudah ada).
+    fn refresh_credentials<'a>(
+        &'a self,
+        _credentials: &'a JsonValue,
+    ) -> impl std::future::Future<Output = Option<JsonValue>> + Send + 'a {
+        async move { None }
+    }
 }
 
 /// DefaultExecutor MVP: OpenAI-compatible saja (registry transport + reqwest).
@@ -333,12 +356,40 @@ fn resolve_transport(provider: &str, source_format: &str) -> Option<JsonValue> {
         .map(registry_value_to_json)
 }
 
+/// `PROVIDERS[provider]?.forceStream === true` (chatCore.js:146 asal).
+/// Registry Rust menyimpan flag di `transport.forceStream` (schema.rs juga
+/// menulis default top-level `false`) — cek keduanya.
+fn provider_requires_streaming(provider: &str) -> bool {
+    crate::registry::by_id(provider)
+        .and_then(|def| {
+            def.jget(&["transport", "forceStream"])
+                .or_else(|| def.get("forceStream"))
+        })
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+}
+
+/// `isOpenCodeAlias(aliasOrId)` (config/providerModels.js:10 asal): kosong
+/// atau salah satu alias/id OpenCode. Asal memeriksa *alias*; Rust memeriksa
+/// id provider dan alias registry-nya (keduanya ada di daftar) sehingga
+/// `opencode`/`opencode-go`/`opencode-zen` sama-sama cocok.
+fn is_opencode_alias(provider: &str) -> bool {
+    const OPENCODE_ALIASES: &[&str] = &["oc", "opencode", "ocg", "opencode-go", "ocz", "opencode-zen"];
+    provider.is_empty()
+        || OPENCODE_ALIASES.contains(&provider)
+        || crate::registry::by_id(provider)
+            .and_then(|def| def.alias())
+            .is_some_and(|alias| OPENCODE_ALIASES.contains(&alias))
+}
+
 /// `findModel` + `modelTargetFormat`/`modelSupportedFormats`/`modelStrip`
 /// (config/providerModels.js + providers/models/schema.js asal), dibaca
-/// langsung dari `models[]` registry. ponytail: fallback family OpenCode
-/// (`opencodeFamilyFormats`, `isMuseSparkModel` di
-/// `providers/models/helpers.js`) masih stub Fase 0 — model tak dikenal di
-/// provider opencode memakai transport default, dan strip kosong.
+/// langsung dari `models[]` registry. Fallback family OpenCode terwiring
+/// persis urutan asal (`getModelTargetFormat`/`getModelSupportedFormats`):
+/// Muse Spark pada alias OpenCode selalu `openai-responses`, lalu entry
+/// registry, lalu `opencodeFamilyFormats` untuk id tak dikenal — helpers
+/// nyata di `providers/models/helpers.rs` (bukan stub). `modelStrip` asal
+/// memang tanpa fallback family (`modelStrip(null)` = `[]`).
 fn find_registry_model(
     provider: &str,
     model: &str,
@@ -385,16 +436,42 @@ fn find_registry_model(
 }
 
 fn model_target_format(provider: &str, model: &str) -> Option<&'static str> {
-    find_registry_model(provider, model)
+    // `getModelTargetFormat` asal: Muse Spark pada alias OpenCode menang
+    // sebelum lookup registry.
+    if is_opencode_alias(provider)
+        && crate::open_sse_providers_models_helpers::is_muse_spark_model(Some(model))
+    {
+        return Some(FORMATS::OPENAI_RESPONSES);
+    }
+    if let Some(target) = find_registry_model(provider, model)
         .and_then(|m| m.get("targetFormat"))
         .and_then(|v| v.as_str())
+    {
+        return Some(target);
+    }
+    if is_opencode_alias(provider) {
+        return crate::open_sse_providers_models_helpers::opencode_family_formats(Some(model))
+            .and_then(|f| f.target_format);
+    }
+    None
 }
 
 fn model_supported_formats(provider: &str, model: &str) -> Option<Vec<&'static str>> {
-    let formats = find_registry_model(provider, model)?
-        .get("supportedFormats")?
-        .as_arr()?;
-    Some(formats.iter().filter_map(|v| v.as_str()).collect())
+    if let Some(entry) = find_registry_model(provider, model) {
+        let formats = entry.get("supportedFormats")?.as_arr()?;
+        return Some(formats.iter().filter_map(|v| v.as_str()).collect());
+    }
+    // Id OpenCode tak dikenal (modelsFetcher/passthrough): family regex,
+    // default lane chat `[openai]` persis asal — mencegah transport cocok-
+    // sourceFormat yang salah sampai ke upstream.
+    if is_opencode_alias(provider) {
+        return Some(
+            crate::open_sse_providers_models_helpers::opencode_family_formats(Some(model))
+                .map(|f| f.supported_formats.to_vec())
+                .unwrap_or_else(|| vec![FORMATS::OPENAI]),
+        );
+    }
+    None
 }
 
 fn model_strip_list(provider: &str, model: &str) -> Vec<String> {
@@ -709,12 +786,17 @@ fn translate_sse_stream(
 /// passthrough, body diteruskan tanpa translator (model = strip suffix).
 /// Token savers terwiring (urutan persis asal: RTK pre-translate khusus
 /// `cursor`, lalu post-translate RTK/headroom/REA/caveman/ponytail/custom/
-/// pxpipe, semua fail-open). ponytail: SKIP eksplisit (belum diport, jangan
-/// setengah jalan) — retry + token refresh
-/// saat 401/403, bypass naming, request logging/usage detail,
-/// forced-SSE-to-JSON untuk provider forceStream (handler terpisah di asal),
-/// fallback family OpenCode (`opencodeFamilyFormats`/`isMuseSparkModel`
-/// masih stub). Pair translator
+/// pxpipe, semua fail-open). Token refresh+retry 401/403, forced-SSE untuk
+/// provider `forceStream`, dan fallback family OpenCode terwiring (lihat
+/// blok masing-masing). ponytail: SKIP eksplisit yang tersisa — bypass
+/// naming (`handleBypassRequest`), request logging/detail in-core,
+/// pemakaian penuh modul `chatCore/sseToJsonHandler.rs` (belum terdaftar
+/// di crate tree — jalur client Responses sudah dikonversi inline via
+/// `convert_responses_stream_to_json` di cabang forced; pemetaan client
+/// chat/claude/gemini di belakang upstream Responses masih jalur generik
+/// bawah), serta cabang stream
+/// imageGen/deepseek-tui/Accept-header dan default `body.stream` absent
+/// (chatCore.js:149-169). Pair translator
 /// yang belum ada di registry -> 400 `unsupported_format` sebelum dispatch
 /// (bukan body salah format ke upstream). Target format dari transport
 /// (`runtimeTransport`) tidak divalidasi terhadap executor khusus — semua
@@ -728,6 +810,7 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     mut credentials: JsonValue,
     endpoint: &str,
     saver: TokenSaverOptions,
+    on_credentials_refreshed: Option<CredentialsRefreshedHook>,
 ) -> Result<Response> {
     init_translators();
     let source_format = detect_format(endpoint, &body);
@@ -799,7 +882,20 @@ pub async fn handle_chat_core<E: ChatExecutor>(
             &format!("unsupported_format: {source_format} -> {target_format} (translator belum diport)"),
         ));
     }
-    let stream = body.get("stream").and_then(JsonValue::as_bool).unwrap_or(false);
+    // Stream wiring asal (chatCore.js:145-147): client yang *meminta*
+    // streaming = body.stream===true atau format sumber selalu-stream
+    // (antigravity/gemini/gemini-cli); provider `forceStream` memaksa
+    // upstream streaming walau client minta JSON — responsnya kemudian
+    // dikonversi SSE->JSON di cabang non-streaming bawah (jalur
+    // `handleForcedSSEToJson` asal). ponytail: default `body.stream`
+    // absent tetap `false` di Rust (asal `!== false` = true) dan cabang
+    // imageGen/deepseek-tui/Accept (chatCore.js:149-169) belum diport —
+    // ubah default hanya bersama cabang-cabang itu.
+    let client_requested_streaming = body.get("stream").and_then(JsonValue::as_bool).unwrap_or(false)
+        || source_format == FORMATS::ANTIGRAVITY
+        || source_format == FORMATS::GEMINI
+        || source_format == FORMATS::GEMINI_CLI;
+    let stream = provider_requires_streaming(provider) || client_requested_streaming;
     let strip_list = model_strip_list(provider, model);
     let params = TranslateRequestParams {
         credentials: Some(credentials.clone()),
@@ -938,26 +1034,155 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         provider: provider.to_string(),
         model: model.to_string(),
         body: translated,
-        credentials,
+        credentials: credentials.clone(),
         stream,
     };
-    let resp = if stream {
+    let retry_req = req.clone();
+    let mut resp = if stream {
         executor.execute_streaming(req).await
     } else {
         executor.execute_json(req).await
     }
     .map_err(|e| anyhow!(e))?;
 
+    // 401/403 -> token refresh + retry sekali (chatCore.js:449-495 asal):
+    // refreshWithRetry(3) dengan mutasi refreshToken berputar antar-attempt
+    // (provider rotasi RT: xAI/grok-cli), merge hasil ke credentials, lalu
+    // execute ulang; respons retry hanya mengganti yang asli bila sukses
+    // (`response.ok`), kegagalan apa pun mempertahankan respons 401/403
+    // asli (fail-open seperti `catch` asal). Persist DB lewat
+    // `on_credentials_refreshed` (hook pemanggil; chat.rs mengisi dengan
+    // `update_provider_credentials` persis callback asal).
+    if matches!(resp.status().as_u16(), 401 | 403) && !executor.no_auth() {
+        let mut refreshed: Option<JsonValue> = None;
+        for attempt in 0..3u64 {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(attempt * 1000)).await;
+            }
+            let Some(result) = executor.refresh_credentials(&credentials).await else {
+                continue;
+            };
+            // Rotating refresh_token: terbitkan ulang ke credentials lokal
+            // agar attempt berikutnya tidak memakai RT yang sudah terpakai.
+            let result_rt = result.get("refreshToken").and_then(JsonValue::as_str).map(str::to_string);
+            let current_rt = credentials.get("refreshToken").and_then(JsonValue::as_str).map(str::to_string);
+            if result_rt.is_some() && result_rt != current_rt {
+                if let Some(access) = result.get("accessToken").cloned() {
+                    if let Some(obj) = credentials.as_object_mut() {
+                        obj.insert("accessToken".to_string(), access);
+                    }
+                }
+                if let Some(obj) = credentials.as_object_mut() {
+                    obj.insert("refreshToken".to_string(), JsonValue::String(result_rt.unwrap()));
+                }
+            }
+            refreshed = Some(result);
+            break;
+        }
+        let has_new_token = refreshed.as_ref().is_some_and(|c| {
+            c.get("accessToken").is_some_and(|v| !v.is_null())
+                || c.get("copilotToken").is_some_and(|v| !v.is_null())
+        });
+        if has_new_token {
+            if let (Some(obj), Some(new_obj)) = (
+                credentials.as_object_mut(),
+                refreshed.as_ref().and_then(JsonValue::as_object),
+            ) {
+                for (k, v) in new_obj {
+                    obj.insert(k.clone(), v.clone());
+                }
+            }
+            tracing::info!("TOKEN REFRESHED · {provider}/{model}");
+            // `onCredentialsRefreshed(newCredentials)` asal (sebelum retry;
+            // kegagalan hook ditelan pemanggil — fail-open seperti `catch`).
+            if let (Some(hook), Some(new_creds)) =
+                (&on_credentials_refreshed, refreshed.clone())
+            {
+                hook(new_creds).await;
+            }
+            let mut retry_req = retry_req;
+            retry_req.credentials = credentials.clone();
+            let retry_result = if stream {
+                executor.execute_streaming(retry_req).await
+            } else {
+                executor.execute_json(retry_req).await
+            };
+            match retry_result {
+                Ok(retry_resp) if retry_resp.status().is_success() => {
+                    resp = retry_resp;
+                }
+                _ => {
+                    tracing::warn!("TOKEN | {provider} retry after refresh failed");
+                }
+            }
+        } else {
+            tracing::warn!("TOKEN | {provider} refresh failed");
+        }
+    }
+
     let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+    let ct_missing = resp.headers().get(header::CONTENT_TYPE).is_none();
     let upstream_type = resp
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/json")
         .to_string();
-    let is_sse = upstream_type.contains("text/event-stream");
+    // SSE = content-type event-stream, atau content-type kosong dari
+    // upstream Responses (sseToJsonHandler.js:191 asal — Codex kadang
+    // mengirim SSE tanpa content-type).
+    let is_sse = upstream_type.contains("text/event-stream")
+        || (ct_missing && target_format == FORMATS::OPENAI_RESPONSES);
 
-    if stream {
+    // Jalur Responses `handleForcedSSEToJson` asal (chatCore.js:530-535):
+    // client non-streaming + upstream Responses SSE -> SATU objek JSON
+    // Responses via converter streamToJson, bukan gabungan chunk
+    // translateResponse di jalur generik bawah. ponytail: client non-
+    // Responses di belakang upstream Responses tetap lewat jalur generik
+    // (pemetaan chat/claude/gemini ada di modul `sseToJsonHandler.rs`
+    // yang belum terdaftar di crate tree — lihat SKIP di doc handler).
+    if !client_requested_streaming
+        && target_format == FORMATS::OPENAI_RESPONSES
+        && source_format == FORMATS::OPENAI_RESPONSES
+        && status.is_success()
+        && is_sse
+    {
+        let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
+        let chunks = vec![Ok::<Vec<u8>, String>(bytes.to_vec())];
+        let converted =
+            crate::open_sse_transformer_stream_to_json::convert_responses_stream_to_json(chunks.into_iter());
+        return match converted {
+            Ok(json_response) => {
+                let restored = if tool_name_map.is_empty() {
+                    json_response
+                } else {
+                    crate::open_sse_utils_opencode_fingerprint::restore_tool_names(
+                        &json_response,
+                        &tool_name_map,
+                    )
+                };
+                let body_bytes = serde_json::to_vec(&restored).unwrap_or_default();
+                let builder =
+                    Response::builder().status(status).header(header::CONTENT_TYPE, "application/json");
+                Ok(builder.body(Body::from(body_bytes)).expect("valid response builder"))
+            }
+            Err(e) => {
+                // `instanceof ResponsesJsonIdleTimeoutError` asal -> 504 (sseToJsonHandler.rs port); sisanya 502.
+                let lower = e.to_lowercase();
+                let code = if lower.contains("idle") || lower.contains("timeout") {
+                    StatusCode::GATEWAY_TIMEOUT
+                } else {
+                    StatusCode::BAD_GATEWAY
+                };
+                Ok(error_response(code, "Failed to convert streaming response to JSON"))
+            }
+        };
+    }
+
+    // Cabang respons mengikuti permintaan *client*, bukan flag upstream:
+    // provider forceStream dengan client JSON jatuh ke konversi SSE->JSON
+    // di bawah (`handleForcedSSEToJson` asal, chatCore.js:530-533).
+    if client_requested_streaming {
         let mut state = translator_init_state(source_format);
         state.tool_name_map = tool_name_map;
         let builder = Response::builder().status(status).header(header::CONTENT_TYPE, "text/event-stream");
@@ -972,7 +1197,9 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         return Ok(builder.body(Body::from_stream(translated_stream)).expect("valid response builder"));
     }
     if is_sse || source_format != target_format {
-        // Non-streaming client, upstream SSE (atau body perlu diterjemahkan):
+        // Non-streaming client, upstream SSE (termasuk provider forceStream
+        // yang dipaksa streaming di atas — jalur forced-SSE-to-JSON asal)
+        // atau body perlu diterjemahkan:
         // baca penuh, terjemahkan event per event, render ulang sebagai JSON
         // client-format. ponytail: handler asal memakai translateResponse
         // per chunk SSE juga di jalur ini (nonStreamingHandler) — hasil
@@ -1120,5 +1347,29 @@ mod format_checks {
         init_translators();
         assert!(crate::open_sse_translator::has_request_translation(FORMATS::OPENAI_RESPONSES, FORMATS::OPENAI));
         assert!(crate::open_sse_translator::has_request_translation(FORMATS::CLAUDE, FORMATS::OPENAI));
+    }
+
+    // forceStream registry (transport.forceStream) + fallback family OpenCode
+    // untuk model tak dikenal (getModelTargetFormat/getModelSupportedFormats asal).
+    #[test]
+    fn force_stream_and_opencode_family() {
+        assert!(provider_requires_streaming("openai"));
+        assert!(provider_requires_streaming("codex"));
+        assert!(!provider_requires_streaming("provider-tidak-ada-xyz"));
+        // Muse Spark id tak dikenal di alias OpenCode -> responses SEBELUM registry.
+        assert_eq!(
+            model_target_format("opencode", "muse-spark-9.9-unknown"),
+            Some(FORMATS::OPENAI_RESPONSES)
+        );
+        // Family gpt tak dikenal -> supported [openai-responses]; tanpa family -> [openai].
+        assert_eq!(
+            model_supported_formats("opencode-go", "gpt-unknown-xyz"),
+            Some(vec![FORMATS::OPENAI_RESPONSES])
+        );
+        assert_eq!(
+            model_supported_formats("opencode", "totally-unknown-model"),
+            Some(vec![FORMATS::OPENAI])
+        );
+        assert_eq!(model_supported_formats("openai", "gpt-5.5"), None);
     }
 }

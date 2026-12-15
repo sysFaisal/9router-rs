@@ -23,11 +23,9 @@
 //!   di-set oleh `execute_common` SETELAH `transform_request` (JS order:
 //!   transform → headers). Lihat upgrade path: bawa state di request jika
 //!   chatCore mendukungnya.
-//! - `getThinkingLevels` (`providers/thinkingLevels.rs`) belum terdaftar di
-//!   `src/main.rs`; `normalize_reasoning_effort` memanggilnya lewat path
-//!   crate-root `open_sse_providers_thinking_levels` yang diharapkan
-//!   koordinator daftarkan (file sudah ada). Bila belum terdaftar, fungsi
-//!   ini mengembalikan `None` lewat seam lokal `thinking_levels_seam`.
+//! - `getThinkingLevels` (`providers/thinkingLevels.rs`) terdaftar global
+//!   di crate root (`open_sse_providers_thinking_levels`); seam lokal
+//!   `thinking_levels_seam` hanya membatasi provider ke `codex`.
 //! - `getProviderModels("cx")` untuk `responsesLite`: providerModels slice
 //!   (`crate::open_sse_executors::provider_models`) hanya mengekspos
 //!   `get_model_upstream_id`; flag `responsesLite` dibaca langsung dari
