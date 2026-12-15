@@ -111,7 +111,8 @@ export function fmtTime(iso) {
       <h3 class="font-semibold">{{ title }}</h3>
     </div>
     <div class="overflow-x-auto">
-      <table class="w-full table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden">
+      <!-- ponytail: min-width 720px agar 8 kolom tetap terbaca di viewport sempit; wrapper scroll horizontal menggantikan truncasi paksa -->
+      <table class="w-full min-w-[720px] table-fixed text-left text-sm tabular-nums [&_td]:truncate [&_th]:overflow-hidden">
         <colgroup>
           <col v-for="(width, index) in colWidths" :key="index" :style="{ width: `${width}%` }" />
         </colgroup>
