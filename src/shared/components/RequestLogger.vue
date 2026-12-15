@@ -1,4 +1,4 @@
-<!-- ponytail: port statis dari 9router src/shared/components/RequestLogger.js. Tanpa polling/fetch; log hanya dari props logs/preview lokal. Toggle auto-refresh menjadi lokal saja (tidak memicu jaringan). -->
+<!-- ponytail: port statis dari 9router src/shared/components/RequestLogger.js. Tanpa polling/fetch; log hanya dari props logs. Toggle auto-refresh menjadi lokal saja (tidak memicu jaringan). -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -9,13 +9,12 @@ const props = defineProps({
   loading: { type: Boolean, default: false },
 });
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewLogs = [];
+// ponytail: log hanya dari props.logs (parent fetch nyata); tanpa props kosong.
 
 const autoRefresh = ref(true);
 
-const displayLogs = computed(() => (props.logs !== undefined ? props.logs : previewLogs));
-const isLoading = computed(() => props.loading || (props.logs === undefined && previewLogs.length === 0 && props.loading));
+const displayLogs = computed(() => (Array.isArray(props.logs) ? props.logs : []));
+const isLoading = computed(() => !!props.loading);
 
 function parseLog(log) {
   if (typeof log !== "string") return null;

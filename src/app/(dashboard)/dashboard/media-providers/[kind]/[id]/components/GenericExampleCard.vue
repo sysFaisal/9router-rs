@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/GenericExampleCard.js. Run memanggil gateway nyata (path /v1/... sudah termasuk prefix, fetch tanpa tambahan /api) termasuk streaming text/event-stream dan respons binary image/ yang sudah ada; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); upload gambar hanya membaca file lokal ke data URL teks; panel Response contoh tetap teks lokal dari exampleShared. Alias/model/format/koneksi tetap fallback lokal karena backend tidak punya route katalog media-providers untuk data itu. Row dari exampleShared.js dirender inline setara. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/GenericExampleCard.js. Run memanggil gateway nyata (path /v1/... sudah termasuk prefix, fetch tanpa tambahan /api) termasuk streaming text/event-stream dan respons binary image/ yang sudah ada; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); upload gambar hanya membaca file lokal ke data URL teks; panel Response contoh tetap teks lokal dari exampleShared. Alias/model/format/koneksi tetap data katalog backend nyata. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, onMounted } from "vue";
 import Card from "@/shared/components/Card.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import { KIND_EXAMPLE_CONFIG } from "./exampleShared.vue";
@@ -10,50 +10,49 @@ const props = defineProps({
   kind: { type: String, required: true },
 });
 
+// ponytail: alias dari GET /api/providers/catalog (field alias backend);
+// daftar model per-kind dari GET /v1/models (model dengan prefix alias).
+// Katalog backend bisa tidak membawa model media per-kind -> daftar kosong jujur.
+const catalogAliasById = ref({});
+const catalogModelsByAlias = ref({});
+const aliasLoadError = ref("");
+async function loadMediaCatalog() {
+  try {
+    const [catRes, v1Res] = await Promise.all([
+      fetch("/api/providers/catalog", { credentials: "same-origin" }),
+      fetch("/v1/models", { credentials: "same-origin" }),
+    ]);
+    const catData = await catRes.json().catch(() => null);
+    if (!catRes.ok) throw new Error(catData?.error ? String(catData.error) : `HTTP ${catRes.status}`);
+    if (!catData || !Array.isArray(catData.providers)) throw new Error("Invalid provider catalog response");
+    const byId = {};
+    for (const pr of catData.providers) {
+      if (pr && String(pr.id || "").trim()) byId[String(pr.id)] = String(pr.alias || pr.id);
+    }
+    catalogAliasById.value = byId;
+    const v1Data = await v1Res.json().catch(() => null);
+    const items = v1Res.ok && v1Data ? (Array.isArray(v1Data) ? v1Data : Array.isArray(v1Data.data) ? v1Data.data : []) : [];
+    const byAlias = {};
+    for (const item of items) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      if (!id || !id.includes("/")) continue;
+      const alias = id.slice(0, id.indexOf("/"));
+      const mid = id.slice(id.indexOf("/") + 1);
+      (byAlias[alias] ||= []).push({ id: mid, name: mid });
+    }
+    catalogModelsByAlias.value = byAlias;
+  } catch (e) {
+    catalogAliasById.value = {};
+    catalogModelsByAlias.value = {};
+    aliasLoadError.value = e?.message || "Failed to load provider catalog";
+  }
+}
+onMounted(loadMediaCatalog);
+
 const CLOUDFLARE_TEST_IMAGE_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog.png";
 const CLOUDFLARE_TEST_MASK_URL = "https://pub-1fb693cb11cc46b2b2f656f51e015a2c.r2.dev/dog-mask.png";
 
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk alias, jadi konstanta ini dipertahankan.
-const previewAliases = { openai: "openai", codex: "cx", xai: "xai", gemini: "gemini", huggingface: "huggingface", "cloudflare-ai": "cloudflare-ai", firecrawl: "firecrawl", exa: "exa", brave: "brave" };
-// ponytail: fallback lokal untuk cuplikan curl; fetch Run selalu ke gateway /v1 same-origin.
-const previewEndpoint = "http://localhost:3000";
-// ponytail: tidak ada input API key di kartu ini; header Authorization hanya dikirim bila nilai ini terisi.
-const previewKey = "";
-// ponytail: daftar endpoint gateway dipertahankan sebagai konstanta; path sudah berprefix /v1/... dan dipakai langsung oleh fetch Run.
-const previewKindEndpoints = {
-  webSearch: { method: "POST", path: "/v1/search" },
-  webFetch: { method: "POST", path: "/v1/web/fetch" },
-  image: { method: "POST", path: "/v1/images/generations" },
-  imageToText: { method: "POST", path: "/v1/images/understanding" },
-  video: { method: "POST", path: "/v1/videos/generations" },
-  music: { method: "POST", path: "/v1/audio/music" },
-  systemone: { method: "POST", path: "/v1/systemone" },
-  embedding: { method: "POST", path: "/v1/embeddings" },
-  tts: { method: "POST", path: "/v1/audio/speech" },
-  stt: { method: "POST", path: "/v1/audio/transcriptions" },
-};
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk model per kind.
-const previewModelsByProviderKind = {
-  "openai:image": [{ id: "dall-e-3", name: "DALL·E 3", params: ["n", "size", "quality", "style", "response_format"] }],
-  "codex:image": [{ id: "gpt-image-1", name: "GPT Image 1", params: ["n", "size", "quality", "background", "output_format"], capabilities: ["edit"] }],
-  "cloudflare-ai:image": [
-    { id: "@cf/runwayml/stable-diffusion-v1-5-img2img", name: "SD 1.5 img2img", params: ["image"], capabilities: ["edit"] },
-    { id: "@cf/runwayml/stable-diffusion-v1-5-inpainting", name: "SD 1.5 inpainting", params: ["image", "mask_image"], capabilities: ["edit", "mask"] },
-  ],
-  "huggingface:image": [{ id: "black-forest-labs/FLUX.1-dev", name: "FLUX.1 Dev", params: ["image"], capabilities: ["edit"] }],
-  "xai:video": [{ id: "grok-imagine-video", name: "Grok Imagine Video", params: ["image"] }],
-};
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk format per provider.
-const previewFormatsByProvider = { firecrawl: ["markdown", "text", "html"] };
-// ponytail: fallback lokal untuk daftar koneksi yang bisa di-pin; backend tidak punya route katalog media-providers untuk data ini.
-const previewConnectionsByProvider = {
-  codex: [
-    { id: "conn-codex-1", email: "work@example.com", name: "work@example.com", providerSpecificData: { chatgptPlanType: "plus" } },
-    { id: "conn-codex-2", email: "personal@example.com", name: "personal@example.com", providerSpecificData: {} },
-  ],
-  openai: [{ id: "conn-openai-1", email: "ops@example.com", name: "Production Key", providerSpecificData: {} }],
-};
-
+// ponytail: 
 function getImageEditDefaults(providerId, modelId) {
   if (providerId === "huggingface") return { image: CLOUDFLARE_TEST_IMAGE_URL };
   if (providerId !== "cloudflare-ai") return {};
@@ -62,18 +61,19 @@ function getImageEditDefaults(providerId, modelId) {
     return { image: CLOUDFLARE_TEST_IMAGE_URL, mask_image: CLOUDFLARE_TEST_MASK_URL };
   return {};
 }
-function toImagePreviewSrc(value) {
+function toImageSrc(value) {
   const trimmed = typeof value === "string" ? value.trim() : "";
   if (!trimmed) return "";
   if (/^(data:image\/|https?:\/\/)/i.test(trimmed)) return trimmed;
   return `data:image/png;base64,${trimmed}`;
 }
 
-const providerAlias = computed(() => previewAliases[props.providerId] || props.providerId);
+const providerAlias = computed(() => catalogAliasById.value[props.providerId] || props.providerId);
 const safeProviderAlias = computed(() => providerAlias.value);
 const exConfig = computed(() => KIND_EXAMPLE_CONFIG[props.kind] || {});
-const kindConfig = computed(() => previewKindEndpoints[props.kind] || null);
-const formats = computed(() => (props.kind === "webFetch" ? previewFormatsByProvider[props.providerId] || null : null));
+const kindConfig = computed(() => KIND_ENDPOINTS[props.kind] || null);
+// ponytail: backend tidak punya route format per-provider; formats null (tanpa daftar karangan).
+const formats = computed(() => null);
 const hasFormats = computed(() => Array.isArray(formats.value) && formats.value.length > 0);
 const extraFields = computed(() =>
   (exConfig.value.extraFields || []).map((field) =>
@@ -82,7 +82,7 @@ const extraFields = computed(() =>
       : field,
   ),
 );
-const kindModels = computed(() => previewModelsByProviderKind[`${props.providerId}:${props.kind}`] || []);
+const kindModels = computed(() => catalogModelsByAlias.value[providerAlias.value] || catalogModelsByAlias.value[props.providerId] || []);
 const KIND_NEEDS_MODEL = new Set(["image", "video", "music", "imageToText", "systemone"]);
 const needsModel = computed(() => KIND_NEEDS_MODEL.has(props.kind));
 const allowManualModel = computed(() => needsModel.value && kindModels.value.length === 0);
@@ -102,9 +102,9 @@ const extraValues = ref(
     return acc;
   }, {}),
 );
-const apiKey = ref(previewKey);
+const apiKey = ref("");
 const useTunnel = ref(false);
-const localEndpoint = ref(previewEndpoint);
+const localEndpoint = ref(typeof window !== "undefined" ? window.location.origin : "");
 const tunnelEndpoint = ref("");
 const imageOutputFormat = ref("json");
 const error = ref("");
@@ -112,7 +112,7 @@ const pinnedConnectionId = ref("");
 const { copied: copiedCurl, copy: copyCurl } = useCopyToClipboard();
 
 const connections = computed(() =>
-  (previewConnectionsByProvider[props.providerId] || []).map((c) => {
+  (catalogModelsByAlias.value[props.providerId] || []).map((c) => {
     const plan = c.providerSpecificData?.chatgptPlanType;
     const label = c.email || c.name || c.id.slice(0, 8);
     return { ...c, label: plan ? `${label} [${plan}]` : label };
@@ -129,8 +129,8 @@ const modelFull = computed(() => {
 const imageEditDefaults = computed(() => getImageEditDefaults(props.providerId, selectedModel.value));
 const effectiveRefImage = computed(() => refImage.value.trim() || imageEditDefaults.value.image || "");
 const effectiveMaskImage = computed(() => maskImage.value.trim() || imageEditDefaults.value.mask_image || "");
-const refImagePreviewSrc = computed(() => toImagePreviewSrc(effectiveRefImage.value));
-const maskImagePreviewSrc = computed(() => toImagePreviewSrc(effectiveMaskImage.value));
+const refImageSrc = computed(() => toImageSrc(effectiveRefImage.value));
+const maskImageSrc = computed(() => toImageSrc(effectiveMaskImage.value));
 const effectiveExtraValues = computed(() =>
   hasFormats.value && !formats.value.includes(extraValues.value.format)
     ? { ...extraValues.value, format: extraFields.value.find((field) => field.key === "format")?.default }
@@ -177,13 +177,13 @@ const requestBody = computed(() => ({
 const wantBinary = computed(() => props.kind === "image" && imageOutputFormat.value === "binary");
 const useStreaming = computed(() => props.kind === "image" && props.providerId === "codex" && !wantBinary.value);
 const apiPathWithQuery = computed(() => `${apiPath.value}${wantBinary.value ? "?response_format=binary" : ""}`);
-const headersPreview = computed(
+const headersText = computed(
   () =>
     `-H "Content-Type: application/json" \\\n  -H "Authorization: Bearer ${apiKey.value || "YOUR_KEY"}"${pinnedConnectionId.value ? ` \\\n  -H "x-connection-id: ${pinnedConnectionId.value}"` : ""}${useStreaming.value ? ` \\\n  -H "Accept: text/event-stream"` : ""}`,
 );
 const curlSnippet = computed(
   () =>
-    `curl -X ${kindConfig.value?.method || "POST"} ${endpoint.value}${apiPathWithQuery.value} \\\n  ${headersPreview.value} \\\n  -d '${JSON.stringify(requestBody.value)}'${wantBinary.value ? " \\\n  --output image.png" : ""}`,
+    `curl -X ${kindConfig.value?.method || "POST"} ${endpoint.value}${apiPathWithQuery.value} \\\n  ${headersText.value} \\\n  -d '${JSON.stringify(requestBody.value)}'${wantBinary.value ? " \\\n  --output image.png" : ""}`,
 );
 const maskedKey = computed(() =>
   apiKey.value ? `${apiKey.value.slice(0, 8)}${"•".repeat(Math.min(20, Math.max(0, apiKey.value.length - 8)))}` : "",
@@ -247,6 +247,8 @@ async function handleRun() {
 </script>
 
 <template>
+  <div>
+  <p v-if="aliasLoadError" role="alert" class="text-xs text-red-500 mb-3">{{ aliasLoadError }}</p>
   <Card v-if="kindConfig && KIND_EXAMPLE_CONFIG[kind]">
     <h2 class="text-lg font-semibold mb-4">Example</h2>
     <div class="flex flex-col gap-2.5">
@@ -376,8 +378,8 @@ async function handleRun() {
               </button>
             </div>
             <img
-              v-if="refImagePreviewSrc"
-              :src="refImagePreviewSrc"
+              v-if="refImageSrc"
+              :src="refImageSrc"
               alt="Reference"
               class="max-h-40 rounded-lg border border-border object-contain bg-sidebar"
               loading="lazy"
@@ -409,8 +411,8 @@ async function handleRun() {
               </button>
             </div>
             <img
-              v-if="maskImagePreviewSrc"
-              :src="maskImagePreviewSrc"
+              v-if="maskImageSrc"
+              :src="maskImageSrc"
               alt="Mask"
               class="max-h-40 rounded-lg border border-border object-contain bg-sidebar"
               loading="lazy"
@@ -532,4 +534,5 @@ async function handleRun() {
       </div>
     </div>
   </Card>
+  </div>
 </template>

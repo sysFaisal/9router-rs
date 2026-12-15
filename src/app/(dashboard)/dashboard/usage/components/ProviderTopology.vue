@@ -3,17 +3,7 @@
 import { computed } from "vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 
-// ponytail: static preview; ganti dengan props/data stream asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "claude", name: "Claude" },
-  { provider: "codex", name: "Codex" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "kiro", name: "Kiro" },
-  { provider: "qoder", name: "Qoder" },
-  { provider: "opencode", name: "OpenCode" },
-];
-const previewActive = [{ provider: "claude" }, { provider: "codex" }];
-
+// ponytail: providers/active hanya dari props (parent); tanpa props kosong jujur.
 const PROVIDER_CONFIG = {
   claude: { color: "#D97757", name: "Claude", textIcon: "CL" },
   codex: { color: "#10A37F", name: "Codex", textIcon: "CO" },
@@ -35,8 +25,8 @@ const props = defineProps({
 const KAME_PARTICLE_COUNT = 6;
 const SPARK_COUNT = 5;
 
-const effectiveProviders = computed(() => props.providers ?? previewProviders);
-const effectiveActive = computed(() => props.activeRequests ?? previewActive);
+const effectiveProviders = computed(() => props.providers ?? []);
+const effectiveActive = computed(() => props.activeRequests ?? []);
 const effectiveLast = computed(() => props.lastProvider || "gemini");
 
 const activeSet = computed(() => new Set((effectiveActive.value || []).map((r) => r.provider?.toLowerCase()).filter(Boolean)));

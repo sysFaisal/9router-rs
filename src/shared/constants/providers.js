@@ -1,6 +1,8 @@
-// Provider definitions
-// ponytail: static preview; asal membaca open-sse registry, belum terport.
-const REGISTRY = [];
+// Provider definitions. ponytail: registry JS asal tidak terport ke Vue; katalog
+// nyata dimuat dari GET /api/providers/catalog (registry backend Rust) lewat
+// loadProviderCatalog(). Sampai fetch selesai/merekam error, ekspor di bawah
+// kosong — tidak ada daftar provider karangan.
+let REGISTRY = [];
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay.js";
 
 const MEDIA_ENTRY_KEYS = [
@@ -89,6 +91,17 @@ export const MEDIA_PROVIDER_KINDS = [
 export const OPENAI_COMPATIBLE_PREFIX = "openai-compatible-";
 export const ANTHROPIC_COMPATIBLE_PREFIX = "anthropic-compatible-";
 export const CUSTOM_EMBEDDING_PREFIX = "custom-embedding-";
+
+// Muat katalog provider nyata dari backend. Kembalikan array provider mentah
+// (bentuk AI_PROVIDERS asal) dan isi ekspor modul di bawah.
+export async function loadProviderCatalog() {
+  const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+  if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+  REGISTRY = data.providers.filter((p) => p && String(p.id || "").trim());
+  return REGISTRY;
+}
 
 export function isOpenAICompatibleProvider(providerId) {
   return typeof providerId === "string" && providerId.startsWith(OPENAI_COMPATIBLE_PREFIX);

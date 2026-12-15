@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/components/UsageChart.js. Asal memakai recharts + fetch /api/usage/chart — recharts diganti SVG area sepadan (tanpa library chart baru); data kini dari GET /api/usage/chart nyata per props.period (pola usage.rs Leptos, gagal pertahankan preview/terakhir) kecuali caller meneruskan props.data; toggle Tokens/Requests/Cost lokal dipertahankan. -->
+<!-- ponytail: port visual 1:1 dari 9router usage/components/UsageChart.js. Asal memakai recharts + fetch /api/usage/chart — recharts diganti SVG area sepadan (tanpa library chart baru); data kini dari GET /api/usage/chart nyata per props.period (pola usage.rs Leptos, gagal -> error apa adanya, chart kosong) kecuali caller meneruskan props.data; toggle Tokens/Requests/Cost lokal dipertahankan. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -7,25 +7,10 @@ import { fmtCompactTokens } from "./tokenDisplay.vue";
 const fmtCost = (n) => `$${(n || 0).toFixed(4)}`;
 const fmtRequests = (n) => String(n || 0);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewChartData = [
-  { label: "00:00", tokens: 184000, requests: 96, cost: 0.42 },
-  { label: "02:00", tokens: 132000, requests: 71, cost: 0.31 },
-  { label: "04:00", tokens: 98000, requests: 54, cost: 0.23 },
-  { label: "06:00", tokens: 156000, requests: 83, cost: 0.36 },
-  { label: "08:00", tokens: 342000, requests: 178, cost: 0.79 },
-  { label: "10:00", tokens: 518000, requests: 264, cost: 1.18 },
-  { label: "12:00", tokens: 476000, requests: 241, cost: 1.09 },
-  { label: "14:00", tokens: 559000, requests: 289, cost: 1.27 },
-  { label: "16:00", tokens: 623000, requests: 317, cost: 1.41 },
-  { label: "18:00", tokens: 498000, requests: 255, cost: 1.13 },
-  { label: "20:00", tokens: 387000, requests: 197, cost: 0.88 },
-  { label: "22:00", tokens: 264000, requests: 139, cost: 0.61 },
-];
-
+// ponytail: data dari GET /api/usage/chart nyata (atau props.data caller); tanpa keduanya kosong jujur.
 const props = defineProps({
   period: { type: String, default: "7d" },
-  // ponytail: caller berbasis props boleh meneruskan data; default = preview lokal di atas.
+  // ponytail: caller berbasis props boleh meneruskan data.
   data: { type: Array, default: null },
 });
 
@@ -44,30 +29,33 @@ const VIEW_CONFIG = {
 const viewMode = ref("tokens");
 const hoverIndex = ref(-1);
 const fetchedChart = ref(null);
+const chartError = ref("");
 const chartSeq = ref(0);
 
 async function loadChart() {
   const seq = ++chartSeq.value;
   const p = props.period;
   try {
+    chartError.value = "";
     const res = await fetch(`/api/usage/chart?period=${encodeURIComponent(p)}`, { credentials: "same-origin" });
-    if (!res.ok) return;
-    const v = await res.json();
-    if (!Array.isArray(v) || seq !== chartSeq.value) return;
+    const raw = await res.json().catch(() => null);
+    if (!res.ok) { if (seq === chartSeq.value) { fetchedChart.value = []; chartError.value = raw?.error ? String(raw.error) : `HTTP ${res.status}`; } return; }
+    if (!Array.isArray(raw) || seq !== chartSeq.value) return;
+    const v = raw;
     fetchedChart.value = v.map((r) => ({
       label: typeof r.label === "string" ? r.label : "",
       tokens: Number(r.tokens) || 0,
       requests: Number(r.requests) || 0,
       cost: Number(r.cost) || 0,
     }));
-  } catch {
-    // ponytail: gagal fetch pertahankan chart terakhir/preview.
+  } catch (e) {
+    if (seq === chartSeq.value) { fetchedChart.value = []; chartError.value = e?.message || "Failed to load chart"; }
   }
 }
 onMounted(loadChart);
 watch(() => props.period, loadChart);
 
-const chartData = computed(() => props.data ?? fetchedChart.value ?? previewChartData);
+const chartData = computed(() => props.data ?? fetchedChart.value ?? []);
 const cfg = computed(() => VIEW_CONFIG[viewMode.value]);
 const hasData = computed(() => chartData.value.some((d) => (d[cfg.value.dataKey] || 0) > 0));
 
@@ -130,7 +118,8 @@ function onHover(i) {
       </button>
     </div>
 
-    <div v-if="!hasData" class="h-48 flex items-center justify-center text-text-muted text-sm">No data for this period</div>
+    <div v-if="chartError" role="alert" class="h-48 flex items-center justify-center text-sm text-red-500">{{ chartError }}</div>
+    <div v-else-if="!hasData" class="h-48 flex items-center justify-center text-text-muted text-sm">No data for this period</div>
     <div v-else class="relative">
       <svg
         :viewBox="`0 0 ${W} ${H}`"

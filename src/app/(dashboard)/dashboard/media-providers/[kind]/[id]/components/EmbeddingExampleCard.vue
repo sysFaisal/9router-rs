@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/EmbeddingExampleCard.js. Run memanggil gateway nyata POST /v1/embeddings (tanpa prefix /api) dengan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (endpoint/tunnel hanya untuk cuplikan); daftar alias/model dan panel Response contoh tetap fallback lokal karena backend tidak punya route katalog media-providers untuk data itu. Row dari exampleShared.js dirender inline setara. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/EmbeddingExampleCard.js. Run memanggil gateway nyata POST /v1/embeddings (tanpa prefix /api) dengan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (endpoint/tunnel hanya untuk cuplikan); daftar alias/model dan panel Response contoh tetap data katalog backend nyata. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, onMounted } from "vue";
 import Card from "@/shared/components/Card.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
@@ -9,28 +9,45 @@ const props = defineProps({
   customAlias: { type: String, default: undefined },
 });
 
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk alias, jadi konstanta ini dipertahankan.
-const previewAliases = {
-  openai: "openai",
-  voyage: "voyage",
-  "voyage-ai": "voyage",
-  cohere: "cohere",
-  jina: "jina",
-  nvidia: "nvidia",
-  mistral: "mistral",
-  together: "together",
-  openrouter: "openrouter",
-  gemini: "gemini",
-  ollama: "ollama",
-};
-// ponytail: fallback lokal untuk cuplikan curl; fetch Run selalu ke gateway /v1 same-origin.
-const previewEndpoint = "http://localhost:3000";
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk model embedding.
-const previewEmbeddingModels = {
-  openai: [{ id: "text-embedding-3-small", name: "Text Embedding 3 Small" }],
-  voyage: [{ id: "voyage-3", name: "Voyage 3" }],
-  nvidia: [{ id: "nvidia/nv-embedqa-e5-v5", name: "NV EmbedQA E5 v5", params: ["input_type"] }],
-};
+// ponytail: alias dari GET /api/providers/catalog (field alias backend);
+// daftar model per-kind dari GET /v1/models (model dengan prefix alias).
+// Katalog backend bisa tidak membawa model media per-kind -> daftar kosong jujur.
+const catalogAliasById = ref({});
+const catalogModelsByAlias = ref({});
+const aliasLoadError = ref("");
+async function loadMediaCatalog() {
+  try {
+    const [catRes, v1Res] = await Promise.all([
+      fetch("/api/providers/catalog", { credentials: "same-origin" }),
+      fetch("/v1/models", { credentials: "same-origin" }),
+    ]);
+    const catData = await catRes.json().catch(() => null);
+    if (!catRes.ok) throw new Error(catData?.error ? String(catData.error) : `HTTP ${catRes.status}`);
+    if (!catData || !Array.isArray(catData.providers)) throw new Error("Invalid provider catalog response");
+    const byId = {};
+    for (const pr of catData.providers) {
+      if (pr && String(pr.id || "").trim()) byId[String(pr.id)] = String(pr.alias || pr.id);
+    }
+    catalogAliasById.value = byId;
+    const v1Data = await v1Res.json().catch(() => null);
+    const items = v1Res.ok && v1Data ? (Array.isArray(v1Data) ? v1Data : Array.isArray(v1Data.data) ? v1Data.data : []) : [];
+    const byAlias = {};
+    for (const item of items) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      if (!id || !id.includes("/")) continue;
+      const alias = id.slice(0, id.indexOf("/"));
+      const mid = id.slice(id.indexOf("/") + 1);
+      (byAlias[alias] ||= []).push({ id: mid, name: mid });
+    }
+    catalogModelsByAlias.value = byAlias;
+  } catch (e) {
+    catalogAliasById.value = {};
+    catalogModelsByAlias.value = {};
+    aliasLoadError.value = e?.message || "Failed to load provider catalog";
+  }
+}
+onMounted(loadMediaCatalog);
+
 
 const INPUT_TYPE_VALUES = ["query", "passage"];
 const DEFAULT_INPUT_TYPE = "query";
@@ -47,9 +64,9 @@ const DEFAULT_RESPONSE_EXAMPLE = `{
 
 const isCustom = computed(() => typeof props.providerId === "string" && props.providerId.startsWith("custom-embedding-"));
 const providerAlias = computed(() =>
-  isCustom.value ? props.customAlias || props.providerId : previewAliases[props.providerId] || props.providerId,
+  isCustom.value ? props.customAlias || props.providerId : catalogAliasById.value[props.providerId] || props.providerId,
 );
-const embeddingModels = computed(() => (isCustom.value ? [] : previewEmbeddingModels[providerAlias.value] || []));
+const embeddingModels = computed(() => (isCustom.value ? [] : catalogModelsByAlias.value[providerAlias.value] || []));
 const selectedModel = ref(embeddingModels.value[0]?.id ?? "");
 const selectedModelObj = computed(() => embeddingModels.value.find((m) => m.id === selectedModel.value));
 const allowedParams = computed(() => (Array.isArray(selectedModelObj.value?.params) ? selectedModelObj.value.params : []));
@@ -58,7 +75,7 @@ const dimensions = ref("");
 const inputType = ref(DEFAULT_INPUT_TYPE);
 const apiKey = ref("");
 const useTunnel = ref(false);
-const localEndpoint = ref(previewEndpoint);
+const localEndpoint = ref(typeof window !== "undefined" ? window.location.origin : "");
 const tunnelEndpoint = ref("");
 const error = ref("");
 const { copied: copiedCurl, copy: copyCurl } = useCopyToClipboard();
@@ -103,6 +120,8 @@ async function handleRun() {
 </script>
 
 <template>
+  <div>
+  <p v-if="aliasLoadError" role="alert" class="text-xs text-red-500 mb-3">{{ aliasLoadError }}</p>
   <Card>
     <h2 class="text-lg font-semibold mb-4">Example</h2>
     <div class="flex flex-col gap-2.5">
@@ -247,4 +266,5 @@ async function handleRun() {
       </div>
     </div>
   </Card>
+  </div>
 </template>

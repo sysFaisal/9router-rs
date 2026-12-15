@@ -1,10 +1,10 @@
-// ponytail: static preview; asal membaca node-machine-id + file sistem + secret CLI server, diganti no-op aman tanpa akses jaringan/disk.
+// ponytail: machine-id tidak dibaca di client; no-op aman tanpa akses jaringan/disk.
 export async function getConsistentMachineId() {
   return "";
 }
 
 /**
- * ponytail: static preview; asal membaca machine-id dari disk server, diganti no-op aman.
+ * ponytail: machine-id tidak dibaca di client; no-op aman.
  */
 export async function getRawMachineId() {
   return "";

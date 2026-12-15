@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router src/app/(dashboard)/dashboard/media-providers/[kind]/page.js. Connections dari GET /api/connections nyata (fallback preview lokal), toggle provider PUT /api/connections/{id} nyata per connection dengan rollback signal lokal bila gagal; custom nodes dari GET /api/provider-nodes (fallback []); daftar combos tetap lokal [] karena halaman ini tidak memuat /api/combos (backend punya route itu, tetapi tidak ada pemanggilan di halaman ini); Create Combo sudah nyata POST /api/combos tetapi saat ini tidak tampil karena COMBO_KINDS kosong. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/page.js. Katalog dari GET /api/providers/catalog (serviceKinds/*Config bila backend menyediakan, kosong jujur bila tidak); connections dari GET /api/connections nyata. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -27,42 +27,44 @@ const MEDIA_PROVIDER_KINDS = [
 const COMBO_KINDS = new Set([]);
 const COMBO_BASE_NAMES = { image: "image-combo", tts: "tts-combo" };
 
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk daftar provider per kind.
-const previewProviders = [
-  { id: "openrouter", name: "OpenRouter", color: "#F97316", textIcon: "OR", priority: 10, serviceKinds: ["llm", "embedding", "tts", "imageToText", "video", "systemone"], previewConnections: [{ id: "conn-openrouter-1", testStatus: "active", isActive: true }] },
-  { id: "openai", name: "OpenAI", color: "#10A37F", textIcon: "OA", priority: 30, serviceKinds: ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"], previewConnections: [{ id: "conn-openai-1", testStatus: "active", isActive: true }, { id: "conn-openai-2", testStatus: "error", isActive: true }] },
-  { id: "gemini", name: "Gemini", color: "#4285F4", textIcon: "GE", priority: 50, serviceKinds: ["llm", "embedding", "image", "imageToText", "webSearch", "tts", "stt"], previewConnections: [{ id: "conn-gemini-1", testStatus: "error", isActive: true }] },
-  { id: "voyage-ai", name: "Voyage AI", color: "#0EA5E9", textIcon: "VG", priority: 40, serviceKinds: ["embedding"] },
-  { id: "together", name: "Together AI", color: "#0F6FFF", textIcon: "TG", priority: 60, serviceKinds: ["llm", "embedding"] },
-  { id: "mistral", name: "Mistral", color: "#FF7000", textIcon: "MI", priority: 80, serviceKinds: ["llm", "imageToText", "embedding"] },
-  { id: "codex", name: "OpenAI Codex", color: "#3B82F6", priority: 30, serviceKinds: ["llm", "image", "stt"], previewConnections: [{ id: "conn-codex-1", testStatus: "success", isActive: false }] },
-  { id: "black-forest-labs", name: "Black Forest Labs", color: "#111827", textIcon: "BF", priority: 50, serviceKinds: ["image"] },
-  { id: "edge-tts", name: "Edge TTS", color: "#0078D4", textIcon: "ET", priority: 5, noAuth: true, serviceKinds: ["tts"] },
-  { id: "elevenlabs", name: "ElevenLabs", color: "#6C47FF", textIcon: "EL", serviceKinds: ["tts", "stt"] },
-  { id: "deepgram", name: "Deepgram", color: "#13EF93", textIcon: "DG", priority: 20, serviceKinds: ["stt"] },
-  { id: "groq", name: "Groq", color: "#F55036", textIcon: "GQ", priority: 60, serviceKinds: ["llm", "imageToText", "stt"], previewConnections: [{ id: "conn-groq-1", testStatus: "active", isActive: true }] },
-  { id: "anthropic", name: "Anthropic", color: "#D97757", textIcon: "AN", priority: 30, serviceKinds: ["llm", "imageToText"] },
-  { id: "xai", name: "xAI (Grok)", color: "#1DA1F2", textIcon: "XA", priority: 280, serviceKinds: ["llm", "imageToText", "webSearch", "image", "video", "stt", "tts"] },
-  { id: "vertex", name: "Vertex AI", color: "#4285F4", textIcon: "VX", priority: 40, serviceKinds: ["llm", "imageToText", "video"] },
-  { id: "ollama-local", name: "Ollama Local", color: "#ffffffff", textIcon: "OL", priority: 50, serviceKinds: ["llm", "systemone", "tts", "embedding"] },
-  { id: "opencode", name: "OpenCode Free", color: "#E87040", textIcon: "OC", priority: 40, noAuth: true, serviceKinds: ["llm", "systemone"] },
-];
+// Katalog media dari GET /api/providers/catalog (field serviceKinds/*Config
+// bila backend menyediakannya; W3 sedang memperkaya katalog). Kosong sampai
+// fetch selesai; error ditampilkan apa adanya.
+const catalogProviders = ref([]);
+const catalogLoading = ref(true);
+const catalogError = ref("");
+async function loadCatalog() {
+  catalogLoading.value = true;
+  catalogError.value = "";
+  try {
+    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+    catalogProviders.value = data.providers.filter((r) => r && String(r.id || "").trim());
+  } catch (e) {
+    catalogProviders.value = [];
+    catalogError.value = e?.message || "Failed to load providers";
+  } finally {
+    catalogLoading.value = false;
+  }
+}
 
 const route = useRoute();
 const router = useRouter();
 const kind = computed(() => String(route.params.kind || "embedding"));
 
-// ponytail: koneksi fallback diturunkan dari previewProviders (field previewConnections); bila data berasal dari API, toggle melakukan PUT nyata.
-const connections = ref(previewProviders.flatMap((p) => (p.previewConnections || []).map((c) => ({ ...c, provider: p.id }))));
+// Koneksi nyata dari GET /api/connections; toggle melakukan PUT nyata.
+const connections = ref([]);
 // ponytail: combos lokal kosong (halaman ini tidak memuat /api/combos); customNodes diisi nyata dari /api/provider-nodes bila berhasil.
 const customNodes = ref([]);
 const combos = ref([]);
 const showAddCustomEmbedding = ref(false);
 
 
-// ponytail: logika getProvidersByKind asal diterapkan ke konstanta lokal previewProviders (fallback katalog; backend tidak punya route katalog media-providers).
+// ponytail: logika getProvidersByKind asal diterapkan ke katalog backend.
 function getProvidersByKind(kindVal) {
-  return previewProviders
+  return catalogProviders.value
     .filter((p) => {
       const kinds = p.serviceKinds ?? ["llm"];
       if (!kinds.includes(kindVal)) return false;
@@ -98,7 +100,7 @@ function comboPid(entry) {
 }
 function comboInfo(entry) {
   const pid = comboPid(entry);
-  return previewProviders.find((p) => p.id === pid) || {};
+  return catalogProviders.value.find((p) => p.id === pid) || {};
 }
 
 function isNonEmptyValue(v) {
@@ -120,9 +122,9 @@ function connStatusFromApi(v) {
 async function loadConnections() {
   try {
     const res = await fetch("/api/connections", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!Array.isArray(data)) return;
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!Array.isArray(data)) throw new Error("Invalid connections response");
     const mapped = [];
     for (const v of data) {
       const provider = typeof v?.provider === "string" ? v.provider.trim() : "";
@@ -131,8 +133,9 @@ async function loadConnections() {
       mapped.push({ id, provider, testStatus: connStatusFromApi(v), isActive: v.isActive !== false, fromApi: true });
     }
     connections.value = mapped;
-  } catch {
-    // ponytail: fallback lokal tetap tampil bila /api/connections gagal.
+  } catch (e) {
+    connections.value = [];
+    catalogError.value = catalogError.value || (e?.message || "Failed to load connections");
   }
 }
 
@@ -146,9 +149,9 @@ async function loadCustomNodes() {
     // ponytail: kosong tetap.
   }
 }
-onMounted(() => { loadConnections(); loadCustomNodes(); });
+onMounted(() => { loadCatalog(); loadConnections(); loadCustomNodes(); });
 
-// ponytail: toggle provider PUT nyata per connection bila data dari API dengan rollback; fallback konstanta tetap lokal.
+// ponytail: toggle provider PUT nyata per connection bila data dari API dengan rollback.
 async function handleToggleProvider(providerId, newActive) {
   const snapshot = connections.value;
   const mine = connections.value.filter((c) => c.provider === providerId);
@@ -232,6 +235,8 @@ const allProviders = computed(() => [
 <template>
   <div class="flex flex-col gap-6">
     <p v-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
+    <p v-if="catalogLoading" class="rounded-lg border border-border px-3 py-2 text-sm text-text-muted">Loading providers...</p>
+    <p v-else-if="catalogError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ catalogError }}</p>
     <div v-if="isEmbedding || supportsCombo" class="flex items-center justify-end gap-2">
       <Button v-if="supportsCombo" size="sm" icon="add" :disabled="createBusy" @click="handleCreateCombo">Create Combo</Button>
       <Button v-if="isEmbedding" size="sm" icon="add" @click="openCustomEmbedding">Add Custom Embedding</Button>

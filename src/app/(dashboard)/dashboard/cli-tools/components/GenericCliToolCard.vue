@@ -11,44 +11,20 @@ import ApiKeySelect from "./ApiKeySelect.vue";
 import { matchKnownEndpoint } from "./cliEndpointMatch.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-// ponytail: fallback preview lokal; diganti katalog GET /v1/models nyata bila tersedia.
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
+// ponytail: katalog dari props parent; liveModels/liveGroups = hasil fetch
+// GET /v1/models pada komponen ini (fetchCatalogModels di bawah).
 const liveModels = ref([]);
 const liveGroups = ref([]);
-const catalogModels = computed(() => (liveModels.value.length ? liveModels.value : previewModels));
-const catalogGroups = computed(() => (liveGroups.value.length ? liveGroups.value : previewProviders));
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewStatus = { installed: true, has9Router: true, config: { baseUrl: "http://127.0.0.1:20128/v1", model: previewModels[0].value, openai: { model: previewModels[0].value }, providers: { "9router": { base_url: "http://127.0.0.1:20128/v1", baseUrl: "http://127.0.0.1:20128/v1", models: [{ id: previewModels[0].value }] } } } };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModelInfo = {
-  "cc/claude-sonnet-4-5": { vision: true, reasoning: true, contextWindow: 200000, maxOutput: 64000, thinking_levels: ["none", "low", "medium", "high"] },
-  "cc/claude-opus-4-5": { vision: true, reasoning: true, contextWindow: 200000, maxOutput: 32000, thinking_levels: ["none", "low", "medium", "high", "xhigh"] },
-  "cc/claude-haiku-4-5": { vision: true, reasoning: true, contextWindow: 200000, maxOutput: 64000, thinking_levels: ["none", "low", "medium", "high"] },
-  "cx/gpt-5": { vision: true, reasoning: true, contextWindow: 400000, maxOutput: 128000, thinking_levels: ["none", "low", "medium", "high"] },
-  "cx/gpt-5-mini": { vision: true, reasoning: true, contextWindow: 400000, maxOutput: 128000, thinking_levels: ["none", "low", "medium", "high"] },
-  "gm/gemini-2.5-pro": { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 64000, thinking_levels: ["none", "low", "medium", "high"] },
-  "gm/gemini-2.5-flash": { vision: true, reasoning: true, contextWindow: 1000000, maxOutput: 64000, thinking_levels: ["none", "low", "medium", "high"] },
-  "oc/mimo-v2.6-flash-free": { vision: false, reasoning: false, contextWindow: 128000, maxOutput: 16000, thinking_levels: [] },
-};
+
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const parentProviders = computed(() => props.catalogProviders || []);
+const parentModels = computed(() => props.catalogModels || []);
+const catalogProviders = computed(() => (liveGroups.value.length ? liveGroups.value : parentProviders.value));
+const catalogModels = computed(() => (liveModels.value.length ? liveModels.value : parentModels.value));
+const catalogApiKeys = [];
+const emptyStatus = { installed: false, has9Router: false };
+const emptyModelInfo = {};
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
@@ -63,24 +39,26 @@ const props = defineProps({
   tunnelPublicUrl: { type: String, default: "" },
   tailscaleEnabled: { type: Boolean, default: false },
   tailscaleUrl: { type: String, default: "" },
+  catalogProviders: { type: Array, default: () => [] },
+  catalogModels: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(["toggle"]);
 
-const status = ref(props.initialStatus || previewStatus);
+const status = ref(props.initialStatus || emptyStatus);
 
 async function checkStatus() {
   try {
     const res = await fetch(`/api/cli-tools/${props.tool.id}-settings`, { credentials: "same-origin" });
     if (res.ok) status.value = await res.json().catch(() => status.value);
-  } catch { /* preview lokal */ }
+  } catch { /* kosong sampai status nyata termuat */ }
 }
 onMounted(checkStatus);
 watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
 async function handleApply() {
   applying.value = true; message.value = null;
   try {
-    const key = (selectedApiKey.value && selectedApiKey.value.trim()) ? selectedApiKey.value : (!props.cloudEnabled ? "sk_9router" : selectedApiKey.value);
+    const key = (selectedApiKey.value && selectedApiKey.value.trim()) ? selectedApiKey.value : (!props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : selectedApiKey.value);
     const payload = { baseUrl: effectiveBaseUrl.value, apiKey: key };
     if (props.tool.id === "pi") {
       payload.models = (selectedModels.value.length > 0 ? selectedModels.value : ["provider/model-id"]).map((id) => buildPiModelEntry(id, modelCaps.value[id]));
@@ -142,8 +120,8 @@ const showInstallGuide = ref(false);
 const showManual = ref(false);
 const modelModalOpen = ref(false);
 const customBaseUrl = ref("");
-const selectedApiKey = ref(props.apiKeys?.[0]?.key || previewApiKeys[0].key);
-const selectedModel = ref(previewStatus.config.model);
+const selectedApiKey = ref(props.apiKeys?.[0]?.key || catalogApiKeys[0]?.key);
+const selectedModel = ref(emptyStatus.config.model);
 const selectedModels = ref([]);
 const modelCaps = ref({});
 const { copy } = useCopyToClipboard();
@@ -231,7 +209,7 @@ watch(
   },
 );
 onMounted(async () => {
-  // ponytail: katalog dari GET /v1/models nyata, pola Leptos cli_tools.rs; gagal/kosong tetap preview lokal.
+  // ponytail: katalog dari GET /v1/models nyata, pola Leptos cli_tools.rs; gagal/kosong tetap data kosong.
   try {
     const res = await fetch("/v1/models", { credentials: "same-origin", cache: "no-store" });
     if (res.ok) {
@@ -252,20 +230,20 @@ onMounted(async () => {
         liveGroups.value = [...groups.values()];
       }
     }
-  } catch { /* tetap preview lokal */ }
+  } catch { /* tetap data kosong */ }
   if (props.tool.id === "pi") {
-    const first = catalogModels.value[0] || previewModels[0];
+    const first = catalogModels.value[0] || catalogModels[0];
     if (!selectedModels.value.includes(first.value)) {
       selectedModels.value = [first.value];
-      modelCaps.value = { ...modelCaps.value, [first.value]: modelCaps.value[first.value] || capsFromModelInfo(previewModelInfo[first.value]) };
+      modelCaps.value = { ...modelCaps.value, [first.value]: modelCaps.value[first.value] || capsFromModelInfo(emptyModelInfo[first.value]) };
     }
   }
 });
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
 const hasCatalogModels = computed(() => catalogModels.value.length > 0);
 const keyToUse = computed(() =>
-  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "sk_9router" : "<API_KEY_FROM_DASHBOARD>",
+  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : "<API_KEY_FROM_DASHBOARD>",
 );
 const effectiveBaseUrl = computed(() => {
   const url = (customBaseUrl.value || `${props.baseUrl}/v1`).replace(/\/+$/, "");
@@ -302,7 +280,7 @@ function handleSelectModel(model) {
   if (props.tool.id === "pi") {
     if (!selectedModels.value.includes(model.value)) {
       selectedModels.value = [...selectedModels.value, model.value];
-      const info = { ...model.caps, ...previewModelInfo[model.value] };
+      const info = { ...model.caps, ...emptyModelInfo[model.value] };
       modelCaps.value = { ...modelCaps.value, [model.value]: modelCaps.value[model.value] || capsFromModelInfo(info) };
     }
   } else {
@@ -363,7 +341,7 @@ function getInstallCommand() {
 
 const manualConfigs = computed(() => {
   const mod = selectedModel.value || "provider/model-id";
-  const key = selectedApiKey.value || "sk_9router";
+  const key = selectedApiKey.value || "<API_KEY_FROM_DASHBOARD>";
   switch (props.tool.id) {
     case "pi": {
       const modelsList = selectedModels.value.length > 0 ? selectedModels.value : [mod];
@@ -617,7 +595,7 @@ const manualConfigs = computed(() => {
   <!-- Manual Config (padanan lokal ManualConfigModal asal) -->
   <ManualConfigModal :is-open="showManual" :title="`${tool.name} Configuration`" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelModalOpen" title="Select Model" size="lg" @close="modelModalOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in catalogGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">

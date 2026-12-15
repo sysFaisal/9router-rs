@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/CompatibleModelsSection.js (+ CompatibleModelRow inline asal di file ini). Add/import/test/delete asal memanggil API -> disabled/no-op lokal (tidak ada fetch, tidak ada sukses palsu); copy lokal dipertahankan lewat prop onCopy asal. Derivasi getProviderCustomModelRows asal dirender lokal setara. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/CompatibleModelsSection.js (+ CompatibleModelRow inline asal di file ini). Add/import/test/delete memanggil API nyata (parent callbacks/fetch lokal, error apa adanya); copy lokal dipertahankan lewat prop onCopy asal. Derivasi getProviderCustomModelRows asal dirender lokal setara. -->
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -39,20 +39,8 @@ const allModels = computed(() => {
   return rows;
 });
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModels = computed(() =>
-  allModels.value.length
-    ? allModels.value
-    : props.isAnthropic
-      ? [
-          { id: "claude-3-opus-20240229", source: "custom" },
-          { id: "claude-3-5-sonnet-latest", source: "custom" },
-        ]
-      : [
-          { id: "gpt-4o", source: "custom" },
-          { id: "gpt-4o-mini", source: "custom" },
-        ],
-);
+// ponytail: baris hanya dari props (customModels/modelAliases nyata dari parent); kosong bila tidak ada.
+const displayModels = allModels;
 
 const newModel = ref("");
 const adding = ref(false);
@@ -145,9 +133,9 @@ async function handleDelete(row) {
     </p>
 
     <!-- CompatibleModelRow inline asal (CompatibleModelsSection.js:7-72) -->
-    <div v-if="previewModels.length > 0" class="flex flex-col gap-3">
+    <div v-if="displayModels.length > 0" class="flex flex-col gap-3">
       <div
-        v-for="row in previewModels"
+        v-for="row in displayModels"
         :key="`${row.source}-${providerStorageAlias}/${row.id}`"
         :class="`flex items-center gap-3 p-3 rounded-lg border ${modelTestResults[row.id] === 'ok' ? 'border-green-500/40' : modelTestResults[row.id] === 'error' ? 'border-red-500/40' : 'border-border'} hover:bg-sidebar/50`"
       >

@@ -78,13 +78,13 @@ const slotsMax = computed(() => (windowValid.value ? maxSlotsPerDay(windowHours.
 const slotsValid = computed(() => Number.isInteger(slotsPerDay.value) && slotsPerDay.value >= 1 && slotsPerDay.value <= slotsMax.value);
 const canSaveSchedule = computed(() => anchorValid.value && windowValid.value && slotsValid.value);
 const canSave = computed(() => form.value.mode !== "schedule" || canSaveSchedule.value);
-const previewSlots = computed(() =>
+const scheduleSlots = computed(() =>
   canSaveSchedule.value
     ? getScheduleSlotLabels({ enabled: true, anchor: form.value.anchor, windowHours: windowHours.value, slotsPerDay: slotsPerDay.value })
     : [],
 );
 const coverageEnd = computed(() => {
-  if (!previewSlots.value.length || !windowValid.value) return "";
+  if (!scheduleSlots.value.length || !windowValid.value) return "";
   const { hour, minute } = parseAnchor(form.value.anchor);
   const total = Math.round(hour * 60 + minute + slotsPerDay.value * windowHours.value * 60) % 1440;
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
@@ -216,13 +216,13 @@ async function handleSave() {
           />
         </div>
 
-        <div v-if="previewSlots.length > 0" class="rounded-[10px] bg-surface-2 px-3 py-2.5">
+        <div v-if="scheduleSlots.length > 0" class="rounded-[10px] bg-surface-2 px-3 py-2.5">
           <p class="text-xs font-medium uppercase tracking-wide text-text-muted">
             Daily slots ({{ form.timezone }})
           </p>
-          <p class="mt-1 text-sm font-medium text-text-main">{{ previewSlots.join("  →  ") }}</p>
+          <p class="mt-1 text-sm font-medium text-text-main">{{ scheduleSlots.join("  →  ") }}</p>
           <p class="mt-1 text-xs text-text-muted">
-            Covers {{ previewSlots[0] }} – {{ coverageEnd }}, then pauses until {{ previewSlots[0] }} next day.
+            Covers {{ scheduleSlots[0] }} – {{ coverageEnd }}, then pauses until {{ scheduleSlots[0] }} next day.
           </p>
         </div>
       </div>

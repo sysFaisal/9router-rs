@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/ConnectionsCard.js (+ CooldownTimer/ConnectionRow/AddApiKeyModal inline asal). Fetch connections/proxy/settings, swap/toggle/proxy/delete/save/strategy kini nyata ke /api/providers,/api/proxy-pools,/api/settings (gagal fetch -> preview lokal). EditConnectionModal/Select shared dipakai langsung; modal Add lokal dipertahankan karena asal adalah AddApiKeyModal inline file ini (bukan shared), hanya <select> proxynya kini Select shared. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/ConnectionsCard.js (+ CooldownTimer/ConnectionRow/AddApiKeyModal inline asal). Fetch connections/proxy/settings, swap/toggle/proxy/delete/save/strategy kini nyata ke /api/providers,/api/proxy-pools,/api/settings (gagal fetch -> error apa adanya, daftar kosong). EditConnectionModal/Select shared dipakai langsung; modal Add lokal dipertahankan karena asal adalah AddApiKeyModal inline file ini (bukan shared), hanya <select> proxynya kini Select shared. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -27,33 +27,11 @@ function getConnectionStatusVariant(isActive, effectiveStatus) {
   return "default";
 }
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProxyPools = [
-  { id: "pool-1", name: "Default Pool", proxyUrl: "http://127.0.0.1:7890", noProxy: "localhost,127.0.0.1", isActive: true },
-];
-const previewConnections = [
-  {
-    id: "conn-1",
-    name: props.isOAuth ? "work@example.com" : "Production Key",
-    email: props.isOAuth ? "work@example.com" : undefined,
-    testStatus: "active",
-    isActive: true,
-    priority: 1,
-    providerSpecificData: { proxyPoolId: "pool-1" },
-  },
-  {
-    id: "conn-2",
-    name: props.isOAuth ? "personal@example.com" : "Dev Key",
-    email: props.isOAuth ? "personal@example.com" : undefined,
-    testStatus: "active",
-    isActive: true,
-    priority: 2,
-    providerSpecificData: {},
-  },
-];
-
-const connections = ref([...previewConnections]);
-const proxyPools = ref([...previewProxyPools]);
+// ponytail: connections/proxy pools hanya dari fetch nyata di bawah (GET /api/providers, /api/proxy-pools?isActive=true); kosong sampai fetch selesai.
+const connections = ref([]);
+const cardLoading = ref(true);
+const cardError = ref("");
+const proxyPools = ref([]);
 const showAddModal = ref(false);
 const showEditModal = ref(false);
 const selectedConnection = ref(null);
@@ -65,23 +43,33 @@ const addForm = ref({ name: "", apiKey: "", priority: 1, proxyPoolId: "__none__"
 const editForm = ref({ name: "", apiKey: "", priority: 1, proxyPoolId: "__none__" });
 
 async function fetchConnectionsCard() {
+  cardLoading.value = true;
+  cardError.value = "";
   try {
     const [connRes, proxyRes, settingsRes] = await Promise.all([
       fetch("/api/providers", { cache: "no-store", credentials: "same-origin" }),
       fetch("/api/proxy-pools?isActive=true", { cache: "no-store", credentials: "same-origin" }),
       fetch("/api/settings", { cache: "no-store", credentials: "same-origin" }),
     ]);
-    const connData = await connRes.json().catch(() => ({}));
-    const proxyData = await proxyRes.json().catch(() => ({}));
+    const connData = await connRes.json().catch(() => null);
+    const proxyData = await proxyRes.json().catch(() => null);
     const settingsData = settingsRes.ok ? await settingsRes.json().catch(() => ({})) : {};
-    if (connRes.ok && Array.isArray(connData.connections)) {
-      connections.value = connData.connections.filter((c) => c.provider === props.providerId);
-    }
-    if (proxyRes.ok && Array.isArray(proxyData.proxyPools)) proxyPools.value = proxyData.proxyPools;
+    if (!connRes.ok) throw new Error(connData?.error ? String(connData.error) : `HTTP ${connRes.status}`);
+    if (!connData || !Array.isArray(connData.connections)) throw new Error("Invalid connections response");
+    connections.value = connData.connections.filter((c) => c.provider === props.providerId);
+    if (!proxyRes.ok) throw new Error(proxyData?.error ? String(proxyData.error) : `HTTP ${proxyRes.status}`);
+    if (!proxyData || !Array.isArray(proxyData.proxyPools)) throw new Error("Invalid proxy pools response");
+    proxyPools.value = proxyData.proxyPools;
     const override = (settingsData.providerStrategies || {})[props.providerId] || {};
     providerStrategy.value = override.fallbackStrategy || null;
     providerStickyLimit.value = override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1";
-  } catch { /* ponytail: preview lokal tetap tampil */ }
+  } catch (e) {
+    connections.value = [];
+    proxyPools.value = [];
+    cardError.value = e?.message || "Failed to load connections";
+  } finally {
+    cardLoading.value = false;
+  }
 }
 onMounted(fetchConnectionsCard);
 async function saveStrategy(strategy, stickyLimit) {
@@ -203,6 +191,8 @@ void hasProxyPools;
 
 <template>
   <Card>
+    <p v-if="cardLoading" class="text-sm text-text-muted mb-3">Loading connections...</p>
+    <p v-else-if="cardError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500 mb-3">{{ cardError }}</p>
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-4">
       <h2 class="text-lg font-semibold">Connections</h2>
       <div class="flex flex-wrap items-center gap-2">

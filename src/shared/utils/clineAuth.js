@@ -1,4 +1,4 @@
-// ponytail: static preview; asal re-export dari open-sse/shared/clineAuth.js yang belum terport, diganti stub kosong aman dengan signature sama.
+// ponytail: helper clineAuth tidak terport ke client; stub kosong aman dengan signature sama.
 export function getClineAccessToken() {
   return "";
 }

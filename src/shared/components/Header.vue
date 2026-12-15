@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari 9router src/shared/components/Header.js. HeaderMenu/HeaderLanguage/DonateModal/ChangelogModal kini komponen shared sungguhan (@/shared/components/*.vue); modal hanya dibuka/ditutup lokal di sini. Registry provider asal dibangun dari open-sse registry (Fase 4) — lookup nama provider detail jatuh ke id mentah sampai registry .js tersedia; judul halaman lain sama persis. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { useRoute } from "vue-router";
 import { storeToRefs } from "pinia";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
@@ -135,14 +135,29 @@ const description = computed(() => pageInfo.value.description);
 const icon = computed(() => pageInfo.value.icon);
 const breadcrumbs = computed(() => pageInfo.value.breadcrumbs);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewDisplayName = "";
-const previewLoginMethod = "";
-const displayName = previewDisplayName;
-const loginMethod = previewLoginMethod;
+// ponytail: identitas dari GET /api/auth/status nyata (displayName/loginMethod);
+// kosong sampai fetch selesai; error ditampilkan apa adanya via title atribut.
+const displayName = ref("");
+const loginMethod = ref("");
+const authError = ref("");
+onMounted(async () => {
+  try {
+    const res = await fetch("/api/auth/status", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    displayName.value = typeof data?.displayName === "string" ? data.displayName : "";
+    loginMethod.value = typeof data?.loginMethod === "string" ? data.loginMethod : "";
+  } catch (e) { authError.value = e?.message || "Failed to load session status"; }
+});
 
-// ponytail: logout asal fetch POST /api/auth/logout + redirect -> no-op lokal; tanpa jaringan, tanpa simpan/redirect kredensial.
-function handleLogout() {}
+async function handleLogout() {
+  try {
+    const res = await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (typeof window !== "undefined") window.location.href = "/login";
+  } catch (e) { authError.value = e?.message || "Logout failed"; }
+}
 
 const donateOpen = ref(false);
 const changelogOpen = ref(false);
@@ -209,8 +224,8 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
     </div>
 
     <div class="flex items-center gap-1.5 shrink-0">
-      <div
-        v-if="displayName && (loginMethod === 'OIDC' || loginMethod === 'SAML')"
+      <span v-if="authError" role="alert" :title="authError" class="text-xs text-red-500 max-w-40 truncate">{{ authError }}</span>
+      <div v-else-if="displayName && (loginMethod === 'OIDC' || loginMethod === 'SAML')"
         class="hidden sm:flex h-9 items-center max-w-[220px] px-3 rounded-full lg-inset text-xs text-text-muted truncate"
         :title="displayName"
       >

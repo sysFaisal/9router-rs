@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/ConnectionRow.js. Tooltip shared belum terport Vue -> render lokal setara di file ini (portal + fixed, penunjuk komponen asal Tooltip). onUpdateProxy/onEdit/onDelete/test action: lokal no-op di caller preview; baris ini hanya emit event. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/ConnectionRow.js. Tooltip shared belum terport Vue -> render lokal setara di file ini (portal + fixed, penunjuk komponen asal Tooltip). onUpdateProxy/onEdit/onDelete/test action: callback parent (API nyata di caller); baris ini hanya emit event. -->
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -221,7 +221,7 @@ const actionCount = computed(() => 2 + ((props.proxyPools || []).length > 0 ? 1 
 async function handleSelectProxy(poolId) {
   updatingProxy.value = true;
   try {
-    // ponytail: static preview; proxy update tidak memanggil API.
+    // ponytail: proxy update diteruskan ke callback parent yang memanggil API.
     props.onUpdateProxy?.(poolId === "__none__" ? null : poolId);
   } finally {
     updatingProxy.value = false;

@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Combos kini nyata via /api/combos; preview lokal hanya fallback bila GET gagal. Strategy/capacity-adapter tetap lokal mengikuti Leptos combos.rs. ModelSelectModal shared tidak dipakai sebagai picker preview (katalog penuh buildModelGroups berbeda dari 9 model preview) -> picker model lokal dipertahankan; Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
+<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Combos kini nyata via /api/combos; gagal fetch -> error apa adanya, daftar kosong. Picker model dari GET /v1/models nyata, caps dari respons models; Strategy/capacity-adapter state lokal mengikuti Leptos combos.rs. Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -20,7 +20,7 @@ const CAPACITY_ADAPTER_CAPS = [
   { key: "vision", label: "Vision", icon: "visibility", desc: "images (png, jpg, webp, …)" },
   { key: "audioInput", label: "Audio", icon: "graphic_eq", desc: "audio input" },
 ];
-const DEFAULT_FALLBACK_MODEL = "oc/mimo-v2.6-flash-free";
+const DEFAULT_FALLBACK_MODEL = "";
 const CAPACITY_META = {
   vision: { icon: "visibility", label: "Vision", desc: "Supports image input", color: "text-blue-500" },
   reasoning: { icon: "neurology", label: "Reasoning", desc: "Supports reasoning / thinking", color: "text-amber-500" },
@@ -33,49 +33,20 @@ const STRATEGY_OPTIONS = [
   { value: "fusion", label: "Fusion — panel + judge" },
 ];
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewCombos = [
-  { id: "combo-1", name: "best-coding-combo", models: ["cc/claude-sonnet-4-5", "cx/gpt-5", "gm/gemini-2.5-pro", "oc/mimo-v2.6-flash-free"] },
-  { id: "combo-2", name: "fast-combo", models: ["oc/mimo-v2.6-flash-free", "cc/claude-haiku-4-5"] },
-  { id: "combo-3", name: "smart-combo", models: ["cc/claude-sonnet-4-5", "cx/gpt-5"] },
-  { id: "combo-4", name: "fusion-combo", models: ["cc/claude-sonnet-4-5", "cx/gpt-5", "gm/gemini-2.5-pro"] },
-];
-const previewProviders = [
-  { provider: "anthropic", isActive: true },
-  { provider: "openai", isActive: true },
-  { provider: "gemini", isActive: true },
-  { provider: "opencode", isActive: true },
-];
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5" },
-  { value: "cx/gpt-5", label: "gpt-5" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free" },
-  { value: "oc/jev-1.13-free", label: "jev-1.13-free" },
-];
-const previewCapsByFull = {
-  "cc/claude-sonnet-4-5": { vision: true, reasoning: true, contextWindow: 200000, maxOutput: 8192 },
-  "cc/claude-opus-4-5": { vision: true, reasoning: true, contextWindow: 200000, maxOutput: 32000 },
-  "cc/claude-haiku-4-5": { vision: true, reasoning: false, contextWindow: 200000, maxOutput: 8192 },
-  "cx/gpt-5": { vision: true, reasoning: true, contextWindow: 400000, maxOutput: 128000 },
-  "cx/gpt-5-mini": { vision: true, reasoning: true, contextWindow: 400000, maxOutput: 16384 },
-  "gm/gemini-2.5-pro": { vision: true, reasoning: true, contextWindow: 1048576, maxOutput: 65536 },
-  "gm/gemini-2.5-flash": { vision: true, reasoning: true, contextWindow: 1048576, maxOutput: 8192 },
-  "oc/mimo-v2.6-flash-free": { vision: true, reasoning: true, contextWindow: 262144, maxOutput: 8192 },
-  "oc/jev-1.13-free": { vision: false, reasoning: true, contextWindow: 128000, maxOutput: 4096 },
-};
+// Caps + model picker kini dari GET /v1/models nyata (caps backend); tidak ada
+// daftar model/caps karangan. Diisi loadCatalogModels() di bawah saat mount.
+const capsByFull = ref({});
+const pickerModels = ref([]);
+const DEFAULT_FALLBACK_MODEL_CATALOG = "";
 const DEFAULT_CAPS = { vision: false, pdf: false, audioInput: false, videoInput: false, imageOutput: false, audioOutput: false, search: false, tools: false, reasoning: false, contextWindow: 128000, maxOutput: 4096 };
 
 function getCaps(fullId) {
   if (!fullId) return { ...DEFAULT_CAPS };
-  if (previewCapsByFull[fullId]) return { ...DEFAULT_CAPS, ...previewCapsByFull[fullId] };
+  const byFull = capsByFull.value[fullId];
+  if (byFull) return { ...DEFAULT_CAPS, ...byFull };
   const bare = fullId.includes("/") ? fullId.slice(fullId.indexOf("/") + 1) : fullId;
-  const match = Object.keys(previewCapsByFull).find((k) => k.slice(k.indexOf("/") + 1) === bare);
-  return match ? { ...DEFAULT_CAPS, ...previewCapsByFull[match] } : { ...DEFAULT_CAPS };
+  const key = Object.keys(capsByFull.value).find((k) => k.slice(k.indexOf("/") + 1) === bare);
+  return key ? { ...DEFAULT_CAPS, ...capsByFull.value[key] } : { ...DEFAULT_CAPS };
 }
 
 function aggregateComboCapabilities(models, comboByName = {}, depth = 0) {
@@ -104,13 +75,15 @@ function fmtK(n) {
   return `${Math.round(n / 1000)}k`;
 }
 
-const PROVIDER_NOAUTH = { opencode: true };
+// ponytail: NOAUTH kini dari katalog /v1/models (owned_by provider tanpa
+// prefix koneksi tidak punya field; kosong = tidak ada provider no-auth
+// yang diketahui katalog, status jujur "Not configured" bukan Ready palsu).
+const PROVIDER_NOAUTH = {};
 function resolveProviderId(prefix) {
-  const alias = { oc: "opencode", cc: "anthropic", cx: "openai", gm: "gemini" };
-  return alias[prefix] || prefix;
+  return prefix;
 }
 function getRouterModelStatus(routerModel, activeProviders) {
-  const effectiveModel = typeof routerModel === "string" && routerModel.trim() ? routerModel.trim() : "oc/jev-1.13-free";
+  const effectiveModel = typeof routerModel === "string" && routerModel.trim() ? routerModel.trim() : "";
   const slashIdx = effectiveModel.indexOf("/");
   const prefix = slashIdx !== -1 ? effectiveModel.slice(0, slashIdx) : effectiveModel;
   const providerId = resolveProviderId(prefix);
@@ -132,12 +105,9 @@ function getPolicyBadgeLabel(strategy = {}) {
   return "Smart (≥80%)";
 }
 
-const combos = ref(previewCombos.map((c) => ({ ...c, models: [...c.models] })));
-const activeProviders = ref(previewProviders);
-const comboStrategies = ref({
-  "smart-combo": { fallbackStrategy: "smart", routerModel: "", smartPolicy: "smart", confidenceThreshold: 0.8 },
-  "fusion-combo": { fallbackStrategy: "fusion", judgeModel: "" },
-});
+const combos = ref([]);
+const activeProviders = ref([]);
+const comboStrategies = ref({});
 const showCreateModal = ref(false);
 const editingCombo = ref(null);
 const confirmState = ref(null);
@@ -153,8 +123,8 @@ const { copied, copy } = useCopyToClipboard();
 const picker = ref({ open: false, title: "", context: null, search: "" });
 const filteredPickerModels = computed(() => {
   const q = picker.value.search.trim().toLowerCase();
-  if (!q) return previewModels;
-  return previewModels.filter((m) => m.value.toLowerCase().includes(q));
+  if (!q) return pickerModels.value;
+  return pickerModels.value.filter((m) => m.value.toLowerCase().includes(q));
 });
 
 // Smart policy modal (lokal setara SmartPolicyModal shared)
@@ -167,12 +137,12 @@ const policies = computed(() => [
   { id: "custom", title: "Custom Threshold", badge: `Adaptive ≥${policyModal.value.threshold}%`, badgeVariant: "default", icon: "tune", desc: "Configure your own confidence threshold required to trigger a model switch." },
 ]);
 
-// Capacity adapter (preview lokal)
+// Capacity adapter state lokal (tidak ada endpoint settings-nya di halaman ini)
 function emptyCapEntry() {
   return { enabled: true, roundRobin: false, models: [] };
 }
 const capacityAdapter = ref({
-  vision: { enabled: true, roundRobin: false, models: ["oc/mimo-v2.6-flash-free"] },
+  vision: { enabled: true, roundRobin: false, models: [] },
   pdf: { ...emptyCapEntry() },
   audioInput: { enabled: true, roundRobin: false, models: [] },
   videoInput: { ...emptyCapEntry() },
@@ -229,20 +199,55 @@ async function apiJson(path, options = {}) {
 function apiErrorMessage(e) {
   return e?.message || "Tidak dapat terhubung ke server.";
 }
+const combosLoading = ref(true);
 async function loadCombos() {
+  combosLoading.value = true;
+  pageError.value = "";
   try {
     const data = await apiJson("/api/combos");
-    if (Array.isArray(data?.combos)) {
-      combos.value = data.combos
-        .filter((c) => c && typeof c.id === "string")
-        .map((c) => ({ id: c.id, name: typeof c.name === "string" ? c.name : "", models: Array.isArray(c.models) ? c.models.filter((m) => typeof m === "string") : [] }));
+    if (!Array.isArray(data?.combos)) throw new Error("Invalid combos response");
+    combos.value = data.combos
+      .filter((c) => c && typeof c.id === "string")
+      .map((c) => ({ id: c.id, name: typeof c.name === "string" ? c.name : "", models: Array.isArray(c.models) ? c.models.filter((m) => typeof m === "string") : [] }));
+  } catch (e) {
+    combos.value = [];
+    pageError.value = apiErrorMessage(e);
+  } finally {
+    combosLoading.value = false;
+  }
+}
+async function loadCatalogModels() {
+  try {
+    const res = await fetch("/v1/models", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : null;
+    if (!items) throw new Error("Invalid models response");
+    const models = [];
+    const caps = {};
+    const conns = new Map();
+    for (const item of items) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      if (!id) continue;
+      const ownedBy = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : id.split("/")[0];
+      const bare = id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
+      models.push({ value: id, label: bare });
+      if (item.caps && typeof item.caps === "object") caps[id] = item.caps;
+      if (ownedBy && !conns.has(ownedBy)) conns.set(ownedBy, { provider: ownedBy, isActive: true });
     }
-  } catch {
-    // ponytail: fallback preview lokal bila GET gagal/bukan array, mengikuti Leptos.
+    pickerModels.value = models;
+    capsByFull.value = caps;
+    activeProviders.value = [...conns.values()];
+  } catch (e) {
+    pickerModels.value = [];
+    capsByFull.value = {};
+    activeProviders.value = [];
+    pageError.value = pageError.value || apiErrorMessage(e);
   }
 }
 onMounted(() => {
   void loadCombos();
+  void loadCatalogModels();
 });
 
 function toggleSelect(id) {
@@ -440,7 +445,7 @@ function savePolicy(payload) {
     });
   }
   policyModal.value.open = false;
-  // ponytail: save policy hanya state lokal preview, tidak ada fetch.
+  // ponytail: save policy hanya state lokal, tidak ada fetch.
 }
 
 // Form modal
@@ -614,7 +619,8 @@ function capAddModel(key) {
     </div>
 
     <!-- Combos List -->
-    <Card v-if="combos.length === 0">
+    <div v-if="combosLoading" class="text-center py-8 text-text-muted text-sm">Loading combos...</div>
+    <Card v-else-if="combos.length === 0">
       <div class="text-center py-12">
         <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
           <span class="material-symbols-outlined text-[32px]">layers</span>
@@ -977,7 +983,7 @@ function capAddModel(key) {
       </div>
     </Modal>
 
-    <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders; picker preview lokal di bawah dipertahankan karena hanya 9 model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+    <!-- ponytail: picker model memakai katalog GET /v1/models nyata (pickerModels) -->
     <Modal :is-open="picker.open" :title="picker.title" size="lg" @close="picker.open = false">
       <div class="flex flex-col gap-3">
         <Input v-model="picker.search" placeholder="Search models…" icon="search" aria-label="Search models" />

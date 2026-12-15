@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router cli-tools/components/AntigravityToolCard.js. Status/mappings/start/stop nyata ke /api/cli-tools/antigravity-mitm(+alias) seperti asal; start bisa gagal eksplisit dari manager (transport TLS belum ada) dan error ditampilkan apa adanya. sudoPassword hanya ke route MITM lokal, tidak di-log. Model picker tetap katalog preview lokal (tanpa data koneksi baru). -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/AntigravityToolCard.js. Status/mappings/start/stop nyata ke /api/cli-tools/antigravity-mitm(+alias) seperti asal; start bisa gagal eksplisit dari manager (transport TLS belum ada) dan error ditampilkan apa adanya. sudoPassword hanya ke route MITM lokal, tidak di-log. Model picker tetap katalog data kosong (tanpa data koneksi baru). -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -8,112 +8,21 @@ import Modal from "@/shared/components/Modal.vue";
 import Input from "@/shared/components/Input.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewStatus = { running: false, certExists: false, dnsConfigured: false, isWin: false, hasCachedPassword: false, needsSudoPassword: true };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModelMappings = {
-  "gemini-4-carbon-high": "gm/gemini-2.5-pro",
-  "gemini-4-carbon-medium": "gm/gemini-2.5-flash",
-  "gemini-4-carbon-low": "gm/gemini-2.5-flash",
-  "gemini-4-argon-high": "cx/gpt-5",
-  "gemini-4-argon-medium": "cx/gpt-5-mini",
-  "gemini-4-argon-low": "cx/gpt-5-mini",
-  "gemini-4-neon-xhigh": "cc/claude-opus-4-5",
-  "gemini-4-neon-high": "cc/claude-sonnet-4-5",
-  "gemini-4-neon-medium": "cc/claude-sonnet-4-5",
-  "gemini-4-neon-low": "cc/claude-haiku-4-5",
-  "gemini-4-hydrogen-xhigh": "gm/gemini-2.5-pro",
-  "gemini-4-hydrogen-high": "gm/gemini-2.5-pro",
-  "gemini-4-hydrogen-medium": "gm/gemini-2.5-flash",
-  "gemini-4-hydrogen-low": "gm/gemini-2.5-flash",
-  "gemini-3.8-flash-high": "gm/gemini-2.5-pro",
-  "gemini-3.8-flash-medium": "gm/gemini-2.5-flash",
-  "gemini-3.8-flash-low": "gm/gemini-2.5-flash",
-  "gemini-3.7-flash-high": "gm/gemini-2.5-pro",
-  "gemini-3.7-flash-medium": "gm/gemini-2.5-flash",
-  "gemini-3.7-flash-low": "gm/gemini-2.5-flash",
-  "gemini-3.6-flash-high": "gm/gemini-2.5-pro",
-  "gemini-3.6-flash-medium": "gm/gemini-2.5-flash",
-  "gemini-3.6-flash-low": "gm/gemini-2.5-flash",
-  "gemini-3.1-pro-high": "gm/gemini-2.5-pro",
-  "gemini-3.1-pro-low": "gm/gemini-2.5-flash",
-  "gemini-pro-agent": "gm/gemini-2.5-pro",
-  "claude-sonnet-5-5": "cc/claude-sonnet-4-5",
-  "claude-sonnet-5-5-low": "cc/claude-sonnet-4-5",
-  "claude-sonnet-5-5-medium": "cc/claude-sonnet-4-5",
-  "claude-sonnet-5-5-high": "cc/claude-sonnet-4-5",
-  "claude-sonnet-5-5-max": "cc/claude-opus-4-5",
-  "claude-opus-5-5": "cc/claude-opus-4-5",
-  "claude-opus-5-5-low": "cc/claude-opus-4-5",
-  "claude-opus-5-5-medium": "cc/claude-opus-4-5",
-  "claude-opus-5-5-high": "cc/claude-opus-4-5",
-  "claude-opus-5-5-max": "cc/claude-opus-4-5",
-  "claude-sonnet-4-6": "cc/claude-sonnet-4-5",
-  "claude-opus-4-6-thinking": "cc/claude-opus-4-5",
-  "gpt-oss-120b-medium": "oc/mimo-v2.6-flash-free",
-};
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewDefaultModels = [
-  { id: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)", alias: "gemini-4-carbon-high" },
-  { id: "gemini-4-carbon-medium", name: "Gemini 4 Carbon (Medium)", alias: "gemini-4-carbon-medium" },
-  { id: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)", alias: "gemini-4-carbon-low" },
-  { id: "gemini-4-argon-high", name: "Gemini 4 Argon (High)", alias: "gemini-4-argon-high" },
-  { id: "gemini-4-argon-medium", name: "Gemini 4 Argon (Medium)", alias: "gemini-4-argon-medium" },
-  { id: "gemini-4-argon-low", name: "Gemini 4 Argon (Low)", alias: "gemini-4-argon-low" },
-  { id: "gemini-4-neon-xhigh", name: "Gemini 4 Neon (XHigh)", alias: "gemini-4-neon-xhigh" },
-  { id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)", alias: "gemini-4-neon-high" },
-  { id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)", alias: "gemini-4-neon-medium" },
-  { id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)", alias: "gemini-4-neon-low" },
-  { id: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)", alias: "gemini-4-hydrogen-xhigh" },
-  { id: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)", alias: "gemini-4-hydrogen-high" },
-  { id: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)", alias: "gemini-4-hydrogen-medium" },
-  { id: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)", alias: "gemini-4-hydrogen-low" },
-  { id: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)", alias: "gemini-3.8-flash-high" },
-  { id: "gemini-3.8-flash-medium", name: "Gemini 3.8 Flash (Medium) / Default", alias: "gemini-3.8-flash-medium", mandatory: true },
-  { id: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)", alias: "gemini-3.8-flash-low" },
-  { id: "gemini-3.7-flash-high", name: "Gemini 3.7 Flash (High)", alias: "gemini-3.7-flash-high" },
-  { id: "gemini-3.7-flash-medium", name: "Gemini 3.7 Flash (Medium)", alias: "gemini-3.7-flash-medium" },
-  { id: "gemini-3.7-flash-low", name: "Gemini 3.7 Flash (Low)", alias: "gemini-3.7-flash-low" },
-  { id: "gemini-3.6-flash-high", name: "Gemini 3.6 Flash (High)", alias: "gemini-3.6-flash-high" },
-  { id: "gemini-3.6-flash-medium", name: "Gemini 3.6 Flash (Medium)", alias: "gemini-3.6-flash-medium" },
-  { id: "gemini-3.6-flash-low", name: "Gemini 3.6 Flash (Low)", alias: "gemini-3.6-flash-low" },
-  { id: "gemini-3.1-pro-high", name: "Gemini 3.1 Pro (High)", alias: "gemini-3.1-pro-high" },
-  { id: "gemini-3.1-pro-low", name: "Gemini 3.1 Pro (Low)", alias: "gemini-3.1-pro-low" },
-  { id: "gemini-pro-agent", name: "Gemini 3.1 Pro (High) / Legacy", alias: "gemini-pro-agent" },
-  { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 (Thinking)", alias: "claude-sonnet-5-5" },
-  { id: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)", alias: "claude-sonnet-5-5-low" },
-  { id: "claude-sonnet-5-5-medium", name: "Claude Sonnet 5.5 (Medium)", alias: "claude-sonnet-5-5-medium" },
-  { id: "claude-sonnet-5-5-high", name: "Claude Sonnet 5.5 (High)", alias: "claude-sonnet-5-5-high" },
-  { id: "claude-sonnet-5-5-max", name: "Claude Sonnet 5.5 (Max)", alias: "claude-sonnet-5-5-max" },
-  { id: "claude-opus-5-5", name: "Claude Opus 5.5 (Thinking)", alias: "claude-opus-5-5" },
-  { id: "claude-opus-5-5-low", name: "Claude Opus 5.5 (Low)", alias: "claude-opus-5-5-low" },
-  { id: "claude-opus-5-5-medium", name: "Claude Opus 5.5 (Medium)", alias: "claude-opus-5-5-medium" },
-  { id: "claude-opus-5-5-high", name: "Claude Opus 5.5 (High)", alias: "claude-opus-5-5-high" },
-  { id: "claude-opus-5-5-max", name: "Claude Opus 5.5 (Max)", alias: "claude-opus-5-5-max" },
-  { id: "claude-sonnet-4-6", name: "Claude Sonnet 4.6 (Thinking)", alias: "claude-sonnet-4-6" },
-  { id: "claude-opus-4-6-thinking", name: "Claude Opus 4.6 (Thinking)", alias: "claude-opus-4-6-thinking" },
-  { id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)", alias: "gpt-oss-120b-medium" },
-];
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const catalogProviders = computed(() => props.catalogProviders || []);
+const catalogModels = computed(() => props.catalogModels || []);
+const catalogApiKeys = [];
+const emptyStatus = { running: false, certExists: false, dnsConfigured: false, isWin: false, hasCachedPassword: false, needsSudoPassword: false };
+const kosongModelMappings = { gemini-4-carbon-high: "", gemini-4-carbon-medium: "", gemini-4-carbon-low: "", gemini-4-argon-high: "", gemini-4-argon-medium: "", gemini-4-argon-low: "", gemini-4-neon-xhigh: "", gemini-4-neon-high: "", gemini-4-neon-medium: "", gemini-4-neon-low: "", gemini-4-hydrogen-xhigh: "", gemini-4-hydrogen-high: "", gemini-4-hydrogen-medium: "", gemini-4-hydrogen-low: "", gemini-3.8-flash-high: "", gemini-3.8-flash-medium: "", gemini-3.8-flash-low: "", gemini-3.7-flash-high: "", gemini-3.7-flash-medium: "", gemini-3.7-flash-low: "", gemini-3.6-flash-high: "", gemini-3.6-flash-medium: "", gemini-3.6-flash-low: "", gemini-3.1-pro-high: "", gemini-3.1-pro-low: "", gemini-pro-agent: "", claude-sonnet-5-5: "", claude-sonnet-5-5-low: "", claude-sonnet-5-5-medium: "", claude-sonnet-5-5-high: "", claude-sonnet-5-5-max: "", claude-opus-5-5: "", claude-opus-5-5-low: "", claude-opus-5-5-medium: "", claude-opus-5-5-high: "", claude-opus-5-5-max: "", claude-sonnet-4-6: "", claude-opus-4-6-thinking: "", gpt-oss-120b-medium: "" };
+const kosongDefaultModels = [];
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
@@ -125,15 +34,17 @@ const props = defineProps({
   hasActiveProviders: { type: Boolean, default: false },
   cloudEnabled: { type: Boolean, default: false },
   initialStatus: { type: Object, default: null },
+  catalogProviders: { type: Array, default: () => [] },
+  catalogModels: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(["toggle"]);
 
-const status = ref(props.initialStatus || previewStatus);
+const status = ref(props.initialStatus || emptyStatus);
 const showPasswordModal = ref(false);
 const sudoPassword = ref("");
-const selectedApiKey = ref(props.apiKeys?.[0]?.key || previewApiKeys[0].key);
-const modelMappings = ref({ ...previewModelMappings });
+const selectedApiKey = ref(props.apiKeys?.[0]?.key || catalogApiKeys[0]?.key);
+const modelMappings = ref({ ...kosongModelMappings });
 const modalOpen = ref(false);
 const currentEditingAlias = ref(null);
 
@@ -151,8 +62,8 @@ watch(
   },
 );
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
-const hasCatalogModels = computed(() => previewModels.length > 0);
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
+const hasCatalogModels = computed(() => catalogModels.value.length > 0);
 const isRunning = computed(() => status.value?.running === true);
 const serverIsWindows = computed(() => status.value?.isWin === true);
 const steps = computed(() => [
@@ -160,7 +71,7 @@ const steps = computed(() => [
   { key: "server", label: "Server", ok: status.value?.running },
   { key: "dns", label: "DNS", ok: status.value?.dnsConfigured },
 ]);
-const displayedModels = computed(() => (props.tool.defaultModels?.length ? props.tool.defaultModels : previewDefaultModels));
+const displayedModels = computed(() => (props.tool.defaultModels?.length ? props.tool.defaultModels : kosongDefaultModels));
 const canSaveMappings = computed(() => Object.keys(modelMappings.value).length > 0);
 
 const loading = ref(false);
@@ -183,7 +94,7 @@ async function loadSavedMappings() {
       const aliases = data.aliases || {};
       if (Object.keys(aliases).length > 0) modelMappings.value = aliases;
     }
-  } catch { /* preview mappings tetap dipakai */ }
+  } catch { /* kosong mappings tetap dipakai */ }
 }
 onMounted(() => { fetchStatus(); loadSavedMappings(); });
 watch(() => props.isExpanded, (v) => { if (v) { fetchStatus(); loadSavedMappings(); } });
@@ -191,7 +102,7 @@ watch(() => props.isExpanded, (v) => { if (v) { fetchStatus(); loadSavedMappings
 async function doStart(password) {
   loading.value = true; message.value = null; startingStep.value = "cert";
   try {
-    const keyToUse = selectedApiKey.value?.trim() || props.apiKeys?.[0]?.key || (!props.cloudEnabled ? "sk_9router" : null);
+    const keyToUse = selectedApiKey.value?.trim() || props.apiKeys?.[0]?.key || (!props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : null);
     const res = await fetch("/api/cli-tools/antigravity-mitm", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
@@ -319,7 +230,7 @@ function closePasswordModal() {
         </button>
       </div>
 
-      <!-- ponytail: tahap running (API Key + mapping) dirender statis setara asal; asal hanya tampil saat MITM jalan — preview menampilkan keduanya agar lengkap. -->
+      <!-- ponytail: tahap running (API Key + mapping) dirender statis setara asal; asal hanya tampil saat MITM jalan — kosong menampilkan keduanya agar lengkap. -->
       <div class="contents">
         <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
           <span class="text-xs font-medium text-text-muted sm:text-right">API Key</span>
@@ -328,7 +239,7 @@ function closePasswordModal() {
             <option v-for="key in effectiveApiKeys" :key="key.id" :value="key.key">{{ key.key }}</option>
           </select>
           <span v-else class="min-w-0 rounded bg-surface/40 px-2 py-2 text-xs text-text-muted sm:py-1.5">
-            {{ cloudEnabled ? "No API keys - Create one in Keys page" : "sk_9router (default)" }}
+            {{ cloudEnabled ? "No API keys - Create one in Keys page" : "API key from Keys page (default)" }}
           </span>
         </div>
 
@@ -398,17 +309,17 @@ function closePasswordModal() {
     </div>
   </Modal>
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modalOpen" :title="`Select model for ${currentEditingAlias}`" size="lg" @close="modalOpen = false">
     <div class="flex flex-col gap-3">
-      <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
+      <div v-for="group in catalogProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
         <div class="flex items-center gap-2 px-2 py-1.5">
           <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
           <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
         </div>
         <div class="grid gap-1.5 sm:grid-cols-2">
           <button
-            v-for="m in previewModels.filter((x) => x.provider === group.provider)"
+            v-for="m in catalogModels.filter((x) => x.provider === group.provider)"
             :key="m.value"
             type="button"
             class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
@@ -419,7 +330,7 @@ function closePasswordModal() {
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 </template>

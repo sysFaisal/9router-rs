@@ -1,5 +1,33 @@
-// ponytail: static preview; asal re-export dari open-sse/config/providerModels.js yang belum terport, diganti stub kosong aman dengan signature sama.
+// Model catalog nyata dari GET /api/models (registry backend). ponytail:
+// providerModels.js asal tidak terport; PROVIDER_MODELS diisi
+// loadProviderModels() dari respons backend, bukan stub statis.
 export const PROVIDER_MODELS = {};
+
+export async function loadProviderModels() {
+  const res = await fetch("/api/models", { credentials: "same-origin" });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+  const items = data && Array.isArray(data.models) ? data.models : null;
+  if (!items) throw new Error("Invalid models response");
+  for (const k of Object.keys(PROVIDER_MODELS)) delete PROVIDER_MODELS[k];
+  for (const k of Object.keys(PROVIDER_ID_TO_ALIAS)) delete PROVIDER_ID_TO_ALIAS[k];
+  for (const m of items) {
+    const provider = String(m?.provider || "").trim();
+    const modelId = String(m?.model || "").trim();
+    if (!provider || !modelId) continue;
+    const alias = String(m?.alias || provider).trim() || provider;
+    (PROVIDER_MODELS[alias] ||= []).push({ id: modelId, name: String(m.name || modelId), caps: m.caps, thinking_levels: m.thinking_levels });
+    PROVIDER_ID_TO_ALIAS[provider] = alias;
+  }
+  syncAiModels();
+  return PROVIDER_MODELS;
+}
+function syncAiModels() {
+  const next = Object.entries(PROVIDER_MODELS).flatMap(([alias, models]) =>
+    models.map((m) => ({ provider: alias, model: m.id, name: m.name })));
+  AI_MODELS.length = 0;
+  AI_MODELS.push(...next);
+}
 export const getProviderModels = (aliasOrId) => PROVIDER_MODELS[aliasOrId] || [];
 export const getDefaultModel = (aliasOrId) => PROVIDER_MODELS[aliasOrId]?.[0]?.id || null;
 export const isValidModelCore = (aliasOrId, modelId) => (PROVIDER_MODELS[aliasOrId] || []).some((m) => m.id === modelId);
@@ -30,10 +58,8 @@ export function isValidModel(aliasOrId, modelId) {
   return models.some(m => m.id === modelId);
 }
 
-// Legacy AI_MODELS for backward compatibility
-export const AI_MODELS = Object.entries(MODELS).flatMap(([alias, models]) =>
-  models.map(m => ({ provider: alias, model: m.id, name: m.name }))
-);
+// Legacy AI_MODELS for backward compatibility (diisi loadProviderModels dari backend)
+export const AI_MODELS = [];
 
 export const getModelKind = (m, fallback = null) => m?.kind || m?.type || fallback;
 

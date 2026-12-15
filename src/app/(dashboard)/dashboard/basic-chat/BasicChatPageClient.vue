@@ -1,64 +1,16 @@
-<!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Model kini dari GET /v1/models nyata (fallback preview bila gagal/kosong) dan kirim POST streaming ke /v1/chat/completions (endpoint asal /api/dashboard/chat/completions tidak ada di backend Rust) dengan model=identifier dari /v1/models; sesi tetap lokal in-memory (asal localStorage, tidak dipersist). Attach gambar lokal (FileReader) dikirim sebagai image_url dataUrl seperti asal. Bila /v1/models kosong/gagal, daftar model memakai preview lokal. -->
+<!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Model dari GET /v1/models nyata (kosong bila gagal, error ditampilkan) dan kirim POST streaming ke /v1/chat/completions dengan model=identifier dari /v1/models; sesi tetap lokal in-memory (asal localStorage, tidak dipersist). Attach gambar lokal (FileReader) dikirim sebagai image_url dataUrl seperti asal. -->
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 
-// ponytail: static preview fallback; diganti katalog /v1/models nyata bila tersedia.
-const previewProviders = [
-  {
-    providerId: "anthropic",
-    providerName: "Anthropic",
-    models: [
-      { id: "cc/claude-sonnet-4-5", requestModel: "anthropic/claude-sonnet-4-5", name: "claude-sonnet-4-5" },
-      { id: "cc/claude-opus-4-5", requestModel: "anthropic/claude-opus-4-5", name: "claude-opus-4-5" },
-      { id: "cc/claude-haiku-4-5", requestModel: "anthropic/claude-haiku-4-5", name: "claude-haiku-4-5" },
-    ],
-  },
-  {
-    providerId: "openai",
-    providerName: "OpenAI (Codex)",
-    models: [
-      { id: "cx/gpt-5", requestModel: "openai/gpt-5", name: "gpt-5" },
-      { id: "cx/gpt-5-mini", requestModel: "openai/gpt-5-mini", name: "gpt-5-mini" },
-    ],
-  },
-  {
-    providerId: "gemini",
-    providerName: "Gemini",
-    models: [
-      { id: "gm/gemini-2.5-pro", requestModel: "gemini/gemini-2.5-pro", name: "gemini-2.5-pro" },
-      { id: "gm/gemini-2.5-flash", requestModel: "gemini/gemini-2.5-flash", name: "gemini-2.5-flash" },
-    ],
-  },
-  {
-    providerId: "opencode",
-    providerName: "OpenCode Zen",
-    models: [
-      { id: "oc/mimo-v2.6-flash-free", requestModel: "opencode/mimo-v2.6-flash-free", name: "mimo-v2.6-flash-free" },
-    ],
-  },
-];
-const previewSessions = [
-  {
-    id: "session-preview-1",
-    title: "New chat",
-    providerId: "anthropic",
-    providerName: "Anthropic",
-    modelId: "cc/claude-sonnet-4-5",
-    modelName: "claude-sonnet-4-5",
-    createdAt: "2026-12-14T00:00:00.000Z",
-    updatedAt: "2026-12-14T00:00:00.000Z",
-    messages: [],
-  },
-];
-
-const providerGroups = ref(previewProviders);
-const sessions = ref(previewSessions.map((s) => ({ ...s, messages: [...s.messages] })));
-const activeSessionId = ref(previewSessions[0].id);
-const activeProviderId = ref("anthropic");
-const activeModelId = ref("cc/claude-sonnet-4-5");
+// ponytail: katalog hanya dari GET /v1/models nyata; sesi mulai kosong (tidak ada sesi contoh).
+const providerGroups = ref([]);
+const sessions = ref([]);
+const activeSessionId = ref("");
+const activeProviderId = ref("");
+const activeModelId = ref("");
 const draft = ref("");
 const attachments = ref([]);
 const modelMenuOpen = ref(false);
@@ -66,7 +18,7 @@ const historyOpen = ref(false);
 const fileInputRef = ref(null);
 const modelMenuRef = ref(null);
 const historyMenuRef = ref(null);
-const loadingData = ref(false);
+const loadingData = ref(true);
 const isSending = ref(false);
 const loadError = ref("");
 let abortController = null;
@@ -370,13 +322,13 @@ function handleClickOutside(event) {
     historyOpen.value = false;
   }
 }
-// ponytail: katalog dari GET /v1/models nyata; group by owned_by (provider alias), display id setelah prefix provider. Bila gagal/kosong, tetap preview lokal.
+// ponytail: katalog dari GET /v1/models nyata; group by owned_by (provider alias), display id setelah prefix provider. Gagal/kosong -> error apa adanya, daftar kosong.
 onMounted(async () => {
   document.addEventListener("mousedown", handleClickOutside);
   loadingData.value = true;
   try {
     const res = await fetch("/v1/models", { credentials: "same-origin", cache: "no-store" });
-    if (!res.ok) throw new Error(`models ${res.status}`);
+    if (!res.ok) { const errBody = await res.json().catch(() => null); throw new Error(errBody?.error ? String(errBody.error) : `HTTP ${res.status}`); }
     const data = await res.json().catch(() => ({}));
     const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
     const groups = new Map();
@@ -398,7 +350,7 @@ onMounted(async () => {
         activeModelId.value = first.id;
       }
     }
-  } catch { /* tetap preview lokal */ }
+  } catch (e) { loadError.value = e?.message || "Failed to load models"; }
   loadingData.value = false;
 });
 onUnmounted(() => {

@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router cli-tools/[toolId]/ToolDetailClient.js. Fetch providers/settings/tunnel/keys asal diganti konstanta preview lokal (previewProviders/previewApiKeys/previewProviderModels/previewProviderAliases); loading awal asal dipertahankan sebagai branch CardSkeleton inert (loading=false, kartu langsung terender). Copilot/Antigravity tidak direferensikan ToolDetailClient asal (hanya barrel) — AntigravityToolCard tetap terport sebagai komponen. -->
+<!-- ponytail: port visual 1:1 dari 9router cli-tools/[toolId]/ToolDetailClient.js. Data nyata: providers GET /api/providers, models GET /api/models + GET /v1/models, keys GET /api/keys, settings GET /api/settings, tunnel GET /api/tunnel/status; gagal fetch -> error apa adanya, katalog kosong. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import Loading from "@/shared/components/Loading.vue";
 import { CLI_TOOLS } from "../cliToolsData.vue";
 import ClaudeToolCard from "../components/ClaudeToolCard.vue";
@@ -18,32 +18,6 @@ import JcodeToolCard from "../components/JcodeToolCard.vue";
 import GrokBuildToolCard from "../components/GrokBuildToolCard.vue";
 import GenericCliToolCard from "../components/GenericCliToolCard.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic", isActive: true },
-  { provider: "openai", name: "OpenAI (Codex)", isActive: true },
-  { provider: "gemini", name: "Gemini", isActive: true },
-  { provider: "opencode", name: "OpenCode Zen", isActive: true },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviderAliases = { anthropic: "cc", openai: "cx", gemini: "gemini", opencode: "opencode" };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviderModels = {
-  anthropic: [
-    { id: "claude-sonnet-5", name: "Claude Sonnet 5" },
-    { id: "claude-opus-5", name: "Claude Opus 5" },
-  ],
-  openai: [{ id: "gpt-5.6-sol", name: "GPT 5.6 Sol" }],
-  gemini: [{ id: "gemini-3.1-pro", name: "Gemini 3.1 Pro" }],
-  opencode: [{ id: "opencode-go", name: "OpenCode Go" }],
-};
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewCloudUrl = "";
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewBaseUrl = "http://localhost:20128";
-
 const props = defineProps({
   toolId: { type: String, default: undefined },
   machineId: { type: String, default: undefined },
@@ -51,8 +25,77 @@ const props = defineProps({
 
 const tool = computed(() => CLI_TOOLS[props.toolId] || null);
 
-// ponytail: state preview lokal inert pengganti fetch providers/settings/tunnel/keys asal; toggle hanya state lokal.
-const loading = ref(false);
+const loading = ref(true);
+const loadError = ref("");
+const liveProviders = ref([]);
+const liveModels = ref([]);
+const liveApiKeys = ref([]);
+async function loadDetailData() {
+  loading.value = true;
+  loadError.value = "";
+  try {
+    const [provRes, keysRes, settingsRes, tunnelRes, modelsRes, v1Res] = await Promise.all([
+      fetch("/api/providers", { credentials: "same-origin" }),
+      fetch("/api/keys", { credentials: "same-origin" }),
+      fetch("/api/settings", { credentials: "same-origin" }),
+      fetch("/api/tunnel/status", { credentials: "same-origin" }),
+      fetch("/api/models", { credentials: "same-origin" }),
+      fetch("/v1/models", { credentials: "same-origin" }),
+    ]);
+    const provData = await provRes.json().catch(() => null);
+    if (!provRes.ok) throw new Error(provData?.error ? String(provData.error) : `HTTP ${provRes.status}`);
+    if (!provData || !Array.isArray(provData.connections)) throw new Error("Invalid providers response");
+    liveProviders.value = provData.connections;
+    const keysData = await keysRes.json().catch(() => null);
+    if (!keysRes.ok) throw new Error(keysData?.error ? String(keysData.error) : `HTTP ${keysRes.status}`);
+    if (!keysData || !Array.isArray(keysData.keys)) throw new Error("Invalid keys response");
+    liveApiKeys.value = keysData.keys;
+    const tunnelData = await tunnelRes.json().catch(() => null);
+    if (tunnelRes.ok && tunnelData && typeof tunnelData === "object") {
+      const tun = tunnelData.tunnel || {};
+      const ts = tunnelData.tailscale || {};
+      tunnelEnabled.value = tun.enabled === true || tun.running === true;
+      tunnelPublicUrl.value = typeof tun.url === "string" ? tun.url : typeof tun.publicUrl === "string" ? tun.publicUrl : "";
+      tailscaleEnabled.value = ts.enabled === true || ts.running === true;
+      tailscaleUrl.value = typeof ts.url === "string" ? ts.url : "";
+    }
+    const settingsData = await settingsRes.json().catch(() => null);
+    if (settingsRes.ok && settingsData && typeof settingsData === "object") {
+      cloudEnabled.value = settingsData.cloudEnabled === true;
+    }
+    const byProvider = {};
+    const modelsData = await modelsRes.json().catch(() => null);
+    if (modelsRes.ok && modelsData && Array.isArray(modelsData.models)) {
+      for (const m of modelsData.models) {
+        const pid = String(m?.provider || "").trim();
+        const mid = String(m?.model || "").trim();
+        if (!pid || !mid) continue;
+        (byProvider[pid] ||= []).push({ id: mid, name: String(m.name || mid) });
+      }
+    }
+    const v1Data = await v1Res.json().catch(() => null);
+    const v1Items = v1Res.ok && v1Data ? (Array.isArray(v1Data) ? v1Data : Array.isArray(v1Data.data) ? v1Data.data : []) : [];
+    const aliasByProvider = {};
+    for (const item of v1Items) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      if (!id || !id.includes("/")) continue;
+      const [alias, mid] = [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
+      const pid = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : alias;
+      aliasByProvider[pid] = alias;
+      (byProvider[pid] ||= []).push({ id: mid, name: mid });
+    }
+    liveModels.value = byProvider;
+    liveAliases.value = aliasByProvider;
+  } catch (e) {
+    liveProviders.value = [];
+    liveApiKeys.value = [];
+    liveModels.value = {};
+    loadError.value = e?.message || "Failed to load CLI tool data";
+  } finally {
+    loading.value = false;
+  }
+}
+const liveAliases = ref({});
 const cloudEnabled = ref(false);
 const tunnelEnabled = ref(false);
 const tunnelPublicUrl = ref("");
@@ -61,15 +104,15 @@ const tailscaleUrl = ref("");
 const modelMappings = ref({});
 
 function getActiveProviders() {
-  return previewProviders.filter((c) => c.isActive !== false);
+  return liveProviders.value.filter((c) => c.isActive !== false);
 }
 
 function getAllAvailableModels() {
   const models = [];
   const seenModels = new Set();
   getActiveProviders().forEach((conn) => {
-    const alias = previewProviderAliases[conn.provider] || conn.provider;
-    const providerModels = previewProviderModels[conn.provider] || [];
+    const alias = liveAliases.value[conn.provider] || conn.provider;
+    const providerModels = liveModels.value[conn.provider] || [];
     providerModels.forEach((m) => {
       const modelValue = `${alias}/${m.id}`;
       if (!seenModels.has(modelValue)) {
@@ -112,27 +155,32 @@ function handleModelMappingChange(alias, target) {
 
 function getBaseUrl() {
   if (tunnelEnabled.value && tunnelPublicUrl.value) return tunnelPublicUrl.value;
-  if (cloudEnabled.value && previewCloudUrl) return previewCloudUrl;
-  return previewBaseUrl;
+  if (typeof window !== "undefined" && window.location?.origin) return window.location.origin;
+  return "";
 }
 
 const commonProps = computed(() => ({
   tool: tool.value,
   isExpanded: true,
   baseUrl: getBaseUrl(),
-  apiKeys: previewApiKeys,
+  apiKeys: liveApiKeys.value,
   tunnelEnabled: tunnelEnabled.value,
   tunnelPublicUrl: tunnelPublicUrl.value,
   tailscaleEnabled: tailscaleEnabled.value,
   tailscaleUrl: tailscaleUrl.value,
   activeProviders: getActiveProviders(),
+  catalogProviders: getActiveProviders().map((c) => ({ provider: c.provider, name: c.name || c.provider })),
+  catalogModels: getAllAvailableModels().map((m) => ({ value: m.value, label: m.label, provider: m.provider })),
   hasActiveProviders: hasActiveProviders.value,
   cloudEnabled: cloudEnabled.value,
 }));
+onMounted(loadDetailData);
 </script>
 
 <template>
   <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:px-0">
+    <p v-if="loading" class="text-sm text-text-muted">Loading CLI tool...</p>
+    <p v-else-if="loadError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ loadError }}</p>
     <router-link to="/dashboard/cli-tools" class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary w-fit">
       <span class="material-symbols-outlined text-[18px]">arrow_back</span>
       Back to CLI Tools

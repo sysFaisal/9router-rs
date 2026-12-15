@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router usage/components/OverviewCards.js. Berbasis props `stats` (asal); default preview lokal kecil bila caller tidak memberi props. -->
+<!-- ponytail: port 1:1 dari 9router usage/components/OverviewCards.js. Berbasis props `stats` (asal); tanpa props angka nol. -->
 <script setup>
 import Card from "@/shared/components/Card.vue";
 

@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/index.js (1740 baris). Connections kini dari GET /api/connections nyata (quotas kosong dari API, jangan fabrikasi angka, pola quota.rs Leptos; gagal -> preview lokal); visibility codex kini GET+PUT /api/settings nyata dengan rollback snapshot; Toggle connection kini PUT /api/connections/{id} nyata dengan rollback snapshot (pola providers/page.vue). Aksi server lain (refresh/edit/delete/reset/bulk/save auto-ping & credential) tetap no-op visual tanpa sukses palsu; countdown auto-refresh statis (tanpa interval/polling). Tooltip shared belum terport -> title attr lokal. EditConnectionModal & AutoPingScheduleModal shared belum terport -> Modal lokal non-operasional di file ini (ponytail penunjuk komponen asal). Pagination footer dirender lokal setara asal bila totalPages > 1. -->
+<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/index.js (1740 baris). Connections kini dari GET /api/connections nyata (quotas kosong dari API, jangan fabrikasi angka, pola quota.rs Leptos; gagal -> data kosong); visibility codex kini GET+PUT /api/settings nyata dengan rollback snapshot; Toggle connection kini PUT /api/connections/{id} nyata dengan rollback snapshot (pola providers/page.vue). Aksi server lain (refresh/edit/delete/reset/bulk/save auto-ping & credential) tetap no-op visual tanpa sukses palsu; countdown auto-refresh statis (tanpa interval/polling). Tooltip shared belum terport -> title attr lokal. EditConnectionModal & AutoPingScheduleModal shared belum terport -> Modal lokal non-operasional di file ini (ponytail penunjuk komponen asal). Pagination footer dirender lokal setara asal bila totalPages > 1. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
@@ -27,14 +27,22 @@ import {
   CONNECTIONS_PAGE_SIZE,
 } from "./utils.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const AI_PROVIDER_NAMES = {
-  claude: "Claude",
-  codex: "Codex",
-  gemini: "Gemini",
-  kiro: "Kiro",
-  "opendesign-go": "OpenDesign Go",
-};
+// ponytail: nama provider fallback hanya untuk id yang tidak ada di katalog
+// backend; nama utama dari GET /api/providers/catalog (loadCatalogNames).
+const AI_PROVIDER_NAMES = {};
+async function loadCatalogNames() {
+  try {
+    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+    for (const pr of data.providers) {
+      if (pr && String(pr.id || "").trim()) AI_PROVIDER_NAMES[String(pr.id)] = String(pr.name || pr.id);
+    }
+  } catch (e) {
+    connectionsError.value = connectionsError.value || (e?.message || "Failed to load providers");
+  }
+}
 
 const USAGE_CREDENTIALS = {
   "opendesign-go": {
@@ -97,11 +105,12 @@ async function fetchQuotaVisibility() {
     if (Array.isArray(hidden)) {
       quotaVisibility.value = { ...quotaVisibility.value, codex: { hidden: hidden.filter((x) => typeof x === "string") } };
     }
-  } catch {
-    // ponytail: gagal fetch pertahankan preview visibility lama.
+  } catch (e) {
+    connectionsError.value = connectionsError.value || (e?.message || "Failed to load settings");
   }
 }
 onMounted(() => {
+  loadCatalogNames();
   fetchQuotaConnections();
   fetchQuotaVisibility();
 });
@@ -111,7 +120,7 @@ const autoPingConfigs = ref({
   claude: { connections: {}, schedules: {} },
   codex: { connections: {}, schedules: {} },
 });
-const quotaVisibility = ref({ codex: { hidden: ["Weekly"] } });
+const quotaVisibility = ref({ codex: { hidden: [] } });
 
 const providerFilter = ref("all");
 const accountFilter = ref("all");
@@ -318,7 +327,7 @@ function handleViewClaudeResets(connection, resetCredits) {
 }
 
 function handleViewCodexResetCredits(connection) {
-  // ponytail: data reset credits Codex dari preview lokal — tidak ada fetch.
+  // ponytail: reset credits hanya dari quotaData backend (GET /api/connections quotas); kosong bila backend tidak memberi.
   const raw = quotaData.value[connection.id]?.raw?.resetCredits || {};
   const credits = Array.isArray(raw.credits) ? [...raw.credits] : [];
   credits.sort((a, b) => {
@@ -1025,7 +1034,7 @@ function onCustomPageSizeCommit() {
         <p class="text-sm text-text-muted">
           {{ selectedConnection ? `${providerLabel(selectedConnection.provider)} — ${getConnectionLabel(selectedConnection) || selectedConnection.id}` : "" }}
         </p>
-        <p class="text-sm text-text-muted">Connection editing is not available in this static preview.</p>
+        <p class="text-sm text-text-muted">Connection editing is not available here; open the provider page to edit connections.</p>
         <div class="flex gap-2">
           <Button full-width @click="onEditSave">Save</Button>
           <Button variant="ghost" full-width @click="showEditModal = false; selectedConnection = null">Cancel</Button>
@@ -1039,7 +1048,7 @@ function onCustomPageSizeCommit() {
         <p class="text-sm text-text-muted">
           {{ scheduleConnection ? `${providerLabel(scheduleConnection.provider)} — ${getConnectionLabel(scheduleConnection) || scheduleConnection.id}` : "" }}
         </p>
-        <p class="text-sm text-text-muted">Auto-ping configuration is not available in this static preview.</p>
+        <p class="text-sm text-text-muted">Auto-ping configuration is not available here.</p>
         <div class="flex gap-2">
           <Button full-width @click="onScheduleSave">Save</Button>
           <Button variant="ghost" full-width @click="scheduleConnection = null">Cancel</Button>

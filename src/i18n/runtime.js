@@ -8,7 +8,7 @@ let translationMap = {};
 let currentLocale = DEFAULT_LOCALE;
 let reloadCallbacks = [];
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: locale awal dari preferensi lokal; tidak ada endpoint i18n di backend.
 async function loadTranslations() {
   translationMap = {};
 }

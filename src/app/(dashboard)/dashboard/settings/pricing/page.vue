@@ -1,38 +1,18 @@
-<!-- ponytail: port 1:1 dari 9router settings/pricing/page.js. PricingModal shared belum terport Vue -> modal tabel lokal setara di file ini. Data pricing dari GET /api/pricing nyata dengan fallback preview lokal; Save=PATCH /api/pricing, Reset=DELETE /api/pricing (route nyata di src/proxy.rs; POST /api/pricing/reset-all tidak terdaftar di router, jadi tidak dipakai). -->
+<!-- ponytail: port 1:1 dari 9router settings/pricing/page.js. PricingModal shared belum terport Vue -> modal tabel lokal setara di file ini. Data pricing dari GET /api/pricing nyata (kosong bila backend fail-closed); Save=PATCH /api/pricing, Reset=DELETE /api/pricing (route nyata di src/proxy.rs; POST /api/pricing/reset-all tidak terdaftar di router, jadi tidak dipakai). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 
-// ponytail: fallback persis bila GET /api/pricing gagal atau bukan object.
-const previewPricing = {
-  ce: {
-    "deepseek-v4-flash": { input: 0.14, output: 0.28, cached: 0.014, reasoning: 0.28, cache_creation: 0.175 },
-    "qwen3-coder": { input: 0.5, output: 2.0, cached: 0.05, reasoning: 2.0, cache_creation: 0.625 },
-  },
-  openai: {
-    "gpt-5": { input: 1.25, output: 10.0, cached: 0.125, reasoning: 10.0, cache_creation: 1.5625 },
-  },
-  anthropic: {
-    "claude-sonnet-4-5": { input: 3.0, output: 15.0, cached: 0.3, reasoning: 15.0, cache_creation: 3.75 },
-  },
-  gemini: {
-    "gemini-2.5-pro": { input: 1.25, output: 10.0, cached: 0.315, reasoning: 10.0, cache_creation: 1.5625 },
-  },
-  xai: {
-    "grok-4": { input: 3.0, output: 15.0, cached: 0.75, reasoning: 15.0, cache_creation: 3.75 },
-  },
-  openrouter: {
-    "auto": { input: 1.0, output: 3.0, cached: 0.1, reasoning: 3.0, cache_creation: 1.25 },
-  },
-};
-
+// ponytail: pricing hanya dari GET /api/pricing nyata; mulai kosong (backend fail-closed 501 tanpa sumber harga), error ditampilkan apa adanya.
 const loading = ref(false);
 const showModal = ref(false);
-const currentPricing = ref(previewPricing);
+const currentPricing = ref({});
+const pricingLoading = ref(true);
+const pricingError = ref("");
 const pricingFields = ["input", "output", "cached", "reasoning", "cache_creation"];
-const editingPricing = ref(JSON.parse(JSON.stringify(previewPricing)));
+const editingPricing = ref({});
 
 const modelCount = computed(() => {
   if (!currentPricing.value) return 0;
@@ -48,7 +28,7 @@ const providers = computed(() => {
   return Object.keys(currentPricing.value).sort();
 });
 
-const previewProviders = computed(() => Object.keys(currentPricing.value || {}).slice(0, 5));
+const shownProviders = computed(() => Object.keys(currentPricing.value || {}).slice(0, 5));
 const extraProviderCount = computed(() => Object.keys(currentPricing.value || {}).length - 5);
 const allProviders = computed(() => Object.keys(editingPricing.value).sort());
 
@@ -70,16 +50,21 @@ function apiErrorMessage(err, fallbackBody) {
 }
 
 async function loadPricing() {
+  pricingLoading.value = true;
+  pricingError.value = "";
   try {
     const res = await fetch("/api/pricing", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (data && typeof data === "object" && !Array.isArray(data)) {
-      currentPricing.value = data;
-      editingPricing.value = JSON.parse(JSON.stringify(data));
-    }
-  } catch {
-    // ponytail: preview lokal tetap tampil.
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid pricing response");
+    currentPricing.value = data;
+    editingPricing.value = JSON.parse(JSON.stringify(data));
+  } catch (e) {
+    currentPricing.value = {};
+    editingPricing.value = {};
+    pricingError.value = e?.message || "Failed to load pricing";
+  } finally {
+    pricingLoading.value = false;
   }
 }
 onMounted(loadPricing);
@@ -188,7 +173,7 @@ async function handleResetPricing() {
       </div>
       <div v-if="loading" class="text-center py-4 text-text-muted">Loading pricing data...</div>
       <div v-else-if="currentPricing" class="space-y-3">
-        <div v-for="provider in previewProviders" :key="provider" class="text-sm">
+        <div v-for="provider in shownProviders" :key="provider" class="text-sm">
           <span class="font-semibold">{{ provider.toUpperCase() }}:</span>
           <span class="text-text-muted"> {{ Object.keys(currentPricing[provider]).length }} models</span>
         </div>
@@ -243,7 +228,9 @@ async function handleResetPricing() {
         </div>
 
         <div v-if="allProviders.length === 0" class="text-center py-8 text-text-muted">No pricing data available</div>
-        <p v-if="apiError" role="alert" class="text-sm text-red-500">{{ apiError }}</p>
+        <p v-if="pricingLoading" class="text-sm text-text-muted">Loading pricing...</p>
+    <p v-else-if="pricingError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pricingError }}</p>
+    <p v-else-if="apiError" role="alert" class="text-sm text-red-500">{{ apiError }}</p>
       </div>
       <template #footer>
         <button

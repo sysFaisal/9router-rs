@@ -1,4 +1,4 @@
-// ponytail: static preview; asal membaca versi dari package.json asal, diganti konstanta lokal.
+// ponytail: versi dibaca dari konstanta lokal.
 const pkg = { version: "0.1.0" };
 
 // App configuration

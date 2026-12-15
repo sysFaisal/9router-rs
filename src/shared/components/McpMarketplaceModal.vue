@@ -11,8 +11,8 @@ const props = defineProps({
 
 const emit = defineEmits(["close", "add", "update:isOpen"]);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewServers = computed(() => props.servers || []);
+// ponytail: daftar server hanya dari props.servers; tidak ada endpoint marketplace di backend.
+const serverList = computed(() => props.servers || []);
 
 const search = ref("");
 const filter = ref("all");
@@ -23,7 +23,7 @@ const addedSet = computed(() => new Set(props.addedNames || []));
 
 const filtered = computed(() => {
   const q = search.value.trim().toLowerCase();
-  return previewServers.value.filter((s) => {
+  return serverList.value.filter((s) => {
     if (filter.value === "authless" && s.oauth) return false;
     if (filter.value === "oauth" && !s.oauth) return false;
     if (!q) return true;
@@ -43,7 +43,7 @@ function toolNamesFor(server) {
   return Array.isArray(server.toolNames) ? server.toolNames : [];
 }
 
-// ponytail: probe daftar tools asal memanggil API per server — di slice statis tidak ada probe jaringan; perluasan hanya menampilkan `toolNames` dari props/preview lokal.
+// ponytail: probe daftar tools asal memanggil API per server — di slice statis tidak ada probe jaringan; perluasan hanya menampilkan `toolNames` dari props.
 function expandServer(server) {
   if (expandedUrl.value === server.url) {
     expandedUrl.value = null;
@@ -164,7 +164,7 @@ function confirmAdd(server) {
             <p class="text-[10px] text-amber-600 bg-amber-500/10 px-2 py-1 rounded">
               🔐 OAuth required. Add now and authenticate after Apply; tool list will be discovered after first connect.
             </p>
-            <!-- ponytail: daftar tools hanya dari `toolNames` props/preview lokal — tidak ada probe jaringan. -->
+            <!-- ponytail: daftar tools hanya dari `toolNames` props — tidak ada probe jaringan. -->
             <p v-if="Object.keys(toolSelection[server.url] || {}).length === 0" class="text-[10px] text-text-muted">No tools advertised by server.</p>
             <template v-else>
               <div class="flex items-center justify-between">
@@ -205,7 +205,7 @@ function confirmAdd(server) {
       </div>
 
       <div class="text-[10px] text-text-muted text-right">
-        {{ filtered.length }} of {{ previewServers.length }} servers
+        {{ filtered.length }} of {{ serverList.length }} servers
       </div>
     </div>
   </Modal>

@@ -1,12 +1,12 @@
 // Shared Utils - Export all
 export { cn } from "./cn.js";
-// ponytail: static preview; asal `export * as api from "./api"` memuat fetch jaringan, tidak terport — ganti namespace kosong inert lewat variabel lokal.
+// ponytail: namespace api re-export langsung tidak dipakai; variabel lokal inert menghindari muat modul jaringan prematur.
 const apiStub = {};
 export { apiStub as api };
 export { getProviderIconSrc, markProviderIconMissing, resolveProviderIconId } from "./providerIcon.js";
 export { parseSearchQuery, matchesSearch, filterModelsByQuery } from "./modelSearchFilter.js";
 
-// ponytail: static preview; asal memakai paket uuid yang belum terinstall, diganti generator bawaan browser/Node.
+// ponytail: generator UUID memakai crypto bawaan browser/Node (tanpa dependensi tambahan).
 export const generateId = () => globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
 /**

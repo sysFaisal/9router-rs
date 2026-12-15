@@ -1,21 +1,23 @@
 <!-- ponytail: port 1:1 dari 9router providers/new/page.js. Create POST /api/providers (route terdaftar di proxy.rs.rs) lalu navigasi hanya setelah sukses. OAuth connect tetap disabled: tidak ada endpoint connect generik yang aman di proxy.rs.rs (OAuth per-provider memakai modal khusus, bukan tombol generik halaman ini). Katalog provider diambil dari AI_PROVIDERS. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import Button from "@/shared/components/Button.vue";
 import Card from "@/shared/components/Card.vue";
 import Input from "@/shared/components/Input.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 import Select from "@/shared/components/Select.vue";
-import { AI_PROVIDERS } from "@/shared/constants/providers.js";
 
 const router = useRouter();
 
-// ponytail: registry lokal kosong saat ini, jadi katalog bisa kosong sampai registry terport; tidak ada daftar karangan.
-const previewProviders = Object.values(AI_PROVIDERS)
-  .filter((p) => p.id)
-  .map((p) => ({ id: p.id, name: p.name || p.id, color: p.color || "#888888", icon: p.icon || "smart_toy" }));
-const providerOptions = computed(() => previewProviders.map((p) => ({ value: p.id, label: p.name })));
+// Katalog provider nyata dari GET /api/providers/catalog; kosong sampai fetch selesai, error ditampilkan apa adanya.
+const catalogProviders = ref([]);
+const catalogLoading = ref(true);
+const catalogError = ref("");
+const catalogList = computed(() => catalogProviders.value
+  .filter((p) => p && p.id)
+  .map((p) => ({ id: p.id, name: p.name || p.id, color: p.color || "#888888", icon: p.icon || "smart_toy" })));
+const providerOptions = computed(() => catalogList.value.map((p) => ({ value: p.id, label: p.name })));
 const authMethodOptions = [
   { value: "api_key", label: "API Key" },
   { value: "oauth2", label: "OAuth2" },
@@ -24,7 +26,24 @@ const authMethodOptions = [
 const formData = ref({ provider: "", authMethod: "api_key", apiKey: "", displayName: "", isActive: true });
 const errors = ref({});
 
-const selectedProvider = computed(() => previewProviders.find((p) => p.id === formData.value.provider));
+const selectedProvider = computed(() => catalogList.value.find((p) => p.id === formData.value.provider));
+
+onMounted(async () => {
+  catalogLoading.value = true;
+  catalogError.value = "";
+  try {
+    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+    catalogProviders.value = data.providers;
+  } catch (error) {
+    catalogProviders.value = [];
+    catalogError.value = error?.message || "Failed to load providers";
+  } finally {
+    catalogLoading.value = false;
+  }
+});
 
 function handleChange(field, value) {
   formData.value = { ...formData.value, [field]: value };
@@ -93,6 +112,8 @@ async function handleSubmit(event) {
 
     <Card>
       <form class="flex flex-col gap-6" @submit="handleSubmit">
+        <div v-if="catalogLoading" class="text-sm text-text-muted">Loading providers...</div>
+        <div v-else-if="catalogError" role="alert" class="p-4 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 text-sm">{{ catalogError }}</div>
         <Select id="new-provider-select" label="Provider" required :options="providerOptions" :value="formData.provider" placeholder="Select a provider" :error="errors.provider || undefined" @change="(v) => handleChange('provider', v)" />
 
         <div v-if="selectedProvider" class="flex items-center gap-3 p-4 rounded-[14px] lg-inset">

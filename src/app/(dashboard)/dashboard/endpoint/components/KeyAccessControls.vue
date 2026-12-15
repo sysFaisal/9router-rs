@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyAccessControls.js. Save access kini nyata via PUT /api/keys/{id} di parent; picker memakai opsi dari parent (nama combo nyata dari /api/combos + model preview lokal) bukan katalog penuh buildModelGroups. -->
+<!-- ponytail: port 1:1 dari 9router endpoint/components/KeyAccessControls.js. Save access kini nyata via PUT /api/keys/{id} di parent; picker memakai opsi dari parent (nama combo nyata dari /api/combos); tanpa opsi parent daftar kosong. -->
 <script setup>
 import { computed, ref } from "vue";
 import Toggle from "@/shared/components/Toggle.vue";
@@ -6,15 +6,7 @@ import Modal from "@/shared/components/Modal.vue";
 import Input from "@/shared/components/Input.vue";
 import Button from "@/shared/components/Button.vue";
 
-// ponytail: fallback lokal hanya bila parent tidak memberi opsi; parent mengisi nama combo nyata dari /api/combos.
-const previewModels = [
-  { value: "best-coding-combo", label: "best-coding-combo" },
-  { value: "fast-combo", label: "fast-combo" },
-  { value: "cc/claude-sonnet-4-5", label: "cc/claude-sonnet-4-5" },
-  { value: "oc/mimo-v2.6-flash-free", label: "oc/mimo-v2.6-flash-free" },
-  { value: "openai/gpt-5", label: "openai/gpt-5" },
-];
-
+// ponytail: opsi picker hanya dari parent (nama combo nyata dari /api/combos); kosong bila parent tidak mengisi.
 const props = defineProps({
   apiKey: { type: Object, required: true },
   inline: { type: Boolean, default: false },
@@ -27,7 +19,7 @@ const pickerOpen = ref(false);
 const pickerSearch = ref("");
 
 const access = computed(() => props.apiKey.access || { restricted: false, allow: [] });
-const modelOptions = computed(() => (Array.isArray(props.options) && props.options.length ? props.options : previewModels));
+const modelOptions = computed(() => (Array.isArray(props.options) ? props.options : []));
 const filteredModels = computed(() => {
   const q = pickerSearch.value.trim().toLowerCase();
   if (!q) return modelOptions.value;
@@ -95,7 +87,7 @@ function onToggleChange(checked) {
       </button>
     </div>
 
-    <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker di bawah memakai opsi parent (combo nyata + model preview). -->
+    <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker di bawah memakai opsi parent saja. -->
     <Modal
       :is-open="pickerOpen"
       :title="`Allowed for &quot;${apiKey.name || ''}&quot;`"

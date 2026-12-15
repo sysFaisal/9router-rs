@@ -7,11 +7,14 @@ import Badge from "@/shared/components/Badge.vue";
 import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewStatus = { running: false, certExists: false, certTrusted: false, isWin: false, isAdmin: true, needsSudoPassword: true, hasCachedPassword: false, dnsStatus: {}, mitmRouterBaseUrl: "" };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
 const DEFAULT_MITM_ROUTER_BASE = "http://localhost:20128";
+
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const emptyStatus = { running: false, certExists: false, certTrusted: false, isWin: false, isAdmin: false, needsSudoPassword: false, hasCachedPassword: false, dnsStatus: {}, mitmRouterBaseUrl: "" };
+const catalogApiKeys = [];
 
 const props = defineProps({
   apiKeys: { type: Array, default: () => [] },
@@ -24,7 +27,7 @@ const status = ref(null);
 const loading = ref(false);
 const showPasswordModal = ref(false);
 const sudoPassword = ref("");
-const selectedApiKey = ref(props.apiKeys?.[0]?.key || previewApiKeys[0].key);
+const selectedApiKey = ref(props.apiKeys?.[0]?.key || catalogApiKeys[0]?.key);
 const pendingAction = ref(null);
 const modalError = ref(null);
 const actionError = ref(null);
@@ -67,7 +70,7 @@ const headerSteps = computed(() => [
   { label: "Server", ok: isRunning.value },
 ]);
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
 
 async function doAction(action, password, forceKillPort443 = false) {
   loading.value = true;
@@ -81,7 +84,7 @@ async function doAction(action, password, forceKillPort443 = false) {
         body: JSON.stringify({ action: "trust-cert", sudoPassword: password }),
       });
     } else if (action === "start") {
-      const keyToUse = selectedApiKey.value?.trim() || props.apiKeys?.[0]?.key || (!props.cloudEnabled ? "sk_9router" : null);
+      const keyToUse = selectedApiKey.value?.trim() || props.apiKeys?.[0]?.key || (!props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : null);
       res = await fetch("/api/cli-tools/antigravity-mitm", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
@@ -207,7 +210,7 @@ function onPasswordKeydown(event) {
             v-model="selectedApiKey"
             type="text"
             list="mitm-api-keys"
-            :placeholder="cloudEnabled ? 'Enter or pick API key' : 'sk_9router (default)'"
+            :placeholder="cloudEnabled ? 'Enter or pick API key' : 'API key from Keys page (default)'"
             class="h-9 flex-1 min-w-0 rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
           />
           <datalist v-if="effectiveApiKeys.length > 0" id="mitm-api-keys">

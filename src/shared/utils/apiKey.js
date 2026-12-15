@@ -1,4 +1,4 @@
-// ponytail: static preview; asal memakai crypto Node + secret env server, diganti no-op agar tidak menyimpan/membuat kredensial di browser.
+// ponytail: pembuatan kredensial tidak dilakukan di browser; fungsi ini no-op agar tidak menyimpan/membuat kredensial di client.
 export function generateApiKeyWithMachine() {
   return { key: "", keyId: "" };
 }
