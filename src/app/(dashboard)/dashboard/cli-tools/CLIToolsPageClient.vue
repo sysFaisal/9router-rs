@@ -4,6 +4,7 @@ import { onMounted, ref } from "vue";
 import { CLI_TOOLS, MITM_TOOLS } from "./cliToolsData.vue";
 import ToolSummaryCard from "./components/ToolSummaryCard.vue";
 import MitmLinkCard from "./components/MitmLinkCard.vue";
+import Loading from "@/shared/components/Loading.vue";
 
 const props = defineProps({
   machineId: { type: String, default: undefined },
@@ -11,6 +12,7 @@ const props = defineProps({
 void props;
 
 const statuses = ref(null);
+const loading = ref(true);
 onMounted(async () => {
   try {
     const res = await fetch("/api/cli-tools/all-statuses", { credentials: "same-origin" });
@@ -18,6 +20,7 @@ onMounted(async () => {
     const data = await res.json();
     if (data && typeof data === "object") statuses.value = data;
   } catch { /* status tetap null (Unknown) */ }
+  finally { loading.value = false; }
 });
 
 const regularTools = Object.entries(CLI_TOOLS);
@@ -25,7 +28,10 @@ const mitmTools = Object.entries(MITM_TOOLS);
 </script>
 
 <template>
-  <div class="mx-auto flex w-full max-w-5xl flex-col gap-6 px-1 sm:px-0">
+  <div v-if="loading" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+    <Loading v-for="i in 6" :key="i" type="card" />
+  </div>
+  <div v-else class="mx-auto flex w-full max-w-5xl flex-col gap-6 px-1 sm:px-0">
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
       <ToolSummaryCard
         v-for="[toolId, tool] in regularTools"

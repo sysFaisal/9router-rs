@@ -781,7 +781,10 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
 </script>
 
 <template>
-  <div v-if="detailLoading" class="text-center py-20 text-sm text-text-muted">Loading provider...</div>
+  <div v-if="detailLoading" class="flex flex-col gap-8">
+    <Loading type="card" />
+    <Loading type="card" />
+  </div>
   <div v-else-if="providerNodesError || catalogError" role="alert" class="text-center py-20 text-sm text-red-700 dark:text-red-400">{{ providerNodesError || catalogError }}</div>
   <div v-else-if="providerNotFound" class="text-center py-20">
     <p class="text-text-muted">Provider not found</p>

@@ -179,8 +179,7 @@ onMounted(loadDetailData);
 
 <template>
   <div class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:px-0">
-    <p v-if="loading" class="text-sm text-text-muted">Loading CLI tool...</p>
-    <p v-else-if="loadError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ loadError }}</p>
+    <p v-if="loadError && !loading" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ loadError }}</p>
     <router-link to="/dashboard/cli-tools" class="inline-flex items-center gap-1 text-sm text-text-muted hover:text-primary w-fit">
       <span class="material-symbols-outlined text-[18px]">arrow_back</span>
       Back to CLI Tools

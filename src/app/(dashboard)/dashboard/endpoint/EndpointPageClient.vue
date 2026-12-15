@@ -16,6 +16,7 @@ import SecurityWarning from "./components/SecurityWarning.vue";
 import KeyAccessControls from "./components/KeyAccessControls.vue";
 import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./components/KeyLimitFields.vue";
 import KeyLimitStatus from "./components/KeyLimitStatus.vue";
+import Loading from "@/shared/components/Loading.vue";
 
 const API_KEY_NAME_MAX_LENGTH = 100;
 const API_KEY_NOTE_MAX_LENGTH = 500;
@@ -618,7 +619,10 @@ watch(
       </div>
       <p v-if="pageError" role="alert" class="mb-3 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
 
-      <div v-if="keysLoading" class="text-center py-12 text-sm text-text-muted">Loading keys...</div>
+      <div v-if="keysLoading" class="flex flex-col gap-8">
+        <Loading type="card" />
+        <Loading type="card" />
+      </div>
         <div v-else-if="keys.length === 0" class="text-center py-12">
         <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
           <span class="material-symbols-outlined text-[32px]">vpn_key</span>

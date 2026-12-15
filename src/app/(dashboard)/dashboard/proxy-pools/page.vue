@@ -8,6 +8,7 @@ import ConfirmModal from "@/shared/components/ConfirmModal.vue";
 import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
 import Toggle from "@/shared/components/Toggle.vue";
+import Loading from "@/shared/components/Loading.vue";
 
 function getStatusVariant(status) {
   if (status === "active") return "success";
@@ -450,23 +451,9 @@ function closeNetlifyModal() {
 </script>
 
 <template>
-  <div v-if="loading" class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
-    <div class="animate-pulse rounded-[18px] lg-surface p-6">
-      <div class="flex items-center justify-between mb-4">
-        <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-4 w-24" />
-        <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 size-10 rounded-[10px]" />
-      </div>
-      <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-8 w-16 mb-2" />
-      <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-3 w-20" />
-    </div>
-    <div class="animate-pulse rounded-[18px] lg-surface p-6">
-      <div class="flex items-center justify-between mb-4">
-        <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-4 w-24" />
-        <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 size-10 rounded-[10px]" />
-      </div>
-      <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-8 w-16 mb-2" />
-      <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-3 w-20" />
-    </div>
+  <div v-if="loading" class="flex flex-col gap-6">
+    <Loading type="card" />
+    <Loading type="card" />
   </div>
 
   <div v-else class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
