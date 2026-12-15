@@ -6,6 +6,7 @@ import RequestDetailsTab from "./components/RequestDetailsTab.vue";
 import UsageStats from "@/shared/components/UsageStats.vue";
 import SegmentedControl from "@/shared/components/SegmentedControl.vue";
 import RequestLogger from "@/shared/components/RequestLogger.vue";
+import { cachedGet } from "@/shared/utils/api.js";
 
 const PERIODS = [
   { value: "today", label: "Today" },
@@ -93,26 +94,64 @@ async function loadUsageStats() {
     if (p === period.value) statsLoading.value = false;
   }
 }
+// Topology asal (UsageStats.js) membangun daftaranya dari koneksi aktif
+// (/api/providers — satu baris per provider) + provider noAuth dari registry,
+// BUKAN dari statistik periode berjalan. Nama manusiawi node custom berasal
+// dari /api/provider-nodes; config display dipakai untuk label/warna Node.
 async function loadUsageProviders() {
   try {
-    const res = await fetch("/api/usage/providers", { credentials: "same-origin" });
-    const v = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
-    const list = Array.isArray(v) ? v : v && Array.isArray(v.providers) ? v.providers : null;
-    const nodes = v && Array.isArray(v.nodeNames) ? v.nodeNames : [];
-    if (!list) throw new Error("Invalid usage providers response");
-    const fromList = list.map((item) => {
-      if (typeof item === "string") return { provider: item, name: item };
-      if (item && typeof item === "object") return { provider: String(item.id || item.provider || ""), name: String(item.name || item.id || item.provider || "") };
-      return null;
-    }).filter((x) => x && x.provider);
-    // nodeNames memberi nama manusiawi untuk kunci byProvider berupa id node
-    // (openai-compatible-*); providers[] hanya berisi provider dari requestDetails.
-    const seen = new Set(fromList.map((x) => x.provider));
-    const fromNodes = nodes
-      .map((n) => (n && typeof n === "object" ? { provider: String(n.id || ""), name: String(n.name || n.id || "") } : null))
-      .filter((x) => x && x.provider && !seen.has(x.provider));
-    providers.value = [...fromList, ...fromNodes];
+    const [connData, nodesData, catalogData] = await Promise.all([
+      cachedGet("/api/providers", 30000),
+      fetch("/api/provider-nodes", { credentials: "same-origin" }).then(async (res) => {
+        const v = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
+        if (!v || !Array.isArray(v.nodes)) throw new Error("Invalid provider nodes response");
+        return v;
+      }),
+      cachedGet("/api/providers/catalog", 30000),
+    ]);
+    const conns = connData && Array.isArray(connData.connections) ? connData.connections : null;
+    if (!conns) throw new Error("Invalid providers response");
+    const catalog = catalogData && Array.isArray(catalogData.providers)
+      ? catalogData.providers.filter((p) => p && String(p.id || "").trim())
+      : null;
+    if (!catalog) throw new Error("Invalid provider catalog response");
+
+    const displayById = new Map(catalog.map((p) => [String(p.id), p]));
+    const nodeNames = new Map(nodesData.nodes.map((n) => [String(n.id || ""), n.name]));
+    const isLlm = (pid) => {
+      const kinds = displayById.get(pid)?.serviceKinds;
+      return !kinds || (Array.isArray(kinds) && kinds.includes("llm"));
+    };
+    const seen = new Set();
+    const rows = [];
+    for (const c of conns) {
+      if (!c || typeof c !== "object") continue;
+      const pid = String(c.provider || "").trim();
+      if (!pid || c.isActive === false || seen.has(pid) || !isLlm(pid)) continue;
+      const disp = displayById.get(pid);
+      if (disp?.hidden) continue;
+      seen.add(pid);
+      rows.push({
+        provider: pid,
+        name: String(disp?.name || c.name || pid),
+        ...(nodeNames.has(pid) ? { nodeName: String(nodeNames.get(pid) || pid) } : {}),
+        ...(disp?.color || disp?.display?.color ? { color: String(disp.color || disp.display.color) } : {}),
+        ...(disp?.textIcon || disp?.display?.textIcon ? { textIcon: String(disp.textIcon || disp.display.textIcon) } : {}),
+      });
+    }
+    for (const p of catalog) {
+      const pid = String(p.id);
+      if (!p.noAuth || p.hidden || seen.has(pid) || !isLlm(pid)) continue;
+      seen.add(pid);
+      rows.push({
+        provider: pid,
+        name: String(p.name || pid),
+        ...(p.color || p.display?.color ? { color: String(p.color || p.display.color) } : {}),
+        ...(p.textIcon || p.display?.textIcon ? { textIcon: String(p.textIcon || p.display.textIcon) } : {}),
+      });
+    }
+    providers.value = rows;
   } catch (e) {
     providers.value = [];
     statsError.value = statsError.value || (e?.message || "Failed to load usage providers");
