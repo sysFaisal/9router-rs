@@ -32,14 +32,10 @@ const EMPTY_STATS = {
 };
 const stats = computed(() => props.stats ?? EMPTY_STATS);
 const providers = computed(() => props.providers ?? []);
-// kunci byProvider bisa berupa id node (openai-compatible-*) — nama manusiawi
-// berasal dari /api/usage/providers nodeNames yang dimuat parent.
-const providerNames = computed(() => Object.fromEntries(providers.value.map((p) => [p.provider, p.name || p.provider])));
+// Topology asal dibangun dari koneksi aktif (+ provider noAuth) yang dimuat
+// parent, bukan dari kunci byProvider periode berjalan.
 const topologyProviders = computed(() =>
-  Array.from(new Set(Object.keys(stats.value.byProvider || {}))).map((id) => ({
-    provider: id,
-    name: providerNames.value[id] || id,
-  })),
+  (providers.value || []).filter((p) => p && p.provider).map((p) => ({ ...p })),
 );
 
 
