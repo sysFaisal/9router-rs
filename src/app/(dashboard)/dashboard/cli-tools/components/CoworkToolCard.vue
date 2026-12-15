@@ -553,7 +553,7 @@ const manualConfigs = computed(() => {
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
           <Button variant="secondary" size="md" :disabled="!status.has9Router" class="w-full sm:w-auto" @click="handleReset">
-            <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
+            <span class="material-symbols-outlined text-[14px] mr-1">settings_backup_restore</span>Reset
           </Button>
           <Button variant="ghost" size="md" class="w-full sm:w-auto" @click="showManualConfigModal = true">
             <span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config

@@ -123,7 +123,7 @@ function selectBuilderId() {
           @click="handleMethodSelect('idc')"
         >
           <div class="flex items-start gap-3">
-            <span class="material-symbols-outlined text-primary mt-0.5">business</span>
+            <span class="material-symbols-outlined text-primary mt-0.5">domain</span>
             <div class="flex-1">
               <h3 class="font-semibold mb-1">AWS IAM Identity Center</h3>
               <p class="text-sm text-text-muted">
@@ -191,7 +191,7 @@ function selectBuilderId() {
           @click="handleMethodSelect('import')"
         >
           <div class="flex items-start gap-3">
-            <span class="material-symbols-outlined text-primary mt-0.5">file_upload</span>
+            <span class="material-symbols-outlined text-primary mt-0.5">upload_file</span>
             <div class="flex-1">
               <h3 class="font-semibold mb-1">Import Token</h3>
               <p class="text-sm text-text-muted">

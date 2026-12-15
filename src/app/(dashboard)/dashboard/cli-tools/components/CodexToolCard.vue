@@ -362,7 +362,7 @@ default_subagent_model = "${effectiveSubagentModel}"
           </Button>
           <!-- ponytail: Reset nyata DELETE /api/cli-tools/codex-settings (seam 501; error server ditampilkan). -->
           <Button variant="secondary" size="md" :disabled="restoring" @click="handleReset">
-            <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
+            <span class="material-symbols-outlined text-[14px] mr-1">settings_backup_restore</span>Reset
           </Button>
           <Button variant="ghost" size="md" @click="showManual = true">
             <span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config

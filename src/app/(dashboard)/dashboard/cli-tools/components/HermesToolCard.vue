@@ -437,7 +437,7 @@ const manualConfigs = computed(() => {
           </Button>
           <!-- ponytail: Reset nyata DELETE /api/cli-tools/hermes-settings?profile=...; error server ditampilkan. -->
           <Button variant="secondary" size="md" :disabled="!hermesStatus?.has9Router && !hermesStatus?.has9RouterStt" class="w-full sm:w-auto" @click="handleReset">
-            <span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset
+            <span class="material-symbols-outlined text-[14px] mr-1">settings_backup_restore</span>Reset
           </Button>
           <Button variant="ghost" size="md" class="w-full sm:w-auto" @click="showManual = true">
             <span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config

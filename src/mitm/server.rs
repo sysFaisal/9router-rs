@@ -134,7 +134,11 @@ impl rustls::server::ResolvesServerCert for SniCertResolver {
         &self,
         client_hello: rustls::server::ClientHello<'_>,
     ) -> Option<Arc<rustls::sign::CertifiedKey>> {
-        let name = client_hello.server_name()?;
+        // Health poll memakai https://127.0.0.1 (tanpa SNI domain):
+        // tanpa fallback resolver menolak handshake sebelum request
+        // sampai routed /_mitm_health. Leaf untuk 127.0.0.1 dipakai
+        // hanya untuk koneksi IP-literal itu.
+        let name = client_hello.server_name().unwrap_or("127.0.0.1");
         self.resolve_domain(name)
     }
 }

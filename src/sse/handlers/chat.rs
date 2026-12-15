@@ -345,19 +345,29 @@ pub async fn handle_single_model_chat(
                         let model_c = model.clone();
                         let conn_c = conn_id.clone();
                         let endpoint_c = endpoint.to_string();
-                        return record_response_usage(resp, move |usage| async move {
-                            crate::db::repos::usageRepo::track_pending_request(&model_c, &provider_c, &conn_c, false, false);
-                            save_usage_stats_entry(
-                                &db_usage,
-                                &provider_c,
-                                &model_c,
-                                usage.as_ref(),
-                                Some(&conn_c),
-                                None,
-                                Some(&endpoint_c),
-                            )
-                            .await;
-                        })
+                        let pending_guard = PendingStreamGuard {
+                            model: model.clone(),
+                            provider: provider.clone(),
+                            connection_id: conn_id.clone(),
+                            armed: true,
+                        };
+                        return record_response_usage(
+                            resp,
+                            move |usage| async move {
+                                crate::db::repos::usageRepo::track_pending_request(&model_c, &provider_c, &conn_c, false, false);
+                                save_usage_stats_entry(
+                                    &db_usage,
+                                    &provider_c,
+                                    &model_c,
+                                    usage.as_ref(),
+                                    Some(&conn_c),
+                                    None,
+                                    Some(&endpoint_c),
+                                )
+                                .await;
+                            },
+                            Some(pending_guard),
+                        )
                         .await;
                     }
                     crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
@@ -486,10 +496,46 @@ fn extract_stream_usage(text: &str) -> Option<Value> {
     found
 }
 
+/// Guard pending jalur stream: callback akhir `record_response_usage`
+/// membersihkan pending bila stream selesai normal; bila klien putus di
+/// tengah, body dibuang tanpa memanggil branch akhir unfold. Guard ini
+/// hanya membersihkan pending sinkron (usage tidak ditulis dari buffer
+/// yang belum lengkap) dan tanpa-op bila callback sudah berjalan.
+struct PendingStreamGuard {
+    model: String,
+    provider: String,
+    connection_id: String,
+    armed: bool,
+}
+
+impl PendingStreamGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingStreamGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            crate::db::repos::usageRepo::track_pending_request(
+                &self.model,
+                &self.provider,
+                &self.connection_id,
+                false,
+                false,
+            );
+        }
+    }
+}
+
 /// Setelah response sukses: JSON dibaca penuh lalu usage-nya disimpan;
 /// SSE ("text/event-stream") dibungkus stream tap yang menyimpan usage
 /// saat stream selesai, tanpa mengubah bytes yang diteruskan ke klien.
-async fn record_response_usage<F, Fut>(resp: Response, on_usage: F) -> Response
+async fn record_response_usage<F, Fut>(
+    resp: Response,
+    on_usage: F,
+    pending_guard: Option<PendingStreamGuard>,
+) -> Response
 where
     F: FnOnce(Option<Value>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = ()> + Send + 'static,
@@ -504,35 +550,34 @@ where
     if content_type.contains("text/event-stream") {
         let buf: Vec<u8> = Vec::new();
         let stream = axum::body::Body::into_data_stream(body);
-        let mut tapped = futures_util::stream::unfold((stream, buf, Some(on_usage)), |(mut s, mut buf, cb)| async move {
-            const TAP_CAP: usize = 1 << 20;
-            match futures_util::StreamExt::next(&mut s).await {
-                Some(Ok(chunk)) => {
-                    if buf.len() < TAP_CAP {
-                        let room = TAP_CAP - buf.len();
-                        buf.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        let mut tapped = futures_util::stream::unfold(
+            (stream, buf, Some(on_usage), pending_guard),
+            |(mut s, mut buf, cb, mut guard)| async move {
+                const TAP_CAP: usize = 1 << 20;
+                match futures_util::StreamExt::next(&mut s).await {
+                    Some(Ok(chunk)) => {
+                        if buf.len() < TAP_CAP {
+                            let room = TAP_CAP - buf.len();
+                            buf.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                        }
+                        Some((Ok::<_, axum::Error>(chunk), (s, buf, cb, guard)))
                     }
-                    Some((Ok::<_, axum::Error>(chunk), (s, buf, cb)))
+                    other => {
+                        if let Some(cb) = cb {
+                            if let Some(g) = guard.as_mut() {
+                                g.disarm();
+                            }
+                            let usage = extract_stream_usage(&String::from_utf8_lossy(&buf));
+                            cb(usage).await;
+                        }
+                        match other {
+                            Some(Err(e)) => Some((Err::<_, axum::Error>(e), (s, buf, None, guard))),
+                            _ => None,
+                        }
+                    }
                 }
-                other => {
-                    if let Some(cb) = cb {
-                        let usage = extract_stream_usage(&String::from_utf8_lossy(&buf));
-                        cb(usage).await;
-                    }
-                    match other {
-                        Some(Err(e)) => Some((Err::<_, axum::Error>(e), (s, buf, None))),
-                        _ => None,
-                    }
-                }
-            }
-        });
-        // ponytail: bila client disconnect sebelum stream selesai, unfold
-        // dibuang tanpa memanggil branch akhir di atas sehingga callback
-        // usage/pending tidak terpanggil. Axum Body::from_stream juga tidak
-        // memberi hook drop pada state unfold. Guard Drop eksplisit harus
-        // memegang kunci pending sinkron (track_pending_request tidak async)
-        // dan mengabaikan usage yang belum lengkap; upgrade bila pola stream
-        // tap diganti stream dengan Drop terstruktur.
+            },
+        );
         let _ = &mut tapped;
         return Response::from_parts(parts, axum::body::Body::from_stream(tapped));
     }
@@ -541,6 +586,9 @@ where
         Ok(b) => b,
         Err(_) => return Response::from_parts(parts, axum::body::Body::empty()),
     };
+    // Guard hanya dipakai jalur stream; jalur JSON selesai di sini dan
+    // callback tetap membersihkan pending persis seperti sebelumnya.
+    drop(pending_guard);
     if status.is_success() {
         if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
             let usage = extract_usage_from_response(Some(&v));
