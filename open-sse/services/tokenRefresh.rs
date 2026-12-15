@@ -1,17 +1,13 @@
 //! Port parsial 9router `open-sse/services/tokenRefresh.js` — HANYA fungsi
 //! yang dibutuhkan `VertexExecutor` slice ini (vertex + vertex-partner).
 //!
-//! Keputusan tokenRefresh slice ini (koordinator memilih a/b):
-//! - (a) DIAMBIL untuk `parseVertexSaJson`: parsing murni JSON, tanpa jaringan
-//!   maupun JOSE — dip port 1:1 di sini.
-//! - (b) PONMYTAIL FAIL-CLOSED untuk minting token:
-//!   - `refreshVertexToken` butuh JWT assertion RS256 (signing key PEM) —
-//!     signing baru dilarang dibuat di slice ini. Mengembalikan None; executor
-//!     menolak dengan error jelas persis asal bila token tak tersedia.
-//!   - `refreshGoogleToken` TIDAK butuh signing (form POST refresh_token ke
-//!     `https://oauth2.googleapis.com/token`) sehingga DIPORT PENUH untuk
-//!     jalur ADC di vertex: request form-urlencoded + parse JSON, kegagalan
-//!     apa pun -> None (asal: return null, executor melempar errornya sendiri).
+//! Cakupan file ini (worker token-refresh shared, lihat bawah):
+//! - `parseVertexSaJson`: parsing murni JSON, tanpa jaringan maupun JOSE — 1:1.
+//! - `refreshVertexToken`: JWT assertion RS256 (`jsonwebtoken` + `rsa`
+//!   PKCS8) + exchange jwt-bearer ke token endpoint, cache per
+//!   `client_email` (margin 5 menit) — 1:1, kunci privat tidak pernah
+//!   masuk log/error.
+//! - `refreshGoogleToken` (form POST, tanpa signing) — 1:1 untuk jalur ADC.
 //!
 //! Fungsi lain di file asal (refreshXaiToken, refreshClaudeOAuthToken, dst.)
 //! BELUM terport — milik worker Fase 5 token-refresh. Jangan pakai file ini
@@ -46,15 +42,125 @@ pub fn parse_vertex_sa_json(api_key: &str) -> Option<JsonValue> {
     Some(parsed)
 }
 
-/// `refreshVertexToken(saJson, log)` asal — BELUM terport (ponytail (b)):
-/// butuh JWT RS256 signing + exchange ke token endpoint. Selalu None di slice
-/// ini; `VertexExecutor` menolak SA JSON dengan error jelas mengikuti pola
-/// asal ("Vertex: failed to mint access token from Service Account JSON").
-/// Upgrade path: port setelah worker Fase 5 menyediakan signing RS256 +
-/// cache token per client_email, lalu sambungkan di sini.
-pub async fn refresh_vertex_token(_sa_json: &JsonValue) -> Option<(String, u64)> {
-    // ponytail: fail-closed — jangan implementasi signing baru di slice ini.
-    None
+/// Cache token Vertex per `client_email` (asal `vertexTokenCache` Map).
+static VERTEX_TOKEN_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, (String, u64)>>,
+> = std::sync::OnceLock::new();
+
+fn vertex_token_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, (String, u64)>> {
+    VERTEX_TOKEN_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn now_ms_rt() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// `refreshVertexToken(saJson, log)` asal — port penuh: cache per
+/// `client_email` (sisa > 5 menit), JWT RS256 assertion
+/// (`scope=cloud-platform`, iss=client_email, aud=token endpoint,
+/// iat..iat+3600), POST jwt-bearer, cache hasil. Kegagalan apa pun
+/// -> None (asal `return null` setelah log error tanpa key material;
+/// body error token endpoint tidak di-log di sini demi keamanan —
+/// deviasi sadar dari asal yang me-log body, dicatat di laporan).
+pub async fn refresh_vertex_token(sa_json: &JsonValue) -> Option<(String, u64)> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let client_email = sa_json.get("client_email").and_then(JsonValue::as_str)?;
+    let private_key_pem = sa_json.get("private_key").and_then(JsonValue::as_str)?;
+    if client_email.is_empty() || private_key_pem.is_empty() {
+        return None;
+    }
+    if let Ok(guard) = vertex_token_cache().lock() {
+        if let Some((token, expires_at)) = guard.get(client_email) {
+            if *expires_at > now_ms_rt() + 5 * 60 * 1000 {
+                return Some((token.clone(), *expires_at));
+            }
+        }
+    }
+    tracing::debug!(target: "TOKEN_REFRESH", "Vertex minting token for {client_email}");
+    // SA JSON menyimpan `\n` literal; asal `replace(/\\n/g, "\n")`.
+    let pem = private_key_pem.replace("\\n", "\n");
+    let key = match jsonwebtoken::EncodingKey::from_rsa_pem(pem.as_bytes()) {
+        Ok(k) => k,
+        Err(e) => {
+            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
+            return None;
+        }
+    };
+    let now_s = (now_ms_rt() / 1000) as i64;
+    let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
+    let claims = serde_json::json!({
+        "scope": "https://www.googleapis.com/auth/cloud-platform",
+        "iss": client_email,
+        "aud": GOOGLE_TOKEN_URL,
+        "iat": now_s,
+        "exp": now_s + 3600,
+    });
+    let jwt = match jsonwebtoken::encode(&header, &claims, &key) {
+        Ok(j) => j,
+        Err(e) => {
+            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
+            return None;
+        }
+    };
+    fn form_encode_rt(value: &str) -> String {
+        let mut out = String::with_capacity(value.len());
+        for byte in value.bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'*' => out.push(byte as char),
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        out
+    }
+    let body = format!(
+        "grant_type={}&assertion={}",
+        form_encode_rt("urn:ietf:params:oauth:grant-type:jwt-bearer"),
+        form_encode_rt(&jwt),
+    );
+    let response = match reqwest::Client::new()
+        .post(GOOGLE_TOKEN_URL)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(body)
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
+            return None;
+        }
+    };
+    if !response.status().is_success() {
+        tracing::error!(target: "TOKEN_REFRESH", "Vertex token mint failed with status {}", response.status());
+        return None;
+    }
+    let tokens: JsonValue = match response.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
+            return None;
+        }
+    };
+    let access_token = tokens.get("access_token").and_then(JsonValue::as_str)?;
+    if access_token.is_empty() {
+        return None;
+    }
+    let expires_in_ms = tokens
+        .get("expires_in")
+        .and_then(JsonValue::as_u64)
+        .unwrap_or(3600)
+        .saturating_mul(1000);
+    let expires_at = now_ms_rt() + expires_in_ms;
+    if let Ok(mut guard) = vertex_token_cache().lock() {
+        guard.insert(client_email.to_string(), (access_token.to_string(), expires_at));
+    }
+    tracing::info!(target: "TOKEN_REFRESH", "Vertex token minted for {client_email}");
+    let _ = URL_SAFE_NO_PAD;
+    Some((access_token.to_string(), expires_at))
 }
 
 /// `refreshGoogleToken(refreshToken, clientId, clientSecret, log)` asal —
