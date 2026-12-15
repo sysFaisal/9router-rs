@@ -1,9 +1,10 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/ZedAuthModal.js. Auto-import GET /api/oauth/zed/auto-import dan import sesi/manual callback POST /api/oauth/zed/import (keduanya terdaftar di proxy.rs.rs, callback manual diparse menjadi accessToken+userId lokal). Alur popup browser/polling tidak di-wire: tidak ada window.open/polling dari modal ini. Token hanya dikirim ke endpoint tersebut. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/ZedAuthModal.js — auto-import GET /api/oauth/zed/auto-import, browser flow GET start-proxy+authorize, popup, POST register-session, GET poll-status loop, manual POST exchange, IDE session POST import. Tokens only sent to backend endpoints, never logged/rendered. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
+import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -14,42 +15,39 @@ const props = defineProps({
 
 const emit = defineEmits(["close", "success", "update:isOpen"]);
 
-const phase = ref("browser");
+const phase = ref("booting");
 const ideSession = ref(null);
 const authData = ref(null);
 const callbackUrl = ref("");
 const error = ref(null);
 const busy = ref(false);
-const copied = ref(null);
+
+const { copied, copy } = useCopyToClipboard();
+
+let popupRef = null;
+let opened = false;
+let pollAborted = false;
+const flowRef = { proxyStarted: false, stopSent: false };
 
 const title = computed(() => `Connect ${props.providerInfo?.name || "Zed"}`);
 const showBrowserUi = computed(() => phase.value === "browser" || phase.value === "error" || phase.value === "ide-found");
 
-// ponytail: salin authUrl memakai clipboard navigator lokal; tidak ada jaringan tambahan.
-function copy(text, key) {
-  if (navigator?.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).catch(() => {});
+function stopOwnedProxy() {
+  if (flowRef.proxyStarted && !flowRef.stopSent) {
+    flowRef.stopSent = true;
+    fetch("/api/oauth/zed/stop-proxy", { credentials: "same-origin" }).catch(() => {});
   }
-  copied.value = key;
 }
 
-function handleClose() {
-  props.onClose?.();
-  emit("update:isOpen", false);
-  emit("close");
-}
-
-async function postZedImport(accessToken, userId, systemId) {
-  const body = { accessToken: String(accessToken).trim(), userId: String(userId).trim() };
-  if (systemId) body.systemId = String(systemId).trim();
-  const res = await fetch("/api/oauth/zed/import", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  return { res, data };
+function finishSuccess() {
+  phase.value = "success";
+  props.onSuccess?.();
+  emit("success");
+  setTimeout(() => {
+    props.onClose?.();
+    emit("update:isOpen", false);
+    emit("close");
+  }, 600);
 }
 
 async function importIdeSession(session) {
@@ -58,95 +56,250 @@ async function importIdeSession(session) {
   error.value = null;
   phase.value = "importing";
   try {
-    const { res, data } = await postZedImport(session.accessToken, session.userId, session.systemId);
-    if (!res.ok || data.success !== true) {
-      error.value = data.error || `Import failed (${res.status})`;
-      phase.value = "ide-found";
-      return;
-    }
-    phase.value = "success";
-    props.onSuccess?.(data.connection);
-    emit("success", data.connection);
-  } catch {
-    error.value = "Import failed";
+    const res = await fetch("/api/oauth/zed/import", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        accessToken: session.accessToken,
+        userId: session.userId,
+        ...(session.systemId ? { systemId: session.systemId } : {}),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Import failed");
+    stopOwnedProxy();
+    finishSuccess();
+  } catch (err) {
+    error.value = err.message || "Import failed";
     phase.value = "ide-found";
   } finally {
     busy.value = false;
   }
 }
 
-async function runAutoImport() {
-  phase.value = "booting";
+async function startBrowserFlow() {
   error.value = null;
+  authData.value = null;
+  callbackUrl.value = "";
+  flowRef.proxyStarted = false;
+  flowRef.stopSent = false;
+  pollAborted = false;
+
   try {
-    const res = await fetch("/api/oauth/zed/auto-import", { credentials: "same-origin" });
+    const startRes = await fetch("/api/oauth/zed/start-proxy", { credentials: "same-origin" });
+    const startData = await startRes.json().catch(() => ({}));
+    if (!startRes.ok || !startData.success || !startData.callbackUrl) {
+      throw new Error(startData.reason || startData.error || "Failed to start Zed callback server");
+    }
+    flowRef.proxyStarted = true;
+    flowRef.stopSent = false;
+    if (!props.isOpen) {
+      stopOwnedProxy();
+      return;
+    }
+
+    const authorizeUrl = new URL("/api/oauth/zed/authorize", window.location.origin);
+    authorizeUrl.searchParams.set("redirect_uri", startData.callbackUrl);
+    const authRes = await fetch(authorizeUrl, { credentials: "same-origin" });
+    const nextAuth = await authRes.json().catch(() => ({}));
+    if (!authRes.ok) {
+      stopOwnedProxy();
+      throw new Error(nextAuth.error || "Failed to start Zed authorization");
+    }
+    if (!props.isOpen) {
+      stopOwnedProxy();
+      return;
+    }
+
+    const regBody = { state: nextAuth.state };
+    if (nextAuth.codeVerifier) regBody.codeVerifier = nextAuth.codeVerifier;
+    if (nextAuth.systemId) regBody.systemId = nextAuth.systemId;
+    const regRes = await fetch("/api/oauth/zed/register-session", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(regBody),
+    });
+    let regData = null;
+    try {
+      regData = await regRes.json();
+    } catch {
+      regData = null;
+    }
+    if (!regRes.ok || regData?.success === false) {
+      stopOwnedProxy();
+      throw new Error(regData?.error || "Failed to register Zed login session");
+    }
+    if (!props.isOpen) return;
+
+    authData.value = nextAuth;
+    if (phase.value !== "ide-found" && phase.value !== "importing") phase.value = "browser";
+    popupRef = window.open(nextAuth.authUrl, "oauth_popup_zed", "width=600,height=700");
+  } catch (err) {
+    if (!props.isOpen) return;
+    error.value = err.message || "Failed to start Zed authorization";
+    if (phase.value !== "ide-found") phase.value = "browser";
+  }
+}
+
+// Open: detect IDE session (auto-import if found), always start browser flow as fallback.
+async function runBoot() {
+  phase.value = "booting";
+  ideSession.value = null;
+  authData.value = null;
+  callbackUrl.value = "";
+  error.value = null;
+  busy.value = false;
+  pollAborted = false;
+  flowRef.proxyStarted = false;
+  flowRef.stopSent = false;
+
+  const browserPromise = startBrowserFlow();
+
+  try {
+    const res = await fetch("/api/oauth/zed/auto-import", {
+      credentials: "same-origin",
+      signal: typeof AbortSignal !== "undefined" && AbortSignal.timeout ? AbortSignal.timeout(12000) : undefined,
+    });
     const data = await res.json().catch(() => ({}));
+    if (!props.isOpen) return;
+
     if (data.found && data.accessToken && data.userId) {
-      ideSession.value = data;
-      phase.value = "ide-found";
-    } else {
-      phase.value = "browser";
-      if (data.error) error.value = null;
+      const session = {
+        accessToken: data.accessToken,
+        userId: String(data.userId),
+        systemId: data.systemId || "",
+      };
+      ideSession.value = session;
+      await importIdeSession(session);
+      return;
     }
   } catch {
-    phase.value = "browser";
+    // Fall through to browser UI
   }
+
+  if (!props.isOpen) return;
+  await browserPromise;
+  if (props.isOpen && phase.value === "booting") phase.value = "browser";
 }
 
 watch(
   () => props.isOpen,
   (open) => {
-    if (open) runAutoImport();
+    if (!open) return;
+    if (opened) return;
+    opened = true;
+    runBoot();
   },
   { immediate: true },
 );
 
-function parseCallbackParams(raw) {
-  const text = String(raw || "").trim();
-  if (!text) return {};
-  let urlText = text;
-  if (!/^https?:\/\//i.test(urlText)) urlText = `http://localhost/${urlText.replace(/^\?/, "")}`;
-  try {
-    const url = new URL(urlText);
-    return {
-      accessToken: url.searchParams.get("access_token") || url.searchParams.get("accessToken") || "",
-      userId: url.searchParams.get("user_id") || url.searchParams.get("userId") || "",
-    };
-  } catch {
-    const out = {};
-    for (const m of text.matchAll(/[?&](access_token|accessToken|user_id|userId)=([^&#\s]+)/g)) {
-      out[m[1].startsWith("access") ? "accessToken" : "userId"] = decodeURIComponent(m[2]);
+// Cleanup on close
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) return;
+    opened = false;
+    pollAborted = true;
+    stopOwnedProxy();
+    flowRef.proxyStarted = false;
+    flowRef.stopSent = false;
+    if (popupRef && !popupRef.closed) {
+      try {
+        popupRef.close();
+      } catch {
+        // ignore
+      }
     }
-    return out;
-  }
-}
+  },
+);
 
-async function handleManualCallback() {
-  if (busy.value) return;
-  const { accessToken, userId } = parseCallbackParams(callbackUrl.value);
-  if (!accessToken || !userId) {
-    error.value = "Callback URL must contain access_token and user_id";
-    phase.value = "error";
-    return;
-  }
-  busy.value = true;
-  error.value = null;
-  try {
-    const { res, data } = await postZedImport(accessToken, userId);
-    if (!res.ok || data.success !== true) {
-      error.value = data.error || `Connect failed (${res.status})`;
+// Poll proxy until browser OAuth completes
+watch([authData, phase], (_sources, _prev, onCleanup) => {
+  if (!authData.value?.state) return;
+  if (phase.value === "importing" || phase.value === "success") return;
+
+  let cancelled = false;
+  let attempts = 0;
+  const MAX_ATTEMPTS = 200;
+
+  const tick = async () => {
+    if (cancelled || pollAborted || !props.isOpen) return;
+    attempts += 1;
+    try {
+      const res = await fetch(`/api/oauth/zed/poll-status?state=${encodeURIComponent(authData.value.state)}`, {
+        credentials: "same-origin",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (cancelled || pollAborted) return;
+      if (data.status === "done") {
+        pollAborted = true;
+        stopOwnedProxy();
+        finishSuccess();
+        return;
+      }
+      if (data.status === "error") {
+        pollAborted = true;
+        error.value = data.error || "Authentication failed";
+        phase.value = "error";
+        return;
+      }
+    } catch {
+      // keep polling
+    }
+    if (attempts >= MAX_ATTEMPTS) {
+      error.value = "Authentication timeout";
       phase.value = "error";
       return;
     }
-    phase.value = "success";
-    props.onSuccess?.(data.connection);
-    emit("success", data.connection);
-  } catch {
-    error.value = "Connect failed";
+    setTimeout(tick, 1500);
+  };
+
+  const timer = setTimeout(tick, 1500);
+  onCleanup(() => {
+    cancelled = true;
+    clearTimeout(timer);
+  });
+});
+
+async function handleManualCallback() {
+  const input = callbackUrl.value.trim();
+  if (!input || busy.value) return;
+  busy.value = true;
+  error.value = null;
+  try {
+    const res = await fetch("/api/oauth/zed/exchange", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code: input,
+        state: authData.value?.state,
+        ...(authData.value?.redirectUri ? { redirectUri: authData.value.redirectUri } : {}),
+        ...(authData.value?.codeVerifier ? { codeVerifier: authData.value.codeVerifier } : {}),
+        ...(authData.value?.systemId ? { systemId: authData.value.systemId } : {}),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Exchange failed");
+    pollAborted = true;
+    stopOwnedProxy();
+    finishSuccess();
+  } catch (err) {
+    error.value = err.message || "Exchange failed";
     phase.value = "error";
   } finally {
     busy.value = false;
   }
+}
+
+function handleClose() {
+  pollAborted = true;
+  stopOwnedProxy();
+  props.onClose?.();
+  emit("update:isOpen", false);
+  emit("close");
 }
 </script>
 
@@ -173,7 +326,7 @@ async function handleManualCallback() {
             </p>
           </div>
         </div>
-        <Button full-width :loading="busy" :disabled="busy" @click="importIdeSession(ideSession)">
+        <Button full-width :disabled="busy" @click="importIdeSession(ideSession)">
           {{ busy ? "Importing…" : "Import from Zed IDE" }}
         </Button>
       </div>
@@ -184,8 +337,10 @@ async function handleManualCallback() {
 
       <template v-if="showBrowserUi">
         <div class="flex items-center gap-2 px-3 py-2 border border-border rounded-lg bg-sidebar/50">
-          <span class="material-symbols-outlined text-base text-primary">info</span>
-          <span class="text-sm">Sign in to Zed in your browser, then paste the callback URL below.</span>
+          <span class="material-symbols-outlined text-base text-primary animate-spin">
+            progress_activity
+          </span>
+          <span class="text-sm">Waiting for popup authorization…</span>
         </div>
 
         <div class="flex items-center gap-3 my-1">
@@ -205,7 +360,6 @@ async function handleManualCallback() {
                 readonly
                 class-name="flex-1 font-mono text-xs"
               />
-              <!-- ponytail: Copy authUrl saja; authUrl kosong selama authorize belum dimuat sehingga tombol disabled sampai ada URL. -->
               <Button
                 variant="secondary"
                 :icon="copied === 'auth_url' ? 'check' : 'content_copy'"
@@ -235,7 +389,7 @@ async function handleManualCallback() {
         </div>
 
         <div class="flex gap-2">
-          <Button full-width :loading="busy" :disabled="busy" @click="handleManualCallback">
+          <Button full-width :disabled="busy || !callbackUrl.trim() || !authData" @click="handleManualCallback">
             {{ busy ? "Connecting…" : "Connect" }}
           </Button>
           <Button variant="ghost" full-width @click="handleClose">
