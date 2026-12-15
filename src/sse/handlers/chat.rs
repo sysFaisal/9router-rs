@@ -622,15 +622,51 @@ async fn handle_single_model_chat_ctx(
     let mut last_response: Option<Response> = None;
     let mut last_status: Option<StatusCode> = None;
     let mut last_error: Option<String> = None;
+    let mut last_headers: Option<std::collections::HashMap<String, String>> = None;
 
     loop {
-        let credentials = match get_provider_credentials(db, &provider, &exclude_ids, Some(&model), None).await {
+        let requested_model = crate::sse_services::auth::ProviderCredentialsOptions {
+            requested_model: Some(model.clone()),
+            ..Default::default()
+        };
+        let credentials = match crate::sse_services::auth::get_provider_credentials_with_options(db, &provider, &exclude_ids, Some(&model), &requested_model).await {
             Ok(c) => c,
             Err(e) => {
                 tracing::error!("[AUTH] getProviderCredentials failed: {e}");
                 return Ok(error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"));
             }
         };
+        if let Some(c) = &credentials {
+            if c.get("allRateLimited").and_then(Value::as_bool) == Some(true) {
+                let limited = |k: &str| c.get(k).filter(|v| !v.is_null()).cloned();
+                let error_msg = last_error
+                    .clone()
+                    .filter(|s| !s.is_empty())
+                    .or_else(|| limited("lastError").and_then(|v| v.as_str().map(str::to_string)))
+                    .unwrap_or_else(|| "Unavailable".to_string());
+                let retry_after = limited("retryAfter").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                let retry_after_human = limited("retryAfterHuman").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+                tracing::warn!("[CHAT] [{provider}/{model}] {error_msg} ({retry_after_human})");
+                let extra: Vec<(String, String)> = last_headers
+                    .iter()
+                    .flat_map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())))
+                    .collect();
+                let u = crate::open_sse_utils_error::unavailable_response(
+                    StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+                    &format!("[{provider}/{model}] {error_msg}"),
+                    &retry_after,
+                    &retry_after_human,
+                    if extra.is_empty() { None } else { Some(&extra[..]) },
+                );
+                let mut resp = (StatusCode::from_u16(u.status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE), Json(u.body)).into_response();
+                for (k, v) in &u.headers {
+                    if let (Ok(name), Ok(val)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v)) {
+                        resp.headers_mut().insert(name, val);
+                    }
+                }
+                return Ok(resp);
+            }
+        }
         let Some(credentials) = credentials else {
             if exclude_ids.is_empty() {
                 tracing::warn!("[AUTH] No active credentials for provider: {provider}");
@@ -746,6 +782,14 @@ async fn handle_single_model_chat_ctx(
                 // ponytail: respons upstream gagal dibaca penuh; jalur sukses
                 // tetap streaming tanpa buffer (record_response_usage).
                 let (parts, resp_body) = resp.into_parts();
+                {
+                    let hdrs: Vec<(String, String)> = parts
+                        .headers
+                        .iter()
+                        .filter_map(|(n, v)| v.to_str().ok().map(|s| (n.as_str().to_string(), s.to_string())))
+                        .collect();
+                    last_headers = Some(crate::open_sse_utils_upstream_headers::upstream_response_headers(Some(&hdrs)));
+                }
                 let bytes = axum::body::to_bytes(resp_body, usize::MAX).await.unwrap_or_default();
                 let text = String::from_utf8_lossy(&bytes).to_string();
                 let resets_at_ms = serde_json::from_slice::<Value>(&bytes)
