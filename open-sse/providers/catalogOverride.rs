@@ -6,21 +6,18 @@
 //! path adalah satu stat (~1µs) dan parse hanya rerun setelah sync.
 //!
 //! Struktur Rust mengikuti asal: `catalog_file()` menggantikan konstanta
-//! `CATALOG_FILE` (path absolut dihitung dari `DATA_DIR` sekali per
-//! panggilan melalui `crate::data_dir_cached()` — modul `src/lib/
-//! dataDir.rs` existing; bila modul itu belum ter-wire di crate root,
-//! seam `ponytail:` di bawah memakai `DATA_DIR` env / `~/.9router`
-//! fallback yang sama).
+//! `CATALOG_FILE` (path absolut dihitung dari `DATA_DIR` via
+//! `crate::stub_lib_dataDir::get_data_dir()` — kontrak 9road: default
+//! `~/.9road`, `DATA_DIR` menang; versi skema 3 bersama writer sync).
 //!
-//! ponytail SEAM (koordinator hoist): `install_catalog_source` menyerahkan
-//! reader ke `capabilities.js` asal. Di Rust `capabilities.rs`
-//! (`set_catalog_source`) saat ini stub yang selalu `false` (belum
-//! membaca lapisan katalog). Fungsi ini memanggil seam itu dengan flag
-//! `catalog-installed` agar niat terdaftar eksplisit; koordinator
-//! mengganti isi seam capabilities saat memasang lapisan katalog penuh.
-//! `src/lib/modelCatalog/sync.rs` (batch 4) menahan seam lokalnya sendiri
-//! untuk path/versi/invalidate sampai file ini terport — kini terport,
-//! koordinator dapat meng-hoist seam sync.rs ke sini.
+//! `install_catalog_source` memasang slot di `capabilities.rs`
+//! (`set_catalog_source(Some(..))`) persis `setCatalogSource(reader)`
+//! asal; `refine()` membaca file ini lewat slot itu. Writer
+//! (`src/lib/modelCatalog/sync.rs`) mengimpor path/versi/invalidate dari
+//! sini (satu sumber — seam lokal sync telah di-hoist).
+//! Deviasi vs JS asal yang disadari: `CATALOG_VERSION` 3 (writer Rust
+//! telah menulis "v":3 sejak port awal; file versi 2 lama dibangun ulang
+//! sync, bukan dibaca sebagai katalog provider-scoped).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -44,23 +41,15 @@ pub fn catalog_raw_file() -> PathBuf {
 }
 
 fn data_dir() -> PathBuf {
-    // ponytail SEAM: dipakai sampai `src/lib/dataDir.rs` terdaftar di
-    // crate root; kontraknya sama (DATA_DIR env / `~/.9router`).
-    match std::env::var("DATA_DIR") {
-        Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => {
-            let home = std::env::var("HOME").unwrap_or_default();
-            PathBuf::from(home).join(".9router")
-        }
-    }
+    crate::stub_lib_dataDir::get_data_dir()
 }
 
 /// Parsed catalog di memori (cerminan `{models, providers, prices}` asal).
 #[derive(Debug, Clone, Default)]
-struct Catalog {
-    models: Map<String, Value>,
-    providers: Map<String, Value>,
-    prices: Map<String, Value>,
+pub struct Catalog {
+    pub models: Map<String, Value>,
+    pub providers: Map<String, Value>,
+    pub prices: Map<String, Value>,
 }
 
 struct CatalogCache {
@@ -141,6 +130,18 @@ pub fn loaded_catalog() -> (Map<String, Value>, Map<String, Value>, Map<String, 
     (c.models, c.providers, c.prices)
 }
 
+/// `loaded_catalog_fn` — akses bucket katalog untuk `refine()` capabilities
+/// (models + providers; prices dibaca pemakai pricing).
+pub fn loaded_catalog_fn() -> Catalog {
+    load()
+}
+
+/// `base_id` untuk pemakai modul lain (capabilities refine) — publikasi
+/// satu-satunya definisi, mengikuti asal (satu fungsi baseId).
+pub fn base_id_pub(model: &str) -> String {
+    base_id(model)
+}
+
 /// `getCatalogModalities(provider, model)` asal: key provider+model
 /// (bukan model saja) — modalitas dicatat per gateway upstream.
 pub fn get_catalog_modalities(provider: Option<&str>, model: &str) -> Option<Value> {
@@ -177,10 +178,16 @@ pub fn invalidate_catalog() {
 }
 
 /// `installCatalogSource()` asal (async di JS karena dynamic import):
-/// serahkan reader ke capabilities. Di Rust sinkron; seam capabilities
-/// saat ini stub `false` (lihat header).
+/// serahkan reader ke capabilities — pasang slot katalog. Di Rust satu
+/// binary sehingga reader dibaca langsung oleh `refine()` saat slot aktif.
 pub fn install_catalog_source() -> bool {
     crate::providers_capabilities::set_catalog_source(Some("catalog-installed"))
+}
+
+/// `uninstallCatalogSource()` setara `setCatalogSource(null)` asal
+/// (dipakai sync saat detach sebelum collectEntries).
+pub fn uninstall_catalog_source() -> bool {
+    crate::providers_capabilities::set_catalog_source(None)
 }
 
 pub fn module_name() -> &'static str {
