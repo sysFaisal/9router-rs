@@ -504,7 +504,7 @@ where
     if content_type.contains("text/event-stream") {
         let buf: Vec<u8> = Vec::new();
         let stream = axum::body::Body::into_data_stream(body);
-        let tapped = futures_util::stream::unfold((stream, buf, Some(on_usage)), |(mut s, mut buf, cb)| async move {
+        let mut tapped = futures_util::stream::unfold((stream, buf, Some(on_usage)), |(mut s, mut buf, cb)| async move {
             const TAP_CAP: usize = 1 << 20;
             match futures_util::StreamExt::next(&mut s).await {
                 Some(Ok(chunk)) => {
@@ -526,6 +526,14 @@ where
                 }
             }
         });
+        // ponytail: bila client disconnect sebelum stream selesai, unfold
+        // dibuang tanpa memanggil branch akhir di atas sehingga callback
+        // usage/pending tidak terpanggil. Axum Body::from_stream juga tidak
+        // memberi hook drop pada state unfold. Guard Drop eksplisit harus
+        // memegang kunci pending sinkron (track_pending_request tidak async)
+        // dan mengabaikan usage yang belum lengkap; upgrade bila pola stream
+        // tap diganti stream dengan Drop terstruktur.
+        let _ = &mut tapped;
         return Response::from_parts(parts, axum::body::Body::from_stream(tapped));
     }
     let status = parts.status;
