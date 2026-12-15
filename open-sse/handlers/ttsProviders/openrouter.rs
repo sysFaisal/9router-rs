@@ -3,8 +3,7 @@
 //! ponytail:
 //! - `PROVIDER_MEDIA.openrouter.ttsConfig` & `TTS_MODELS_CONFIG.openrouter.voices`
 //!   dibaca dari registry crate-root (`crate::registry`) &
-//!   `open_sse_config_tts_models` (tanpa entry openrouter -> voices kosong,
-//!   fallback ke voice dari model string / options).
+//!   `open_sse_config_tts_models` (entry openrouter kini terport).
 //! - `success: true` streaming diteruskan sebagai [`TtsOutcome::Streaming`].
 
 #![allow(dead_code)]
@@ -38,8 +37,7 @@ pub fn tts_config() -> Option<(&'static str, &'static str, Vec<(String, String)>
     Some((base_url, default_model, extra))
 }
 
-/// Voice pertama dari `TTS_MODELS_CONFIG.openrouter.voices[modelId]` (JS port
-/// ttsModels.rs belum punya entry openrouter -> selalu None saat ini).
+/// Voice pertama dari `TTS_MODELS_CONFIG.openrouter.voices[modelId]`.
 pub fn first_voice_for_model(model_id: &str) -> Option<String> {
     let cfg = crate::open_sse_config_tts_models::TTS_MODELS_CONFIG
         .entries
