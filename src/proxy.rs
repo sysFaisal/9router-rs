@@ -445,6 +445,13 @@ async fn static_cache_headers(req: Request, next: Next) -> Response {
             axum::http::HeaderValue::from_static("public, max-age=31536000, immutable"),
         );
     }
+    // ponytail: ikon provider (/providers/*.png) statis bundled, isi tidak berubah antar deploy; tanpa header ini browser revalidate ~70 ikon tiap klik Providers. Upgrade path: hash di nama file bila ikon berubah tanpa deploy.
+    if path.starts_with("/providers/") {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("public, max-age=86400"),
+        );
+    }
     res
 }
 
