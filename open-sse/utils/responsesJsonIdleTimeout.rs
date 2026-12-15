@@ -1,10 +1,8 @@
 //! port dari 9router `open-sse/utils/responsesJsonIdleTimeout.js` — 1:1.
 //!
-//! ponytail: `RESPONSES_JSON_IDLE_TIMEOUT_MS` belum terport di
-//! `config/runtimeConfig.rs` (file itu hanya subset untuk executor
-//! opencode/antigravity); nilai default/env persis asal dipakai lokal di
-//! satu tempat mengikuti pola repo. Upgrade path: hoist ke runtimeConfig
-//! saat pemakai lain muncul.
+//! `RESPONSES_JSON_IDLE_TIMEOUT_MS` kini ter-hoist di
+//! `config/runtimeConfig.rs` (sumber tunggal `envMs`); fungsi lokal di
+//! bawah delegasi ke sana agar pemanggil lama tetap jalan.
 //! `reader.read()`/deadline-race asal dipetakan ke future generik +
 //! `tokio::time::timeout`; cancel saat timeout meniru `reader.cancel(error)`.
 
@@ -16,16 +14,7 @@ use std::future::Future;
 /// `RESPONSES_JSON_IDLE_TIMEOUT_MS` (runtimeConfig.js asal):
 /// `envMs("RESPONSES_JSON_IDLE_TIMEOUT_MS", 120 * 1000)`.
 pub fn responses_json_idle_timeout_ms() -> u64 {
-    match std::env::var("RESPONSES_JSON_IDLE_TIMEOUT_MS") {
-        Ok(raw) if !raw.is_empty() => raw
-            .trim()
-            .parse::<i64>()
-            .ok()
-            .filter(|n| *n > 0)
-            .map(|n| n as u64)
-            .unwrap_or(120 * 1000),
-        _ => 120 * 1000,
-    }
+    crate::open_sse_config_runtime_config::responses_json_idle_timeout_ms()
 }
 
 /// Error `ResponsesJsonIdleTimeoutError` asal.

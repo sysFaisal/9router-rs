@@ -1,11 +1,8 @@
-//! Port parsial dari 9router `open-sse/config/runtimeConfig.js` — hanya
-//! field `MEMORY_CONFIG` yang dipakai `executors/opencode.rs` asal
-//! (`sessionTtlMs`, `sessionCleanupIntervalMs`).
-//!
-//! ponytail: port seluruh runtimeConfig saat konsumen lain masuk; sampai
-//! saat itu konstanta lokal ini dipakai lewat deklarasi `#[path]` lokal di
-//! `executors/opencode.rs` (SATU tempat). Koordinator hoist ke
-//! deklarasi crate root di `src/main.rs` bila pemakai lain muncul.
+//! Port dari 9router `open-sse/config/runtimeConfig.js` (subset yang
+//! terpakai: `MEMORY_CONFIG`, `HTTP_STATUS`, `STREAM_FIRST_CHUNK_TIMEOUT_MS`,
+//! `RESPONSES_JSON_IDLE_TIMEOUT_MS`). Terdaftar sekali di crate root
+//! `src/main.rs` sebagai `open_sse_config_runtime_config`; konsumen import
+//! dari sana. Ponytail: field lain terport saat konsumennya masuk.
 
 #![allow(dead_code)]
 
@@ -51,6 +48,11 @@ fn env_ms(name: &str, def: u64) -> u64 {
 /// `STREAM_FIRST_CHUNK_TIMEOUT_MS` (runtimeConfig.js asal, env-or-default 200s).
 pub fn stream_first_chunk_timeout_ms() -> u64 {
     env_ms("STREAM_FIRST_CHUNK_TIMEOUT_MS", 200 * 1000)
+}
+
+/// `RESPONSES_JSON_IDLE_TIMEOUT_MS` (runtimeConfig.js asal, env-or-default 120s).
+pub fn responses_json_idle_timeout_ms() -> u64 {
+    env_ms("RESPONSES_JSON_IDLE_TIMEOUT_MS", 120 * 1000)
 }
 
 pub fn module_name() -> &'static str {

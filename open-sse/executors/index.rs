@@ -860,6 +860,17 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
             Executor::Fallback(e) => e.execute_json(req).await,
         }
     }
+
+    fn no_auth(&self) -> bool {
+        Executor::no_auth(self)
+    }
+
+    async fn refresh_credentials(
+        &self,
+        credentials: &serde_json::Value,
+    ) -> Option<serde_json::Value> {
+        Executor::refresh_credentials(self, credentials).await
+    }
 }
 
 /// Cache `DefaultExecutor` per provider (`defaultCache` di index.js asal).

@@ -41,9 +41,9 @@
 // ponytail (koordinator): deklarasi lokal SATU tempat untuk dependensi
 // yang belum terdaftar di `src/main.rs` — hoist ke deklarasi crate root
 // (`open_sse_providers_thinking_levels`, `open_sse_utils_reasoning_content_injector`,
-// `open_sse_utils_opencode_fingerprint`, `open_sse_services_opencode_tls_client`,
-// `open_sse_config_runtime_config`) saat koordinator menata; lalu ganti
-// path import di file ini.
+// `open_sse_utils_opencode_fingerprint`, `open_sse_services_opencode_tls_client`)
+// saat koordinator menata; lalu ganti path import di file ini.
+// `runtime_config` sudah ter-hoist ke crate root.
 pub use crate::open_sse_providers_thinking_levels as thinking_levels;
 
 #[path = "../utils/reasoningContentInjector.rs"]
@@ -55,8 +55,7 @@ pub mod opencode_fingerprint;
 #[path = "../services/opencodeTlsClient.rs"]
 pub mod opencode_tls_client;
 
-#[path = "../config/runtimeConfig.rs"]
-pub mod runtime_config;
+pub use crate::open_sse_config_runtime_config as runtime_config;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};

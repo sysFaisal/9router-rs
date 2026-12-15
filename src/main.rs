@@ -63,6 +63,8 @@ pub mod open_sse_config_ollama_models;
 pub mod open_sse_config_providers;
 #[path = "../open-sse/config/ttsModels.rs"]
 pub mod open_sse_config_tts_models;
+#[path = "../open-sse/config/runtimeConfig.rs"]
+pub mod open_sse_config_runtime_config;
 #[path = "../open-sse/transformer/responsesTransformer.rs"]
 pub mod open_sse_transformer_responses;
 #[path = "../open-sse/transformer/streamToJsonConverter.rs"]
@@ -205,6 +207,14 @@ pub mod open_sse_handlers_video_providers_openrouter;
 pub mod open_sse_handlers_video_providers_vertex;
 #[path = "../open-sse/handlers/responsesHandler.rs"]
 pub mod open_sse_handlers_responses_handler;
+#[path = "../open-sse/handlers/chatCore/streamingHandler.rs"]
+pub mod open_sse_handlers_chat_core_streaming_handler;
+#[path = "../open-sse/handlers/chatCore/requestDetail.rs"]
+pub mod open_sse_handlers_chat_core_request_detail;
+#[path = "../open-sse/handlers/chatCore/sseToJsonHandler.rs"]
+pub mod open_sse_handlers_chat_core_sse_to_json_handler;
+#[path = "../open-sse/handlers/chatCore/nonStreamingHandler.rs"]
+pub mod open_sse_handlers_chat_core_non_streaming_handler;
 #[path = "../open-sse/handlers/search/index.rs"]
 pub mod open_sse_handlers_search_index;
 #[path = "../open-sse/handlers/search/callers.rs"]

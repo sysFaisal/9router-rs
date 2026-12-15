@@ -14,17 +14,22 @@
 //! (fail-closed, jangan palsukan status berjalan).
 //! Catatan: `http` crate bukan dependency langsung root — dipakai
 //! lewat re-export `axum::http` (tipe sama dengan yang dipakai h2).
-//! SECURITY: upstream dial via hostname dengan resolver sistem
-//! (`tokio::net::lookup_host`);
-//! IP hasil resolve hanya dicek dan dibuang (dial tetap hostname,
-//! perilaku asal dipertahankan). `rejectUnauthorized:false` hanya untuk
-//! koneksi upstream tersebut (perilaku asal, dipertahankan).
-//! ponytail: belum ada DNS client eksplisit (mis. 8.8.8.8) untuk bypass
-//! `/etc/hosts`; tambah resolver eksplisit bila loop hosts perlu dihindari.
+//! SECURITY: upstream di-resolve eksplisit via DNS A ke 8.8.8.8
+//! (bypass `/etc/hosts`, seperti asal `resolveTargetIP` di
+//! `server.js`); koneksi dial ke IP hasil resolve dengan SNI/Host
+//! = effective host. IP hasil resolve dicek ke SSRF guard crate
+//! (`stub_shared_utils_ssrfGuard::is_blocked_ip`) — blokir → Err.
+//! Gagal resolve → Err (fail-closed, TANPA fallback resolver sistem,
+//! sama seperti asal: throw → request abort). `rejectUnauthorized:false`
+//! hanya untuk koneksi upstream tersebut (perilaku asal, dipertahankan).
+//! ponytail: satu attempt DNS, timeout 5s, tanpa retry (asal memakai
+//! `dns.Resolver.resolve4` yang retry internal); cache 5 menit seperti asal.
 
 use std::collections::HashMap;
-use std::sync::Arc;
-use std::time::Duration;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt as _;
 
@@ -333,21 +338,192 @@ pub fn decide_route(
     }
 }
 
-/// Resolve IP via resolver sistem (`tokio::net::lookup_host`); IP hanya
-/// untuk cek resolve — dial upstream tetap via hostname (perilaku asal).
-pub async fn resolve_target_ip(hostname: &str) -> Result<String, String> {
-    // ponytail: resolver sistem memakai /etc/hosts yang bisa loop;
-    // DNS client eksplisit (mis. 8.8.8.8) belum ada — upgrade path bila perlu.
-    let addr = format!("{hostname}:443");
-    let mut iter = tokio::net::lookup_host(&addr).await.map_err(|e| e.to_string())?;
-    match iter.next() {
-        Some(s) => Ok(s.ip().to_string()),
-        None => Err(format!("no address for {hostname}")),
+const DNS_SERVER_ADDR: &str = "8.8.8.8:53";
+const DNS_TIMEOUT: Duration = Duration::from_secs(5);
+const DNS_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+
+fn dns_cache() -> &'static Mutex<HashMap<String, (Ipv4Addr, Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (Ipv4Addr, Instant)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn random_dns_id() -> u16 {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(0x9E37_79B9, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u32)
+        .unwrap_or(0);
+    let mut mixed = nanos ^ std::process::id().wrapping_mul(0x85EB_CA6B) ^ n;
+    let mut rnd = [0u8; 2];
+    if getrandom::fill(&mut rnd).is_ok() {
+        mixed ^= u32::from(u16::from_be_bytes(rnd));
+    }
+    ((mixed >> 16) ^ mixed) as u16
+}
+
+/// Nama host untuk query/dial: tanpa port, tanpa kurung IPv6, tanpa titik akhir.
+fn normalize_dns_host(hostname: &str) -> &str {
+    let h = hostname.trim().trim_end_matches('.');
+    if let Some(rest) = h.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            return &rest[..end];
+        }
+    }
+    if h.matches(':').count() == 1 {
+        if let Some((host, _)) = h.split_once(':') {
+            return host;
+        }
+    }
+    h
+}
+
+/// Bangun query DNS A (ID acak, flag RD, QDCOUNT=1, QTYPE A, QCLASS IN).
+fn build_dns_query(hostname: &str, id: u16) -> Option<Vec<u8>> {
+    let host = hostname.trim_end_matches('.');
+    if host.is_empty() || !host.is_ascii() {
+        return None;
+    }
+    let mut qname = Vec::new();
+    for label in host.split('.') {
+        if label.is_empty() || label.len() > 63 {
+            return None;
+        }
+        qname.push(label.len() as u8);
+        qname.extend_from_slice(label.as_bytes());
+    }
+    qname.push(0);
+    if qname.len() > 255 {
+        return None;
+    }
+    let mut pkt = Vec::with_capacity(12 + qname.len() + 4);
+    pkt.extend_from_slice(&id.to_be_bytes());
+    pkt.extend_from_slice(&0x0100u16.to_be_bytes()); // RD
+    pkt.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // ANCOUNT
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // NSCOUNT
+    pkt.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT
+    pkt.extend_from_slice(&qname);
+    pkt.extend_from_slice(&1u16.to_be_bytes()); // QTYPE A
+    pkt.extend_from_slice(&1u16.to_be_bytes()); // QCLASS IN
+    Some(pkt)
+}
+
+/// Lewati nama DNS di `pos` (label atau pointer kompresi) → posisi setelahnya.
+fn dns_skip_name(pkt: &[u8], mut pos: usize) -> Option<usize> {
+    loop {
+        let len = *pkt.get(pos)? as usize;
+        if len == 0 {
+            return Some(pos + 1);
+        }
+        if len & 0xC0 == 0xC0 {
+            pkt.get(pos + 1)?; // pointer butuh byte kedua
+            return Some(pos + 2);
+        }
+        if len & 0xC0 != 0 {
+            return None;
+        }
+        pos += 1 + len;
+        if pos > pkt.len() {
+            return None;
+        }
     }
 }
 
-/// Passthrough HTTP/1.1 ke upstream via hostname (SNI = host); IP hasil
-/// resolve hanya dicek lalu dibuang (perilaku asal dipertahankan).
+/// Parse respons DNS: validasi ID, QR=1, RCODE=0; kembalikan A record pertama.
+fn parse_dns_a_response(pkt: &[u8], expected_id: u16) -> Option<Ipv4Addr> {
+    if pkt.len() < 12 {
+        return None;
+    }
+    if u16::from_be_bytes([pkt[0], pkt[1]]) != expected_id {
+        return None;
+    }
+    let flags = u16::from_be_bytes([pkt[2], pkt[3]]);
+    if flags & 0x8000 == 0 || flags & 0x000F != 0 {
+        return None; // QR harus 1, RCODE harus 0
+    }
+    let qd = u16::from_be_bytes([pkt[4], pkt[5]]) as usize;
+    let an = u16::from_be_bytes([pkt[6], pkt[7]]) as usize;
+    let mut pos = 12usize;
+    for _ in 0..qd {
+        pos = dns_skip_name(pkt, pos)?;
+        pos += 4;
+        if pos > pkt.len() {
+            return None;
+        }
+    }
+    for _ in 0..an {
+        pos = dns_skip_name(pkt, pos)?;
+        if pos + 10 > pkt.len() {
+            return None;
+        }
+        let rtype = u16::from_be_bytes([pkt[pos], pkt[pos + 1]]);
+        let rdlen = u16::from_be_bytes([pkt[pos + 8], pkt[pos + 9]]) as usize;
+        pos += 10;
+        if pos + rdlen > pkt.len() {
+            return None;
+        }
+        if rtype == 1 && rdlen == 4 {
+            return Some(Ipv4Addr::new(pkt[pos], pkt[pos + 1], pkt[pos + 2], pkt[pos + 3]));
+        }
+        pos += rdlen;
+    }
+    None
+}
+
+/// Padanan asal `resolveTargetIP`: DNS A eksplisit ke 8.8.8.8 (bypass
+/// `/etc/hosts`), cache 5 menit. IP literal dipakai langsung. `None` =
+/// gagal resolve (caller wajib gagalkan request, tanpa fallback sistem).
+pub async fn resolve_target_ip(hostname: &str) -> Option<Ipv4Addr> {
+    let host = normalize_dns_host(hostname);
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return Some(ip);
+    }
+    let cache_key = host.to_ascii_lowercase();
+    if let Ok(cache) = dns_cache().lock() {
+        if let Some(&(ip, ts)) = cache.get(&cache_key) {
+            if ts.elapsed() < DNS_CACHE_TTL {
+                return Some(ip);
+            }
+        }
+    }
+    // ponytail: satu attempt, timeout 5s, tanpa retry loop (asal
+    // `dns.Resolver.resolve4` melakukan retry internal sendiri).
+    let id = random_dns_id();
+    let query = build_dns_query(host, id)?;
+    let socket = tokio::net::UdpSocket::bind("0.0.0.0:0").await.ok()?;
+    socket.connect(DNS_SERVER_ADDR).await.ok()?;
+    socket.send(&query).await.ok()?;
+    // Terima hanya paket ber-ID cocok dari 8.8.8.8 (socket ter-connect);
+    // paket lain dibuang sampai timeout 5s — jawaban ber-ID cocok yang
+    // tak ter-parse (mis. NXDOMAIN) langsung final, tanpa menunggu.
+    let ip = tokio::time::timeout(DNS_TIMEOUT, async {
+        let mut buf = [0u8; 2048];
+        loop {
+            match socket.recv(&mut buf).await {
+                Ok(n) if n >= 2 && u16::from_be_bytes([buf[0], buf[1]]) == id => {
+                    break parse_dns_a_response(&buf[..n], id);
+                }
+                Ok(_) => continue,
+                Err(_) => break None,
+            }
+        }
+    })
+    .await
+    .ok()??;
+    if let Ok(mut cache) = dns_cache().lock() {
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(cache_key, (ip, Instant::now()));
+    }
+    Some(ip)
+}
+
+/// Passthrough HTTP/1.1 ke upstream: resolve eksplisit (8.8.8.8) lalu dial
+/// ke IP hasil resolve; SNI/Host tetap effective host (persis asal
+/// `passthroughHttps` + `negotiateAlpn` di jalur IP). Gagal resolve atau IP
+/// terblokir SSRF → Err (fail-closed, `handle_request` memetakan ke 502).
 /// Dipakai sebagai fallback bila ALPN bukan h2 (persis asal).
 pub async fn passthrough_https(
     method: &str,
@@ -356,14 +532,20 @@ pub async fn passthrough_https(
     target_host: &str,
     body_buffer: &[u8],
 ) -> Result<(u16, HashMap<String, String>, Vec<u8>), String> {
-    let ip = resolve_target_ip(target_host).await?;
     let is_chat_endpoint = url.contains(":generateContent") || url.contains(":streamGenerateContent");
     let effective_host = host_rewrite(target_host, is_chat_endpoint);
-    let _ = ip;
+    let dns_host = normalize_dns_host(&effective_host).to_string();
+    let ip = resolve_target_ip(&effective_host)
+        .await
+        .ok_or_else(|| format!("DNS resolve failed for {effective_host}"))?;
+    if crate::stub_shared_utils_ssrfGuard::is_blocked_ip(IpAddr::V4(ip)) {
+        return Err(format!("Blocked URL: {effective_host} resolves to an internal host"));
+    }
     let fwd_url = format!("https://{effective_host}{url}");
     let resp = reqwest::Client::builder()
         .timeout(Duration::from_secs(120))
         .danger_accept_invalid_certs(true)
+        .resolve(&dns_host, SocketAddr::new(IpAddr::V4(ip), LOCAL_PORT))
         .build()
         .map_err(|e| e.to_string())?
         .request(
@@ -379,6 +561,13 @@ pub async fn passthrough_https(
                 ) {
                     m.insert(n, val);
                 }
+            }
+            // Host = effective host (asal: `headersForForwarding.host = targetHost`).
+            if let (Ok(n), Ok(val)) = (
+                reqwest::header::HeaderName::from_bytes(b"host"),
+                reqwest::header::HeaderValue::from_str(&dns_host),
+            ) {
+                m.insert(n, val);
             }
             m
         })
@@ -821,5 +1010,24 @@ mod tests {
         handle_request("GET", "/_mitm_health", &headers(&[]), b"", &mut s).await;
         assert_eq!(s.status, 200);
         assert!(String::from_utf8_lossy(&s.body).contains("\"ok\":true"));
+    }
+
+    #[test]
+    fn dns_response_parses_first_a_record() {
+        // Respons kalengan: ID 0x1234, flags 0x8180 (QR+RD, RCODE 0),
+        // QD=1 AN=1, Q example.com A IN, answer C00C A IN TTL 300 → 93.184.216.34.
+        let pkt: &[u8] = &[
+            0x12, 0x34, 0x81, 0x80, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+            0x07, b'e', b'x', b'a', b'm', b'p', b'l', b'e', 0x03, b'c', b'o', b'm', 0x00,
+            0x00, 0x01, 0x00, 0x01,
+            0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x01, 0x2C, 0x00, 0x04,
+            93, 184, 216, 34,
+        ];
+        assert_eq!(
+            parse_dns_a_response(pkt, 0x1234),
+            Some("93.184.216.34".parse().unwrap())
+        );
+        assert_eq!(parse_dns_a_response(pkt, 0x9999), None); // ID mismatch
+        assert_eq!(parse_dns_a_response(&pkt[..20], 0x1234), None); // truncated
     }
 }
