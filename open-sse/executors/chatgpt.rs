@@ -400,12 +400,27 @@ impl ChatGptExecutor {
         Ok(result.response)
     }
 
-    /// `refreshCredentials(credentials)` — ponytail: delegasi ke
-    /// `refreshProviderCredentials` yang belum terport
-    /// (`open-sse/services/oauthCredentialManager.rs` masih stub).
-    /// Selalu `None` sampai service itu masuk.
-    pub async fn refresh_credentials(&self, _credentials: &JsonValue) -> Option<JsonValue> {
-        None
+    /// `refreshCredentials(credentials)` asal: delegasi ke
+    /// `refreshTokenByProvider("chatgpt", credentials)` lalu gabung hasil
+    /// (`merge_refreshed_credentials` manager). Tanpa refreshToken -> None
+    /// persis plafon asal di `getAccessToken`.
+    pub async fn refresh_credentials(&self, credentials: &JsonValue) -> Option<JsonValue> {
+        let refresh_token = credentials
+            .get("refreshToken")
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())?;
+        let _ = refresh_token;
+        let refreshed = crate::sse_services::token_refresh::refresh_token_by_provider(
+            "chatgpt",
+            credentials,
+        )
+        .await?;
+        crate::open_sse_services_oauth_credential_manager::merge_refreshed_credentials(
+            "chatgpt",
+            Some(credentials),
+            Some(&refreshed),
+            None,
+        )
     }
 }
 

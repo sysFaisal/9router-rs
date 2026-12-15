@@ -750,18 +750,36 @@ impl GrokCliExecutor {
             .ok_or_else(|| "provider grok-cli has no baseUrl in registry".to_string())
     }
 
-    /// `refreshCredentials(credentials, log, proxyOptions)` — ponytail:
-    /// delegasi ke `refreshProviderCredentials("grok-cli", ...)` yang
-    /// belum terport (`services/oauthCredentialManager.js` masih stub).
-    /// Selalu `None` — dan tanpa refreshToken pun asal mengembalikan null.
-    pub async fn refresh_credentials(&self, _credentials: &JsonValue) -> Option<JsonValue> {
-        None
+    /// `refreshCredentials(credentials, log, proxyOptions)` asal:
+    /// tanpa refreshToken -> null; selain itu delegasi
+    /// `refreshTokenByProvider("grok-cli", credentials)` (xAI device-code
+    /// token) lalu gabung hasil manager.
+    pub async fn refresh_credentials(&self, credentials: &JsonValue) -> Option<JsonValue> {
+        credentials
+            .get("refreshToken")
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())?;
+        let refreshed = crate::sse_services::token_refresh::refresh_token_by_provider(
+            "grok-cli",
+            credentials,
+        )
+        .await?;
+        crate::open_sse_services_oauth_credential_manager::merge_refreshed_credentials(
+            "grok-cli",
+            Some(credentials),
+            Some(&refreshed),
+            None,
+        )
     }
 
-    /// `needsRefresh(credentials)` — ponytail: `shouldRefreshCredentials`
-    /// belum terport; selalu `false` (sama seperti base).
-    pub fn needs_refresh(&self, _credentials: &JsonValue) -> bool {
-        false
+    /// `needsRefresh(credentials)` asal:
+    /// `shouldRefreshCredentials("grok-cli", credentials)`.
+    pub fn needs_refresh(&self, credentials: &JsonValue) -> bool {
+        crate::open_sse_services_oauth_credential_manager::should_refresh_credentials(
+            "grok-cli",
+            Some(credentials),
+            None,
+        )
     }
 
     /// `buildHeaders(credentials, stream = true)` — port 1:1: header base,
