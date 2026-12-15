@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Combos kini nyata via /api/combos; gagal fetch -> error apa adanya, daftar kosong. Picker model dari GET /v1/models nyata, caps dari respons models; Strategy/capacity-adapter state lokal mengikuti Leptos combos.rs. Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
+<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Combos nyata via /api/combos; picker memakai ModelSelectModal shared dengan grouping provider nyata dari /api/providers + /api/provider-nodes + /api/models/alias + /api/models/custom; caps dari GET /v1/models (field capabilities). Strategy/capacity-adapter state lokal mengikuti Leptos combos.rs. Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -12,6 +12,7 @@ import Select from "@/shared/components/Select.vue";
 import SmartPolicyModal from "@/shared/components/SmartPolicyModal.vue";
 import CapacityBadges from "@/shared/components/CapacityBadges.vue";
 import Loading from "@/shared/components/Loading.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import { cn } from "@/shared/utils/cn.js";
 
@@ -34,10 +35,14 @@ const STRATEGY_OPTIONS = [
   { value: "fusion", label: "Fusion — panel + judge" },
 ];
 
-// Caps + model picker kini dari GET /v1/models nyata (caps backend); tidak ada
-// daftar model/caps karangan. Diisi loadCatalogModels() di bawah saat mount.
+// Caps dari GET /v1/models nyata (field `capabilities`); tidak ada daftar caps
+// karangan. Diisi loadCatalogModels() di bawah saat mount.
 const capsByFull = ref({});
-const pickerModels = ref([]);
+// Data picker provider nyata: koneksi (/api/providers), alias, node kompatibel,
+// custom models. Semua dimuat saat mount; provider hanya muncul bila koneksinya aktif.
+const modelAliases = ref({});
+const providerNodes = ref([]);
+const customModels = ref([]);
 const DEFAULT_FALLBACK_MODEL_CATALOG = "";
 const DEFAULT_CAPS = { vision: false, pdf: false, audioInput: false, videoInput: false, imageOutput: false, audioOutput: false, search: false, tools: false, reasoning: false, contextWindow: 128000, maxOutput: 4096 };
 
@@ -120,12 +125,18 @@ const searchQuery = ref("");
 const presetLoading = ref(null);
 const { copied, copy } = useCopyToClipboard();
 
-// Model picker (lokal setara ModelSelectModal shared)
-const picker = ref({ open: false, title: "", context: null, search: "" });
-const filteredPickerModels = computed(() => {
-  const q = picker.value.search.trim().toLowerCase();
-  if (!q) return pickerModels.value;
-  return pickerModels.value.filter((m) => m.value.toLowerCase().includes(q));
+// Model picker memakai ModelSelectModal shared (grouping per provider).
+const picker = ref({ open: false, title: "", context: null });
+const pickerAddedValues = computed(() => {
+  const ctx = picker.value.context;
+  if (ctx === "judge" || ctx === "router") {
+    const combo = combos.value.find((c) => c.id === pickerComboId.value);
+    const v = combo ? (ctx === "judge" ? strategyOf(combo).judgeModel : strategyOf(combo).routerModel) || "" : "";
+    return v ? [v] : [];
+  }
+  if (typeof ctx === "string" && ctx.startsWith("cap:")) return capacityAdapter.value[ctx.slice(4)]?.models || [];
+  if (ctx === "form") return form.value.models;
+  return [];
 });
 
 // Smart policy modal (lokal setara SmartPolicyModal shared)
@@ -217,34 +228,48 @@ async function loadCombos() {
     combosLoading.value = false;
   }
 }
+async function readJson(url) {
+  const res = await fetch(url, { credentials: "same-origin" });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(typeof data?.error === "string" && data.error.trim() ? data.error : `HTTP ${res.status}`);
+  return data;
+}
 async function loadCatalogModels() {
-  try {
-    const res = await fetch("/v1/models", { credentials: "same-origin" });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
-    const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : null;
+  const [capsRes, provRes, aliasRes, nodesRes, customRes] = await Promise.allSettled([
+    readJson("/v1/models"),
+    readJson("/api/providers"),
+    readJson("/api/models/alias"),
+    readJson("/api/provider-nodes"),
+    readJson("/api/models/custom"),
+  ]);
+  // Caps dari /v1/models (field benar: `capabilities`, sebelumnya `caps` sehingga selalu kosong).
+  if (capsRes.status === "fulfilled") {
+    const items = Array.isArray(capsRes.value) ? capsRes.value : Array.isArray(capsRes.value?.data) ? capsRes.value.data : null;
     if (!items) throw new Error("Invalid models response");
-    const models = [];
     const caps = {};
-    const conns = new Map();
     for (const item of items) {
       const id = typeof item?.id === "string" ? item.id : "";
       if (!id) continue;
-      const ownedBy = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : id.split("/")[0];
-      const bare = id.includes("/") ? id.slice(id.indexOf("/") + 1) : id;
-      models.push({ value: id, label: bare });
-      if (item.caps && typeof item.caps === "object") caps[id] = item.caps;
-      if (ownedBy && !conns.has(ownedBy)) conns.set(ownedBy, { provider: ownedBy, isActive: true });
+      if (item.capabilities && typeof item.capabilities === "object") caps[id] = item.capabilities;
     }
-    pickerModels.value = models;
     capsByFull.value = caps;
-    activeProviders.value = [...conns.values()];
-  } catch (e) {
-    pickerModels.value = [];
-    capsByFull.value = {};
-    activeProviders.value = [];
-    pageError.value = pageError.value || apiErrorMessage(e);
-  }
+  } else pageError.value = pageError.value || apiErrorMessage(capsRes.reason);
+  // Koneksi aktif nyata dari /api/providers — tanpa ini picker grouping kosong.
+  if (provRes.status === "fulfilled") {
+    const conns = Array.isArray(provRes.value?.connections) ? provRes.value.connections.filter((c) => c && c.isActive !== false) : null;
+    if (!conns) throw new Error("Invalid providers response");
+    activeProviders.value = conns;
+  } else pageError.value = pageError.value || apiErrorMessage(provRes.reason);
+  if (aliasRes.status === "fulfilled") {
+    const a = aliasRes.value?.aliases;
+    modelAliases.value = a && typeof a === "object" && !Array.isArray(a) ? a : {};
+  } else pageError.value = pageError.value || apiErrorMessage(aliasRes.reason);
+  if (nodesRes.status === "fulfilled") {
+    providerNodes.value = Array.isArray(nodesRes.value?.nodes) ? nodesRes.value.nodes : [];
+  } else pageError.value = pageError.value || apiErrorMessage(nodesRes.reason);
+  if (customRes.status === "fulfilled") {
+    customModels.value = Array.isArray(customRes.value?.models) ? customRes.value.models : [];
+  } else pageError.value = pageError.value || apiErrorMessage(customRes.reason);
 }
 onMounted(() => {
   void loadCombos();
@@ -347,31 +372,9 @@ function openPicker(context) {
     capAudioInput: "Add Audio Model",
     form: "Add Model to Combo",
   };
-  picker.value = { open: true, title: titles[context] || "Select Model", context, search: "" };
-}
-function pickerAddedValues() {
-  const ctx = picker.value.context;
-  if (ctx === "judge") {
-    const combo = combos.value.find((c) => c.id === pickerComboId.value);
-    const judge = combo ? strategyOf(combo).judgeModel || "" : "";
-    return judge ? [judge] : [];
-  }
-  if (ctx === "router") {
-    const combo = combos.value.find((c) => c.id === pickerComboId.value);
-    const routerModel = combo ? strategyOf(combo).routerModel || "" : "";
-    return routerModel ? [routerModel] : [];
-  }
-  if (typeof ctx === "string" && ctx.startsWith("cap:")) {
-    const key = ctx.slice(4);
-    return capacityAdapter.value[key]?.models || [];
-  }
-  if (ctx === "form") return form.value.models;
-  return [];
+  picker.value = { open: true, title: titles[context] || "Select Model", context };
 }
 const pickerComboId = ref(null);
-function isPickerAdded(value) {
-  return pickerAddedValues().includes(value);
-}
 function onPickerSelect(model) {
   const ctx = picker.value.context;
   const value = model?.value;
@@ -408,6 +411,11 @@ function onPickerDeselect(model) {
     const entry = capacityAdapter.value[key] || emptyCapEntry();
     const next = entry.models.filter((m) => m !== value);
     capacityAdapter.value = { ...capacityAdapter.value, [key]: { ...entry, models: next.length === 0 ? [DEFAULT_FALLBACK_MODEL] : next } };
+    return;
+  }
+  if (ctx === "judge" || ctx === "router") {
+    const combo = combos.value.find((c) => c.id === pickerComboId.value);
+    if (combo) setStrategyPatch(combo.name, ctx === "judge" ? { judgeModel: "" } : { routerModel: "" });
     return;
   }
   if (ctx === "form") form.value.models = form.value.models.filter((m) => m !== value);
@@ -987,23 +995,22 @@ function capAddModel(key) {
       </div>
     </Modal>
 
-    <!-- ponytail: picker model memakai katalog GET /v1/models nyata (pickerModels) -->
-    <Modal :is-open="picker.open" :title="picker.title" size="lg" @close="picker.open = false">
-      <div class="flex flex-col gap-3">
-        <Input v-model="picker.search" placeholder="Search models…" icon="search" aria-label="Search models" />
-        <div class="flex flex-col gap-1 max-h-[50vh] overflow-y-auto">
-          <div v-for="model in filteredPickerModels" :key="model.value" class="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-black/[0.03] dark:hover:bg-white/[0.05]">
-            <span class="font-mono text-sm text-text-main truncate">{{ model.value }}</span>
-            <Button v-if="isPickerAdded(model.value)" size="sm" variant="secondary" @click="onPickerDeselect(model)">Remove</Button>
-            <Button v-else size="sm" variant="ghost" @click="onPickerSelect(model)">Add</Button>
-          </div>
-          <p v-if="filteredPickerModels.length === 0" class="text-sm text-text-muted text-center py-4">No models match your search.</p>
-        </div>
-        <div class="flex justify-end">
-          <Button variant="ghost" @click="picker.open = false">Close</Button>
-        </div>
-      </div>
-    </Modal>
+    <!-- Picker bersama: grouping per provider dari koneksi aktif nyata (/api/providers). -->
+    <ModelSelectModal
+      :is-open="picker.open"
+      :title="picker.title"
+      size="lg"
+      :close-on-select="false"
+      :active-providers="activeProviders"
+      :model-aliases="modelAliases"
+      :provider-nodes="providerNodes"
+      :custom-models="customModels"
+      :combos="[]"
+      :added-model-values="pickerAddedValues"
+      @select="onPickerSelect"
+      @deselect="onPickerDeselect"
+      @close="picker.open = false"
+    />
 
     <SmartPolicyModal :is-open="policyModal.open" :combo-name="policyModal.comboName || undefined" :current-policy="policyModal.selectedPolicy" :current-threshold="policyModal.threshold" @save="savePolicy" @close="policyModal.open = false" @update:is-open="(v) => (policyModal.open = v)" />
 
