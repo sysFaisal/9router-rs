@@ -713,7 +713,7 @@ where
 }
 
 // Kill cloudflared processes whose command line targets the given port (any host).
-// Boundary check ensures :20128 doesn't match :201280 or :202128.
+// Boundary check ensures :20228 doesn't match :202280 or :202128.
 fn kill_cloudflared_by_port(port: Option<u16>) {
     let port = match port {
         Some(p) if p != 0 => p,

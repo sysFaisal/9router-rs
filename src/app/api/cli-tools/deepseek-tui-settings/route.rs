@@ -94,16 +94,16 @@ mod tests {
     #[test]
     fn apply_writes_openai_provider() {
         let mut root = toml::Table::new();
-        apply(&mut root, "http://localhost:20128", "sk-test", "provider/model-id").unwrap();
+        apply(&mut root, "http://localhost:20228", "sk-test", "provider/model-id").unwrap();
         let s = toml::to_string(&toml::Value::Table(root.clone())).unwrap();
         assert!(s.contains("providers.openai"));
-        assert_eq!(root.get("providers").and_then(|p| p.get("openai")).and_then(|o| o.get("base_url")).and_then(|v| v.as_str()), Some("http://localhost:20128/v1"));
+        assert_eq!(root.get("providers").and_then(|p| p.get("openai")).and_then(|o| o.get("base_url")).and_then(|v| v.as_str()), Some("http://localhost:20228/v1"));
         let _ = s;
     }
     #[test]
     fn is_9router_base_url_narrow() {
-        assert!(is_9router_base_url("http://localhost:20128/v1"));
-        assert!(is_9router_base_url("http://127.0.0.1:20128/v1"));
+        assert!(is_9router_base_url("http://localhost:20228/v1"));
+        assert!(is_9router_base_url("http://127.0.0.1:20228/v1"));
         assert!(is_9router_base_url("https://example.com/9router/v1"));
         assert!(!is_9router_base_url("https://api.openai.com/v1"));
         assert!(!is_9router_base_url("http://localhost:9999/v1"));
@@ -111,7 +111,7 @@ mod tests {
     #[test]
     fn apply_rejects_non_table_parent_and_redacts() {
         let mut root: toml::Table = toml::from_str("providers = \"x\"\n").unwrap();
-        assert!(apply(&mut root, "http://localhost:20128", "sk-test", "m").unwrap_err().contains("bukan tabel"));
+        assert!(apply(&mut root, "http://localhost:20228", "sk-test", "m").unwrap_err().contains("bukan tabel"));
         let mut v = toml_parse("[providers.openai]\napi_key = \"SECRET_FIXTURE\"\n");
         redact_secrets(&mut v);
         assert!(!v.to_string().contains("SECRET_FIXTURE"));

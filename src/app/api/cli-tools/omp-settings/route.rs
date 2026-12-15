@@ -88,18 +88,18 @@ mod tests {
     #[test]
     fn apply_writes_providers_9router_yaml() {
         let mut root = yaml_serde::Mapping::new();
-        apply(&mut root, "http://localhost:20128", "sk-test").unwrap();
+        apply(&mut root, "http://localhost:20228", "sk-test").unwrap();
         let s = yaml_serde::to_string(&yaml_serde::Value::Mapping(root.clone())).unwrap();
         assert!(s.contains("9router"));
         assert!(s.contains("openai-completions"));
         let parsed: yaml_serde::Value = yaml_serde::from_str(&s).unwrap();
         let base = parsed.get("providers").and_then(|p| p.get("9router")).and_then(|x| x.get("baseUrl")).and_then(|v| v.as_str());
-        assert_eq!(base, Some("http://localhost:20128/v1"));
+        assert_eq!(base, Some("http://localhost:20228/v1"));
     }
     #[test]
     fn apply_rejects_non_mapping_parent() {
         let mut root = yaml_serde::Mapping::new();
         root.insert(yaml_serde::Value::String("providers".into()), yaml_serde::Value::String("x".into()));
-        assert!(apply(&mut root, "http://localhost:20128", "sk-test").unwrap_err().contains("bukan mapping"));
+        assert!(apply(&mut root, "http://localhost:20228", "sk-test").unwrap_err().contains("bukan mapping"));
     }
 }

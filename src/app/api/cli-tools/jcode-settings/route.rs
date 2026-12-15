@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn apply_writes_provider_9router() {
         let mut root = toml::Table::new();
-        apply(&mut root, "http://localhost:20128/v1", &["cc/claude-opus-4-7".to_string()]).unwrap();
+        apply(&mut root, "http://localhost:20228/v1", &["cc/claude-opus-4-7".to_string()]).unwrap();
         let s = toml::to_string(&toml::Value::Table(root.clone())).unwrap();
         assert!(s.contains("providers.9router"));
         assert!(s.contains("api_key_env"));
@@ -116,7 +116,7 @@ mod tests {
     #[test]
     fn apply_rejects_non_table_parent_and_redacts() {
         let mut root: toml::Table = toml::from_str("providers = \"x\"\n").unwrap();
-        assert!(apply(&mut root, "http://localhost:20128", &["m".to_string()]).unwrap_err().contains("bukan tabel"));
+        assert!(apply(&mut root, "http://localhost:20228", &["m".to_string()]).unwrap_err().contains("bukan tabel"));
         let mut v = toml_parse("[providers.9router]\napi_key = \"SECRET_FIXTURE\"\n");
         redact_secrets(&mut v);
         assert!(!v.to_string().contains("SECRET_FIXTURE"));

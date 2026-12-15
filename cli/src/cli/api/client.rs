@@ -2,7 +2,7 @@
 //! untuk 9road.
 //!
 //! Kontrak 9road yang berbeda dari upstream:
-//! - Port default 20228 (upstream 20128); OAuth redirect default
+//! - Port default project 20228 (upstream 20128); OAuth redirect default
 //!   `http://localhost:20228/callback` (codex tetap `http://localhost:1455/auth/callback`).
 //! - Data dir default `~/.9road` (Windows `%APPDATA%/9road`); env `DATA_DIR`
 //!   selalu menang. `~/.9router` tidak dibaca sebagai default.
@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-/// Port default server 9road (upstream 20128).
+/// Port default server 9road/project: 20228.
 pub const DEFAULT_PORT: u16 = 20228;
 pub const DEFAULT_HOST: &str = "localhost";
 pub const CLI_TOKEN_HEADER: &str = "x-9r-cli-token";

@@ -147,7 +147,7 @@ mod tests {
     fn apply_writes_main_and_subagent_models() {
         let mut root = toml::Table::new();
         let subs = json!({"explore": {"model": "cx/gpt-5-mini", "contextWindow": null}}).as_object().cloned().unwrap();
-        apply(&mut root, "http://localhost:20128", "sk-test", "cc/claude-sonnet-4-5", &subs).unwrap();
+        apply(&mut root, "http://localhost:20228", "sk-test", "cc/claude-sonnet-4-5", &subs).unwrap();
         let s = toml::to_string(&toml::Value::Table(root.clone())).unwrap();
         assert!(s.contains("model.9router"));
         assert!(s.contains("model.9router-explore"));
@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn apply_rejects_non_table_parent_and_redacts() {
         let mut root: toml::Table = toml::from_str("model = \"x\"\n").unwrap();
-        assert!(apply(&mut root, "http://localhost:20128", "sk-test", "m", &serde_json::Map::new()).unwrap_err().contains("field model bukan tabel"));
+        assert!(apply(&mut root, "http://localhost:20228", "sk-test", "m", &serde_json::Map::new()).unwrap_err().contains("field model bukan tabel"));
         let mut v = toml_parse("[model.9router]\napi_key = \"SECRET_FIXTURE\"\n");
         redact_secrets(&mut v);
         assert!(!v.to_string().contains("SECRET_FIXTURE"));

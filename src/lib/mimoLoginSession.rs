@@ -1454,7 +1454,7 @@ mod tests {
 
     #[test]
     fn rewrite_to_proxy_and_back() {
-        let origin = "http://localhost:20128";
+        let origin = "http://localhost:20228";
         let text = "go https://mimo-server-sgp.xiaomimimo.com/api/user/xiaomi/me end";
         let proxied = rewrite_mimo_bases(text, "toProxy", origin, None);
         assert!(proxied.contains("/__mimo_login/mimo/api/user/xiaomi/me"), "proxied={}", proxied);
@@ -1480,7 +1480,7 @@ mod tests {
     #[tokio::test]
     async fn run_takeover_without_identity_is_pending() {
         let mut sess = begin_session("sgp");
-        let (status, body) = run_takeover(&mut sess, "https://sts/x", "http://localhost:20128").await;
+        let (status, body) = run_takeover(&mut sess, "https://sts/x", "http://localhost:20228").await;
         assert_eq!(status, 200);
         let text = String::from_utf8_lossy(&body);
         assert!(text.contains("登录未完成"), "body={}", text);
@@ -1499,7 +1499,7 @@ mod tests {
                 path: "/".to_string(),
             },
         );
-        let (status, body) = run_takeover(&mut sess, "https://sts/x", "http://localhost:20128").await;
+        let (status, body) = run_takeover(&mut sess, "https://sts/x", "http://localhost:20228").await;
         assert_eq!(status, 200);
         let text = String::from_utf8_lossy(&body);
         assert!(text.contains("登录成功"), "body={}", text);
@@ -1531,7 +1531,7 @@ mod tests {
             body,
             "/pass/login",
             "https://account.xiaomi.com/pass/login",
-            "http://localhost:20128",
+            "http://localhost:20228",
         );
         assert_eq!(status, 200);
         let text = String::from_utf8_lossy(&out);
