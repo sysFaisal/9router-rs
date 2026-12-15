@@ -5,9 +5,9 @@
 //! Privat asal: `killMitmByPidFile`, `collectAppPids`, `getDataDir`,
 //! `resolveBundledUpdaterPath`, `ensureRuntimeUpdater`,
 //! `resolveRelaunchCommand` — fn privat dengan nama snake_case sama.
-//! `UPDATER_CONFIG` asal (`src/shared/constants/config.js`) ditranskripsikan
-//! sebagai konstanta lokal (nilai persis, sumber sama); modul config.rs
-//! 5-baris stub belum terport — satukan saat koordinator mengintegrasikannya.
+//! `UPDATER_CONFIG` asal (`src/shared/constants/config.js`) kini terport di
+//! `stub_shared_constants_config` — konstanta lokal di bawah adalah re-export
+//! tipis agar pemanggil lama tidak berubah.
 //! ponytail: seluruh modul ini memanipulasi proses OS (taskkill/kill -9,
 //! spawn updater). Port mempertahankan perintah & urutan persis; tidak ada
 //! penambahan guard baru. `process.exit(0)` asal sesudah spawn menjadi
@@ -19,18 +19,20 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-// UPDATER_CONFIG (config.js asal)
-pub const NPM_PACKAGE_NAME: &str = "9router";
-pub const EXIT_DELAY_MS: u64 = 500;
-pub const STATUS_PORT: u16 = 20129;
-pub const STATUS_LOG_TAIL_LINES: usize = 8;
-pub const INSTALL_RETRIES: u32 = 3;
-pub const INSTALL_RETRY_DELAY_MS: u64 = 5000;
-pub const LINGER_AFTER_DONE_MS: u64 = 30000;
-pub const WAIT_FOR_EXIT_MIN_MS: u64 = 5000;
-pub const WAIT_FOR_EXIT_MAX_MS: u64 = 20000;
-pub const WAIT_FOR_EXIT_CHECK_MS: u64 = 500;
-pub const APP_PORT: u16 = 20228;
+// UPDATER_CONFIG (config.js asal) — re-export dari modul kanoniknya
+// `stub_shared_constants_config` (appPort 20228 = port runtime 9road).
+pub use crate::stub_shared_constants_config::UPDATER_CONFIG;
+pub const NPM_PACKAGE_NAME: &str = UPDATER_CONFIG.npm_package_name;
+pub const EXIT_DELAY_MS: u64 = UPDATER_CONFIG.exit_delay_ms;
+pub const STATUS_PORT: u16 = UPDATER_CONFIG.status_port;
+pub const STATUS_LOG_TAIL_LINES: usize = UPDATER_CONFIG.status_log_tail_lines;
+pub const INSTALL_RETRIES: u32 = UPDATER_CONFIG.install_retries;
+pub const INSTALL_RETRY_DELAY_MS: u64 = UPDATER_CONFIG.install_retry_delay_ms;
+pub const LINGER_AFTER_DONE_MS: u64 = UPDATER_CONFIG.linger_after_done_ms;
+pub const WAIT_FOR_EXIT_MIN_MS: u64 = UPDATER_CONFIG.wait_for_exit_min_ms;
+pub const WAIT_FOR_EXIT_MAX_MS: u64 = UPDATER_CONFIG.wait_for_exit_max_ms;
+pub const WAIT_FOR_EXIT_CHECK_MS: u64 = UPDATER_CONFIG.wait_for_exit_check_ms;
+pub const APP_PORT: u16 = UPDATER_CONFIG.app_port;
 
 const KILL_TIMEOUT_MS: u64 = 5000;
 const PROCESS_WAIT_MS: u64 = 1500;
