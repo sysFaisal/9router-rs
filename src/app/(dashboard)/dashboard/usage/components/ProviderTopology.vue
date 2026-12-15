@@ -317,18 +317,22 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
         <!-- Router center node -->
         <foreignObject :x="layout.CX - ROUTER_W / 2" :y="layout.CY - ROUTER_H / 2" :width="ROUTER_W" :height="ROUTER_H">
           <div
-            :class="[
-              'flex h-full items-center justify-center rounded-[16px] border px-2',
-              layout.powering
-                ? 'topology-router-core border-primary bg-gradient-to-br from-primary/25 via-amber-400/20 to-cyan-400/25'
-                : 'border-border bg-surface',
-            ]"
-            :style="{ boxShadow: '0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)' }"
+            class="flex h-full items-center justify-center rounded-[16px] border border-border bg-surface px-2"
+            style="
+              background-color: var(--color-surface);
+              background-image: none;
+              opacity: 1;
+              box-shadow:
+                0 0 0 1px rgba(0, 0, 0, 0.35),
+                0 0 0 3px rgba(0, 0, 0, 0.25),
+                0 6px 18px rgba(0, 0, 0, 0.35),
+                0 1px 3px rgba(0, 0, 0, 0.4);
+            "
           >
-            <img src="/favicon.svg" alt="9Router" class="mr-2 h-6 w-6" :class="layout.powering ? 'topology-router-icon' : ''" loading="lazy" decoding="async" />
+            <img src="/favicon.svg" alt="9Router" class="mr-2 h-6 w-6" loading="lazy" decoding="async" />
             <span
               class="text-sm font-bold"
-              :class="layout.powering ? 'topology-router-label text-primary' : 'text-text-main'"
+              :class="layout.powering ? 'text-primary' : 'text-text-main'"
             >9Router</span>
             <span
               v-if="layout.activeCount > 0"
