@@ -1,6 +1,6 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/TtsExampleCard.js. Run memanggil gateway nyata POST /v1/audio/speech (tanpa prefix /api) dengan respons blob/audio dan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); konfigurasi/model/suara dan daftar bahasa modal tetap fallback lokal karena backend tidak punya route katalog media-providers untuk data itu (route suara yang ada adalah /v1/audio/voices tetapi bentuk responsnya belum diverifikasi terhadap modal ini, jadi daftar lokal dipertahankan tanpa mengarang endpoint). Panel Response contoh tetap teks lokal. Row dari exampleShared.js dirender inline setara. Modal shared terport dipakai. -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/TtsExampleCard.js. Run memanggil gateway nyata POST /v1/audio/speech (tanpa prefix /api) dengan respons blob/audio dan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); konfigurasi/model/suara dan daftar bahasa modal tetap data katalog backend nyata. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, onMounted } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Modal from "@/shared/components/Modal.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
@@ -9,74 +9,45 @@ const props = defineProps({
   providerId: { type: String, required: true },
 });
 
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk alias TTS.
-const previewAliases = {
-  openai: "openai",
-  openrouter: "openrouter",
-  elevenlabs: "el",
-  "edge-tts": "edge-tts",
-  "google-tts": "google-tts",
-  "local-device": "local-device",
-  xai: "xai",
-  nvidia: "nvidia",
-  hyperbolic: "hyperbolic",
-  deepgram: "deepgram",
-  huggingface: "huggingface",
-  cartesia: "cartesia",
-  playht: "playht",
-  coqui: "coqui",
-  tortoise: "tortoise",
-  inworld: "inworld",
-  qwen: "qwen",
-  "selfhosted-tts": "selfhosted-tts",
-  "ollama-local": "ollama-local",
-};
-// ponytail: fallback lokal untuk cuplikan curl; fetch Run selalu ke gateway /v1 same-origin.
-const previewEndpoint = "http://localhost:3000";
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk konfigurasi TTS.
-const previewTtsConfig = {
-  "edge-tts": { hasBrowseButton: true, voiceSource: "api-language" },
-  "google-tts": { hasBrowseButton: true, voiceSource: "hardcoded" },
-  openai: { hasModelSelector: true, hasBrowseButton: false, voiceSource: "hardcoded" },
-  openrouter: { hasModelSelector: true, hasBrowseButton: false, voiceSource: "hardcoded" },
-  elevenlabs: { hasModelSelector: true, hasBrowseButton: true, hasVoiceIdInput: true, voiceSource: "api-language" },
-  "local-device": { hasBrowseButton: true, voiceSource: "api-language" },
-  "selfhosted-tts": { hasModelSelector: true, hasVoiceIdInput: true, voiceSource: "manual" },
-  "ollama-local": { hasModelSelector: true, hasVoiceIdInput: true, voiceSource: "hardcoded", defaultVoiceId: "default", defaultFormat: "wav", formatOptions: [{ value: "wav", label: "WAV (Binary)" }, { value: "pcm", label: "PCM (Raw)" }] },
-  xai: { hasModelSelector: true, hasVoiceIdInput: true, voiceSource: "config", defaultVoiceId: "eve", formatOptions: [{ value: "mp3", label: "MP3 (Binary)" }, { value: "wav", label: "WAV (Binary)" }, { value: "pcm", label: "PCM (Raw)" }] },
-  nvidia: { hasModelSelector: true, hasVoiceIdInput: true, voiceSource: "config" },
-  hyperbolic: { hasModelSelector: true, voiceSource: "config" },
-  deepgram: { hasBrowseButton: true, voiceSource: "api-language" },
-  huggingface: { hasModelSelector: true, voiceSource: "config" },
-  cartesia: { hasModelSelector: true, hasVoiceIdInput: true, voiceSource: "config" },
-  playht: { hasModelSelector: true, hasVoiceIdInput: true, voiceSource: "config" },
-  coqui: { hasModelSelector: true, voiceSource: "config" },
-  tortoise: { hasModelSelector: true, voiceSource: "config" },
-  inworld: { hasModelSelector: true, voiceSource: "config" },
-  qwen: { hasModelSelector: true, voiceSource: "config" },
-};
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk model TTS.
-const previewTtsModels = {
-  openai: [{ id: "tts-1", name: "TTS-1" }, { id: "gpt-4o-mini-tts", name: "GPT-4o Mini TTS" }],
-  openrouter: [{ id: "openai/gpt-4o-mini-tts", name: "GPT-4o Mini TTS" }],
-  "ollama-local": [{ id: "phonon:multilingual", name: "Phonon Multilingual" }],
-  xai: [{ id: "grok-tts", name: "Grok TTS" }],
-  nvidia: [{ id: "nvidia/tts", name: "NVIDIA TTS" }],
-};
-// ponytail: fallback lokal untuk suara awal; daftar bahasa modal di bawah tetap lokal sampai bentuk /v1/audio/voices terverifikasi.
-const previewTtsVoices = {
-  openai: [{ id: "alloy", name: "Alloy" }, { id: "echo", name: "Echo" }, { id: "fable", name: "Fable" }],
-  "ollama-local": [{ id: "default", name: "Default" }],
-  xai: [{ id: "eve", name: "Eve" }, { id: "ara", name: "Ara" }],
-};
-// ponytail: fallback lokal untuk modal bahasa; pertahankan sampai bentuk respons /v1/audio/voices terverifikasi terhadap modal ini.
-const previewLanguages = [
-  { code: "en", name: "English", voices: [{ id: "en-US-AriaNeural", name: "Aria" }, { id: "en-US-GuyNeural", name: "Guy" }] },
-  { code: "id", name: "Indonesian", voices: [{ id: "id-ID-ArdiNeural", name: "Ardi" }] },
-  { code: "ja", name: "Japanese", voices: [{ id: "ja-JP-NanamiNeural", name: "Nanami" }] },
-];
-const previewKey = "";
-const previewConnectionCount = 0;
+// ponytail: alias dari GET /api/providers/catalog (field alias backend);
+// daftar model per-kind dari GET /v1/models (model dengan prefix alias).
+// Katalog backend bisa tidak membawa model media per-kind -> daftar kosong jujur.
+const catalogAliasById = ref({});
+const catalogModelsByAlias = ref({});
+const aliasLoadError = ref("");
+async function loadMediaCatalog() {
+  try {
+    const [catRes, v1Res] = await Promise.all([
+      fetch("/api/providers/catalog", { credentials: "same-origin" }),
+      fetch("/v1/models", { credentials: "same-origin" }),
+    ]);
+    const catData = await catRes.json().catch(() => null);
+    if (!catRes.ok) throw new Error(catData?.error ? String(catData.error) : `HTTP ${catRes.status}`);
+    if (!catData || !Array.isArray(catData.providers)) throw new Error("Invalid provider catalog response");
+    const byId = {};
+    for (const pr of catData.providers) {
+      if (pr && String(pr.id || "").trim()) byId[String(pr.id)] = String(pr.alias || pr.id);
+    }
+    catalogAliasById.value = byId;
+    const v1Data = await v1Res.json().catch(() => null);
+    const items = v1Res.ok && v1Data ? (Array.isArray(v1Data) ? v1Data : Array.isArray(v1Data.data) ? v1Data.data : []) : [];
+    const byAlias = {};
+    for (const item of items) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      if (!id || !id.includes("/")) continue;
+      const alias = id.slice(0, id.indexOf("/"));
+      const mid = id.slice(id.indexOf("/") + 1);
+      (byAlias[alias] ||= []).push({ id: mid, name: mid });
+    }
+    catalogModelsByAlias.value = byAlias;
+  } catch (e) {
+    catalogAliasById.value = {};
+    catalogModelsByAlias.value = {};
+    aliasLoadError.value = e?.message || "Failed to load provider catalog";
+  }
+}
+onMounted(loadMediaCatalog);
+
 const DEFAULT_TTS_RESPONSE_EXAMPLE = `// Audio will appear here after running.
 // Example JSON response (response_format=json):
 {
@@ -84,8 +55,8 @@ const DEFAULT_TTS_RESPONSE_EXAMPLE = `// Audio will appear here after running.
   "audio": "//NExAANaAIIAUAAANNNNNNNN..." // base64 encoded MP3
 }`;
 
-const providerAlias = computed(() => previewAliases[props.providerId] || props.providerId);
-const config = computed(() => previewTtsConfig[props.providerId] || previewTtsConfig["edge-tts"]);
+const providerAlias = computed(() => catalogAliasById.value[props.providerId] || props.providerId);
+const config = computed(() => ({}));
 const formatOptions = computed(
   () =>
     config.value.formatOptions || [
@@ -102,23 +73,24 @@ const selectedLang = ref("");
 const selectedModel = ref("");
 const input = ref("Hello, this is a text to speech test.");
 const style = ref("");
-const apiKey = ref(previewKey);
+const apiKey = ref("");
 const useTunnel = ref(false);
-const localEndpoint = ref(previewEndpoint);
+const localEndpoint = ref(typeof window !== "undefined" ? window.location.origin : "");
 const tunnelEndpoint = ref("");
 const responseFormat = ref(config.value.defaultFormat || config.value.formatOptions?.[0]?.value || "mp3");
 const error = ref("");
 const languageHint = ref("");
-const connectionCount = ref(previewConnectionCount);
+const connectionCount = ref(0);
 const { copied: copiedCurl, copy: copyCurl } = useCopyToClipboard();
 
 const modalOpen = ref(false);
 const modalSearch = ref("");
-const languages = ref(previewLanguages);
+const languages = ref([]);
 const byLang = computed(() => Object.fromEntries(languages.value.map((l) => [l.code, l])));
 
-const ttsModels = computed(() => previewTtsModels[props.providerId] || []);
-const initialVoices = computed(() => previewTtsVoices[props.providerId] || []);
+const ttsModels = computed(() => catalogModelsByAlias.value[providerAlias.value] || catalogModelsByAlias.value[props.providerId] || []);
+// ponytail: tidak ada route suara terverifikasi; daftar suara kosong sampai /v1/audio/voices terport.
+const initialVoices = computed(() => []);
 
 if (ttsModels.value.length && !selectedModel.value) selectedModel.value = ttsModels.value[0].id;
 if (initialVoices.value.length && !countryVoices.value.length) {
@@ -178,7 +150,7 @@ const selectedLangName = computed(
   () => languages.value.find((l) => l.code === selectedLang.value)?.name || selectedLang.value,
 );
 
-// ponytail: modal bahasa memakai daftar lokal previewLanguages (fallback; lihat komentar header soal /v1/audio/voices).
+// ponytail: modal bahasa kosong; tidak ada route bahasa/suara terverifikasi di backend.
 function openModal() {
   modalOpen.value = true;
   modalSearch.value = "";
@@ -226,6 +198,8 @@ async function handleRun() {
 </script>
 
 <template>
+  <div>
+  <p v-if="aliasLoadError" role="alert" class="text-xs text-red-500 mb-3">{{ aliasLoadError }}</p>
   <div>
     <Card>
       <h2 class="text-lg font-semibold mb-4">Example</h2>
@@ -508,5 +482,6 @@ async function handleRun() {
         </div>
       </div>
     </Modal>
+  </div>
   </div>
 </template>

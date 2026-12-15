@@ -1,4 +1,4 @@
-// ponytail: static preview; asal menjalankan scheduler ping kuota (timer + request ke provider) — semua aksi jaringan/timer menjadi no-op di mode statis. Hanya pemeriksaan pengaturan murni yang dipertahankan.
+// ponytail: no-op aman di runtime client; asal menjalankan scheduler ping kuota (timer + request ke provider) — semua aksi jaringan/timer menjadi no-op di runtime client. Hanya pemeriksaan pengaturan murni yang dipertahankan.
 import { QUOTA_AUTOPING_CONFIG } from "@/shared/constants/config.js";
 import { normalizePingSchedule } from "./quotaPingSchedule.js";
 

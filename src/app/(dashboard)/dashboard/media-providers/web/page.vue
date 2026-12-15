@@ -1,4 +1,4 @@
-<!-- ponytail: port dari 9router media-providers/web/page.js mengikuti Leptos media_providers.rs web_mode. Katalog provider tetap konstanta lokal setara (webSearch/webFetch + exa/firecrawl) karena backend tidak punya route katalog media-providers; statistik koneksi dari GET /api/connections nyata dengan fallback konstanta; toggle PUT /api/connections/{id} nyata per connection dengan rollback bila gagal; Create Combo nyata POST /api/combos (dedupe nama dari GET /api/combos). -->
+<!-- ponytail: port dari 9router media-providers/web/page.js. Katalog dari GET /api/providers/catalog (serviceKinds bila backend menyediakan); koneksi dari GET /api/connections nyata. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
@@ -8,13 +8,30 @@ import Card from "@/shared/components/Card.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 
-const previewProviders = [
-  { id: "openai", name: "OpenAI", color: "#10A37F", textIcon: "OA", serviceKinds: ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"] },
-  { id: "gemini", name: "Gemini", color: "#4285F4", textIcon: "GE", serviceKinds: ["llm", "embedding", "image", "imageToText", "webSearch", "tts", "stt"] },
-  { id: "exa", name: "Exa", color: "#2563EB", textIcon: "EX", serviceKinds: ["webSearch"] },
-  { id: "firecrawl", name: "Firecrawl", color: "#F59E0B", textIcon: "FC", serviceKinds: ["webFetch"] },
-  { id: "xai", name: "xAI (Grok)", color: "#1DA1F2", textIcon: "XA", serviceKinds: ["llm", "imageToText", "webSearch", "image", "video", "stt", "tts"] },
-];
+const catalogProviders = ref([]);
+const catalogLoading = ref(true);
+const catalogError = ref("");
+async function loadCatalog() {
+  catalogLoading.value = true;
+  catalogError.value = "";
+  try {
+    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+    catalogProviders.value = data.providers.filter((r) => r && String(r.id || "").trim());
+  } catch (e) {
+    catalogProviders.value = [];
+    catalogError.value = e?.message || "Failed to load providers";
+  } finally {
+    catalogLoading.value = false;
+  }
+}
+// ponytail: serviceKinds adalah field katalog backend (W3 memperkaya
+// /api/providers/catalog); selama backend belum menyediakannya, daftar
+// kosong jujur — tidak ada konstanta provider karangan di sini.
+const searchProviders = computed(() => catalogProviders.value.filter((p) => (p.serviceKinds || []).includes("webSearch") || p.id === "exa"));
+const fetchProviders = computed(() => catalogProviders.value.filter((p) => (p.serviceKinds || []).includes("webFetch") || p.id === "firecrawl"));
 
 const router = useRouter();
 const createBusy = ref("");
@@ -30,9 +47,6 @@ function isNonEmptyValue(v) {
   if (typeof v === "object") return Object.keys(v).length > 0;
   return true;
 }
-
-const searchProviders = computed(() => previewProviders.filter((p) => p.serviceKinds.includes("webSearch") || p.id === "exa"));
-const fetchProviders = computed(() => previewProviders.filter((p) => p.serviceKinds.includes("webFetch") || p.id === "firecrawl"));
 
 function statsFor(providerId) {
   const api = connMap.value.get(providerId) || [];
@@ -67,9 +81,12 @@ async function loadConnections() {
       map.get(provider).push({ id, status, active: v.isActive !== false });
     }
     connMap.value = map;
-  } catch { /* ponytail: konstanta lokal tetap */ }
+  } catch (e) {
+    connMap.value = new Map();
+    catalogError.value = catalogError.value || (e?.message || "Failed to load connections");
+  }
 }
-onMounted(loadConnections);
+onMounted(() => { loadCatalog(); loadConnections(); });
 
 // ponytail: toggle kini PUT nyata per connection bila data dari API dengan rollback (Leptos).
 async function handleToggle(provider, newActive) {
@@ -122,6 +139,8 @@ async function handleCreateCombo(kind) {
 <template>
   <div class="p-8 space-y-8">
     <p v-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
+    <p v-if="catalogLoading" class="rounded-lg border border-border px-3 py-2 text-sm text-text-muted">Loading providers...</p>
+    <p v-else-if="catalogError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ catalogError }}</p>
     <div class="flex flex-col gap-8">
       <div class="mb-8">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between mb-3">

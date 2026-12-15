@@ -144,7 +144,7 @@ export function getNextPingSlot(schedule, nowMs = Date.now()) {
   return getScheduleSlots(schedule, nowMs).find((slot) => slot.at > nowMs) || null;
 }
 
-// "09:30 → 14:30 → 19:30" preview for the UI; window end of the last slot included by caller.
+// "09:30 → 14:30 → 19:30" schedule text for the UI; window end of the last slot included by caller.
 export function getScheduleSlotLabels(schedule) {
   const normalized = normalizePingSchedule(schedule);
   if (!normalized) return [];

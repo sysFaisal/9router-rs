@@ -12,51 +12,17 @@ import ApiKeySelect from "./ApiKeySelect.vue";
 import { matchKnownEndpoint } from "./cliEndpointMatch.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewClaudeStatus = {
-  installed: true,
-  has9Router: true,
-  hasBackup: true,
-  exaMcpEnabled: false,
-  settings: {
-    env: {
-      ANTHROPIC_BASE_URL: "http://127.0.0.1:20128/v1",
-      ANTHROPIC_AUTH_TOKEN: "sk_9router",
-      ANTHROPIC_DEFAULT_FABLE_MODEL: "cc/claude-fable-5",
-      ANTHROPIC_DEFAULT_OPUS_MODEL: "cc/claude-opus-5",
-      ANTHROPIC_DEFAULT_SONNET_MODEL: "cc/claude-sonnet-5",
-      ANTHROPIC_DEFAULT_HAIKU_MODEL: "cc/claude-haiku-4-5-20251001",
-    },
-  },
-};
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewCloudUrl = "";
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
 
-const CONTEXT_OPTIONS = [
-  { label: "Default", value: "" },
-  { label: "200K", value: "198000" },
-  { label: "300K", value: "298000" },
-  { label: "500K", value: "498000" },
-  { label: "700K", value: "698000" },
-];
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const catalogProviders = computed(() => props.catalogProviders || []);
+const catalogModels = computed(() => props.catalogModels || []);
+const catalogApiKeys = [];
+const emptyClaudeStatus = { installed: false, has9Router: false, hasBackup: false, exaMcpEnabled: false };
+const emptyCloudUrl = "";
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
@@ -73,6 +39,8 @@ const props = defineProps({
   tailscaleEnabled: { type: Boolean, default: false },
   tailscaleUrl: { type: String, default: "" },
   modelMappings: { type: Object, default: () => ({}) },
+  catalogProviders: { type: Array, default: () => [] },
+  catalogModels: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(["toggle", "modelMappingChange"]);
@@ -84,7 +52,7 @@ const selectedApiKey = ref("");
 const customBaseUrl = ref("");
 const showInstallGuide = ref(false);
 const checkingClaude = ref(false);
-const claudeStatus = computed(() => liveStatus.value || props.initialStatus || previewClaudeStatus);
+const claudeStatus = computed(() => liveStatus.value || props.initialStatus || emptyClaudeStatus);
 
 const message = ref(null);
 const applying = ref(false);
@@ -97,7 +65,7 @@ async function checkStatus() {
       const data = await res.json().catch(() => null);
       if (data) { liveStatus.value = data; exaMcpEnabled.value = !!data.exaMcpEnabled; }
     }
-  } catch { /* preview lokal */ }
+  } catch { /* kosong sampai status nyata termuat */ }
 }
 onMounted(checkStatus);
 watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
@@ -132,7 +100,7 @@ const ccFilterNaming = ref(false);
 const exaMcpEnabled = ref(false);
 const autoCompactWindow = ref("");
 const oneMContext = ref(false);
-// ponytail: static preview; salinan defaultModels Claude berasal dari CLI_TOOLS, mapping awal dari previewClaudeStatus (asal: env settings.json).
+// ponytail: static kosong; salinan defaultModels Claude berasal dari CLI_TOOLS, mapping awal dari emptyClaudeStatus (asal: env settings.json).
 const localMappings = ref({});
 
 const { copy } = useCopyToClipboard();
@@ -153,21 +121,21 @@ function seedFromStatus() {
 }
 seedFromStatus();
 if (!selectedApiKey.value) {
-  selectedApiKey.value = props.apiKeys?.[0]?.key ?? previewApiKeys[0].key;
+  selectedApiKey.value = props.apiKeys?.[0]?.key ?? catalogApiKeys[0]?.key;
 }
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
 const keyToUse = computed(() =>
-  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "sk_9router" : "<API_KEY_FROM_DASHBOARD>",
+  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : "<API_KEY_FROM_DASHBOARD>",
 );
 const effectiveBaseUrl = computed(() => {
   const url = (customBaseUrl.value || `${props.baseUrl}/v1`).replace(/\/+$/, "");
   return url.endsWith("/v1") ? url : `${url}/v1`;
 });
 const displayBaseUrl = computed(() => `${effectiveBaseUrl.value}`);
-const catalogModelCount = computed(() => previewModels.length);
+const catalogModelCount = computed(() => catalogModels.value.length);
 const currentBaseUrl = computed(() => claudeStatus.value?.settings?.env?.ANTHROPIC_BASE_URL || "");
-const effectiveCloudUrl = computed(() => props.cloudUrl || previewCloudUrl);
+const effectiveCloudUrl = computed(() => props.cloudUrl || "");
 const configStatus = computed(() => {
   if (!claudeStatus.value?.installed) return null;
   const url = claudeStatus.value?.settings?.env?.ANTHROPIC_BASE_URL;
@@ -181,12 +149,12 @@ const configStatus = computed(() => {
     : "other";
 });
 const hasProvidersForPicker = computed(
-  () => props.hasActiveProviders || (props.activeProviders?.length > 0) || previewModels.length > 0,
+  () => props.hasActiveProviders || (props.activeProviders?.length > 0) || catalogModels.value.length > 0,
 );
 const modelGroups = computed(() =>
-  previewProviders.map((provider) => ({
+  catalogProviders.value.map((provider) => ({
     ...provider,
-    models: previewModels.filter((model) => model.provider === provider.provider),
+    models: catalogModels.value.filter((model) => model.provider === provider.provider),
   })),
 );
 
@@ -222,7 +190,7 @@ function openModelPicker(alias) {
   currentEditingAlias.value = alias;
   modelModalOpen.value = true;
 }
-function pickPreviewModel(model) {
+function pickkosongModel(model) {
   if (currentEditingAlias.value) setMapping(currentEditingAlias.value, model.value);
   modelModalOpen.value = false;
 }
@@ -383,7 +351,7 @@ const manualConfigs = computed(() => {
 
   <ManualConfigModal :is-open="showManual" title="Claude CLI - Manual Configuration" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelModalOpen" :title="`Select model for ${currentEditingAlias}`" size="lg" @close="modelModalOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
@@ -397,7 +365,7 @@ const manualConfigs = computed(() => {
             :key="m.value"
             type="button"
             :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${getMapping(currentEditingAlias) === m.value ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-            @click="pickPreviewModel(m)"
+            @click="pickkosongModel(m)"
           >
             <span class="flex items-center gap-1">
               <span v-if="getMapping(currentEditingAlias) === m.value" class="material-symbols-outlined text-[12px]">check</span>
@@ -409,7 +377,7 @@ const manualConfigs = computed(() => {
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 </template>

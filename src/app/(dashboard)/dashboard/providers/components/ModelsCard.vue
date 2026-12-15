@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/ModelsCard.js (+ ModelRow/AddCustomModelModal inline asal di file ini). Fetch alias/custom, test (POST /api/models/test), add/delete custom (POST/DELETE /api/models/custom) kini nyata — gagal fetch -> preview lokal; copy lokal dipertahankan. ModelRow inline asal dirender lokal setara di file ini; ModelRow.vue [id] adalah port ModelRow.js store yang berbeda (onDisable/caps/thinkingSuffix). -->
+<!-- ponytail: port 1:1 dari 9router providers/components/ModelsCard.js (+ ModelRow/AddCustomModelModal inline asal di file ini). Fetch alias/custom, test (POST /api/models/test), add/delete custom (POST/DELETE /api/models/custom) kini nyata — gagal fetch -> error apa adanya; copy lokal dipertahankan. ModelRow inline asal dirender lokal setara di file ini; ModelRow.vue [id] adalah port ModelRow.js store yang berbeda (onDisable/caps/thinkingSuffix). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
@@ -6,45 +6,9 @@ import Card from "@/shared/components/Card.vue";
 import Modal from "@/shared/components/Modal.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModelsByProvider = {
-  claude: [
-    { id: "claude-sonnet-4-5", name: "Claude Sonnet 4.5" },
-    { id: "claude-opus-4-5", name: "Claude Opus 4.5" },
-    { id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
-  ],
-  codex: [
-    { id: "gpt-5", name: "GPT-5" },
-    { id: "gpt-5-mini", name: "GPT-5 Mini" },
-  ],
-  gemini: [
-    { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro" },
-    { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash" },
-  ],
-  anthropic: [
-    { id: "claude-sonnet-4-20250514", name: "Claude Sonnet 4" },
-    { id: "claude-3-5-sonnet-20241022", name: "Claude 3.5 Sonnet" },
-  ],
-  openai: [
-    { id: "gpt-4o", name: "GPT-4o" },
-    { id: "gpt-4o-mini", name: "GPT-4o Mini" },
-  ],
-  tts: [
-    { id: "tts-1", name: "TTS-1", kind: "tts" },
-    { id: "tts-1-hd", name: "TTS-1 HD", kind: "tts" },
-  ],
-  embedding: [
-    { id: "text-embedding-3-small", name: "Text Embedding 3 Small", kind: "embedding" },
-  ],
-};
-const previewAliasByProvider = {
-  claude: "cc",
-  codex: "cx",
-  gemini: "gm",
-  anthropic: "anthropic",
-  openai: "openai",
-};
-
+// Built-in models dari GET /api/models nyata (loadBuiltInModels di bawah); alias dari katalog backend.
+const catalogModelsByProvider = ref({});
+const catalogAliasByProvider = ref({});
 const props = defineProps({
   providerId: { type: String, required: true },
   kindFilter: { type: String, default: undefined },
@@ -53,18 +17,6 @@ const props = defineProps({
 
 const { copied, copy } = useCopyToClipboard();
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewCustomModels = ref([
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "cc", type: "llm" },
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "cx", type: "llm" },
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "gm", type: "llm" },
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "anthropic", type: "llm" },
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "openai", type: "llm" },
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "tts", type: "tts" },
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "embedding", type: "embedding" },
-  { id: "my-custom-model", name: "My Custom Model", providerAlias: "stt", type: "stt" },
-]);
-
 const modelTestResults = ref({});
 const testingModelId = ref(null);
 const testError = ref("");
@@ -72,7 +24,7 @@ const showAddCustomModel = ref(false);
 const customModelId = ref("");
 
 const providerAlias = computed(
-  () => props.providerAliasOverride || previewAliasByProvider[props.providerId] || props.providerId,
+  () => props.providerAliasOverride || catalogAliasByProvider.value[props.providerId] || props.providerId,
 );
 const effectiveType = computed(() => props.kindFilter || "llm");
 
@@ -80,7 +32,7 @@ const getModelKind = (m, fallback = null) => m?.kind || m?.type || fallback;
 
 // Built-in models — filter by kindFilter if provided (ported from asal)
 const builtInModels = computed(() => {
-  const allBuiltIn = previewModelsByProvider[props.providerId] || [];
+  const allBuiltIn = catalogModelsByProvider.value[props.providerId] || [];
   if (!props.kindFilter) return allBuiltIn;
   return allBuiltIn.filter((m) => {
     if (m.kinds) return m.kinds.includes(props.kindFilter);
@@ -90,7 +42,7 @@ const builtInModels = computed(() => {
 
 // Custom models for this provider + kind, dedupe vs built-in (ported from asal)
 const myCustomModels = computed(() =>
-  (liveCustomModels.value ?? previewCustomModels.value).filter(
+  (liveCustomModels.value ?? []).filter(
     (m) =>
       m.providerAlias === providerAlias.value &&
       getModelKind(m, "llm") === effectiveType.value &&
@@ -103,7 +55,7 @@ const displayModels = computed(() => {
   const models = builtInModels.value;
   if (providerAlias.value !== "qd" && providerAlias.value !== "qdcn") return models;
   const names = new Map(
-    previewCustomModels.value
+    (liveCustomModels.value ?? [])
       .filter(
         (model) =>
           model.providerAlias === providerAlias.value &&
@@ -117,16 +69,50 @@ const displayModels = computed(() => {
 });
 
 const liveCustomModels = ref(null);
+const modelsLoading = ref(true);
+const modelsError = ref("");
 async function fetchData() {
+  modelsLoading.value = true;
+  modelsError.value = "";
   try {
-    const [aliasRes, customRes] = await Promise.all([
+    const [aliasRes, customRes, modelsRes, catalogRes] = await Promise.all([
       fetch("/api/models/alias", { credentials: "same-origin" }),
       fetch("/api/models/custom", { cache: "no-store", credentials: "same-origin" }),
+      fetch("/api/models", { credentials: "same-origin" }),
+      fetch("/api/providers/catalog", { credentials: "same-origin" }),
     ]);
-    const customData = await customRes.json().catch(() => ({}));
-    if (customRes.ok && Array.isArray(customData.models)) liveCustomModels.value = customData.models;
+    const customData = await customRes.json().catch(() => null);
+    if (!customRes.ok) throw new Error(customData?.error ? String(customData.error) : `HTTP ${customRes.status}`);
+    if (!customData || !Array.isArray(customData.models)) throw new Error("Invalid custom models response");
+    liveCustomModels.value = customData.models;
     await aliasRes.json().catch(() => ({}));
-  } catch { /* ponytail: preview lokal tetap tampil */ }
+    const modelsData = await modelsRes.json().catch(() => null);
+    if (modelsRes.ok && modelsData && Array.isArray(modelsData.models)) {
+      const byProvider = {};
+      for (const m of modelsData.models) {
+        const pid = String(m?.provider || "").trim();
+        const mid = String(m?.model || "").trim();
+        if (!pid || !mid) continue;
+        (byProvider[pid] ||= []).push({ id: mid, name: String(m.name || mid), kind: m.kind || m.type || undefined, kinds: m.kinds });
+      }
+      catalogModelsByProvider.value = byProvider;
+    }
+    const catalogData = await catalogRes.json().catch(() => null);
+    if (catalogRes.ok && catalogData && Array.isArray(catalogData.providers)) {
+      const byId = {};
+      for (const pr of catalogData.providers) {
+        if (pr && String(pr.id || "").trim()) byId[String(pr.id)] = String(pr.alias || pr.id);
+      }
+      catalogAliasByProvider.value = byId;
+    }
+  } catch (e) {
+    liveCustomModels.value = [];
+    catalogModelsByProvider.value = {};
+    catalogAliasByProvider.value = {};
+    modelsError.value = e?.message || "Failed to load models";
+  } finally {
+    modelsLoading.value = false;
+  }
 }
 onMounted(fetchData);
 async function handleTestModel(modelId) {
@@ -164,6 +150,8 @@ async function handleDeleteCustomModel(model) {
     <div class="flex items-center justify-between mb-4">
       <h2 class="text-lg font-semibold">Models{{ kindFilter ? ` — ${kindFilter.toUpperCase()}` : "" }}</h2>
     </div>
+    <p v-if="modelsLoading" class="text-xs text-text-muted mb-3">Loading models...</p>
+    <p v-else-if="modelsError" role="alert" class="text-xs text-red-500 mb-3 break-words">{{ modelsError }}</p>
     <p v-if="testError" class="text-xs text-red-500 mb-3 break-words">{{ testError }}</p>
 
     <div class="flex flex-wrap gap-3">

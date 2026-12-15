@@ -24,7 +24,7 @@ export function getPreferredLocale() {
   }
 }
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: preferensi locale disimpan lokal; tidak ada endpoint i18n di backend.
 export async function savePreferredLocale(locale) {
   try {
     window.localStorage.setItem(LOCALE_STORAGE_KEY, locale);

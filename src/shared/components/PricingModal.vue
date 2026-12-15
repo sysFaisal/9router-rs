@@ -13,7 +13,7 @@ const emit = defineEmits(["close", "save", "update:isOpen", "update:pricingData"
 const panelRef = ref(null);
 
 // ponytail: data awal dari prop pricingData; saat modal dibuka, GET /api/pricing menimpanya bila backend merespons.
-const previewPricingData = reactive({});
+const pricingData = reactive({});
 const loadingPricing = ref(false);
 const savingPricing = ref(false);
 const resettingPricing = ref(false);
@@ -21,8 +21,8 @@ const pricingError = ref("");
 const pricingNotice = ref("");
 
 function replacePricingData(value) {
-  for (const key of Object.keys(previewPricingData)) delete previewPricingData[key];
-  Object.assign(previewPricingData, value && typeof value === "object" && !Array.isArray(value) ? value : {});
+  for (const key of Object.keys(pricingData)) delete pricingData[key];
+  Object.assign(pricingData, value && typeof value === "object" && !Array.isArray(value) ? value : {});
 }
 
 watch(
@@ -60,7 +60,7 @@ onMounted(() => {
   if (props.isOpen) loadPricing();
 });
 
-const allProviders = computed(() => Object.keys(previewPricingData).sort());
+const allProviders = computed(() => Object.keys(pricingData).sort());
 const pricingFields = ["input", "output", "cached", "reasoning", "cache_creation"];
 
 function onClose() {
@@ -72,11 +72,11 @@ function onClose() {
 function handlePricingChange(provider, model, field, value) {
   const numValue = parseFloat(value);
   if (Number.isNaN(numValue) || numValue < 0) return;
-  if (!previewPricingData[provider]) previewPricingData[provider] = {};
-  if (!previewPricingData[provider][model]) previewPricingData[provider][model] = {};
-  previewPricingData[provider][model][field] = numValue;
+  if (!pricingData[provider]) pricingData[provider] = {};
+  if (!pricingData[provider][model]) pricingData[provider][model] = {};
+  pricingData[provider][model][field] = numValue;
   pricingNotice.value = "";
-  emit("update:pricingData", { ...previewPricingData });
+  emit("update:pricingData", { ...pricingData });
 }
 
 async function handleSave() {
@@ -86,7 +86,7 @@ async function handleSave() {
   pricingNotice.value = "";
   try {
     const body = {};
-    for (const [provider, models] of Object.entries(previewPricingData)) {
+    for (const [provider, models] of Object.entries(pricingData)) {
       body[provider] = {};
       for (const [model, pricing] of Object.entries(models || {})) {
         body[provider][model] = {};
@@ -201,7 +201,7 @@ useDialogBehavior({
                 </thead>
                 <tbody class="divide-y divide-border">
                   <tr
-                    v-for="model in Object.keys(previewPricingData[provider] || {}).sort()"
+                    v-for="model in Object.keys(pricingData[provider] || {}).sort()"
                     :key="model"
                     class="hover:bg-surface-2/50"
                   >
@@ -212,7 +212,7 @@ useDialogBehavior({
                         step="0.01"
                         min="0"
                         :aria-label="`${model} ${field} rate`"
-                        :value="previewPricingData[provider][model][field] || 0"
+                        :value="pricingData[provider][model][field] || 0"
                         class="w-20 px-2 py-1 text-right bg-surface border border-border rounded focus:outline-none focus:border-primary"
                         @change="handlePricingChange(provider, model, field, $event.target.value)"
                         @input="handlePricingChange(provider, model, field, $event.target.value)"

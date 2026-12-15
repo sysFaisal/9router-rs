@@ -7,15 +7,7 @@ import { fmtCompactTokens } from "./tokenDisplay.vue";
 const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6"];
 const truncate = (s, max = 16) => (s && s.length > max ? s.slice(0, max) + "…" : s || "");
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewByModel = {
-  a: { rawModel: "claude-sonnet-4-5", promptTokens: 1820000, completionTokens: 441000, requests: 612 },
-  b: { rawModel: "gpt-5-codex", promptTokens: 1260000, completionTokens: 358000, requests: 489 },
-  c: { rawModel: "gemini-2.5-pro", promptTokens: 940000, completionTokens: 287000, requests: 356 },
-  d: { rawModel: "deepseek-v4-flash", promptTokens: 612000, completionTokens: 173000, requests: 274 },
-  e: { rawModel: "qwen3-coder-480b", promptTokens: 388000, completionTokens: 118000, requests: 193 },
-};
-
+// ponytail: data hanya dari props (parent fetch /api/usage/stats); tanpa props kosong jujur.
 const props = defineProps({
   byModel: { type: Object, default: null },
 });
@@ -24,7 +16,7 @@ const viewMode = ref("tokens");
 const hoverIndex = ref(-1);
 
 const chartData = computed(() => {
-  const src = props.byModel ?? previewByModel;
+  const src = props.byModel;
   if (!src) return [];
   return Object.values(src)
     .map((data) => ({

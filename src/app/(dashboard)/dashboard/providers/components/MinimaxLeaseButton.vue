@@ -9,7 +9,7 @@ void props;
 </script>
 
 <template>
-  <!-- ponytail: Connect asal memanggil API lease; static preview -> no-op lokal, tanpa toast sukses. -->
+  <!-- ponytail: Connect asal memanggil API lease; belum ada endpoint -> no-op lokal, tanpa toast sukses. -->
   <button
     type="button"
     :class="`lg-btn inline-flex items-center justify-center gap-2 font-semibold cursor-pointer whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.97] h-7 px-3 text-xs rounded-full bg-white/50 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/14 border border-border text-text-main`"

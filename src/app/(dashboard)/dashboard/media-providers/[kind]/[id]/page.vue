@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Katalog provider tetap konstanta lokal (backend tidak punya route katalog media-providers selain voices); daftar koneksi nyata dirender lokal dari GET /api/connections bila ada (fallback ke ConnectionsCard shared); opsi proxy pool dari GET /api/proxy-pools (fallback konstanta lokal); tombol Delete custom node nyata DELETE /api/provider-nodes/{id} lalu navigasi kembali ke kind; kartu contoh Run memanggil gateway /v1/... nyata (lihat komponennya). -->
+<!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/page.js. Provider dari GET /api/providers/catalog + GET /api/provider-nodes (id tak dikenal -> Provider not found); koneksi dari GET /api/connections; proxy pools dari GET /api/proxy-pools. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import { useRouter } from "vue-router";
@@ -19,8 +19,11 @@ import SttExampleCard from "./components/SttExampleCard.vue";
 import TtsExampleCard from "./components/TtsExampleCard.vue";
 
 // Media provider kinds — salin dari 9router src/shared/constants/providers.js MEDIA_PROVIDER_KINDS
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
-const previewKinds = [
+// ponytail: MEDIA kinds endpoint paths are the public gateway contract
+// (/v1/*), not provider data — kept as constants. Provider data itself comes
+// from GET /api/providers/catalog + GET /api/provider-nodes + GET
+// /api/connections below; unknown ids show Provider not found (no fallback).
+const KIND_CONFIGS = [
   { id: "embedding", label: "Embedding", icon: "data_array", endpoint: { method: "POST", path: "/v1/embeddings" } },
   { id: "image", label: "Text to Image", icon: "brush", endpoint: { method: "POST", path: "/v1/images/generations" } },
   { id: "imageToText", label: "Image to Text", icon: "image_search", endpoint: { method: "POST", path: "/v1/images/understanding" } },
@@ -32,46 +35,38 @@ const previewKinds = [
   { id: "music", label: "Music", icon: "music_note", endpoint: { method: "POST", path: "/v1/audio/music" } },
   { id: "systemone", label: "System One", icon: "psychology", endpoint: { method: "POST", path: "/v1/systemone" }, isNew: true },
 ];
-
-// Provider ringkas untuk header/preview — salin dari konstanta tetangga [kind]/page.vue (previewProviders)
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
-const previewProviders = [
-  { id: "openrouter", name: "OpenRouter", color: "#F97316", textIcon: "OR", alias: "openrouter", serviceKinds: ["llm", "embedding", "tts", "imageToText", "video", "systemone"] },
-  { id: "openai", name: "OpenAI", color: "#10A37F", textIcon: "OA", alias: "openai", serviceKinds: ["llm", "embedding", "tts", "stt", "image", "imageToText", "webSearch"] },
-  { id: "gemini", name: "Gemini", color: "#4285F4", textIcon: "GE", alias: "gemini", serviceKinds: ["llm", "embedding", "image", "imageToText", "webSearch", "tts", "stt"] },
-  { id: "voyage-ai", name: "Voyage AI", color: "#0EA5E9", textIcon: "VG", alias: "voyage", serviceKinds: ["embedding"] },
-  { id: "together", name: "Together AI", color: "#0F6FFF", textIcon: "TG", alias: "together", serviceKinds: ["llm", "embedding"] },
-  { id: "mistral", name: "Mistral", color: "#FF7000", textIcon: "MI", alias: "mistral", serviceKinds: ["llm", "imageToText", "embedding"] },
-  { id: "codex", name: "OpenAI Codex", color: "#3B82F6", textIcon: "CO", alias: "cx", serviceKinds: ["llm", "image", "stt"], kindNotice: { image: "Image generation requires a Plus/Pro ChatGPT plan." },
-    notice: { text: "This service shares your existing connections.", apiKeyUrl: "https://platform.openai.com/api-keys" } },
-  { id: "black-forest-labs", name: "Black Forest Labs", color: "#111827", textIcon: "BF", alias: "black-forest-labs", serviceKinds: ["image"] },
-  { id: "edge-tts", name: "Edge TTS", color: "#0078D4", textIcon: "ET", alias: "edge-tts", noAuth: true, serviceKinds: ["tts"] },
-  { id: "elevenlabs", name: "ElevenLabs", color: "#6C47FF", textIcon: "EL", alias: "el", serviceKinds: ["tts", "stt"] },
-  { id: "deepgram", name: "Deepgram", color: "#13EF93", textIcon: "DG", alias: "deepgram", serviceKinds: ["stt"] },
-  { id: "groq", name: "Groq", color: "#F55036", textIcon: "GQ", alias: "groq", serviceKinds: ["llm", "imageToText", "stt"] },
-  { id: "anthropic", name: "Anthropic", color: "#D97757", textIcon: "AN", alias: "anthropic", serviceKinds: ["llm", "imageToText"] },
-  { id: "xai", name: "xAI (Grok)", color: "#1DA1F2", textIcon: "XA", alias: "xai", serviceKinds: ["llm", "imageToText", "webSearch", "image", "video", "stt", "tts"] },
-  { id: "vertex", name: "Vertex AI", color: "#4285F4", textIcon: "VX", alias: "vertex", serviceKinds: ["llm", "imageToText", "video"] },
-  { id: "ollama-local", name: "Ollama Local", color: "#ffffffff", textIcon: "OL", alias: "ollama-local", serviceKinds: ["llm", "systemone", "tts", "embedding"] },
-  { id: "opencode", name: "OpenCode Free", color: "#E87040", textIcon: "OC", alias: "opencode", noAuth: true, serviceKinds: ["llm", "systemone"] },
-  { id: "google-tts", name: "Google TTS", color: "#4285F4", textIcon: "GT", alias: "google-tts", noAuth: true, serviceKinds: ["tts"] },
-  { id: "exa", name: "Exa", color: "#2563EB", textIcon: "EX", alias: "exa", serviceKinds: ["webSearch"] },
-  { id: "firecrawl", name: "Firecrawl", color: "#F59E0B", textIcon: "FC", alias: "firecrawl", serviceKinds: ["webFetch"], fetchConfig: { formats: ["markdown", "text", "html"], maxCharacters: 100000 } },
-];
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
-const previewOauthProviderIds = ["codex", "gemini"];
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
-const previewWebLoginProviderIds = ["chatgpt-web", "gemini-web", "grok-web", "muse-web", "deepseek-web", "uc-web"];
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
-const previewCustomNode = { id: "custom-embedding-voyage", name: "Custom Embedding", prefix: "voyage", color: "#6366F1", textIcon: "CE" };
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
-const previewProxyPools = [
-  { id: "pool-1", name: "Default Pool" },
-  { id: "pool-2", name: "EU Pool" },
-];
-// ponytail: SEARCH_VIA_CHAT_CONFIG asal dari providers searchViaChat — diringkas untuk ProviderInfoCard lokal.
-// ponytail: fallback lokal; backend tidak punya route katalog media-providers untuk data ini.
-const previewSearchViaChatConfig = { mode: "chat-completions", defaultModel: "claude-3-opus", pricingUrl: "https://anthropic.com", freeTier: "available" };
+const catalogProviders = ref([]);
+const catalogLoading = ref(true);
+const catalogError = ref("");
+const customNodes = ref([]);
+const OAUTH_PROVIDER_IDS = new Set(["codex", "gemini"]);
+const WEB_LOGIN_PROVIDER_IDS = new Set(["chatgpt-web", "gemini-web", "grok-web", "muse-web", "deepseek-web", "uc-web"]);
+async function loadCatalogAndNodes() {
+  catalogLoading.value = true;
+  catalogError.value = "";
+  try {
+    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+    catalogProviders.value = data.providers.filter((r) => r && String(r.id || "").trim());
+  } catch (e) {
+    catalogProviders.value = [];
+    catalogError.value = e?.message || "Failed to load provider";
+  }
+  try {
+    const res = await fetch("/api/provider-nodes", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.nodes)) throw new Error("Invalid provider nodes response");
+    customNodes.value = data.nodes;
+  } catch (e) {
+    customNodes.value = [];
+    catalogError.value = catalogError.value || (e?.message || "Failed to load provider");
+  } finally {
+    catalogLoading.value = false;
+  }
+}
 
 const NONE_PROXY_POOL_VALUE = "__none__";
 
@@ -79,41 +74,46 @@ const route = useRoute();
 // ponytail: routing dinamis kind/id dibaca dari route params Vue (pola halaman tetangga [kind]/page.vue useRoute); provider tak dikenal -> fallback provider pertama yang cocok dengan kind bila ada, bukan notFound asal.
 const routeKind = computed(() => String(route.params.kind || ""));
 const routeId = computed(() => String(route.params.id || ""));
-const kindConfig = computed(() => previewKinds.find((k) => k.id === routeKind.value) || previewKinds[0]);
+const kindConfig = computed(() => KIND_CONFIGS.find((k) => k.id === routeKind.value) || KIND_CONFIGS[0]);
 const isCustom = computed(() => routeId.value.startsWith("custom-embedding-") && routeKind.value === "embedding");
 
-const builtInProvider = computed(() => previewProviders.find((p) => p.id === routeId.value) || null);
+const builtInProvider = computed(() => catalogProviders.value.find((p) => p.id === routeId.value) || null);
+const customNode = computed(() => (isCustom.value ? customNodes.value.find((n) => n && String(n.id) === routeId.value) || null : null));
 const provider = computed(() => {
-  if (isCustom.value) return previewCustomNode;
-  if (builtInProvider.value) return builtInProvider.value;
-  return previewProviders.find((p) => (p.serviceKinds || []).includes(routeKind.value)) || previewProviders[0];
+  if (isCustom.value) {
+    const n = customNode.value;
+    return n ? { id: n.id, name: n.name || "Custom Embedding", prefix: n.prefix || "", color: n.color || "#6366F1", textIcon: (n.name || "CE").slice(0, 2).toUpperCase() } : null;
+  }
+  return builtInProvider.value;
 });
-const kinds = computed(() => (isCustom.value ? ["embedding"] : provider.value.serviceKinds ?? ["llm"]));
+const providerNotFound = computed(() => !catalogLoading.value && !provider.value);
+const kinds = computed(() => (isCustom.value ? ["embedding"] : provider.value?.serviceKinds ?? []));
 const loginProviderId = computed(() =>
-  !isCustom.value && previewWebLoginProviderIds.includes(routeId.value) ? routeId.value : null,
+  !isCustom.value && WEB_LOGIN_PROVIDER_IDS.has(routeId.value) ? routeId.value : null,
 );
-const kindNoticeText = computed(() => (!isCustom.value ? provider.value.kindNotice?.[routeKind.value] : undefined));
+const kindNoticeText = computed(() => (!isCustom.value ? provider.value?.kindNotice?.[routeKind.value] : undefined));
 const providerNoticeText = computed(() =>
-  !isCustom.value && provider.value.notice?.text && !provider.value.deprecated ? provider.value.notice.text : undefined,
+  !isCustom.value && provider.value?.notice?.text && !provider.value?.deprecated ? provider.value.notice.text : undefined,
 );
 const providerInfoConfig = computed(() => {
   const p = provider.value;
+  if (!p) return null;
   const kind = routeKind.value;
   if (kind === "webFetch") return p.fetchConfig;
   if (kind === "tts") return p.ttsConfig;
   if (kind === "stt") return p.sttConfig;
   if (kind === "embedding") return p.embeddingConfig;
   if (kind === "systemone") return p.systemoneConfig;
-  return p.searchConfig || (p.searchViaChat ? { mode: "chat-completions", defaultModel: p.searchViaChat?.defaultModel, pricingUrl: p.searchViaChat?.pricingUrl, freeTier: p.searchViaChat?.freeTier } : previewSearchViaChatConfig);
+  return p.searchConfig || (p.searchViaChat ? { mode: "chat-completions", defaultModel: p.searchViaChat?.defaultModel, pricingUrl: p.searchViaChat?.pricingUrl, freeTier: p.searchViaChat?.freeTier } : null);
 });
-// ponytail: ProviderInfoCard ditampilkan untuk semua provider non-custom memakai previewSearchViaChatConfig sebagai fallback config lokal (backend tidak punya route katalog untuk config ini).
-const showProviderInfo = computed(() => !isCustom.value);
+// ponytail: ProviderInfoCard hanya bila katalog backend membawa *Config nyata.
+const showProviderInfo = computed(() => !isCustom.value && !!provider.value);
 
-// NoAuthProxyCard shared dipakai langsung (di bawah). ponytail: state lokal proxyPoolId/rotateStrategy di halaman ini (penyimpanan proxy ada di halaman proxy-pools); opsi pool dari GET /api/proxy-pools nyata, fallback previewProxyPools.
+// NoAuthProxyCard shared dipakai langsung (di bawah). ponytail: state lokal proxyPoolId/rotateStrategy di halaman ini (penyimpanan proxy ada di halaman proxy-pools); opsi pool dari GET /api/proxy-pools nyata.
 const showEditCustomEmbedding = ref(false);
 const proxyPoolId = ref(NONE_PROXY_POOL_VALUE);
 const rotateStrategy = ref("none");
-const proxyPools = ref(previewProxyPools);
+const proxyPools = ref([]);
 const detailConnections = ref(null);
 const deleteBusy = ref(false);
 const deleteError = ref("");
@@ -138,7 +138,10 @@ async function loadProxyPools() {
         .filter((p) => p && typeof p.id === "string" && p.id.trim())
         .map((p) => ({ id: p.id, name: typeof p.name === "string" ? p.name : p.id }));
     }
-  } catch { /* ponytail: fallback konstanta lokal tetap dipakai. */ }
+  } catch (e) {
+    proxyPools.value = [];
+    catalogError.value = catalogError.value || (e?.message || "Failed to load proxy pools");
+  }
 }
 
 async function loadDetailConnections() {
@@ -160,7 +163,7 @@ async function loadDetailConnections() {
     detailConnections.value = mapped;
   } catch { /* ponytail: fallback ke ConnectionsCard shared bila /api/connections gagal. */ }
 }
-onMounted(() => { loadProxyPools(); loadDetailConnections(); });
+onMounted(() => { loadCatalogAndNodes(); loadProxyPools(); loadDetailConnections(); });
 
 // ponytail: Delete custom node nyata DELETE /api/provider-nodes/{id}.
 async function handleDeleteCustom() {
@@ -185,6 +188,10 @@ async function handleDeleteCustom() {
 
 <template>
   <div class="flex flex-col gap-8">
+    <p v-if="catalogLoading" class="rounded-lg border border-border px-3 py-2 text-sm text-text-muted">Loading provider...</p>
+    <p v-else-if="catalogError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ catalogError }}</p>
+    <p v-else-if="providerNotFound" class="rounded-lg border border-border px-3 py-2 text-sm text-text-muted">Provider not found</p>
+    <template v-else>
     <div>
       <RouterLink
         :to="`/dashboard/media-providers/${routeKind}`"
@@ -220,7 +227,7 @@ async function handleDeleteCustom() {
             </a>
           </div>
           <div class="flex items-center gap-1.5 mt-1 flex-wrap">
-            <Badge v-if="isCustom" variant="default" size="sm">Custom · {{ previewCustomNode.prefix }}</Badge>
+            <Badge v-if="isCustom" variant="default" size="sm">Custom · {{ provider.prefix }}</Badge>
             <Badge v-for="k in kinds" :key="k" :variant="k === routeKind ? 'primary' : 'default'" size="sm">{{ k.toUpperCase() }}</Badge>
           </div>
         </div>
@@ -259,11 +266,11 @@ async function handleDeleteCustom() {
     <p v-if="deleteError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ deleteError }}</p>
 
     <NoAuthProxyCard v-if="!isCustom && provider.noAuth" :provider-id="routeId" :proxy-pools="proxyPools" :proxy-pool-id="proxyPoolId" :rotate-strategy="rotateStrategy" @update:proxy-pool-id="(v) => (proxyPoolId = v)" @update:rotate-strategy="(v) => (rotateStrategy = v)" />
-    <Card v-else-if="routeKind === 'stt' && previewOauthProviderIds.includes(routeId)">
+    <Card v-else-if="routeKind === 'stt' && OAUTH_PROVIDER_IDS.has(routeId)">
       <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
       <RouterLink :to="`/dashboard/providers/${routeId}`" class="text-primary hover:underline">Manage OAuth connections →</RouterLink>
     </Card>
-    <!-- ponytail: daftar koneksi nyata dari GET /api/connections dirender lokal bila ada; selain itu fallback ke ConnectionsCard shared. -->
+    <!-- ponytail: daftar koneksi nyata dari GET /api/connections dirender lokal bila ada; selain itu ConnectionsCard shared (fetch sendiri). -->
     <Card v-else-if="detailConnections && detailConnections.length > 0">
       <h2 class="text-lg font-semibold mb-3">Connections</h2>
       <div class="flex flex-col gap-2 text-sm">
@@ -282,15 +289,16 @@ async function handleDeleteCustom() {
       v-if="routeKind !== 'tts' && routeKind !== 'webSearch' && routeKind !== 'webFetch'"
       :provider-id="routeId"
       :kind-filter="routeKind"
-      :provider-alias-override="isCustom ? previewCustomNode.prefix : undefined"
+      :provider-alias-override="isCustom ? provider.prefix : undefined"
     />
 
     <ProviderInfoCard v-if="showProviderInfo && providerInfoConfig" :config="providerInfoConfig" :provider="provider" :title="`${kindConfig.label} Config`" />
-    <AddCustomEmbeddingModal :is-open="showEditCustomEmbedding" :node="{ name: previewCustomNode.name, prefix: previewCustomNode.prefix, baseUrl: previewCustomNode.baseUrl || '' }" @close="showEditCustomEmbedding = false" @update:is-open="(v) => (showEditCustomEmbedding = v)" />
+    <AddCustomEmbeddingModal :is-open="showEditCustomEmbedding" :node="{ name: provider.name, prefix: provider.prefix, baseUrl: provider.baseUrl || '' }" @close="showEditCustomEmbedding = false" @update:is-open="(v) => (showEditCustomEmbedding = v)" />
 
-    <EmbeddingExampleCard v-if="routeKind === 'embedding'" :provider-id="routeId" :custom-alias="isCustom ? previewCustomNode.prefix : undefined" />
+    <EmbeddingExampleCard v-if="routeKind === 'embedding'" :provider-id="routeId" :custom-alias="isCustom ? provider.prefix : undefined" />
     <TtsExampleCard v-if="routeKind === 'tts'" :provider-id="routeId" />
     <SttExampleCard v-if="routeKind === 'stt' && !isCustom" :provider-id="routeId" />
     <GenericExampleCard v-if="!isCustom && KIND_EXAMPLE_CONFIG[routeKind]" :provider-id="routeId" :kind="routeKind" />
+    </template>
   </div>
 </template>

@@ -10,24 +10,13 @@ import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const catalogProviders = computed(() => props.catalogProviders || []);
+const catalogModels = computed(() => props.catalogModels || []);
+const catalogApiKeys = [];
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
@@ -42,6 +31,8 @@ const props = defineProps({
   tailscaleEnabled: { type: Boolean, default: false },
   tailscaleUrl: { type: String, default: "" },
   modelMappings: { type: Object, default: () => ({}) },
+  catalogProviders: { type: Array, default: () => [] },
+  catalogModels: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(["toggle", "modelMappingChange"]);
@@ -50,7 +41,7 @@ const showManual = ref(false);
 const modelModalOpen = ref(false);
 const modelModalTitle = ref("Select Model");
 const modelTarget = ref("");
-const selectedApiKey = ref(previewApiKeys[0].key);
+const selectedApiKey = ref(catalogApiKeys[0]?.key);
 const customBaseUrl = ref("");
 const showInstallGuide = ref(false);
 const selectedModel = ref("");
@@ -65,7 +56,7 @@ async function checkStatus() {
   try {
     const res = await fetch("/api/cli-tools/deepseek-tui-settings", { credentials: "same-origin" });
     if (res.ok) liveStatus.value = await res.json().catch(() => null);
-  } catch { /* status preview lokal tetap dipakai */ }
+  } catch { /* kosong sampai status nyata termuat */ }
 }
 onMounted(checkStatus);
 watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
@@ -96,16 +87,16 @@ async function handleReset() {
 
 const { copy } = useCopyToClipboard();
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
 const keyToUse = computed(() =>
-  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "sk_9router" : "<API_KEY_FROM_DASHBOARD>",
+  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : "<API_KEY_FROM_DASHBOARD>",
 );
 const effectiveBaseUrl = computed(() => {
   const url = (customBaseUrl.value || `${props.baseUrl}/v1`).replace(/\/+$/, "");
   return url.endsWith("/v1") ? url : `${url}/v1`;
 });
 const displayBaseUrl = computed(() => customBaseUrl.value || `${props.baseUrl}/v1`);
-const catalogModelCount = computed(() => previewModels.length);
+const catalogModelCount = computed(() => catalogModels.value.length);
 
 
 function openModelPicker(target, title) {
@@ -126,7 +117,7 @@ function onModelPicked(value) {
   }
 }
 
-function pickPreviewModel(model) {
+function pickkosongModel(model) {
   onModelPicked(model.value);
   modelModalOpen.value = false;
 }
@@ -244,28 +235,28 @@ return [{
   <!-- Manual Config (padanan lokal ManualConfigModal asal) -->
   <ManualConfigModal :is-open="showManual" title="DeepSeek TUI - Manual Configuration" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelModalOpen" :title="modelModalTitle" size="lg" @close="modelModalOpen = false">
     <div class="flex flex-col gap-3">
-      <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
+      <div v-for="group in catalogProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
         <div class="flex items-center gap-2 px-2 py-1.5">
           <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
           <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
         </div>
         <div class="grid gap-1.5 sm:grid-cols-2">
           <button
-            v-for="m in previewModels.filter((x) => x.provider === group.provider)"
+            v-for="m in catalogModels.filter((x) => x.provider === group.provider)"
             :key="m.value"
             type="button"
             class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
-            @click="pickPreviewModel(m)"
+            @click="pickkosongModel(m)"
           >
             <span class="block truncate font-medium">{{ m.label }}</span>
             <span class="block truncate text-[11px] text-text-muted">{{ m.value }}</span>
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 </template>

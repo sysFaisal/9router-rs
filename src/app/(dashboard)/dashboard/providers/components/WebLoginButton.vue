@@ -33,9 +33,9 @@ const open = ref(false);
 const phase = ref("idle");
 const message = ref("");
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProfiles = ref(["default", "work", "personal"]);
-const profiles = computed(() => previewProfiles.value);
+// ponytail: profil browser dibuat pengguna di sini (prompt + add); tidak ada endpoint daftar profil dari backend.
+const userProfiles = ref(["default"]);
+const profiles = computed(() => userProfiles.value);
 const profile = ref("default");
 
 const busy = computed(() => phase.value === "opening" || phase.value === "waiting");
@@ -60,7 +60,7 @@ function handleNewProfile() {
   if (!name) return;
   const cleaned = name.trim().replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 40);
   if (!cleaned) return;
-  if (!previewProfiles.value.includes(cleaned)) previewProfiles.value = [...previewProfiles.value, cleaned];
+  if (!userProfiles.value.includes(cleaned)) userProfiles.value = [...userProfiles.value, cleaned];
   pickProfile(cleaned);
 }
 let pollTimer = null;

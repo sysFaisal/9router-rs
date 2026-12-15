@@ -79,7 +79,7 @@ function isActive(href) {
   return pathname.startsWith(href);
 }
 
-// ponytail: static preview; asal memuat settings dan memeriksa update lewat jaringan — di slice statis enableTranslator tetap false dan updateInfo tidak pernah terisi dari jaringan.
+// ponytail: tidak ada fetch edge di sini; enableTranslator dibaca dari route registry lokal (adapter), updateInfo tetap null sampai sumber update terdaftar.
 
 function handleUpdate() {
   showUpdateModal.value = false;

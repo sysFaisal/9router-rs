@@ -1,5 +1,5 @@
 <!-- ponytail: port visual 1:1 dari 9router token-saver/TokenSaverClient.js. Settings dari GET+PATCH nyata /api/settings (backend Rust meng-expose PATCH, bukan PUT); status/aksi proses headroom (GET /api/headroom/status|extras, POST start/stop/restart, POST/DELETE extras) dan pxpipe (GET /api/pxpipe/status|health, POST install/start/stop/restart) kini nyata terdaftar di proxy.rs — error server ditampilkan (revert lokal / pesan error), tanpa toast sukses palsu. JSX `false &&` PXPIPE asal (hidden dari UI) dipertahankan sebagai v-if="false"; modal PXPIPE asal isOpen=false juga dipertahankan sebagai :is-open="false" agar visual 1:1. -->
-<!-- ponytail: blok Compression extras (v-if headroomStatus.installed) kini tampil bila status nyata installed=true dari API; bila gagal fetch tetap preview lokal installed=false. -->
+<!-- ponytail: blok Compression extras (v-if headroomStatus.installed) kini tampil bila status nyata installed=true dari API; bila gagal fetch status kosong (installed=false). -->
 <!-- ponytail: tombol Copy memakai hook useCopyToClipboard yang sudah terport; bukan fetch/API. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
@@ -11,14 +11,14 @@ import Toggle from "@/shared/components/Toggle.vue";
 import ConfirmModal from "@/shared/components/ConfirmModal.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewSettings = {
-  rtkEnabled: true,
+// ponytail: nilai awal kosong jujur; diisi GET /api/settings nyata (PATCH untuk simpan). Tidak ada fallback karangan bila fetch gagal (error ditampilkan).
+const emptySettings = {
+  rtkEnabled: false,
   headroomEnabled: false,
-  headroomUrl: "http://localhost:8787",
+  headroomUrl: "",
   headroomTimeoutMs: 3000,
   headroomCodeAware: false,
-  headroomKompress: true,
+  headroomKompress: false,
   cavemanEnabled: false,
   cavemanLevel: "full",
   ponytailEnabled: false,
@@ -29,20 +29,19 @@ const previewSettings = {
   pxpipeEnabled: false,
   pxpipeMinChars: 25000,
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewCavemanLevels = [
+// ponytail: level caveman/ponytail adalah enum UI tetap (tidak ada endpoint katalognya); daftar ini kontrak tampilan, bukan data sesi.
+const CAVEMAN_LEVELS = [
   { id: "lite", label: "Lite", desc: "Drop filler, keep grammar" },
   { id: "full", label: "Full", desc: "Drop articles, fragments OK" },
   { id: "ultra", label: "Ultra", desc: "Telegraphic, max compression" },
 ];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewPonytailLevels = [
+const PONYTAIL_LEVELS = [
   { id: "lite", label: "Lite", desc: "Build asked, name lazier option" },
   { id: "full", label: "Full", desc: "Ladder enforced: stdlib/native first" },
   { id: "ultra", label: "Ultra", desc: "YAGNI extremist, deletion first" },
 ];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewHeadroomStatus = {
+// ponytail: status/extras headroom hanya dari GET /api/headroom/status|extras nyata; kosong sampai fetch selesai.
+const emptyHeadroomStatus = {
   installed: false,
   running: false,
   python: null,
@@ -51,42 +50,42 @@ const previewHeadroomStatus = {
   canStart: false,
   managedPid: null,
 };
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewHeadroomExtras = {
+const emptyHeadroomExtras = {
   version: null,
   extras: { code: false, ml: false },
-  available: ["code", "ml"],
+  available: [],
   loading: false,
 };
+const settingsError = ref("");
 
-const rtkEnabled = ref(previewSettings.rtkEnabled);
-const headroomEnabled = ref(previewSettings.headroomEnabled);
-const headroomUrl = ref(previewSettings.headroomUrl);
-const headroomTimeoutMs = ref(previewSettings.headroomTimeoutMs);
-const headroomStatus = ref(previewHeadroomStatus);
+const rtkEnabled = ref(emptySettings.rtkEnabled);
+const headroomEnabled = ref(emptySettings.headroomEnabled);
+const headroomUrl = ref(emptySettings.headroomUrl);
+const headroomTimeoutMs = ref(emptySettings.headroomTimeoutMs);
+const headroomStatus = ref(emptyHeadroomStatus);
 const showHeadroomInstallModal = ref(false);
 // ponytail: aksi headroom start/stop nyata memanggil POST /api/headroom/start|stop (terdaftar di proxy.rs).
 const headroomActionLoading = ref(false);
 const headroomActionError = ref("");
-const headroomExtras = ref(previewHeadroomExtras);
+const headroomExtras = ref(emptyHeadroomExtras);
 const pendingExtras = ref([]);
 const extrasActionLoading = ref(false);
 const extrasActionError = ref("");
 const removingExtra = ref(null);
 const installLog = ref("");
 const extrasConfirm = ref(null);
-const codeAware = ref(previewSettings.headroomCodeAware);
-const kompress = ref(previewSettings.headroomKompress);
+const codeAware = ref(emptySettings.headroomCodeAware);
+const kompress = ref(emptySettings.headroomKompress);
 const restartingProxy = ref(false);
-const cavemanEnabled = ref(previewSettings.cavemanEnabled);
-const cavemanLevel = ref(previewSettings.cavemanLevel);
-const ponytailEnabled = ref(previewSettings.ponytailEnabled);
-const ponytailLevel = ref(previewSettings.ponytailLevel);
-const customPromptEnabled = ref(previewSettings.customPromptEnabled);
-const customPrompt = ref(previewSettings.customPrompt);
-const reaAllowEnabled = ref(previewSettings.reaAllowEnabled);
-const pxpipeEnabled = ref(previewSettings.pxpipeEnabled);
-const pxpipeMinChars = ref(previewSettings.pxpipeMinChars);
+const cavemanEnabled = ref(emptySettings.cavemanEnabled);
+const cavemanLevel = ref(emptySettings.cavemanLevel);
+const ponytailEnabled = ref(emptySettings.ponytailEnabled);
+const ponytailLevel = ref(emptySettings.ponytailLevel);
+const customPromptEnabled = ref(emptySettings.customPromptEnabled);
+const customPrompt = ref(emptySettings.customPrompt);
+const reaAllowEnabled = ref(emptySettings.reaAllowEnabled);
+const pxpipeEnabled = ref(emptySettings.pxpipeEnabled);
+const pxpipeMinChars = ref(emptySettings.pxpipeMinChars);
 const pxpipeStatus = ref({
   installed: false,
   installing: false,
@@ -126,25 +125,25 @@ function strOr(v, key, fallback) {
 onMounted(async () => {
   try {
     const res = await fetch("/api/settings", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const v = await res.json();
-    if (!v || typeof v !== "object" || Array.isArray(v)) return;
-    rtkEnabled.value = boolOr(v, "rtkEnabled", previewSettings.rtkEnabled);
-    headroomEnabled.value = boolOr(v, "headroomEnabled", previewSettings.headroomEnabled);
-    headroomUrl.value = strOr(v, "headroomUrl", previewSettings.headroomUrl);
-    headroomTimeoutMs.value = strOr(v, "headroomTimeoutMs", String(previewSettings.headroomTimeoutMs));
-    codeAware.value = boolOr(v, "headroomCompressUserMessages", previewSettings.headroomCodeAware);
-    // ponytail: kompress tidak punya field settings yang terbaca; tetap preview lokal (pola Leptos).
-    cavemanEnabled.value = boolOr(v, "cavemanEnabled", previewSettings.cavemanEnabled);
-    cavemanLevel.value = strOr(v, "cavemanLevel", previewSettings.cavemanLevel);
-    ponytailEnabled.value = boolOr(v, "ponytailEnabled", previewSettings.ponytailEnabled);
-    ponytailLevel.value = strOr(v, "ponytailLevel", previewSettings.ponytailLevel);
-    customPromptEnabled.value = boolOr(v, "customPromptEnabled", previewSettings.customPromptEnabled);
-    customPrompt.value = strOr(v, "customPrompt", previewSettings.customPrompt);
-    reaAllowEnabled.value = boolOr(v, "reaAllowEnabled", previewSettings.reaAllowEnabled);
-    pxpipeEnabled.value = boolOr(v, "pxpipeEnabled", previewSettings.pxpipeEnabled);
-    pxpipeMinChars.value = strOr(v, "pxpipeMinChars", String(previewSettings.pxpipeMinChars));
-  } catch { /* gagal load -> tetap preview lokal */ }
+    const v = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid settings response");
+    rtkEnabled.value = boolOr(v, "rtkEnabled", emptySettings.rtkEnabled);
+    headroomEnabled.value = boolOr(v, "headroomEnabled", emptySettings.headroomEnabled);
+    headroomUrl.value = strOr(v, "headroomUrl", emptySettings.headroomUrl);
+    headroomTimeoutMs.value = strOr(v, "headroomTimeoutMs", String(emptySettings.headroomTimeoutMs));
+    codeAware.value = boolOr(v, "headroomCompressUserMessages", emptySettings.headroomCodeAware);
+    // ponytail: kompress tidak punya field settings yang terbaca; tetap nilai lokal saat ini.
+    cavemanEnabled.value = boolOr(v, "cavemanEnabled", emptySettings.cavemanEnabled);
+    cavemanLevel.value = strOr(v, "cavemanLevel", emptySettings.cavemanLevel);
+    ponytailEnabled.value = boolOr(v, "ponytailEnabled", emptySettings.ponytailEnabled);
+    ponytailLevel.value = strOr(v, "ponytailLevel", emptySettings.ponytailLevel);
+    customPromptEnabled.value = boolOr(v, "customPromptEnabled", emptySettings.customPromptEnabled);
+    customPrompt.value = strOr(v, "customPrompt", emptySettings.customPrompt);
+    reaAllowEnabled.value = boolOr(v, "reaAllowEnabled", emptySettings.reaAllowEnabled);
+    pxpipeEnabled.value = boolOr(v, "pxpipeEnabled", emptySettings.pxpipeEnabled);
+    pxpipeMinChars.value = strOr(v, "pxpipeMinChars", String(emptySettings.pxpipeMinChars));
+  } catch (e) { settingsError.value = e?.message || "Failed to load settings"; }
   refreshHeadroomStatus();
   refreshPxpipeStatus();
 });
@@ -199,11 +198,11 @@ function handleHeadroomUrlBlur() {
 function handleHeadroomTimeoutBlur() {
   const raw = Math.round(Number(headroomTimeoutMs.value));
   headroomTimeoutMs.value = Number.isFinite(raw) && raw > 0 ? raw : 3000;
-  putRevert("headroomTimeoutMs", Number(headroomTimeoutMs.value), () => { headroomTimeoutMs.value = previewSettings.headroomTimeoutMs; });
+  putRevert("headroomTimeoutMs", Number(headroomTimeoutMs.value), () => { headroomTimeoutMs.value = 3000; });
 }
 function handlePxpipeMinCharsBlur() {
   pxpipeMinChars.value = Math.max(0, Number(pxpipeMinChars.value) || 25000);
-  putRevert("pxpipeMinChars", Number(pxpipeMinChars.value), () => { pxpipeMinChars.value = previewSettings.pxpipeMinChars; });
+  putRevert("pxpipeMinChars", Number(pxpipeMinChars.value), () => { pxpipeMinChars.value = 25000; });
 }
 function serverErrorText(data, fallback) {
   const err = data?.error;
@@ -223,7 +222,7 @@ async function refreshHeadroomStatus() {
       const ex = await exRes.json().catch(() => null);
       if (ex && typeof ex === "object") headroomExtras.value = { ...headroomExtras.value, ...ex };
     }
-  } catch { /* tetap preview lokal bila gagal */ }
+  } catch (e) { /* status tetap kosong; error ditampilkan lewat panel aksi */ }
 }
 async function handleHeadroomStart() {
   headroomActionLoading.value = true; headroomActionError.value = "";
@@ -252,7 +251,7 @@ async function refreshPxpipeStatus() {
       const data = await res.json().catch(() => null);
       if (data && typeof data === "object") pxpipeStatus.value = { ...pxpipeStatus.value, ...data };
     }
-  } catch { /* tetap preview lokal bila gagal */ }
+  } catch (e) { /* status tetap kosong; error ditampilkan lewat panel aksi */ }
   runPxpipeHealth();
 }
 async function runPxpipeHealth() {
@@ -375,14 +374,15 @@ const pxpipeChipClass = computed(() =>
     : "bg-warning/15 text-warning",
 );
 const cavemanLevelDesc = computed(
-  () => previewCavemanLevels.find((lvl) => lvl.id === cavemanLevel.value)?.desc,
+  () => CAVEMAN_LEVELS.find((lvl) => lvl.id === cavemanLevel.value)?.desc,
 );
 const ponytailLevelDesc = computed(
-  () => previewPonytailLevels.find((lvl) => lvl.id === ponytailLevel.value)?.desc,
+  () => PONYTAIL_LEVELS.find((lvl) => lvl.id === ponytailLevel.value)?.desc,
 );
 </script>
 
 <template>
+  <p v-if="settingsError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ settingsError }}</p>
   <div class="space-y-6 p-6">
     <Card id="rtk">
       <div class="flex items-center justify-between mb-2">
@@ -534,7 +534,7 @@ const ponytailLevelDesc = computed(
           <div v-if="cavemanEnabled" class="flex flex-col items-end gap-1">
             <div class="flex items-center gap-1.5">
               <button
-                v-for="lvl in previewCavemanLevels"
+                v-for="lvl in CAVEMAN_LEVELS"
                 :key="lvl.id"
                 type="button"
                 :aria-pressed="cavemanLevel === lvl.id"
@@ -572,7 +572,7 @@ const ponytailLevelDesc = computed(
           <div v-if="ponytailEnabled" class="flex flex-col items-end gap-1">
             <div class="flex items-center gap-1.5">
               <button
-                v-for="lvl in previewPonytailLevels"
+                v-for="lvl in PONYTAIL_LEVELS"
                 :key="lvl.id"
                 type="button"
                 :aria-pressed="ponytailLevel === lvl.id"

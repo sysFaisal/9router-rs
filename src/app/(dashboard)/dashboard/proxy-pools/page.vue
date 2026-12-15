@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router proxy-pools/page.js. Daftar dari GET /api/proxy-pools nyata dengan fallback previewProxyPools; Save=POST/PUT /api/proxy-pools, Delete=DELETE /api/proxy-pools/{id}; test/toggle/bulk/health/batch-import/deploy-relay tetap disabled no-op (backend punya route test/deploy tapi Leptos referensi membiarkannya no-op). -->
+<!-- ponytail: port visual 1:1 dari 9router proxy-pools/page.js. Daftar dari GET /api/proxy-pools nyata ; Save=POST/PUT /api/proxy-pools, Delete=DELETE /api/proxy-pools/{id}; test/toggle/bulk/health/batch-import/deploy-relay tetap disabled no-op (backend punya route test/deploy tapi Leptos referensi membiarkannya no-op). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
@@ -32,14 +32,10 @@ function normalizeFormData(data = {}) {
   };
 }
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProxyPools = [
-  { id: "preview-pool-1", name: "Office Proxy", proxyUrl: "http://127.0.0.1:7897", noProxy: "localhost,127.0.0.1,.internal", isActive: true, type: "manual", testStatus: "active", lastTestedAt: "2026-01-15T10:30:00.000Z", lastError: "", boundConnectionCount: 2 },
-  { id: "preview-pool-2", name: "Vercel Relay", proxyUrl: "https://preview-relay.vercel.app", noProxy: "", isActive: true, type: "vercel", testStatus: "unknown", lastTestedAt: null, lastError: "", boundConnectionCount: 0 },
-  { id: "preview-pool-3", name: "Backup Proxy", proxyUrl: "socks5://127.0.0.1:1080", noProxy: "", isActive: false, type: "manual", testStatus: "error", lastTestedAt: "2026-02-20T14:00:00.000Z", lastError: "Connection timed out", boundConnectionCount: 0 },
-];
-
-const proxyPools = ref(previewProxyPools.map((pool) => ({ ...pool })));
+// ponytail: daftar hanya dari GET /api/proxy-pools nyata; kosong sampai fetch selesai.
+const proxyPools = ref([]);
+const poolsLoading = ref(true);
+const poolsError = ref("");
 const loading = ref(false);
 const showFormModal = ref(false);
 const showBatchImportModal = ref(false);
@@ -244,14 +240,19 @@ function poolFromApi(v) {
 }
 
 async function refetchPools() {
+  poolsLoading.value = true;
+  poolsError.value = "";
   try {
     const res = await fetch("/api/proxy-pools", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const data = await res.json();
-    const items = Array.isArray(data?.proxyPools) ? data.proxyPools : [];
-    proxyPools.value = items.map(poolFromApi).filter(Boolean);
-  } catch {
-    // ponytail: preview tampil selama/gagal load.
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.proxyPools)) throw new Error("Invalid proxy pools response");
+    proxyPools.value = data.proxyPools.map(poolFromApi).filter(Boolean);
+  } catch (e) {
+    proxyPools.value = [];
+    poolsError.value = e?.message || "Failed to load proxy pools";
+  } finally {
+    poolsLoading.value = false;
   }
 }
 onMounted(refetchPools);
@@ -469,7 +470,9 @@ function closeNetlifyModal() {
   </div>
 
   <div v-else class="mx-auto flex w-full max-w-5xl flex-col gap-4 px-1 sm:gap-6 sm:px-0">
-    <p v-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
+    <p v-if="poolsLoading" class="text-sm text-text-muted">Loading proxy pools...</p>
+    <p v-else-if="poolsError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ poolsError }}</p>
+    <p v-else-if="pageError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
     <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
       <div class="min-w-0">
         <h1 class="text-xl font-semibold sm:text-2xl">Proxy Pools</h1>

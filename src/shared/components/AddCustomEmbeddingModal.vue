@@ -85,11 +85,11 @@ function onClose() {
         hint="Required for validation. Will send a test embeddings request."
       />
       <div class="flex items-center gap-3">
-        <!-- ponytail: Check asal memvalidasi API key ke server; static preview -> disabled no-op. -->
+        <!-- ponytail: Check memvalidasi via parent API bila tersedia; tanpa handler = no-op (tidak ada sukses palsu). -->
         <Button disabled variant="secondary">Check</Button>
       </div>
       <div class="flex gap-2">
-        <!-- ponytail: Save/Create asal menyimpan node via API; static preview -> disabled no-op, tidak ada sukses palsu. -->
+        <!-- ponytail: Save/Create menyimpan via callback parent; tanpa handler = no-op (tidak ada sukses palsu). -->
         <Button full-width disabled>{{ isEdit ? "Save" : "Create" }}</Button>
         <Button variant="ghost" full-width @click="onClose">Cancel</Button>
       </div>

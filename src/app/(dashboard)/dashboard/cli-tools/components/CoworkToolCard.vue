@@ -11,78 +11,11 @@ import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewCoworkStatus = {
-  installed: true,
-  has9Router: true,
-  cowork: {
-    baseUrl: "http://127.0.0.1:20128/v1",
-    models: ["cc/claude-sonnet-4-5"],
-    plugins: [{ name: "exa", title: "Exa", toolNames: ["web_search", "web_fetch"] }],
-    localPlugins: [],
-    customPlugins: [],
-  },
-  defaultPlugins: [
-    { name: "exa", title: "Exa", toolNames: ["web_search", "web_fetch"] },
-    { name: "mcp-server-github", title: "GitHub MCP", toolNames: ["search_code", "list_issues"] },
-  ],
-  localStdioPlugins: [
-    { name: "browsermcp", extensionUrl: "https://chromewebstore.google.com/" },
-  ],
-};
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewPlugins = [
-  {
-    name: "exa",
-    title: "Exa",
-    description: "Web search and fetch tools for research agents.",
-    url: "https://mcp.exa.ai/mcp",
-    transport: "http",
-    oauth: false,
-    toolCount: 2,
-    toolNames: ["web_search", "web_fetch"],
-  },
-  {
-    name: "mcp-server-github",
-    title: "GitHub MCP",
-    description: "Repository, issue, and pull request tools for GitHub.",
-    url: "https://api.githubcopilot.com/mcp/",
-    transport: "http",
-    oauth: false,
-    toolCount: 3,
-    toolNames: ["search_code", "list_issues", "create_pull_request"],
-  },
-  {
-    name: "mcp-server-slack",
-    title: "Slack MCP",
-    description: "Channel list and messaging tools for Slack.",
-    url: "https://slack.mcp.example.com/sse",
-    transport: "sse",
-    oauth: true,
-    toolCount: 2,
-    toolNames: ["list_channels", "post_message"],
-  },
-];
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
 
 const stripSlashV1 = (url) => (url || "").replace(/\/+$/, "");
 const stripV1Suffix = (url) => (url || "").replace(/\/v1\/?$/, "");
@@ -91,6 +24,14 @@ const ensureV1 = (url) => {
   if (!trimmed) return "";
   return /\/v1$/.test(trimmed) ? trimmed : `${trimmed}/v1`;
 };
+
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const catalogProviders = computed(() => props.catalogProviders || []);
+const catalogModels = computed(() => props.catalogModels || []);
+const catalogApiKeys = [];
+const emptyCoworkStatus = { installed: false, has9Router: false, cowork: {} };
+const emptyPlugins = [];
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
@@ -107,11 +48,13 @@ const props = defineProps({
   tailscaleUrl: { type: String, default: "" },
   initialStatus: { type: Object, default: null },
   modelMappings: { type: Object, default: () => ({}) },
+  catalogProviders: { type: Array, default: () => [] },
+  catalogModels: { type: Array, default: () => [] },
 });
 
 defineEmits(["toggle", "modelMappingChange"]);
 
-const status = computed(() => liveStatus.value || props.initialStatus || previewCoworkStatus);
+const status = computed(() => liveStatus.value || props.initialStatus || emptyCoworkStatus);
 
 const liveStatus = ref(null);
 const applying = ref(false);
@@ -120,7 +63,7 @@ async function checkStatus() {
   try {
     const res = await fetch("/api/cli-tools/cowork-settings", { credentials: "same-origin" });
     if (res.ok) liveStatus.value = await res.json().catch(() => null);
-  } catch { /* preview lokal */ }
+  } catch { /* kosong sampai status nyata termuat */ }
 }
 onMounted(checkStatus);
 watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
@@ -194,7 +137,7 @@ function localPluginsSeed() {
   return Array.isArray(statusCowork().localPlugins) ? [...statusCowork().localPlugins] : [];
 }
 function statusCowork() {
-  return props.initialStatus?.cowork || previewCoworkStatus.cowork;
+  return props.initialStatus?.cowork || emptyCoworkStatus.cowork;
 }
 function pluginsSeed() {
   const cowork = statusCowork();
@@ -207,14 +150,14 @@ function pluginsSeed() {
 selectedModels.value = Array.isArray(statusCowork().models) ? [...statusCowork().models] : [];
 customBaseUrl.value = statusCowork().baseUrl ? stripV1Suffix(statusCowork().baseUrl) : "";
 plugins.value = pluginsSeed();
-selectedApiKey.value = props.apiKeys?.[0]?.key ?? previewApiKeys[0].key;
+selectedApiKey.value = props.apiKeys?.[0]?.key ?? catalogApiKeys[0]?.key;
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
 const keyToUse = computed(() =>
   selectedApiKey.value?.trim()
     ? selectedApiKey.value
     : !props.cloudEnabled
-      ? "sk_9router"
+      ? "<API_KEY_FROM_DASHBOARD>"
       : "<API_KEY_FROM_DASHBOARD>",
 );
 const getEffectiveBaseUrl = computed(() => ensureV1(customBaseUrl.value || props.baseUrl));
@@ -225,7 +168,7 @@ const configStatus = computed(() => {
   return status.value.has9Router ? "configured" : "other";
 });
 const hasProvidersForPicker = computed(
-  () => props.hasActiveProviders || (props.activeProviders?.length > 0) || previewProviders.length > 0,
+  () => props.hasActiveProviders || (props.activeProviders?.length > 0) || catalogProviders.value.length > 0,
 );
 const exaEnabled = computed(() => plugins.value.some((plugin) => plugin.name === "exa"));
 const exaDef = computed(() => (status.value?.defaultPlugins || []).find((plugin) => plugin.name === "exa"));
@@ -238,9 +181,9 @@ const otherLocalPlugins = computed(
 );
 
 const modelGroups = computed(() =>
-  previewProviders.map((provider) => ({
+  catalogProviders.value.map((provider) => ({
     ...provider,
-    models: previewModels.filter((model) => model.provider === provider.provider),
+    models: catalogModels.value.filter((model) => model.provider === provider.provider),
   })),
 );
 const visiblePlugins = computed(() => plugins.value.filter((plugin) => plugin.name !== "exa"));
@@ -253,7 +196,7 @@ const comboNameError = computed(() => {
 });
 const marketplaceFiltered = computed(() => {
   const query = marketplaceSearch.value.trim().toLowerCase();
-  return previewPlugins.filter((plugin) => {
+  return emptyPlugins.filter((plugin) => {
     if (marketplaceFilter.value === "authless" && plugin.oauth) return false;
     if (marketplaceFilter.value === "oauth" && !plugin.oauth) return false;
     if (!query) return true;
@@ -273,7 +216,7 @@ function handleAddModel(model) {
   if (!value || selectedModels.value.includes(value)) return;
   selectedModels.value = [...selectedModels.value, value];
 }
-function pickPreviewModel(model) {
+function pickkosongModel(model) {
   handleAddModel(model);
 }
 function openComboModal() {
@@ -714,7 +657,7 @@ const manualConfigs = computed(() => {
     </div>
   </Modal>
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelSelectOpen" title="Select Cowork Model" size="lg" @close="modelSelectOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
@@ -728,7 +671,7 @@ const manualConfigs = computed(() => {
             :key="model.value"
             type="button"
             :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${selectedModels.includes(model.value) ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-            @click="pickPreviewModel(model)"
+            @click="pickkosongModel(model)"
           >
             <span class="flex items-center gap-1">
               <span v-if="selectedModels.includes(model.value)" class="material-symbols-outlined text-[12px]">check</span>
@@ -740,11 +683,11 @@ const manualConfigs = computed(() => {
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 
-  <!-- ponytail: McpMarketplaceModal shared (src/shared/components/McpMarketplaceModal.vue) tidak dipakai langsung di batch integrasi ini (di luar daftar wiring shared cli-tools); marketplace lokal dipertahankan setara asal CoworkToolCard.js, probe tool asal tidak dipanggil dan daftar tool dari preview statis. -->
+  <!-- ponytail: McpMarketplaceModal shared (src/shared/components/McpMarketplaceModal.vue) tidak dipakai langsung di batch integrasi ini (di luar daftar wiring shared cli-tools); marketplace lokal dipertahankan setara asal CoworkToolCard.js, probe tool asal tidak dipanggil dan daftar tool dari data kosong. -->
   <Modal :is-open="marketplaceOpen" title="Browse MCP Marketplace" size="lg" @close="marketplaceOpen = false">
     <div class="flex flex-col gap-3">
       <div class="flex items-center gap-2">
@@ -821,7 +764,7 @@ const manualConfigs = computed(() => {
       </div>
 
       <div class="text-[10px] text-text-muted text-right">
-        {{ marketplaceFiltered.length }} of {{ previewPlugins.length }} servers
+        {{ marketplaceFiltered.length }} of {{ emptyPlugins.length }} servers
       </div>
     </div>
   </Modal>

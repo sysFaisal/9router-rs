@@ -7,24 +7,13 @@ import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const catalogProviders = computed(() => props.catalogProviders || []);
+const catalogModels = computed(() => props.catalogModels || []);
+const catalogApiKeys = [];
 
 const props = defineProps({
   toolId: { type: String, default: "" },
@@ -35,6 +24,8 @@ const props = defineProps({
   activeProviders: { type: Array, default: () => [] },
   cloudEnabled: { type: Boolean, default: false },
   tunnelEnabled: { type: Boolean, default: false },
+  catalogProviders: { type: Array, default: () => [] },
+  catalogModels: { type: Array, default: () => [] },
 });
 
 defineEmits(["toggle"]);
@@ -42,16 +33,16 @@ defineEmits(["toggle"]);
 const copiedField = ref(null);
 const showModelModal = ref(false);
 const modelValue = ref("");
-const selectedApiKey = ref(previewApiKeys[0].key);
+const selectedApiKey = ref(catalogApiKeys[0]?.key);
 
 const { copy } = useCopyToClipboard();
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
-const hasActiveProviders = computed(() => previewModels.length > 0);
-const catalogModelCount = computed(() => previewModels.length);
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
+const hasActiveProviders = computed(() => catalogModels.value.length > 0);
+const catalogModelCount = computed(() => catalogModels.value.length);
 
 function replaceVars(text) {
-  const keyToUse = selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "sk_9router" : "your-api-key";
+  const keyToUse = selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : "your-api-key";
   const normalizedBaseUrl = props.baseUrl || "http://localhost:20128";
   const baseUrlWithV1 = normalizedBaseUrl.endsWith("/v1") ? normalizedBaseUrl : `${normalizedBaseUrl}/v1`;
   return (text || "")
@@ -66,7 +57,7 @@ function handleCopy(text, field) {
   setTimeout(() => { copiedField.value = null; }, 2000);
 }
 
-function pickPreviewModel(model) {
+function pickkosongModel(model) {
   modelValue.value = model.value;
   showModelModal.value = false;
 }
@@ -164,28 +155,28 @@ function canShowGuide() {
     </div>
   </Card>
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="showModelModal" title="Select Model" size="lg" @close="showModelModal = false">
     <div class="flex flex-col gap-3">
-      <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
+      <div v-for="group in catalogProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
         <div class="flex items-center gap-2 px-2 py-1.5">
           <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
           <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
         </div>
         <div class="grid gap-1.5 sm:grid-cols-2">
           <button
-            v-for="m in previewModels.filter((x) => x.provider === group.provider)"
+            v-for="m in catalogModels.filter((x) => x.provider === group.provider)"
             :key="m.value"
             type="button"
             class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
-            @click="pickPreviewModel(m)"
+            @click="pickkosongModel(m)"
           >
             <span class="block truncate font-medium">{{ m.label }}</span>
             <span class="block truncate text-[11px] text-text-muted">{{ m.value }}</span>
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 </template>

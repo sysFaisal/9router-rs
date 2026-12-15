@@ -16,22 +16,12 @@ const STEPS = [
   { id: 7, label: "Client Response", file: "7_res_client.txt", lang: "text", desc: "Final response to client" },
 ];
 
-// ponytail: preview awal persis asal; diganti meta nyata dari translate step 1 setelah Load step 1.
-const previewMeta = { provider: "preview-provider", model: "preview-model", sourceFormat: "openai", targetFormat: "preview-provider" };
-const previewContents = {
-  1: '{"model":"preview-model","messages":[{"role":"user","content":"preview"}]}',
-  2: '{"timestamp":"preview","headers":{},"body":{"model":"preview-model","messages":[{"role":"user","content":"preview"}]}}',
-  3: '{"model":"preview-model","messages":[{"role":"user","content":"preview"}]}',
-  4: '{"provider":"preview-provider","model":"preview-model","body":{"model":"preview-model","messages":[{"role":"user","content":"preview"}]}}',
-  5: "data: preview provider response",
-  6: "data: preview openai response",
-  7: "preview client response",
-};
-
-const contents = ref({ ...previewContents });
+// ponytail: konten/meta kosong sampai Load step nyata selesai (endpoint /api/translator/load|translate).
+const contents = ref({ 1: "", 2: "", 3: "", 4: "", 5: "", 6: "", 7: "" });
+const loadError = ref("");
 const expanded = ref({ 1: true });
 const loading = ref({});
-const meta = ref({ ...previewMeta });
+const meta = ref({ provider: "", model: "", sourceFormat: "", targetFormat: "" });
 
 const { copy } = useCopyToClipboard();
 
@@ -73,7 +63,7 @@ async function detectMeta(rawContent) {
     const body = typeof rawContent === "string" ? JSON.parse(rawContent) : rawContent;
     const data = await postJson("/api/translator/translate", { step: 1, body });
     if (data.result) meta.value = data.result;
-  } catch { /* ignore, persis asal */ }
+  } catch (e) { loadError.value = e?.message || "Failed to detect metadata"; }
 }
 
 async function handleLoad(stepId) {
@@ -208,6 +198,7 @@ function getAction(stepId) {
 </script>
 
 <template>
+  <p v-if="loadError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ loadError }}</p>
 <div class="p-8 space-y-3">
   <div class="flex items-center justify-between mb-2">
     <div>

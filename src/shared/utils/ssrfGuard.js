@@ -1,4 +1,4 @@
-// ponytail: static preview; validasi literal (assertPublicUrl) dipertahankan sebagai logika murni, resolusi DNS dan eksekusi request (assertPublicUrlResolved/fetchPublic) menjadi no-op aman tanpa jaringan di mode statis — ganti dengan versi asal saat jalur server terport.
+// ponytail: validasi literal (assertPublicUrl) dipertahankan sebagai logika murni; resolusi DNS dan eksekusi request (assertPublicUrlResolved/fetchPublic) tidak dijalankan di client tanpa jalur server — no-op aman.
 //
 // SSRF guard: block internal/private/metadata targets for server-side fetch.
 //
@@ -165,12 +165,12 @@ export function assertPublicUrl(rawUrl) {
   if (isBlockedHost(host)) throw new Error("Blocked URL: internal host");
 }
 
-// ponytail: static preview; asal menambah resolusi DNS untuk menolak hostname yang mengarah ke alamat internal — resolusi jaringan dilewati, hanya validasi literal yang dijalankan.
+// ponytail: resolusi DNS untuk menolak hostname internal tidak dijalankan di client; hanya validasi literal.
 export async function assertPublicUrlResolved(rawUrl) {
   assertPublicUrl(rawUrl);
 }
 
-// ponytail: static preview; asal mengeksekusi request dengan redirect manual terverifikasi — di mode statis validasi literal saja dan tidak ada request yang dijalankan, hasil null menandai tidak ada respons.
+// ponytail: request redirect-manual tidak dieksekusi di client; hanya validasi literal, hasil null menandai tidak ada respons.
 export async function fetchPublic(url, init = {}, options = {}) {
   assertPublicUrl(url);
   return null;

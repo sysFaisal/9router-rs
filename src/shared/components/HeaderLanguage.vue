@@ -4,8 +4,8 @@ import { ref, watch } from "vue";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher.vue";
 import { getPreferredLocale } from "@/i18n/preference.js";
 
-// ponytail: static preview flag; ganti dengan respons API asal saat endpoint area ini terport.
-const previewLocaleFlags = {
+// ponytail: flag emoji per-locale adalah enum UI lokal (bukan data sesi); tidak ada endpoint katalognya.
+const LOCALE_FLAGS_UI = {
   en: "🇺🇸",
   "vi": "🇻🇳",
   "zh-CN": "🇨🇳",
@@ -62,7 +62,7 @@ watch(open, (value) => {
     data-i18n-skip="true"
     @click="open = true"
   >
-    <span class="text-lg leading-none">{{ previewLocaleFlags[locale] || "🌐" }}</span>
+    <span class="text-lg leading-none">{{ LOCALE_FLAGS_UI[locale] || "🌐" }}</span>
   </button>
 
   <LanguageSwitcher

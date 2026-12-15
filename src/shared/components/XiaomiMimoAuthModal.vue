@@ -14,7 +14,7 @@ const props = defineProps({
 const emit = defineEmits(["close", "success", "update:isOpen"]);
 
 // ponytail: daftar cluster adalah konstanta tampilan (id cocok upstream_base di login/start); tidak ada katalog cluster dari API.
-const previewClusters = [
+const CLUSTERS = [
   { id: "cn", flag: "🇨🇳", name: "China (Mainland)", host: "mimo-server-cn" },
   { id: "sgp", flag: "🇸🇬", name: "Singapore", host: "mimo-server-sgp" },
   { id: "ams", flag: "🇪🇺", name: "Europe · Amsterdam", host: "mimo-server-ams" },
@@ -274,7 +274,7 @@ function startSessionLogin(region) {
           <div class="flex flex-col gap-2">
             <!-- ponytail: disabled — pilih cluster tidak memanggil login/start dan tidak membuka browser; transport sesi (cookie jar + polling status) tidak tersedia aman di frontend ini. -->
             <button
-              v-for="c in previewClusters"
+              v-for="c in CLUSTERS"
               :key="c.id"
               type="button"
               disabled

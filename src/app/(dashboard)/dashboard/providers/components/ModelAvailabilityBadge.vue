@@ -10,22 +10,14 @@ const STATUS_CONFIG_LOCAL = {
   unknown: { icon: "help", color: "var(--color-text-muted)", label: "Unknown" },
 };
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewData = {
-  models: [
-    { provider: "claude", model: "claude-sonnet-4-5", status: "cooldown" },
-    { provider: "codex", model: "gpt-5", status: "available" },
-    { provider: "gemini", model: "gemini-2.5-pro", status: "available" },
-  ],
-  unavailableCount: 1,
-};
-
+// ponytail: status hanya dari GET /api/models/availability nyata; kosong sampai fetch pertama. Target: 0.
 const liveData = ref(null);
 const expanded = ref(false);
 const wrapperRef = ref(null);
 const triggerRef = ref(null);
 
-const models = computed(() => liveData.value?.models || previewData.models || []);
+const models = computed(() => (liveData.value && Array.isArray(liveData.value.models) ? liveData.value.models : []));
+const loadError = ref("");
 const unavailableCount = computed(
   () => liveData.value?.unavailableCount ?? models.value.filter((m) => m.status !== "available").length,
 );
@@ -51,10 +43,18 @@ function onKeydown(e) {
 }
 let pollTimer = null;
 async function fetchStatus() {
+  loadError.value = "";
   try {
     const res = await fetch("/api/models/availability", { credentials: "same-origin" });
-    if (res.ok) liveData.value = await res.json();
-  } catch { /* ponytail: silent fail, retry pada poll berikutnya */ }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.models)) throw new Error("Invalid availability response");
+    liveData.value = data;
+  } catch (e) {
+    liveData.value = null;
+    loadError.value = e?.message || "Failed to load model status";
+    // polling terjadwal tetap berjalan untuk pemulihan.
+  }
 }
 async function handleClearCooldown(m) {
   try {
@@ -121,7 +121,8 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="px-4 py-3 max-h-60 overflow-y-auto">
-        <p v-if="isHealthy" class="text-sm text-text-muted text-center py-2">
+        <p v-if="loadError" role="alert" class="text-sm text-red-500 text-center py-2">{{ loadError }}</p>
+        <p v-else-if="isHealthy" class="text-sm text-text-muted text-center py-2">
           All models are responding normally.
         </p>
         <div v-else class="flex flex-col gap-2.5">

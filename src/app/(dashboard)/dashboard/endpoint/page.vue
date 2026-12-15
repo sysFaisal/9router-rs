@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router endpoint/page.js. getMachineId server asal diganti prop preview kosong (halaman statis). -->
+<!-- ponytail: port 1:1 dari 9router endpoint/page.js. machineId tidak lagi diteruskan (kosong). -->
 <template>
-  <EndpointPageClient machine-id="preview-machine" />
+  <EndpointPageClient />
 </template>
 
 <script setup>

@@ -13,8 +13,24 @@ const useProviderStore = defineStore("provider", {
     invalidate() { this.lastFetched = 0; },
     setLoading(loading) { this.loading = loading; },
     setError(error) { this.error = error; },
-    // ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-    async fetchProviders() {},
+    async fetchProviders() {
+      this.loading = true;
+      this.error = null;
+      try {
+        const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+        if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+        this.providers = data.providers.filter((p) => p && String(p.id || "").trim());
+        this.lastFetched = Date.now();
+        return this.providers;
+      } catch (e) {
+        this.error = e?.message || "Failed to load providers";
+        throw e;
+      } finally {
+        this.loading = false;
+      }
+    },
   },
 });
 

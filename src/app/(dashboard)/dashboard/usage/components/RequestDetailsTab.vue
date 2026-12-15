@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/components/RequestDetailsTab.js. Providers/details kini dari GET /api/usage/providers + GET /api/usage/request-details nyata (pola usage.rs Leptos: server pagination bila pagination terbaca, filter lokal di atas halaman server); gagal -> preview lokal. Pagination shared belum terport -> struktur setara dirender lokal di file ini (ponytail penunjuk shared asal). -->
+<!-- ponytail: port visual 1:1 dari 9router usage/components/RequestDetailsTab.js. Providers/details kini dari GET /api/usage/providers + GET /api/usage/request-details nyata (pola usage.rs Leptos: server pagination bila pagination terbaca, filter lokal di atas halaman server); gagal -> error apa adanya, daftar kosong. Pagination shared belum terport -> struktur setara dirender lokal di file ini (ponytail penunjuk shared asal). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -7,81 +7,12 @@ import Drawer from "@/shared/components/Drawer.vue";
 import { cn } from "@/shared/utils/cn.js";
 import { getInputTokens, getOutputTokens, getCachedTokens, getCacheCreationTokens } from "./tokenDisplay.vue";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { id: "claude", name: "Claude" },
-  { id: "codex", name: "Codex" },
-  { id: "gemini", name: "Gemini" },
-  { id: "kiro", name: "Kiro" },
-];
-
-const previewProviderNames = {
-  claude: "Claude",
-  codex: "Codex",
-  gemini: "Gemini",
-  kiro: "Kiro",
-};
-
-const previewDetails = [
-  {
-    id: "preview-req-001",
-    timestamp: "2026-12-14T10:24:31.000Z",
-    model: "claude-sonnet-4-5",
-    provider: "claude",
-    status: "success",
-    tokens: { prompt_tokens: 18432, completion_tokens: 2048, cached_tokens: 9216, cache_creation_input_tokens: 1024 },
-    latency: { ttft: 412, total: 2860 },
-    request: { model: "claude-sonnet-4-5", messages: [{ role: "user", content: "Preview request body (static slice)." }] },
-    providerRequest: { model: "claude-sonnet-4-5", messages: [{ role: "user", content: "Preview request body (static slice)." }] },
-    providerResponse: { id: "preview-resp-001", model: "claude-sonnet-4-5", content: [{ type: "text", text: "Preview provider response." }] },
-    response: { content: "Preview provider response.", thinking: "Preview thinking process for the static slice." },
-  },
-  {
-    id: "preview-req-002",
-    timestamp: "2026-12-14T10:21:07.000Z",
-    model: "gpt-5-codex",
-    provider: "codex",
-    status: "success",
-    tokens: { input_tokens: 9120, output_tokens: 1344, cached_tokens: 4096 },
-    latency: { ttft: 288, total: 1915 },
-    request: { model: "gpt-5-codex", input: "Preview request body (static slice)." },
-    providerRequest: null,
-    providerResponse: null,
-    response: { content: "Preview response content." },
-  },
-  {
-    id: "preview-req-003",
-    timestamp: "2026-12-14T10:18:44.000Z",
-    model: "gemini-2.5-pro",
-    provider: "gemini",
-    status: "error",
-    tokens: { prompt_tokens: 5120, completion_tokens: 0 },
-    latency: { ttft: 0, total: 1240 },
-    pxpipe: { applied: false, reason: "no_image", detail: "No images in request" },
-    request: { model: "gemini-2.5-pro", contents: [{ role: "user", parts: [{ text: "Preview request body (static slice)." }] }] },
-    providerRequest: null,
-    providerResponse: null,
-    response: { content: "[No content]" },
-  },
-  {
-    id: "preview-req-004",
-    timestamp: "2026-12-14T10:15:02.000Z",
-    model: "claude-sonnet-4-5",
-    provider: "claude",
-    status: "success",
-    tokens: { prompt_tokens: 24576, completion_tokens: 3102, cached_tokens: 12288, cache_creation_input_tokens: 2048 },
-    latency: { ttft: 505, total: 3420 },
-    pxpipe: { applied: true, tokensBeforeEst: 24576, tokensAfterEst: 16896, savedPct: 31, imageCount: 2, durationMs: 84 },
-    request: { model: "claude-sonnet-4-5", messages: [{ role: "user", content: "Preview request with image (static slice)." }] },
-    providerRequest: { model: "claude-sonnet-4-5", messages: [{ role: "user", content: "Preview request with image (static slice)." }] },
-    providerResponse: { id: "preview-resp-004", model: "claude-sonnet-4-5" },
-    response: { content: "Preview response content." },
-  },
-];
-
-const providers = ref([...previewProviders]);
-const providerNameCache = ref({ ...previewProviderNames });
-const details = ref([...previewDetails]);
+// ponytail: providers/details hanya dari GET /api/usage/providers + /api/usage/request-details nyata; kosong sampai fetch selesai.
+const providers = ref([]);
+const detailsError = ref("");
+const detailsLoading = ref(true);
+const providerNameCache = ref({});
+const details = ref([]);
 const serverTotal = ref(-1);
 const serverTotalPages = ref(-1);
 const detailsSeq = ref(0);
@@ -120,28 +51,33 @@ function handleViewDetail(detail) {
 
 async function fetchDetailsPage() {
   const seq = ++detailsSeq.value;
+  detailsLoading.value = true;
+  detailsError.value = "";
   try {
     const res = await fetch(`/api/usage/request-details?page=${page.value}&pageSize=${pageSize.value}`, { credentials: "same-origin" });
-    if (!res.ok) return;
-    const v = await res.json();
+    const v = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
     if (seq !== detailsSeq.value) return;
-    if (v && Array.isArray(v.details)) details.value = v.details;
+    if (!v || !Array.isArray(v.details)) throw new Error("Invalid request details response");
+    details.value = v.details;
     const pg = v && v.pagination && typeof v.pagination === "object" ? v.pagination : null;
     if (pg && typeof pg.totalItems === "number" && typeof pg.totalPages === "number") {
       serverTotal.value = pg.totalItems;
       serverTotalPages.value = Math.max(1, pg.totalPages);
     }
-  } catch {
-    // ponytail: gagal fetch pertahankan data terakhir/preview.
+  } catch (e) {
+    if (seq === detailsSeq.value) { details.value = []; detailsError.value = e?.message || "Failed to load request details"; }
+  } finally {
+    if (seq === detailsSeq.value) detailsLoading.value = false;
   }
 }
 
 async function fetchProvidersList() {
   try {
     const res = await fetch("/api/usage/providers", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const v = await res.json();
-    if (!Array.isArray(v)) return;
+    const v = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
+    if (!Array.isArray(v)) throw new Error("Invalid usage providers response");
     const list = v
       .map((item) => {
         if (typeof item === "string") return { id: item, name: item };
@@ -149,12 +85,12 @@ async function fetchProvidersList() {
         return null;
       })
       .filter(Boolean);
-    if (list.length) {
-      providers.value = list;
-      providerNameCache.value = Object.fromEntries(list.map((p) => [p.id, p.name]));
-    }
-  } catch {
-    // ponytail: gagal fetch pertahankan preview lokal.
+    providers.value = list;
+    providerNameCache.value = Object.fromEntries(list.map((p) => [p.id, p.name]));
+  } catch (e) {
+    providers.value = [];
+    providerNameCache.value = {};
+    detailsError.value = detailsError.value || (e?.message || "Failed to load providers");
   }
 }
 
@@ -189,6 +125,8 @@ function toggleSection(key) {
 
 <template>
   <div class="flex min-w-0 flex-col gap-6">
+    <p v-if="detailsLoading" class="text-sm text-text-muted">Loading request details...</p>
+    <p v-else-if="detailsError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ detailsError }}</p>
     <Card padding="md">
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div class="flex min-w-0 flex-col gap-2">

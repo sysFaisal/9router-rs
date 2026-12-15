@@ -40,8 +40,7 @@ watch(
   },
 );
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProxyPools = [];
+// ponytail: pool hanya dari props.proxyPools (parent fetch GET /api/proxy-pools nyata); tanpa props kosong.
 
 // ponytail: save asal fetch /api/settings -> no-op lokal; tanpa jaringan, tanpa toast sukses palsu. Perubahan hanya emit ke pemanggil (update:proxyPoolId/update:rotateStrategy/change) dan flash lokal.
 function save(poolId, strategy) {
@@ -63,11 +62,11 @@ function handleStrategyChange(newStrategy) {
   save(localProxyPoolId.value, newStrategy);
 }
 
-const canRotate = computed(() => (props.proxyPools?.length || 0) >= 2 || previewProxyPools.length >= 2);
+const canRotate = computed(() => (props.proxyPools?.length || 0) >= 2 );
 const isRotation = computed(() => localRotateStrategy.value !== "none");
 
 const poolOptions = computed(() => {
-  const pools = (props.proxyPools && props.proxyPools.length ? props.proxyPools : previewProxyPools) || [];
+  const pools = (props.proxyPools && props.proxyPools.length ? props.proxyPools : []) || [];
   return [
     { value: NONE_PROXY_POOL_VALUE, label: "None (direct)" },
     ...pools.map((pool) => ({ value: pool.id, label: pool.name })),
@@ -112,10 +111,10 @@ const poolOptions = computed(() => {
       <p class="text-xs text-text-muted">
         <template v-if="!canRotate">Need at least 2 active proxy pools for rotation.</template>
         <template v-else-if="isRotation && localRotateStrategy === 'round-robin'">
-          Rotating through all {{ (props.proxyPools?.length || previewProxyPools.length || 0) }} active pools in order. State is in-memory (resets on restart).
+          Rotating through all {{ (props.proxyPools?.length || 0) }} active pools in order. State is in-memory (resets on restart).
         </template>
         <template v-else-if="isRotation">
-          Picking a random pool from {{ (props.proxyPools?.length || previewProxyPools.length || 0) }} active pools each request.
+          Picking a random pool from {{ (props.proxyPools?.length || 0) }} active pools each request.
         </template>
         <template v-else>Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools.</template>
       </p>

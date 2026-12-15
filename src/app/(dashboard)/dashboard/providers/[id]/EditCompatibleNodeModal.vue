@@ -109,7 +109,7 @@ async function handleSave() {
           @update:model-value="checkKey = $event"
         />
         <div class="pt-6">
-          <!-- ponytail: Check asal memanggil API validate; static preview -> disabled no-op. -->
+          <!-- ponytail: Check memanggil POST /api/provider-nodes/validate nyata; error ditampilkan apa adanya. -->
           <Button variant="secondary" :disabled="validating" @click="handleCheck">
             Check
           </Button>
@@ -126,7 +126,7 @@ async function handleSave() {
         {{ validationResult === "success" ? "Valid" : "Invalid" }}
       </Badge>
       <div class="flex gap-2">
-        <!-- ponytail: Save asal memperbarui node via API; static preview -> disabled no-op. -->
+        <!-- ponytail: Save memperbarui node via API parent; error ditampilkan apa adanya. -->
         <p v-if="saveError" class="text-xs text-red-500 break-words">{{ saveError }}</p>
         <Button full-width :disabled="saving" @click="handleSave">
           {{ saving ? "Saving..." : "Save" }}

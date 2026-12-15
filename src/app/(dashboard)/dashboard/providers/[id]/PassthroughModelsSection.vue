@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router providers/[id]/PassthroughModelsSection.js. Add/delete memakai callback parent (onAddCustomModel/onDeleteCustomModel/onDeleteAlias); baris berasal hanya dari props, tanpa model preview palsu. -->
+<!-- ponytail: port 1:1 dari 9router providers/[id]/PassthroughModelsSection.js. Add/delete memakai callback parent (onAddCustomModel/onDeleteCustomModel/onDeleteAlias); baris berasal hanya dari props, tanpa model karangan. -->
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";

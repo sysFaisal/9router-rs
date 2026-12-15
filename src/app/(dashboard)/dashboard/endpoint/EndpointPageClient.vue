@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Keys/settings kini nyata via /api/keys + /api/settings (PATCH, credentials same-origin); preview lokal hanya fallback bila request gagal. Tunnel/tailscale enable-disable tetap no-op visual mengikuti Leptos endpoint.rs (payload asal tidak ditiru). Copy-to-clipboard lokal dipertahankan. -->
+<!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Keys/settings kini nyata via /api/keys + /api/settings (PATCH, credentials same-origin); gagal fetch -> error apa adanya, daftar kosong. Tunnel/tailscale enable-disable tetap no-op visual mengikuti Leptos endpoint.rs (payload asal tidak ditiru). Copy-to-clipboard lokal dipertahankan. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -24,13 +24,9 @@ const props = defineProps({
   machineId: { type: String, default: "" },
 });
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewKeys = [
-  { id: "preview-key-1", name: "Default Key", key: "sk-9road-preview-default-key-0001", note: "Default preview key", isActive: true, createdAt: "2026-01-15T00:00:00.000Z", access: { restricted: false, allow: [] }, limit: null, expiresAt: null, limitStatus: null },
-  { id: "preview-key-2", name: "Production Key", key: "sk-9road-preview-production-key-0002", note: "Preview only — not a real credential", isActive: true, createdAt: "2026-02-20T00:00:00.000Z", access: { restricted: true, allow: ["best-coding-combo"] }, limit: { type: "usd", value: 10, reset: "monthly" }, expiresAt: null, limitStatus: { expired: false, blocked: false, expiresAt: null, limit: { type: "usd", value: 10, reset: "monthly" }, used: 3.2, ratio: 0.32, resetsAt: "2027-01-01T00:00:00.000Z" } },
-];
-
-const keys = ref(previewKeys.map((k) => ({ ...k })));
+// Keys nyata dari GET /api/keys; kosong sampai fetch selesai.
+const keys = ref([]);
+const keysLoading = ref(true);
 const showAddModal = ref(false);
 const newKeyName = ref("");
 const newKeyLimits = ref(limitFormFromKey(null));
@@ -46,33 +42,33 @@ const pageError = ref("");
 const creating = ref(false);
 const savingEdit = ref(false);
 
-const requireApiKeyManaged = ref(true);
-const requireLogin = ref(true);
-const hasPassword = ref(true);
+const requireApiKeyManaged = ref(false);
+const requireLogin = ref(false);
+const hasPassword = ref(false);
 const tunnelDashboardAccessManaged = ref(false);
 
-// Cloudflare Tunnel state (preview)
-const tunnelEnabledManaged = ref(true);
-const tunnelReachable = ref(true);
-const tunnelUrl = ref("https://preview-tunnel.example.com");
-const tunnelPublicUrl = ref("https://preview-tunnel.example.com");
+// Cloudflare Tunnel state — diisi GET /api/tunnel/status; kosong sampai fetch selesai.
+const tunnelEnabledManaged = ref(false);
+const tunnelReachable = ref(false);
+const tunnelUrl = ref("");
+const tunnelPublicUrl = ref("");
 const tunnelLoading = ref(false);
 const tunnelProgress = ref("");
 const tunnelStatus = ref(null);
 const showEnableTunnelModal = ref(false);
 const showDisableTunnelModal = ref(false);
-const tunnelEverReachable = ref(true);
+const tunnelEverReachable = ref(false);
 
-// Tailscale state (preview)
+// Tailscale state — diisi GET /api/tunnel/status; kosong sampai fetch selesai.
 const tsEnabledManaged = ref(false);
 const tsReachable = ref(false);
-const tsUrl = ref("https://preview-machine.tailnet.ts.net");
+const tsUrl = ref("");
 const tsLoading = ref(false);
 const tsProgress = ref("");
 const tsStatus = ref(null);
 const tsAuthUrl = ref("");
 const tsAuthLabel = ref("");
-const tsInstalledPreview = ref(true);
+const tsInstalled = ref(null);
 const tsInstalling = ref(false);
 const tsInstallLog = ref([]);
 const tsSudoPassword = ref("");
@@ -92,7 +88,7 @@ if (typeof window !== "undefined") {
 
 const { copied, copy } = useCopyToClipboard();
 
-// ponytail: helper fetch same-origin lokal; error hanya pesan generik server, tidak pernah log nilai key/token.
+// ponytail: helper fetch same-origin lokal; error dari server apa adanya, tidak pernah log nilai key/token.
 async function apiJson(path, options = {}) {
   const res = await fetch(path, {
     credentials: "same-origin",
@@ -107,18 +103,41 @@ function apiErrorMessage(e) {
   return e?.message || "Tidak dapat terhubung ke server.";
 }
 async function loadKeys() {
+  keysLoading.value = true;
   try {
     const data = await apiJson("/api/keys");
-    if (Array.isArray(data?.keys)) keys.value = data.keys;
-  } catch {
-    // ponytail: fallback preview lokal bila GET gagal/bukan array, mengikuti Leptos.
+    if (!Array.isArray(data?.keys)) throw new Error("Invalid keys response");
+    keys.value = data.keys;
+  } catch (e) {
+    keys.value = [];
+    pageError.value = apiErrorMessage(e);
+  } finally {
+    keysLoading.value = false;
   }
 }
-const accessOptions = ref([
-  { value: "cc/claude-sonnet-4-5", label: "cc/claude-sonnet-4-5" },
-  { value: "oc/mimo-v2.6-flash-free", label: "oc/mimo-v2.6-flash-free" },
-  { value: "openai/gpt-5", label: "openai/gpt-5" },
-]);
+async function loadTunnelStatus() {
+  try {
+    const res = await fetch("/api/tunnel/status", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    const tunnel = data?.tunnel && typeof data.tunnel === "object" ? data.tunnel : {};
+    const tailscale = data?.tailscale && typeof data.tailscale === "object" ? data.tailscale : {};
+    tunnelEnabledManaged.value = tunnel.enabled === true || tunnel.running === true;
+    tunnelReachable.value = tunnelEnabledManaged.value;
+    tunnelUrl.value = typeof tunnel.url === "string" ? tunnel.url : typeof tunnel.publicUrl === "string" ? tunnel.publicUrl : "";
+    tunnelPublicUrl.value = tunnelUrl.value;
+    tunnelStatus.value = tunnel;
+    tunnelEverReachable.value = tunnelReachable.value;
+    tsEnabledManaged.value = tailscale.enabled === true || tailscale.running === true;
+    tsReachable.value = tsEnabledManaged.value || typeof tailscale.url === "string" && tailscale.url !== "";
+    tsUrl.value = typeof tailscale.url === "string" ? tailscale.url : "";
+    tsStatus.value = tailscale;
+    tsInstalled.value = typeof tailscale.installed === "boolean" ? tailscale.installed : null;
+  } catch (e) {
+    pageError.value = pageError.value || apiErrorMessage(e);
+  }
+}
+const accessOptions = ref([]);
 async function loadComboNames() {
   try {
     const data = await apiJson("/api/combos");
@@ -131,8 +150,9 @@ async function loadComboNames() {
         accessOptions.value = [...accessOptions.value, { value: name, label: name }];
       }
     }
-  } catch {
-    // ponytail: opsi picker tetap model preview lokal bila combos gagal dimuat.
+  } catch (e) {
+    accessOptions.value = [];
+    pageError.value = pageError.value || apiErrorMessage(e);
   }
 }
 async function loadSettings() {
@@ -142,8 +162,8 @@ async function loadSettings() {
     if (typeof data?.requireLogin === "boolean") requireLogin.value = data.requireLogin;
     if (typeof data?.hasPassword === "boolean") hasPassword.value = data.hasPassword;
     if (typeof data?.tunnelDashboardAccess === "boolean") tunnelDashboardAccessManaged.value = data.tunnelDashboardAccess;
-  } catch {
-    // ponytail: preview lokal dipertahankan bila settings gagal dimuat.
+  } catch (e) {
+    pageError.value = pageError.value || apiErrorMessage(e);
   }
 }
 async function handleRequireApiKeyToggle(value) {
@@ -168,6 +188,7 @@ onMounted(() => {
   void loadKeys();
   void loadSettings();
   void loadComboNames();
+  void loadTunnelStatus();
 });
 
 const isLoginUnsafe = computed(() => !requireLogin.value || !hasPassword.value);
@@ -597,7 +618,8 @@ watch(
       </div>
       <p v-if="pageError" role="alert" class="mb-3 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ pageError }}</p>
 
-      <div v-if="keys.length === 0" class="text-center py-12">
+      <div v-if="keysLoading" class="text-center py-12 text-sm text-text-muted">Loading keys...</div>
+        <div v-else-if="keys.length === 0" class="text-center py-12">
         <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
           <span class="material-symbols-outlined text-[32px]">vpn_key</span>
         </div>
@@ -785,11 +807,11 @@ watch(
       @close="() => { if (!tsInstalling) { showTsModal = false; tsSudoPassword = ''; tsStatus = null; } }"
     >
       <div class="flex flex-col gap-4">
-        <p v-if="tsInstalledPreview === null" class="text-sm text-text-muted flex items-center gap-2">
+        <p v-if="tsInstalled === null" class="text-sm text-text-muted flex items-center gap-2">
           <span class="material-symbols-outlined animate-spin text-sm">progress_activity</span>
           Checking...
         </p>
-        <div v-if="tsInstalledPreview === false && !tsInstalling" class="flex flex-col gap-3">
+        <div v-if="tsInstalled === false && !tsInstalling" class="flex flex-col gap-3">
           <p class="text-sm text-text-muted">Tailscale is not installed. Install it to enable Funnel.</p>
           <div class="flex gap-2">
             <Button full-width @click="handleInstallTailscale">Install Tailscale</Button>
@@ -805,7 +827,7 @@ watch(
             <div v-for="(line, i) in tsInstallLog" :key="i">{{ line }}</div>
           </div>
         </div>
-        <div v-if="tsInstalledPreview === true && !tsInstalling" class="flex flex-col gap-3">
+        <div v-if="tsInstalled === true && !tsInstalling" class="flex flex-col gap-3">
           <div class="flex items-center gap-2 text-sm text-green-600 dark:text-green-400">
             <span class="material-symbols-outlined text-[16px]">check_circle</span>
             Tailscale installed

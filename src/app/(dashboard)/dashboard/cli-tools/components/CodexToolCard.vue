@@ -12,37 +12,18 @@ import { matchKnownEndpoint } from "./cliEndpointMatch.vue";
 import { getCurrentCodexProviderSettings, deriveProfileNameFromModel } from "./codexConfig.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewStatus = {
-  installed: true,
-  config: `model = "${previewModels[0].value}"\ndefault_subagent_model = "${previewModels[0].value}"\nmodel_provider = "9router"\n\n[model_providers.9router]\nname = "9Router"\nbase_url = "http://127.0.0.1:20128/v1"\nwire_api = "responses"\n\n[model_providers.9router.http_headers]\nAuthorization = "Bearer sk_9router"\n`,
-};
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProfiles = [
-  { name: "claude", model: "cc/claude-sonnet-4-5", command: "codex -p claude" },
-  { name: "gemini", model: "gm/gemini-2.5-pro", command: "codex -p gemini" },
-];
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const catalogProviders = computed(() => props.catalogProviders || []);
+const catalogModels = computed(() => props.catalogModels || []);
+const catalogApiKeys = [];
+const emptyStatus = { installed: false };
+const emptyProfiles = [];
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
@@ -57,17 +38,19 @@ const props = defineProps({
   tunnelPublicUrl: { type: String, default: "" },
   tailscaleEnabled: { type: Boolean, default: false },
   tailscaleUrl: { type: String, default: "" },
+  catalogProviders: { type: Array, default: () => [] },
+  catalogModels: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits(["toggle"]);
 
-const codexStatus = ref(props.initialStatus || previewStatus);
+const codexStatus = ref(props.initialStatus || emptyStatus);
 
 async function checkStatus() {
   try {
     const res = await fetch("/api/cli-tools/codex-settings", { credentials: "same-origin" });
     if (res.ok) codexStatus.value = await res.json().catch(() => codexStatus.value);
-  } catch { /* preview lokal */ }
+  } catch { /* kosong sampai status nyata termuat */ }
 }
 function serverErrorText(data, fallback) {
   const err = data?.error;
@@ -88,7 +71,7 @@ async function fetchProfiles() {
         });
       }
     }
-  } catch { /* preview lokal */ }
+  } catch { /* kosong sampai status nyata termuat */ }
 }
 onMounted(() => { checkStatus(); fetchProfiles(); });
 watch(() => props.isExpanded, (v) => { if (v) { checkStatus(); fetchProfiles(); } });
@@ -140,13 +123,13 @@ const modelModalOpen = ref(false);
 const modelModalTitle = ref("Select Model for Codex");
 const modelTarget = ref("model");
 const customBaseUrl = ref("");
-const selectedApiKey = ref(props.apiKeys?.[0]?.key || previewApiKeys[0].key);
+const selectedApiKey = ref(props.apiKeys?.[0]?.key || catalogApiKeys[0]?.key);
 const selectedModel = ref("");
 const subagentModel = ref("");
 const aliasInput = ref("");
 const modelInput = ref("");
 const copiedCommand = ref("");
-const profiles = ref(previewProfiles.map((p) => ({ ...p })));
+const profiles = ref(emptyProfiles.map((p) => ({ ...p })));
 const { copy } = useCopyToClipboard();
 
 watch(
@@ -177,10 +160,10 @@ watch(
   { immediate: true },
 );
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
-const hasCatalogModels = computed(() => previewModels.length > 0);
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
+const hasCatalogModels = computed(() => catalogModels.value.length > 0);
 const keyToUse = computed(() =>
-  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "sk_9router" : "<API_KEY_FROM_DASHBOARD>",
+  selectedApiKey.value?.trim() ? selectedApiKey.value : !props.cloudEnabled ? "<API_KEY_FROM_DASHBOARD>" : "<API_KEY_FROM_DASHBOARD>",
 );
 const effectiveBaseUrl = computed(() => {
   const url = (customBaseUrl.value || `${props.baseUrl}/v1`).replace(/\/+$/, "");
@@ -482,17 +465,17 @@ default_subagent_model = "${effectiveSubagentModel}"
   <!-- Manual Config (padanan lokal ManualConfigModal asal) -->
   <ManualConfigModal :is-open="showManual" title="Codex CLI - Manual Configuration" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modelModalOpen" :title="modelModalTitle" size="lg" @close="modelModalOpen = false">
     <div class="flex flex-col gap-3">
-      <div v-for="group in previewProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
+      <div v-for="group in catalogProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
         <div class="flex items-center gap-2 px-2 py-1.5">
           <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
           <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
         </div>
         <div class="grid gap-1.5 sm:grid-cols-2">
           <button
-            v-for="m in previewModels.filter((x) => x.provider === group.provider)"
+            v-for="m in catalogModels.filter((x) => x.provider === group.provider)"
             :key="m.value"
             type="button"
             class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
@@ -503,7 +486,7 @@ default_subagent_model = "${effectiveSubagentModel}"
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 </template>

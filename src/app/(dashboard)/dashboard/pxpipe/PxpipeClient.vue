@@ -138,7 +138,7 @@ const xLabels = computed(() =>
 
 const hoverIndex = ref(-1);
 
-const previewRecent = computed(() => (stats.value?.recent || []).slice(0, 50));
+const recentEvents = computed(() => (stats.value?.recent || []).slice(0, 50));
 
 function statusBadgeClass(ev) {
   return ev.applied
@@ -349,7 +349,7 @@ function statusBadgeClass(ev) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(ev, i) in previewRecent" :key="`${ev.ts}-${i}`" class="border-b border-border/50">
+            <tr v-for="(ev, i) in recentEvents" :key="`${ev.ts}-${i}`" class="border-b border-border/50">
               <td class="py-1.5 pr-3 whitespace-nowrap text-text-muted">{{ fmtTime(ev.ts) }}</td>
               <td class="py-1.5 pr-3 font-mono text-xs">
                 {{ ev.provider ? `${ev.provider}/${ev.model}` : ev.model || "—" }}
@@ -373,7 +373,7 @@ function statusBadgeClass(ev) {
                 </span>
               </td>
             </tr>
-            <tr v-if="previewRecent.length === 0">
+            <tr v-if="recentEvents.length === 0">
               <td colspan="8" class="py-6 text-center text-text-muted text-sm">No PXPIPE activity yet</td>
             </tr>
           </tbody>

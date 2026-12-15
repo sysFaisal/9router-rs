@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Settings dibaca GET /api/settings nyata (fallback previewSettings); requireLogin=POST /api/settings/require-login (rollback bila gagal), proxy/observability/sticky=PATCH /api/settings, password=PATCH /api/settings (backend branch bcrypt cost 10; error server ditampilkan apa adanya, tanpa sukses palsu), save OIDC/SAML=PATCH /api/settings, test OIDC=PATCH /api/settings lalu POST /api/auth/oidc/test, test SAML=POST /api/auth/saml/test, export/import database=GET/POST /api/settings/database, shutdown=POST /api/version/shutdown, logout=POST /api/auth/logout, test proxy=POST /api/settings/proxy-test. oidcClientSecret/samlCert hanya dikirim ke route lokal, tidak di-log. LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal. -->
+<!-- ponytail: port visual 1:1 dari 9router profile/page.js. Settings dibaca GET /api/settings nyata (kosong sampai fetch selesai); requireLogin=POST /api/settings/require-login (rollback bila gagal), proxy/observability/sticky=PATCH /api/settings, password=PATCH /api/settings (backend branch bcrypt cost 10; error server ditampilkan apa adanya, tanpa sukses palsu), save OIDC/SAML=PATCH /api/settings, test OIDC=PATCH /api/settings lalu POST /api/auth/oidc/test, test SAML=POST /api/auth/saml/test, export/import database=GET/POST /api/settings/database, shutdown=POST /api/version/shutdown, logout=POST /api/auth/logout, test proxy=POST /api/settings/proxy-test. oidcClientSecret/samlCert hanya dikirim ke route lokal, tidak di-log. LanguageSwitcher shared dipakai untuk modal bahasa (controlled); tombol pemicu full-width lokal dipertahankan karena trigger pill shared tampil berbeda. Upload IdP metadata/cert membaca file lokal via FileReader seperti asal. -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -18,7 +18,7 @@ const LOCALE_FLAGS = {
   en: "🇺🇸", vi: "🇻🇳", "zh-CN": "🇨🇳", "zh-TW": "🇹🇼", ja: "🇯🇵", "pt-BR": "🇧🇷", "pt-PT": "🇵🇹", ko: "🇰🇷", es: "🇪🇸", de: "🇩🇪", fr: "🇫🇷", he: "🇮🇱", ar: "🇸🇦", ru: "🇷🇺", pl: "🇵🇱", cs: "🇨🇿", nl: "🇳🇱", tr: "🇹🇷", uk: "🇺🇦", tl: "🇵🇭", id: "🇮🇩", th: "🇹🇭", km: "🇰🇭", hi: "🇮🇳", bn: "🇧🇩", ur: "🇵🇰", ro: "🇷🇴", sv: "🇸🇪", it: "🇮🇹", el: "🇬🇷", hu: "🇭🇺", fi: "🇫🇮", da: "🇩🇰", no: "🇳🇴", fa: "🇮🇷",
 };
 const LOCALE_NAMES = { "en": "English","vi": "Tiếng Việt","zh-CN": "简体中文","zh-TW": "繁體中文","ja": "日本語","pt-BR": "Português (Brasil)","pt-PT": "Português (Portugal)","ko": "한국어","es": "Español","de": "Deutsch","fr": "Français","he": "עברית","ar": "العربية","ru": "Русский","pl": "Polski","cs": "Čeština","nl": "Nederlands","tr": "Türkçe","uk": "Українська","tl": "Tagalog","id": "Indonesia","th": "ไทย","km": "ខ្មែរ","hi": "हिन्दी","bn": "বাংলা","ur": "اردو","ro": "Română","sv": "Svenska","it": "Italiano","el": "Ελληνικά","hu": "Magyar","fi": "Suomi","da": "Dansk","no": "Norsk","fa": "فارسی" };
-const previewLocales = Object.keys(LOCALE_FLAGS).map((code) => ({ code, flag: LOCALE_FLAGS[code], name: LOCALE_NAMES[code] || code }));
+const localeOptions = Object.keys(LOCALE_FLAGS).map((code) => ({ code, flag: LOCALE_FLAGS[code], name: LOCALE_NAMES[code] || code }));
 
 const locale = ref("en");
 onMounted(() => { locale.value = getPreferredLocale(); document.documentElement.lang = locale.value; });
@@ -26,20 +26,22 @@ const langOpen = ref(false);
 const shutdownOpen = ref(false);
 const isShuttingDown = ref(false);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewSettings = ref({
-  fallbackStrategy: "fill-first",
-  comboStrategy: "fallback",
-  stickyRoundRobinLimit: 3,
-  comboStickyRoundRobinLimit: 1,
-  requireLogin: true,
-  hasPassword: true,
+// ponytail: settings hanya dari GET /api/settings nyata; mulai dari nilai kosong jujur, error ditampilkan apa adanya.
+const emptySettings = ref({
+  fallbackStrategy: "",
+  comboStrategy: "",
+  stickyRoundRobinLimit: 0,
+  comboStickyRoundRobinLimit: 0,
+  requireLogin: false,
+  hasPassword: false,
   enableObservability: false,
   authMode: "password",
-  ssoType: "saml",
+  ssoType: "oidc",
   outboundProxyEnabled: false,
 });
-const settings = previewSettings;
+const settingsError = ref("");
+const settings = emptySettings;
+const loadingSettings = ref(true);
 const loading = ref(false);
 const passLoading = ref(false);
 const passwords = ref({ current: "", new: "", confirm: "" });
@@ -306,13 +308,15 @@ function apiErrorMessage(err, body, fallback) {
 
 let pendingImportFile = null;
 
-// Settings nyata per field; gagal request semua preview lama. oidcClientSecret/samlCert tak pernah diisi ke DOM.
+// Settings nyata per field; gagal request -> error apa adanya. oidcClientSecret/samlCert tak pernah diisi ke DOM.
 async function loadSettings() {
+  loadingSettings.value = true;
+  settingsError.value = "";
   try {
     const res = await fetch("/api/settings", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const v = await res.json();
-    if (!v || typeof v !== "object" || Array.isArray(v)) return;
+    const v = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid settings response");
     if (typeof v.requireLogin === "boolean") settings.value.requireLogin = v.requireLogin;
     if (typeof v.hasPassword === "boolean") settings.value.hasPassword = v.hasPassword;
     if (typeof v.authMode === "string") { settings.value.authMode = v.authMode; oidcForm.value.authMode = v.authMode; }
@@ -333,8 +337,10 @@ async function loadSettings() {
     if (typeof v.oidcClientId === "string") oidcForm.value.oidcClientId = v.oidcClientId;
     if (typeof v.oidcScopes === "string") oidcForm.value.oidcScopes = v.oidcScopes;
     if (typeof v.oidcLoginLabel === "string") oidcForm.value.oidcLoginLabel = v.oidcLoginLabel;
-  } catch {
-    // ponytail: preview lokal tetap tampil.
+  } catch (e) {
+    settingsError.value = e?.message || "Failed to load settings";
+  } finally {
+    loadingSettings.value = false;
   }
 }
 onMounted(loadSettings);
@@ -645,6 +651,8 @@ function onLangClose(code) {
 </script>
 
 <template>
+  <p v-if="loadingSettings" class="text-sm text-text-muted">Loading settings...</p>
+  <p v-else-if="settingsError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ settingsError }}</p>
   <div class="max-w-2xl mx-auto px-4 sm:px-0">
     <div class="flex flex-col gap-6">
       <!-- Local Mode Info -->

@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router providers/page.js. Connections kini dari GET /api/connections nyata dan custom nodes dari GET /api/provider-nodes (gagal -> preview lokal, pola providers.rs Leptos); toggle kartu kini PUT /api/connections/{id} per connection dengan rollback lalu refetch. Test-batch asal memanggil API -> tetap disabled no-op (tidak ada hasil sukses palsu). Header search/filter store asal dipakai untuk query/filter lokal persis seperti asal. -->
+<!-- ponytail: port visual 1:1 dari 9router providers/page.js. Connections kini dari GET /api/connections nyata, custom nodes dari GET /api/provider-nodes, katalog dari GET /api/providers/catalog (katalog dari GET /api/providers/catalog nyata (gagal -> error apa adanya, tidak ada daftar karangan)); toggle kartu kini PUT /api/connections/{id} per connection dengan rollback lalu refetch. Test-batch asal memanggil API -> tetap disabled no-op (tidak ada hasil sukses palsu). Header search/filter store asal dipakai untuk query/filter lokal persis seperti asal. -->
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
@@ -15,119 +15,35 @@ import { STATUS_FILTER_OPTIONS, matchesStatusFilter } from "./utils.vue";
 import { useHeaderFilterStore } from "@/store/headerFilterStore.js";
 import { useHeaderSearchStore } from "@/store/headerSearchStore.js";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewOAuthProviders = [
-    {id:"antigravity",name:"Antigravity",color:"#F59E0B",textIcon:"AN",priority:20},
-    {id:"chatgpt",name:"ChatGPT (plan)",color:"#10A37F",textIcon:"GPT",priority:35},
-    {id:"claude",name:"Claude Code",color:"#D97757",textIcon:"CL",priority:10},
-    {id:"cline",name:"Cline",color:"#5B9BD5",textIcon:"CL",priority:80,authModes:["oauth"]},
-    {id:"clinepass",name:"ClinePass",color:"#5B9BD5",textIcon:"CP",priority:85,authModes:["apikey", "oauth"]},
-    {id:"codebuddy-cn",name:"CodeBuddy CN",color:"#006EFF",textIcon:"CO",priority:90,authModes:["oauth", "apikey"]},
-    {id:"codebuddy-intl",name:"CodeBuddy",color:"#006EFF",textIcon:"CO",priority:90,authModes:["oauth", "apikey"]},
-    {id:"codex",name:"OpenAI Codex",color:"#3B82F6",textIcon:"CO",priority:30},
-    {id:"cursor",name:"Cursor IDE",color:"#00D4AA",textIcon:"CU",priority:50},
-    {id:"github",name:"GitHub Copilot",color:"#333333",textIcon:"GI",priority:40},
-    {id:"glm",name:"Zai GLM Coding",color:"#2563EB",textIcon:"GL",priority:140,authModes:["oauth", "apikey"]},
-    {id:"google-ai-plan",name:"Google AI Ultra",color:"#4285F4",textIcon:"GO",priority:20},
-    {id:"grok-cli",name:"Grok CLI (Grok Build)",color:"#1DA1F2",textIcon:"GC",priority:275,authModes:["oauth"]},
-    {id:"kilocode",name:"Kilo Code",color:"#FF6B35",textIcon:"KC",priority:70},
-    {id:"kimi",name:"Kimi",color:"#1E3A8A",textIcon:"KM",priority:170,authModes:["oauth", "apikey"]},
-    {id:"minimax-code-global",name:"MiniMax Code (Global)",color:"#FF4D4F",textIcon:"MM",priority:80,authModes:["oauth"]},
-    {id:"minimax-code",name:"MiniMax Code",color:"#FF4D4F",textIcon:"MM",priority:80,authModes:["oauth"]},
-    {id:"muse",name:"Muse (Meta Model API)",color:"#0866FF",textIcon:"MU",priority:120,authModes:["oauth", "apikey"]},
-    {id:"qoder-cn",name:"Qoder CN",color:"#EC4899",textIcon:"QO",priority:30,authModes:["oauth", "apikey"]},
-    {id:"qoder",name:"Qoder",color:"#EC4899",textIcon:"QO",priority:30,authModes:["oauth", "apikey"]},
-    {id:"trae",name:"Trae",color:"#FF6A00",textIcon:"TR",priority:999,authModes:["oauth"]},
-    {id:"windsurf",name:"Windsurf",color:"#14B8A6",textIcon:"WI",priority:999,authModes:["oauth", "apikey"]},
-    {id:"grok-tts",name:"xAI (Grok)",color:"#1DA1F2",textIcon:"XA",priority:280,authModes:["oauth", "apikey"]},
-    {id:"xiaomi-mimo",name:"Xiaomi MiMo",color:"#FF6900",textIcon:"XM",priority:290,authModes:["oauth", "apikey"]},
-    {id:"zed",name:"Zed",color:"#A855F7",textIcon:"ZE",priority:999}
-  ];
-const previewFreeProviders = [
-    {id:"gemini-cli",name:"Gemini CLI",color:"#4285F4",textIcon:"GE",priority:20},
-    {id:"kiro",name:"Kiro AI",color:"#FF6B35",textIcon:"KI",priority:10},
-    {id:"opencode",name:"OpenCode Free",color:"#E87040",textIcon:"OC",priority:40,noAuth:true}
-  ];
-const previewFreeTierProviders = [
-    {id:"agnes",name:"Agnes AI",color:"#7C3AED",textIcon:"AG",priority:120},
-    {id:"api-airforce",name:"API.airforce",color:"#0EA5E9",textIcon:"AF",priority:999,authModes:["apikey"]},
-    {id:"bazaarlink",name:"Bazaarlink",color:"#DC2626",textIcon:"BZ",priority:999,authModes:["apikey"]},
-    {id:"byteplus",name:"BytePlus ModelArk",color:"#2563EB",textIcon:"BP",priority:70},
-    {id:"cloudflare-ai",name:"Cloudflare",color:"#F38020",textIcon:"CF",priority:60,authModes:["apikey"]},
-    {id:"gemini",name:"Gemini",color:"#4285F4",textIcon:"GE",priority:50,authModes:["apikey"]},
-    {id:"kilo-gateway",name:"Kilo Gateway",color:"#8B5CF6",textIcon:"KG",priority:999,authModes:["apikey"]},
-    {id:"kimchi",name:"Kimchi",color:"#FF521D",textIcon:"KC",priority:95,authModes:["oauth", "apikey"]},
-    {id:"nous",name:"Nous Research",color:"#7C3AED",textIcon:"NR",priority:65,authModes:["oauth", "apikey"]},
-    {id:"nvidia",name:"NVIDIA NIM",color:"#76B900",textIcon:"NV",priority:20,authModes:["apikey"]},
-    {id:"ollama",name:"Ollama Cloud",color:"#ffffffff",textIcon:"OL",priority:30,authModes:["apikey"]},
-    {id:"openrouter",name:"OpenRouter",color:"#F97316",textIcon:"OR",priority:10,authModes:["apikey"]},
-    {id:"poolside",name:"Poolside",color:"#0EA5E9",textIcon:"PS",priority:60,authModes:["apikey"]},
-    {id:"vertex",name:"Vertex AI",color:"#4285F4",textIcon:"VX",priority:40}
-  ];
-const previewApikeyProviders = [
-    {id:"alicode-intl",name:"Alibaba Coding",color:"#FF6A00",textIcon:"ALi",priority:10},
-    {id:"alicode",name:"Alibaba",color:"#FF6A00",textIcon:"ALi",priority:20},
-    {id:"alims-intl",name:"Alibaba Studio",color:"#FF6A00",textIcon:"ALi",priority:11},
-    {id:"alitp-intl",name:"Alibaba Token Plan",color:"#FF6A00",textIcon:"ATP",priority:11},
-    {id:"anthropic",name:"Anthropic",color:"#D97757",textIcon:"AN",priority:30},
-    {id:"atria",name:"Atria Dawn",color:"#C2410C",textIcon:"AD",priority:120},
-    {id:"azure",name:"Azure OpenAI",color:"#0078D4",textIcon:"AZ",priority:40},
-    {id:"bai",name:"B.AI",color:"#0369A1",textIcon:"BA",priority:120},
-    {id:"baidu",name:"Baidu Qianfan",color:"#2932E1",textIcon:"BD",priority:999,authModes:["apikey"]},
-    {id:"bedrock-xai",name:"AWS Bedrock (xAI)",color:"#FF9900",textIcon:"BX",priority:999},
-    {id:"bedrock",name:"AWS Bedrock",color:"#FF9900",textIcon:"BR",priority:999},
-    {id:"blackbox",name:"Blackbox AI",color:"#5B5FEF",textIcon:"BB",priority:50},
-    {id:"cerebras",name:"Cerebras",color:"#FF4F00",textIcon:"CB",priority:60},
-    {id:"chutes",name:"Chutes AI",color:"#ffffffff",textIcon:"CH",priority:70},
-    {id:"cohere",name:"Cohere",color:"#39594D",textIcon:"CO",priority:90},
-    {id:"commandcode",name:"Command Code",color:"#000000",textIcon:"CC",priority:100},
-    {id:"dahl",name:"Dahl Inference",color:"#1E40AF",textIcon:"DH",priority:120},
-    {id:"deeprelay",name:"DeepRelay",color:"#4CC6F2",textIcon:"DR",priority:124,authModes:["apikey"]},
-    {id:"deepseek",name:"DeepSeek",color:"#4D6BFE",textIcon:"DS",priority:110},
-    {id:"featherless",name:"Featherless",color:"#111827",textIcon:"FL",priority:65},
-    {id:"fireworks",name:"Fireworks AI",color:"#7B2EF2",textIcon:"FW",priority:50},
-    {id:"glm-cn",name:"GLM (China)",color:"#DC2626",textIcon:"GC",priority:130},
-    {id:"groq",name:"Groq",color:"#F55036",textIcon:"GQ",priority:60},
-    {id:"hyperbolic",name:"Hyperbolic",color:"#00D4FF",textIcon:"HY",priority:160},
-    {id:"llm7",name:"LLM7",color:"#7C3AED",textIcon:"L7",priority:999,authModes:["apikey"]},
-    {id:"minimax-cn",name:"Minimax (China)",color:"#DC2626",textIcon:"MC",priority:190},
-    {id:"minimax",name:"Minimax Coding",color:"#7C3AED",textIcon:"MM",priority:90},
-    {id:"mistral",name:"Mistral",color:"#FF7000",textIcon:"MI",priority:80},
-    {id:"morph",name:"Morph",color:"#14B8A6",textIcon:"MP",priority:999,authModes:["apikey"]},
-    {id:"nebius",name:"Nebius AI",color:"#6C5CE7",textIcon:"NB",priority:70},
-    {id:"ollama-local",name:"Ollama Local",color:"#ffffffff",textIcon:"OL",priority:50},
-    {id:"openai",name:"OpenAI",color:"#10A37F",textIcon:"OA",priority:30},
-    {id:"opencode-go",name:"OpenCode Go",color:"#E87040",textIcon:"OC",priority:210,authModes:["oauth", "apikey"]},
-    {id:"opencode-zen",name:"OpenCode Zen",color:"#E87040",textIcon:"OZ",priority:205,authModes:["oauth", "apikey"]},
-    {id:"opendesign-go",name:"OpenDesign Go",color:"#733CEB",textIcon:"OD",priority:118,authModes:["oauth", "apikey"]},
-    {id:"perplexity-agent",name:"Perplexity Agent",color:"#20808D",textIcon:"PA",priority:181},
-    {id:"perplexity",name:"Perplexity",color:"#20808D",textIcon:"PP",priority:180},
-    {id:"qwencloud",name:"QwenCloud",color:"#8B3DFE",textIcon:"QC",priority:118,authModes:["apikey"]},
-    {id:"runcrate",name:"Runcrate",color:"#1A2B79",textIcon:"RC",priority:65},
-    {id:"sensenova-intl",name:"SenseNova (Intl)",color:"#5B5CE2",textIcon:"SN",priority:999},
-    {id:"sensenova",name:"SenseNova",color:"#5B5CE2",textIcon:"SN",priority:999},
-    {id:"siliconflow",name:"SiliconFlow",color:"#5B6EF5",textIcon:"SF",priority:250},
-    {id:"synthetic",name:"Synthetic",color:"#111827",textIcon:"SY",priority:999,authModes:["apikey"]},
-    {id:"tencent",name:"Tencent Hunyuan",color:"#0052D9",textIcon:"HY",priority:999,authModes:["apikey"]},
-    {id:"together",name:"Together AI",color:"#0F6FFF",textIcon:"TG",priority:60},
-    {id:"tokenharbor",name:"Token Harbor",color:"#0F766E",textIcon:"TH",priority:120},
-    {id:"tokenrouter",name:"TokenRouter",color:"#0EA5E9",textIcon:"TR",priority:999},
-    {id:"venice",name:"Venice AI",color:"#DC2626",textIcon:"VE",priority:115},
-    {id:"vercel-ai-gateway",name:"Vercel AI Gateway",color:"#111827",textIcon:"VG",priority:160},
-    {id:"vertex-partner",name:"Vertex Partner",color:"#34A853",textIcon:"VP",priority:260},
-    {id:"volcengine-ark",name:"Volcengine Ark",color:"#1677FF",textIcon:"ARK",priority:270},
-    {id:"xiaomi-tokenplan",name:"Xiaomi MiMo (Token Plan)",color:"#FF6700",textIcon:"XT",priority:300}
-  ];
-const previewWebCookieProviders = [
-    {id:"deepseek-web",name:"DeepSeek Web",color:"#4D6BFE",textIcon:"DS",priority:220},
-    {id:"perplexity-web",name:"Perplexity Web (Pro/Max)",color:"#20808D",textIcon:"PW",priority:220}
-  ];
-
-const PREVIEW_OAUTH = Object.fromEntries(previewOAuthProviders.map((p) => [p.id, p]));
-const PREVIEW_FREE = Object.fromEntries(previewFreeProviders.map((p) => [p.id, p]));
-const PREVIEW_FREE_TIER = Object.fromEntries(previewFreeTierProviders.map((p) => [p.id, p]));
-const PREVIEW_APIKEY = Object.fromEntries(previewApikeyProviders.map((p) => [p.id, p]));
-const PREVIEW_WEB_COOKIE = Object.fromEntries(previewWebCookieProviders.map((p) => [p.id, p]));
+const catalogProviders = ref([]);
+const catalogLoading = ref(false);
+const catalogError = ref("");
+function byCategory(cat) {
+  return Object.fromEntries(
+    catalogProviders.value.filter((r) => r.category === cat && !r.hidden).map((r) => [r.id, r]),
+  );
+}
+const CATALOG_OAUTH = computed(() => byCategory("oauth"));
+const CATALOG_FREE = computed(() => byCategory("free"));
+const CATALOG_FREE_TIER = computed(() => byCategory("freeTier"));
+const CATALOG_APIKEY = computed(() => byCategory("apikey"));
+const CATALOG_WEB_COOKIE = computed(() => byCategory("webCookie"));
+async function fetchProviderCatalog() {
+  catalogLoading.value = true;
+  catalogError.value = "";
+  try {
+    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+    catalogProviders.value = data.providers.filter((r) => r && String(r.id || "").trim());
+  } catch (error) {
+    catalogProviders.value = [];
+    catalogError.value = error?.message || "Failed to load providers";
+  } finally {
+    catalogLoading.value = false;
+  }
+}
 
 const OPENAI_COMPATIBLE_PREFIX = "openai-compatible-";
 const ANTHROPIC_COMPATIBLE_PREFIX = "anthropic-compatible-";
@@ -209,6 +125,7 @@ onMounted(() => {
   headerFilterStore.register(STATUS_FILTER_OPTIONS, "all");
   fetchConnectionsList();
   fetchProviderNodes();
+  fetchProviderCatalog();
 });
 onBeforeUnmount(() => {
   headerSearchStore.unregister();
@@ -285,7 +202,7 @@ function dualAuthTypes(info, key) {
   if (key === "kiro") return ["oauth", "apikey", "api_key"];
   const modes = info?.authModes;
   if (!Array.isArray(modes)) {
-    return (key in PREVIEW_FREE_TIER || key in PREVIEW_APIKEY) ? ["oauth", "apikey", "api_key"] : "oauth";
+    return (key in CATALOG_FREE_TIER.value || key in CATALOG_APIKEY.value) ? ["oauth", "apikey", "api_key"] : "oauth";
   }
   if (!modes.includes("apikey")) return "oauth";
   return ["oauth", "apikey", "api_key"];
@@ -360,17 +277,17 @@ const anthropicCompatibleProviders = computed(() =>
 );
 const oauthEntries = computed(() =>
   sortEntries(
-    Object.entries(PREVIEW_OAUTH).filter(([key, info]) => matchSearch(info.name) && matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth)),
+    Object.entries(CATALOG_OAUTH.value).filter(([key, info]) => matchSearch(info.name) && matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth)),
     "oauth",
   ),
 );
 const freeEntries = computed(() =>
-  Object.entries(PREVIEW_FREE)
+  Object.entries(CATALOG_FREE.value)
     .filter(([key, info]) => matchSearch(info.name) && matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth))
     .sort(([, a], [, b]) => (b.noAuth ? 1 : 0) - (a.noAuth ? 1 : 0)),
 );
 const freeTierEntries = computed(() =>
-  Object.entries(PREVIEW_FREE_TIER)
+  Object.entries(CATALOG_FREE_TIER.value)
     .filter(([key, info]) => matchSearch(info.name) && matchStatus(getProviderStats(key, dualAuthTypes(info, key)), info.noAuth))
     .sort(([ka, a], [kb, b]) => {
       const pa = a.priority ?? 999;
@@ -382,7 +299,7 @@ const freeTierEntries = computed(() =>
     }),
 );
 const apikeyEntries = computed(() =>
-  Object.entries(PREVIEW_APIKEY)
+  Object.entries(CATALOG_APIKEY.value)
     .filter(([key, info]) => matchSearch(info.name) && matchStatus(getProviderStats(key, "apikey"), info.noAuth))
     .sort(([ka, a], [kb, b]) => {
       const ca = getProviderStats(ka, "apikey").total > 0 ? 0 : 1;
@@ -392,7 +309,7 @@ const apikeyEntries = computed(() =>
     }),
 );
 const webCookieEntries = computed(() =>
-  Object.entries(PREVIEW_WEB_COOKIE)
+  Object.entries(CATALOG_WEB_COOKIE.value)
     .filter(([key, info]) => matchSearch(info.name) && matchStatus(getProviderStats(key, "cookie"), info.noAuth))
     .sort(([ka, a], [kb, b]) => {
       const ca = getProviderStats(ka, "cookie").total > 0 ? 0 : 1;
@@ -428,9 +345,9 @@ function iconBg(provider) {
 
 <template>
   <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-    <div v-if="providersLoading" class="text-center py-8 text-text-muted text-sm">Loading providers...</div>
-    <div v-else-if="providersError" role="alert" class="py-8 border border-dashed border-red-300 dark:border-red-800 rounded-xl text-center text-sm text-red-700 dark:text-red-400">
-      {{ providersError }}
+    <div v-if="providersLoading || catalogLoading" class="text-center py-8 text-text-muted text-sm">Loading providers...</div>
+    <div v-else-if="providersError || catalogError" role="alert" class="py-8 border border-dashed border-red-300 dark:border-red-800 rounded-xl text-center text-sm text-red-700 dark:text-red-400">
+      {{ providersError || catalogError }}
     </div>
     <div v-else-if="!hasAnyResult" class="text-center py-8 border border-dashed border-border rounded-xl">
       <span class="material-symbols-outlined text-[32px] text-text-muted mb-2">search_off</span>

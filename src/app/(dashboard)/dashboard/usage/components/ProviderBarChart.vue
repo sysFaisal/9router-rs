@@ -6,15 +6,7 @@ import { fmtCompactTokens } from "./tokenDisplay.vue";
 
 const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4", "#10b981", "#f97316"];
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewByProvider = {
-  claude: { promptTokens: 3210000, completionTokens: 842000, requests: 1642 },
-  codex: { promptTokens: 2140000, completionTokens: 618000, requests: 1187 },
-  gemini: { promptTokens: 1210000, completionTokens: 402000, requests: 764 },
-  kiro: { promptTokens: 680000, completionTokens: 211000, requests: 402 },
-  qwen: { promptTokens: 390000, completionTokens: 126000, requests: 238 },
-};
-
+// ponytail: data hanya dari props (parent fetch /api/usage/stats); tanpa props kosong jujur.
 const props = defineProps({
   byProvider: { type: Object, default: null },
 });
@@ -23,7 +15,7 @@ const viewMode = ref("tokens");
 const hoverIndex = ref(-1);
 
 const chartData = computed(() => {
-  const src = props.byProvider ?? previewByProvider;
+  const src = props.byProvider;
   if (!src) return [];
   return Object.entries(src)
     .map(([id, data]) => ({

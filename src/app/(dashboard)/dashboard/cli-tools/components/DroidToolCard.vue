@@ -10,69 +10,24 @@ import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
 import { matchKnownEndpoint } from "./cliEndpointMatch.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
+// ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
+// bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
+const catalogProviders = computed(() => props.catalogProviders || []);
+const catalogModels = computed(() => props.catalogModels || []);
+const catalogApiKeys = [];
+const emptyDroidStatus = { installed: false, has9Router: false };
+const emptyCloudUrl = "";
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProviders = [
-  { provider: "anthropic", name: "Anthropic" },
-  { provider: "openai", name: "OpenAI (Codex)" },
-  { provider: "gemini", name: "Gemini" },
-  { provider: "opencode", name: "OpenCode Zen" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewModels = [
-  { value: "cc/claude-sonnet-4-5", label: "claude-sonnet-4-5", provider: "anthropic" },
-  { value: "cc/claude-opus-4-5", label: "claude-opus-4-5", provider: "anthropic" },
-  { value: "cc/claude-haiku-4-5", label: "claude-haiku-4-5", provider: "anthropic" },
-  { value: "cx/gpt-5", label: "gpt-5", provider: "openai" },
-  { value: "cx/gpt-5-mini", label: "gpt-5-mini", provider: "openai" },
-  { value: "gm/gemini-2.5-pro", label: "gemini-2.5-pro", provider: "gemini" },
-  { value: "gm/gemini-2.5-flash", label: "gemini-2.5-flash", provider: "gemini" },
-  { value: "oc/mimo-v2.6-flash-free", label: "mimo-v2.6-flash-free", provider: "opencode" },
-];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewApiKeys = [{ id: "key-1", key: "sk_9router", name: "Default" }];
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewDroidStatus = {
-  installed: true,
-  has9Router: true,
-  settings: {
-    customModels: [
-      {
-        id: "custom:9Router-0",
-        index: 0,
-        model: "cc/claude-sonnet-4-5",
-        baseUrl: "http://127.0.0.1:20128/v1",
-        apiKey: "sk_9router",
-        displayName: "cc/claude-sonnet-4-5",
-        maxOutputTokens: 131072,
-        noImageSupport: false,
-        provider: "openai",
-      },
-    ],
-  },
-};
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewCloudUrl = "";
 
-const props = defineProps({
-  tool: { type: Object, default: () => ({}) },
-  isExpanded: { type: Boolean, default: true },
-  baseUrl: { type: String, default: "http://localhost:20128" },
-  hasActiveProviders: { type: Boolean, default: false },
-  apiKeys: { type: Array, default: () => [] },
-  activeProviders: { type: Array, default: () => [] },
-  cloudEnabled: { type: Boolean, default: false },
-  cloudUrl: { type: String, default: "" },
-  initialStatus: { type: Object, default: null },
-  tunnelEnabled: { type: Boolean, default: false },
-  tunnelPublicUrl: { type: String, default: "" },
-  tailscaleEnabled: { type: Boolean, default: false },
-  tailscaleUrl: { type: String, default: "" },
-});
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
+// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
 
 defineEmits(["toggle"]);
 
-const droidStatus = computed(() => liveStatus.value || props.initialStatus || previewDroidStatus);
+const droidStatus = computed(() => liveStatus.value || props.initialStatus || emptyDroidStatus);
 
 const liveStatus = ref(null);
 const applying = ref(false);
@@ -81,7 +36,7 @@ async function checkStatus() {
   try {
     const res = await fetch("/api/cli-tools/droid-settings", { credentials: "same-origin" });
     if (res.ok) liveStatus.value = await res.json().catch(() => null);
-  } catch { /* preview lokal */ }
+  } catch { /* kosong sampai status nyata termuat */ }
 }
 onMounted(checkStatus);
 watch(() => props.isExpanded, (v) => { if (v) checkStatus(); });
@@ -134,14 +89,14 @@ function seedModelList() {
   modelList.value = legacy?.model ? [legacy.model] : [];
 }
 seedModelList();
-selectedApiKey.value = props.apiKeys?.[0]?.key ?? previewApiKeys[0].key;
+selectedApiKey.value = props.apiKeys?.[0]?.key ?? catalogApiKeys[0]?.key;
 
-const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : previewApiKeys));
+const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
 const keyToUse = computed(() =>
   selectedApiKey.value?.trim()
     ? selectedApiKey.value
     : !props.cloudEnabled
-      ? "sk_9router"
+      ? "<API_KEY_FROM_DASHBOARD>"
       : "<API_KEY_FROM_DASHBOARD>",
 );
 const getEffectiveBaseUrl = computed(() => {
@@ -154,7 +109,7 @@ const currentConfig = computed(() =>
   droidStatus.value?.settings?.customModels?.find((model) => model.id?.startsWith("custom:9Router")) || null,
 );
 const currentBaseUrl = computed(() => currentConfig.value?.baseUrl || "");
-const effectiveCloudUrl = computed(() => props.cloudUrl || previewCloudUrl);
+const effectiveCloudUrl = computed(() => props.cloudUrl || "");
 const configStatus = computed(() => {
   if (!droidStatus.value?.installed) return null;
   if (!currentConfig.value) return "not_configured";
@@ -167,12 +122,12 @@ const configStatus = computed(() => {
     : "other";
 });
 const hasProvidersForPicker = computed(
-  () => props.hasActiveProviders || (props.activeProviders?.length > 0) || previewModels.length > 0,
+  () => props.hasActiveProviders || (props.activeProviders?.length > 0) || catalogModels.value.length > 0,
 );
 const modelGroups = computed(() =>
-  previewProviders.map((provider) => ({
+  catalogProviders.value.map((provider) => ({
     ...provider,
-    models: previewModels.filter((model) => model.provider === provider.provider),
+    models: catalogModels.value.filter((model) => model.provider === provider.provider),
   })),
 );
 
@@ -192,7 +147,7 @@ function handleModelSelect(model) {
   modelList.value = [...modelList.value, value];
   modalOpen.value = false;
 }
-function pickPreviewModel(model) {
+function pickkosongModel(model) {
   handleModelSelect(model);
 }
 function onModelInputKeydown(event) {
@@ -376,7 +331,7 @@ const manualConfigs = computed(() => {
     </div>
   </Card>
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker preview lokal dalam file ini dipertahankan karena hanya model preview (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
+  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
   <Modal :is-open="modalOpen" title="Select Model for Factory Droid" size="lg" @close="modalOpen = false">
     <div class="flex flex-col gap-3">
       <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
@@ -390,7 +345,7 @@ const manualConfigs = computed(() => {
             :key="model.value"
             type="button"
             :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${modelList.includes(model.value) ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-            @click="pickPreviewModel(model)"
+            @click="pickkosongModel(model)"
           >
             <span class="flex items-center gap-1">
               <span v-if="modelList.includes(model.value)" class="material-symbols-outlined text-[12px]">check</span>
@@ -402,7 +357,7 @@ const manualConfigs = computed(() => {
           </button>
         </div>
       </div>
-      <p v-if="previewModels.length === 0" class="text-xs text-text-muted">No models available.</p>
+      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
     </div>
   </Modal>
 
