@@ -1,0 +1,23 @@
+[package]
+name = "road9-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "9road"
+path = "cli.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = "0.4"
+url = "2"
+toml = "1"
+yaml_serde = "0.10"
+sha2 = "0.10"
+base64 = { version = "0.22", default-features = false, features = ["alloc"] }
+
+[profile.release]
+strip = true
