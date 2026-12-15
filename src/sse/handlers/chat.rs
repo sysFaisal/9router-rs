@@ -330,7 +330,13 @@ pub async fn handle_single_model_chat(
 
         match result {
             Ok(resp) => {
-                crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
+                // ponytail: pending dibersihkan SESUDAH body selesai (callback
+                // record_response_usage / jalur non-sukses di bawah), bukan di
+                // sini. handle_chat_core mengembalikan Response sebelum body
+                // streaming mengalir, jadi membersihkan di sini membuat
+                // activeRequests selalu kosong selama stream berjalan dan
+                // edge elektrik topology tidak pernah muncul. Asal membersihkan
+                // di flush akhir stream (open-sse/utils/stream).
                 let status = resp.status();
                 if status.is_success() || !is_retryable(status) || conn_id.is_empty() || conn_id == "noauth" {
                     if status.is_success() {
@@ -340,6 +346,7 @@ pub async fn handle_single_model_chat(
                         let conn_c = conn_id.clone();
                         let endpoint_c = endpoint.to_string();
                         return record_response_usage(resp, move |usage| async move {
+                            crate::db::repos::usageRepo::track_pending_request(&model_c, &provider_c, &conn_c, false, false);
                             save_usage_stats_entry(
                                 &db_usage,
                                 &provider_c,
@@ -353,8 +360,10 @@ pub async fn handle_single_model_chat(
                         })
                         .await;
                     }
+                    crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
                     return resp;
                 }
+                crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
                 tracing::warn!(
                     "[FALLBACK] {provider}/{model} status {status} -> next account"
                 );
