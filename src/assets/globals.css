@@ -600,11 +600,30 @@ button:disabled,
 }
 
 /* ============================================================
-   Liquid Glass compat (main9) — markup Vue lama memakai kelas lg-*.
-   Dipetakan ke token permukaan datar 0.5.123: TANPA backdrop-filter,
-   TANPA keyframes blur. ponytail: upgrade path = edit markup menghapus
-   kelas lg-* satu per satu; blok ini bisa dibuang bila selesai.
+   9router 0.5.123 asal (bundle .next-cli-build): sidebar datar
+   bg-vibrancy + grid landing. Kelas lg-* glass lama dipetakan ke
+   token permukaan datar: TANPA backdrop-filter untuk kartu generik.
+   ponytail: upgrade path = edit markup menghapus kelas lg-* satu
+   per satu; blok ini bisa dibuang bila selesai.
    ============================================================ */
+.bg-vibrancy {
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  background-color: rgba(255, 255, 255, 0.72);
+}
+.dark .bg-vibrancy {
+  background-color: rgba(38, 38, 38, 0.72);
+}
+.landing-grid {
+  background-image:
+    linear-gradient(to right, var(--color-brand-500) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--color-brand-500) 1px, transparent 1px);
+  opacity: 0.08;
+  background-size: 40px 40px;
+}
+.dark .landing-grid {
+  opacity: 0.04;
+}
 :root {
   --lg-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
   --lg-shadow: var(--shadow-soft);
