@@ -691,6 +691,8 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(dashboard_guard_gate))
         .layer(middleware::from_fn(stamp_peer_headers))
         .merge(frontend.layer(tower_http::compression::CompressionLayer::new()))
+        // ponytail: gzip respons API JSON (catalog 213KB -> ~36KB, providers 55KB -> ~8KB); DefaultPredicate tower-http tetap melewatkan SSE text/event-stream dan gambar. Upgrade path: Brotli bila feature compression-br ditambah.
+        .layer(tower_http::compression::CompressionLayer::new())
         .layer(middleware::from_fn(static_cache_headers))
         .with_state(state)
 }
