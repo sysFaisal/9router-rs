@@ -41,6 +41,10 @@
 //!   [`refresh_credentials`](GoogleAiPlanExecutor::refresh_credentials).
 //!   Proof DPoP ES256 nyata dari `open_sse_utils_dpop`; refresh bekerja
 //!   1:1 (kegagalan jaringan/token tetap lunak sesuai asal).
+//!   ponytail proxy: `refresh_credentials` menurunkan `ProxyOptions` dari
+//!   psd credentials via `proxy_options_from_credentials` dan meneruskannya
+//!   ke `refresh_google_ai_plan_token` (`Some` -> `proxy_aware_fetch` di
+//!   token endpoint, `None` -> direct seperti sebelumnya).
 //! - `readSseEvents`/`toGeminiSseResponse` head-buffer deadline 15 detik
 //!   dipertahankan: event `error` sebelum output pertama menjadi HTTP error
 //!   ([`error_response`]); setelah output pertama mulai, stream error
@@ -2397,8 +2401,11 @@ impl GoogleAiPlanExecutor {
         &self,
         credentials: &JsonValue,
     ) -> Option<JsonValue> {
+        let proxy_options =
+            crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(credentials));
         let result = super::open_sse_services_google_ai_plan_auth::refresh_google_ai_plan_token(
             credentials,
+            proxy_options.as_ref(),
         )
         .await
         .ok()

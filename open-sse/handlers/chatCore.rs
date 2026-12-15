@@ -682,6 +682,81 @@ fn forced_sse_to_json_gate(
         && (provider_requires_streaming || provider_response_format == FORMATS::OPENAI_RESPONSES)
 }
 
+/// `getModelType(alias, model) === "imageGen"` asal (providerModels.js):
+/// `kind` lalu `type` entry registry. Tidak ada helper `get_model_type` di
+/// `providers/models/helpers.rs`, jadi dibaca dari `find_registry_model`
+/// yang sudah ada di file ini.
+fn model_type_is_image_gen(provider: &str, model: &str) -> bool {
+    find_registry_model(provider, model)
+        .and_then(|m| {
+            m.get("kind")
+                .or_else(|| m.get("type"))
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+        })
+        == Some("imageGen")
+}
+
+/// `modelType === "imageGen" || /image|imagen|image-generation/i.test(model)`
+/// (chatCore.js:151 asal). `image` sudah menelan dua alternatif lain sebagai
+/// substring, tapi ketiganya ditulis agar 1:1 dengan regex asal.
+fn is_image_gen_model(provider: &str, model: &str) -> bool {
+    if model_type_is_image_gen(provider, model) {
+        return true;
+    }
+    let lowered = model.to_lowercase();
+    lowered.contains("image") || lowered.contains("imagen") || lowered.contains("image-generation")
+}
+
+/// Header `accept` client mentah (asal `clientRawRequest.headers.accept`);
+/// lookup case-insensitive seperti `token_saver_enabled` di atas.
+fn accept_header_value(raw_headers: &Map<String, JsonValue>) -> &str {
+    raw_headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("accept"))
+        .and_then(|(_, v)| v.as_str())
+        .unwrap_or("")
+}
+
+/// Keputusan stream 1:1 `chatCore.js:145-169` asal. Mengembalikan
+/// `(client_requested_streaming, stream)` — keduanya SENGAJA dibedakan
+/// persis asal: `client_requested_streaming` (`body.stream === true` atau
+/// format sumber selalu-stream) hanya untuk gate forced-SSE-to-JSON,
+/// sedangkan `stream` efektif (default: `providerRequiresStreaming ?
+/// true : body.stream !== false`, jadi absent = `true` dan hanya `false`
+/// eksplisit yang JSON) untuk dispatch executor + cabang respons.
+fn decide_stream(
+    provider_force_stream: bool,
+    body_stream: Option<&JsonValue>,
+    always_stream_source: bool,
+    image_gen_force_nonstream: bool,
+    is_deepseek_tui: bool,
+    accept_header: &str,
+) -> (bool, bool) {
+    // JS strict equality: hanya boolean true/false persis yang dihitung.
+    let stream_is_true = matches!(body_stream, Some(JsonValue::Bool(true)));
+    let stream_is_false = matches!(body_stream, Some(JsonValue::Bool(false)));
+    let client_requested_streaming = stream_is_true || always_stream_source;
+    let mut stream = provider_force_stream || !stream_is_false;
+    // ImageGen pada antigravity/gemini-cli wajib non-streaming (asal:153).
+    if image_gen_force_nonstream {
+        stream = false;
+    }
+    // DeepSeek-TUI non-interaktif tidak bisa parse SSE (asal:160).
+    if is_deepseek_tui && !stream_is_true {
+        stream = false;
+    }
+    // Accept: application/json tanpa text/event-stream (AI SDK) (asal:167).
+    if accept_header.contains("application/json")
+        && !accept_header.contains("text/event-stream")
+        && !stream_is_true
+        && !provider_force_stream
+    {
+        stream = false;
+    }
+    (client_requested_streaming, stream)
+}
+
 /// Petakan `SseToJsonOutcome` -> axum `Response` persis hasil
 /// `handleForcedSSEToJson` asal: sukses `new Response(JSON, {Content-Type:
 /// application/json, Access-Control-Allow-Origin: *})`; gagal
@@ -825,13 +900,13 @@ fn translate_sse_stream(
 /// pxpipe, semua fail-open). Token refresh+retry 401/403, forced-SSE untuk
 /// provider `forceStream` (via `handle_forced_sse_to_json` modul
 /// `chatCore/sseToJsonHandler.rs`), dan fallback family OpenCode terwiring
-/// (lihat blok masing-masing). ponytail: SKIP eksplisit yang tersisa —
-/// bypass naming (`handleBypassRequest`), request logging/detail in-core
-/// (termasuk efek samping `usage`/`content` dari `sseToJsonHandler`:
+/// (lihat blok masing-masing). Bypass naming (`handleBypassRequest`)
+/// sudah terwiring di pemanggil SSE (`src/sse/handlers/chat.rs`:
+/// `handle_bypass_request` sebelum dispatch ke core ini). ponytail: SKIP
+/// eksplisit yang tersisa — request logging/detail in-core (termasuk efek
+/// samping `usage`/`content` dari `sseToJsonHandler`:
 /// `saveUsageStats`/`saveRequestDetail`/`trackDone`/`onRequestSuccess`
-/// belum punya hook di signature Rust), serta cabang stream
-/// imageGen/deepseek-tui/Accept-header dan default `body.stream` absent
-/// (chatCore.js:149-169). Pair translator
+/// belum punya hook di signature Rust). Pair translator
 /// yang belum ada di registry -> 400 `unsupported_format` sebelum dispatch
 /// (bukan body salah format ke upstream). Target format dari transport
 /// (`runtimeTransport`) tidak divalidasi terhadap executor khusus — semua
@@ -917,20 +992,26 @@ pub async fn handle_chat_core<E: ChatExecutor>(
             &format!("unsupported_format: {source_format} -> {target_format} (translator belum diport)"),
         ));
     }
-    // Stream wiring asal (chatCore.js:145-147): client yang *meminta*
-    // streaming = body.stream===true atau format sumber selalu-stream
-    // (antigravity/gemini/gemini-cli); provider `forceStream` memaksa
-    // upstream streaming walau client minta JSON — responsnya kemudian
-    // dikonversi SSE->JSON di cabang non-streaming bawah (jalur
-    // `handleForcedSSEToJson` asal). ponytail: default `body.stream`
-    // absent tetap `false` di Rust (asal `!== false` = true) dan cabang
-    // imageGen/deepseek-tui/Accept (chatCore.js:149-169) belum diport —
-    // ubah default hanya bersama cabang-cabang itu.
-    let client_requested_streaming = body.get("stream").and_then(JsonValue::as_bool).unwrap_or(false)
-        || source_format == FORMATS::ANTIGRAVITY
-        || source_format == FORMATS::GEMINI
-        || source_format == FORMATS::GEMINI_CLI;
-    let stream = provider_requires_streaming(provider) || client_requested_streaming;
+    // Stream wiring asal (chatCore.js:145-169), via `decide_stream`:
+    // `client_requested_streaming` (body.stream===true atau format sumber
+    // selalu-stream antigravity/gemini/gemini-cli) hanya untuk gate
+    // forced-SSE-to-JSON di bawah; `stream` efektif default absent=true
+    // (hanya false eksplisit = JSON), dipaksa false oleh imageGen pada
+    // antigravity/gemini-cli, deepseek-tui tanpa stream:true, dan Accept
+    // application/json tanpa text/event-stream. `client_tool` hasil
+    // `detect_client_tool` di atas dipakai ulang untuk cabang deepseek-tui
+    // (asal memanggil `detectClientTool` dua kali dengan input sama).
+    let (client_requested_streaming, stream) = decide_stream(
+        provider_requires_streaming(provider),
+        body.get("stream"),
+        source_format == FORMATS::ANTIGRAVITY
+            || source_format == FORMATS::GEMINI
+            || source_format == FORMATS::GEMINI_CLI,
+        is_image_gen_model(provider, model)
+            && (provider == "antigravity" || provider == "gemini-cli"),
+        client_tool == Some("deepseek-tui"),
+        accept_header_value(&raw_headers),
+    );
     let strip_list = model_strip_list(provider, model);
     let params = TranslateRequestParams {
         credentials: Some(credentials.clone()),
@@ -1225,21 +1306,35 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         forced_buffered_body = Some(axum::body::Bytes::from(buffered));
     }
 
-    // Cabang respons mengikuti permintaan *client*, bukan flag upstream:
-    // provider forceStream dengan client JSON jatuh ke konversi SSE->JSON
-    // di bawah (`handleForcedSSEToJson` asal, chatCore.js:530-533).
-    if client_requested_streaming {
+    // Cabang respons mengikuti `stream` efektif asal (`if (!stream)`
+    // non-streaming, else streaming — chatCore.js:536-545), BUKAN
+    // `client_requested_streaming` yang hanya dipakai gate forced-SSE di
+    // atas: absent stream kini streaming, sedangkan imageGen/deepseek-tui/
+    // Accept memaksa jalur JSON di bawah walau format sumber selalu-stream.
+    // Body yang sudah ter-buffer gate (`handled=false`) di-stream dari
+    // buffer itu (tiruan tee asal), bukan dari `resp` yang sudah habis.
+    if stream {
         let mut state = translator_init_state(source_format);
         state.tool_name_map = tool_name_map;
         let builder = Response::builder().status(status).header(header::CONTENT_TYPE, "text/event-stream");
         if source_format == target_format {
             // Passthrough identik asal (translateResponse same-format):
             // chunk upstream diteruskan tanpa buffer ulang.
-            return Ok(builder
-                .body(Body::from_stream(resp.bytes_stream()))
-                .expect("valid response builder"));
+            let body = match &forced_buffered_body {
+                Some(bytes) => Body::from(bytes.to_vec()),
+                None => Body::from_stream(resp.bytes_stream()),
+            };
+            return Ok(builder.body(body).expect("valid response builder"));
         }
-        let translated_stream = translate_sse_stream(resp.bytes_stream(), target_format, source_format, state);
+        let upstream_stream: futures_util::stream::BoxStream<
+            'static,
+            Result<axum::body::Bytes, reqwest::Error>,
+        > = match &forced_buffered_body {
+            Some(bytes) => futures_util::stream::iter(std::iter::once(Ok::<_, reqwest::Error>(bytes.clone())))
+                .boxed(),
+            None => resp.bytes_stream().boxed(),
+        };
+        let translated_stream = translate_sse_stream(upstream_stream, target_format, source_format, state);
         return Ok(builder.body(Body::from_stream(translated_stream)).expect("valid response builder"));
     }
     if is_sse || source_format != target_format {
@@ -1470,5 +1565,48 @@ mod format_checks {
             content: None,
         });
         assert_eq!(err.status(), StatusCode::GATEWAY_TIMEOUT);
+    }
+
+    // Keputusan stream (chatCore.js:145-169): `(client_requested, stream)`.
+    #[test]
+    fn stream_decision_branches() {
+        let absent: Option<&JsonValue> = None;
+        let explicit_true = json!(true);
+        let explicit_false = json!(false);
+        let null_stream = JsonValue::Null;
+        let string_false = json!("false");
+        // Default absent -> stream=true walau client_requested=false.
+        assert_eq!(decide_stream(false, absent, false, false, false, ""), (false, true));
+        assert_eq!(decide_stream(false, Some(&explicit_false), false, false, false, ""), (false, false));
+        assert_eq!(decide_stream(false, Some(&explicit_true), false, false, false, ""), (true, true));
+        // Nilai non-boolean: !== false -> true; === true tidak terpenuhi.
+        assert_eq!(decide_stream(false, Some(&null_stream), false, false, false, ""), (false, true));
+        assert_eq!(decide_stream(false, Some(&string_false), false, false, false, ""), (false, true));
+        // Format selalu-stream: client_requested=true walau false eksplisit.
+        assert_eq!(decide_stream(false, Some(&explicit_false), true, false, false, ""), (true, false));
+        assert_eq!(decide_stream(false, absent, true, false, false, ""), (true, true));
+        // forceStream menang atas false eksplisit.
+        assert_eq!(decide_stream(true, Some(&explicit_false), false, false, false, ""), (false, true));
+        // imageGen-force-nonstream menang atas forceStream + explicit true.
+        assert_eq!(decide_stream(true, Some(&explicit_true), false, true, false, ""), (true, false));
+        // deepseek-tui: tanpa stream===true -> false; dengan -> true.
+        assert_eq!(decide_stream(false, absent, false, false, true, ""), (false, false));
+        assert_eq!(decide_stream(false, Some(&null_stream), false, false, true, ""), (false, false));
+        assert_eq!(decide_stream(false, Some(&explicit_true), false, false, true, ""), (true, true));
+        // Accept application/json saja -> false; ada SSE -> tetap true.
+        assert_eq!(decide_stream(false, absent, false, false, false, "application/json"), (false, false));
+        assert_eq!(
+            decide_stream(false, absent, false, false, false, "application/json, text/event-stream"),
+            (false, true)
+        );
+        // Accept kalah oleh explicit true dan oleh forceStream.
+        assert_eq!(decide_stream(false, Some(&explicit_true), false, false, false, "application/json"), (true, true));
+        assert_eq!(decide_stream(true, absent, false, false, false, "application/json"), (false, true));
+
+        // Deteksi imageGen: regex case-insensitive + entry registry.
+        assert!(is_image_gen_model("antigravity", "gemini-3.1-flash-image"));
+        assert!(is_image_gen_model("gemini-cli", "imagen-4.0-generate-001"));
+        assert!(is_image_gen_model("provider-tidak-ada-xyz", "Some-IMAGE-model"));
+        assert!(!is_image_gen_model("provider-tidak-ada-xyz", "some-text-model"));
     }
 }
