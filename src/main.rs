@@ -1024,6 +1024,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("open sqlite database")?;
     crate::db::init_db(&db).await.context("initialize database schema")?;
+    crate::stub_lib_tunnel_shared_state::set_settings_db_pool(db.clone());
     open_sse_services_thought_signature_store::set_db_pool(db.clone());
     // Batch 5: isi seam pool customCapsOverride + hook dashboardGuard.
     open_sse_providers_custom_caps_override::set_custom_caps_db_pool(db.clone());

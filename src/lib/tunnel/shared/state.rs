@@ -93,52 +93,58 @@ pub fn generate_short_id() -> String {
     id
 }
 
-/// Seam ke `localDb.getSettings/updateSettings` (di luar owner batch ini).
+/// Seam ke `localDb.getSettings/updateSettings`.
 ///
-/// ponytail: koordinator me-wire hook ini ke `crate::db::repos::settings`
-/// saat integrasi (`set_settings_hooks`). Default fail-closed: getSettings
-/// mengembalikan object kosong (semua flag `=== true` false, sama seperti
-/// settings null/undefined di JS asal untuk jalur tunnel), updateSettings
-/// no-op — TIDAK pernah mengaku sukses menyimpan.
-static SETTINGS_HOOKS: OnceLock<RwLock<SettingsHooks>> = OnceLock::new();
+/// `main.rs` memasang pool DB di `init_db` lewat `set_settings_db_pool`;
+/// setelah itu semua jalur tunnel membaca/menulis settings nyata.
+/// Sebelum pool terpasang, tetap fail-closed: getSettings mengembalikan
+/// object kosong (semua flag `=== true` false, sama seperti settings
+/// null/undefined di JS asal untuk jalur tunnel), updateSettings no-op —
+/// TIDAK pernah mengaku sukses menyimpan.
+static SETTINGS_DB_POOL: OnceLock<crate::db::driver::DbPool> = OnceLock::new();
 
-#[derive(Clone)]
-pub struct SettingsHooks {
-    pub get: fn() -> HashMap<String, Value>,
-    pub update: fn(&HashMap<String, Value>),
+pub fn set_settings_db_pool(pool: crate::db::driver::DbPool) {
+    let _ = SETTINGS_DB_POOL.set(pool);
 }
 
-fn default_get() -> HashMap<String, Value> {
-    HashMap::new()
+fn settings_pool() -> Option<crate::db::driver::DbPool> {
+    SETTINGS_DB_POOL.get().cloned()
 }
 
-fn default_update(_patch: &HashMap<String, Value>) {}
-
-pub fn set_settings_hooks(hooks: SettingsHooks) {
-    let _ = SETTINGS_HOOKS.set(RwLock::new(hooks));
+fn settings_runtime() -> Option<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()
 }
 
-fn hooks() -> SettingsHooks {
-    let cell = SETTINGS_HOOKS.get_or_init(|| {
-        RwLock::new(SettingsHooks {
-            get: default_get,
-            update: default_update,
-        })
-    });
-    cell.read().map(|g| g.clone()).unwrap_or(SettingsHooks {
-        get: default_get,
-        update: default_update,
-    })
-}
-
-/// `getSettings()` — object settings (fail-closed kosong bila belum di-wire).
+/// `getSettings()` — object settings (fail-closed kosong bila pool belum terpasang).
 pub fn get_settings() -> HashMap<String, Value> {
-    (hooks().get)()
+    let Some(pool) = settings_pool() else {
+        return HashMap::new();
+    };
+    let Some(runtime) = settings_runtime() else {
+        return HashMap::new();
+    };
+    runtime
+        .block_on(crate::db::repos::settingsRepo::get_settings(&pool))
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
 }
 
-/// `updateSettings(patch)` — merge patch ke settings.
+/// `updateSettings(patch)` — merge patch ke settings nyata.
 pub fn update_settings(patch: &HashMap<String, Value>) {
-    (hooks().update)(patch);
+    let Some(pool) = settings_pool() else {
+        return;
+    };
+    let Some(runtime) = settings_runtime() else {
+        return;
+    };
+    let updates = Value::Object(patch.clone().into_iter().collect());
+    let _ = runtime.block_on(crate::db::repos::settingsRepo::update_settings(&pool, &updates));
 }
 
 pub fn setting_bool(settings: &HashMap<String, Value>, key: &str) -> bool {
@@ -183,6 +189,16 @@ mod tests {
         let id = generate_short_id();
         assert_eq!(id.len(), SHORT_ID_LENGTH);
         assert!(id.bytes().all(|b| SHORT_ID_CHARS.contains(&b)));
+    }
+
+    #[test]
+    fn settings_fail_closed_without_pool() {
+        // Pool belum terpasang di unit test: tidak ada sukses palsu.
+        assert!(get_settings().is_empty());
+        let mut patch = HashMap::new();
+        patch.insert("tunnelEnabled".to_string(), Value::Bool(true));
+        update_settings(&patch);
+        assert!(get_settings().is_empty());
     }
 
     #[test]
