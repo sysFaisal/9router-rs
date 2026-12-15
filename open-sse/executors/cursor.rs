@@ -30,11 +30,7 @@
 //!   menaruhnya di sana (precedent `bedrock.rs`/`commandcode.rs`), `signal`
 //!   dan `log` menjadi no-op (abort/timeout JS digantikan timeout reqwest
 //!   biasa; log agent memakai `tracing` existing bila perlu).
-//! - gzip/flate2 belum ada di `Cargo.toml`: `cursorProtobuf::gunzip` selalu
-//!   `None` dan `wrap_connect_rpc_frame(payload, compress=true)` error
-//!   `cursorProtobuf: gzip unavailable (no flate2 crate in Cargo.toml)` —
-//!   sama seperti JS offline path (catch -> payload mentah). Upgrade path:
-//!   tambah crate `flate2` (versi 1.1.11 ada di cache).
+//! - gzip via `flate2` (rust_backend) di `cursorProtobuf::gzip/gunzip`.
 //! - `crate::open_sse_utils_sse` belum terdaftar di `src/main.rs` (hanya
 //!   `open_sse_utils_sse_constants` yang ada). File ini memakai
 //!   `crate::open_sse_utils_sse::{sse_chunk, chat_chunk_sse}`; koordinator
@@ -1279,17 +1275,15 @@ impl CursorExecutor {
 
     /// `makeHttp2Request(url, headers, body, signal)` asal.
     ///
-    /// ponytail: crate `h2` belum ada di `Cargo.toml` — fail-closed persis
-    /// jalur `!http2` JS. Upgrade path: tambah `h2-0.4.20` lalu implementasikan
-    /// duplex request 1:1 (timeout `HTTP2_TIMEOUT_MS`, abort `Request aborted`).
+    /// `makeHttp2Request(url, headers, body, signal)` asal via shared
+    /// `open_sse_utils_http2_client` (timeout `HTTP2_TIMEOUT_MS`).
     async fn make_http2_request(
         &self,
-        _url: &str,
-        _headers: &Headers,
-        _body: &[u8],
+        url: &str,
+        headers: &Headers,
+        body: &[u8],
     ) -> Result<(u16, HashMap<String, String>, Vec<u8>), String> {
-        let _ = HTTP2_TIMEOUT_MS;
-        Err("http2 module not available".to_string())
+        crate::open_sse_utils_http2_client::http2_post_proto(url, &headers.0, body, HTTP2_TIMEOUT_MS).await
     }
 
     /// `openAgentHttp2Stream(url, headers, signal, proxyUrl, tlsOptions)` asal.
@@ -1408,15 +1402,18 @@ impl CursorExecutor {
         let transformed_body = self.transform_request(model, body, req.stream, credentials);
 
         // JS: http2 tersedia dan bukan forceFetch -> makeHttp2Request;
-        // selain itu makeFetchRequest. Di Rust h2 tidak tersedia -> selalu
-        // jalur fetch (proxyAwareFetch), sama seperti JS tanpa http2.
+        // selain itu makeFetchRequest. Persis asal.
         let should_force_fetch = proxy_options
             .as_ref()
             .map(|o| o.enabled || o.connection_proxy_enabled || o.vercel_relay_url.is_some())
             .unwrap_or(false);
-        let _ = should_force_fetch;
+        let transport_result: Result<(u16, Vec<u8>), String> = if should_force_fetch {
+            self.make_fetch_request(&url, &headers, &transformed_body, proxy_options.as_ref()).await
+        } else {
+            self.make_http2_request(&url, &headers, &transformed_body).await.map(|(s, _h, b)| (s, b))
+        };
 
-        match self.make_fetch_request(&url, &headers, &transformed_body, proxy_options.as_ref()).await {
+        match transport_result {
             Ok((status, resp_body)) => {
                 if status != 200 {
                     let error_text = if resp_body.is_empty() {

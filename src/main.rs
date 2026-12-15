@@ -379,6 +379,8 @@ pub mod open_sse_utils_claude_signature;
 pub mod open_sse_utils_codex_tool_schema;
 #[path = "../open-sse/utils/cursorChecksum.rs"]
 pub mod open_sse_utils_cursor_checksum;
+#[path = "../open-sse/utils/http2Client.rs"]
+pub mod open_sse_utils_http2_client;
 #[path = "../open-sse/utils/cursorProtobuf.rs"]
 pub mod open_sse_utils_cursor_protobuf;
 #[path = "../open-sse/utils/cursorSession.rs"]

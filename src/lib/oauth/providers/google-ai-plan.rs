@@ -1,12 +1,10 @@
 //! port dari 9router src/lib/oauth/providers/google-ai-plan.js
 //!
 //! authorization_code_pkce dengan nonce OIDC + DPoP key per sign-in.
-//! `generateDpopKey` / `signDpopProof` (open-sse/utils/dpop.js) diport di
-//! sini memakai `p256`/`ecdsa` ES256 (header `{typ:dpop+jwt, alg:ES256,
-//! jwk:public}`; claims `{jti, htm:POST, htu, iat, nonce?}`; sig R||S) —
-//! `crate::open_sse_utils_dpop::sign_dpop_proof` masih stub fail-closed milik
-//! worker lain, jadi exchange membangun proof lokal dan memanggil stub itu
-//! hanya sebagai shape-check bila key tersedia. exchangeToken melakukan POST
+//! `generateDpopKey` / `signDpopProof` (open-sse/utils/dpop.js) didelegasikan
+//! ke shared `crate::open_sse_utils_dpop` (ES256 penuh, header
+//! `{typ:dpop+jwt, alg:ES256, jwk:public}`; claims `{jti, htm:POST, htu,
+//! iat, nonce?}`; sig R||S). exchangeToken melakukan POST
 //! bertanda tangan DPoP ke tokenUrl lalu memverifikasi klaim ID token.
 
 #![allow(non_snake_case)]
@@ -159,80 +157,15 @@ fn now_unix_s() -> i64 {
 }
 
 /// RNG adapter for `ecdsa`/`p256` CryptoRngCore over getrandom.
-struct GetRandomRng;
-impl rand_core::RngCore for GetRandomRng {
-    fn next_u32(&mut self) -> u32 {
-        let mut b = [0u8; 4];
-        let _ = self.fill_bytes(&mut b);
-        u32::from_le_bytes(b)
-    }
-    fn next_u64(&mut self) -> u64 {
-        let mut b = [0u8; 8];
-        let _ = self.fill_bytes(&mut b);
-        u64::from_le_bytes(b)
-    }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        let _ = getrandom::fill(dest);
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        getrandom::fill(dest).map_err(|_| rand_core::Error::new(std::io::Error::new(std::io::ErrorKind::Other, "getrandom failed")))
-    }
-}
-impl rand_core::CryptoRng for GetRandomRng {}
-
-/// Generate a fresh ES256 DPoP private JWK (upstream `generateDpopKey`).
+/// Delegasi ke shared `open_sse_utils_dpop` (ES256 penuh) — dipertahankan
+/// sebagai nama lokal untuk pemanggil/test file ini.
 pub fn generate_dpop_key() -> Result<serde_json::Value> {
-    use ecdsa::signature::Keypair;
-    let mut rng = GetRandomRng;
-    let signing = p256::ecdsa::SigningKey::random(&mut rng);
-    let verifying = signing.verifying_key();
-    let enc = verifying.to_encoded_point(false);
-    let x = enc.x().ok_or_else(|| anyhow::anyhow!("google-ai-plan: bad P-256 point"))?;
-    let y = enc.y().ok_or_else(|| anyhow::anyhow!("google-ai-plan: bad P-256 point"))?;
-    let d = signing.to_bytes();
-    Ok(serde_json::json!({
-        "kty": "EC", "crv": "P-256",
-        "x": base64url(x.as_slice()), "y": base64url(y.as_slice()),
-        "d": base64url(d.as_slice()),
-    }))
+    crate::open_sse_utils_dpop::generate_dpop_key().map_err(|e| anyhow::anyhow!("google-ai-plan: {e}"))
 }
 
-/// Sign an RFC 9449 DPoP proof (upstream `signDpopProof` shape) with ES256:
-/// header `{typ:"dpop+jwt", alg:"ES256", jwk:public-only}`, claims
-/// `{jti, htm:"POST", htu, iat, nonce?}`, signature R||S base64url.
 pub fn sign_dpop_proof_local(key_jwk: &serde_json::Value, url: &str, jti: &str, iat: i64, nonce: Option<&str>) -> Result<String> {
-    use ecdsa::signature::{DigestSigner, SignatureEncoding};
-    use sha2::Digest;
-    if !crate::open_sse_utils_dpop::is_dpop_private_jwk(Some(key_jwk)) {
-        anyhow::bail!("google-ai-plan: invalid DPoP private JWK");
-    }
-    let dec = |k: &str| -> Result<Vec<u8>> {
-        let s = key_jwk.get(k).and_then(|v| v.as_str()).unwrap_or("");
-        crate::oauth::utils::pkce::base64url_decode(s)
-            .ok_or_else(|| anyhow::anyhow!("google-ai-plan: bad DPoP JWK field {k}"))
-    };
-    let d_bytes = dec("d")?;
-    let signing = p256::ecdsa::SigningKey::from_slice(&d_bytes)
-        .map_err(|e| anyhow::anyhow!("google-ai-plan: bad DPoP scalar: {e}"))?;
-    let public_jwk = serde_json::json!({
-        "kty": "EC", "crv": "P-256",
-        "x": key_jwk["x"].clone(), "y": key_jwk["y"].clone(),
-    });
-    let header = serde_json::json!({ "typ": "dpop+jwt", "alg": "ES256", "jwk": public_jwk });
-    let mut claims = serde_json::json!({
-        "jti": jti, "htm": "POST", "htu": url, "iat": iat,
-    });
-    if let Some(n) = nonce.filter(|s| !s.is_empty()) {
-        claims["nonce"] = serde_json::json!(n);
-    }
-    let h = base64url(header.to_string().as_bytes());
-    let p = base64url(claims.to_string().as_bytes());
-    let signing_input = format!("{h}.{p}");
-    let sig: p256::ecdsa::Signature = {
-        use ecdsa::signature::Signer as _;
-        signing.sign(signing_input.as_bytes())
-    };
-    Ok(format!("{signing_input}.{}", base64url(sig.to_bytes().as_slice())))
+    crate::open_sse_utils_dpop::sign_dpop_proof(Some(key_jwk), url, jti, iat, nonce)
+        .map_err(|e| anyhow::anyhow!("google-ai-plan: {e}"))
 }
 
 fn form_encode(value: &str) -> String {
@@ -275,10 +208,7 @@ pub async fn exchange_token(cfg: &OAuthConfig, code: &str, redirect_uri: &str, c
     let token_url = cfg.tokenUrl.trim_end_matches('/').to_string();
     let jti = base64url(&sha256(code.as_bytes()));
     let proof = sign_dpop_proof_local(&key, &dpop_htu(&token_url), &jti, now_unix_s(), None)?;
-    // Proof lokal di atas adalah yang dikirim; helper bersama
-    // `open_sse_utils_dpop::sign_dpop_proof` masih stub fail-closed dan
-    // TIDAK dipanggil di sini (pola `let _ =` pada fungsi keamanan dihapus
-    // demi kejelasan pemeliharaan — lihat laporan reviewer #14).
+    // Proof di atas (shared ES256) adalah yang dikirim sebagai header DPoP.
     let form_pairs: Vec<(&str, &str)> = vec![
         ("grant_type", "authorization_code"),
         ("code", code),

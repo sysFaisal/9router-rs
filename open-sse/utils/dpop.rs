@@ -1,21 +1,14 @@
-//! Port dari 9router `open-sse/utils/dpop.js` (51 baris) — RFC 9449 DPoP
-//! proofs untuk OAuth token endpoint yang mengikat refresh token ke device key.
+//! Port dari 9router `open-sse/utils/dpop.js` — RFC 9449 DPoP proofs untuk
+//! OAuth token endpoint yang mengikat refresh token ke device key.
 //!
-//! Batas DPoP (eksplisit, jangan mengarang):
-//! - `sha256Base64Url` dan `randomJti` dip port penuh: `sha2` + `base64`
-//!   (NO_PAD) sudah ada di Cargo.toml; `getrandom` untuk 24 byte acak.
-//! - `isDpopPrivateJwk` dip port sebagai validasi shape JWK murni persis asal
-//!   (`kty EC` + `crv P-256` + `x`/`y`/`d` string) — menerima `&JsonValue`.
-//! - `generateDpopKey` tidak dip port: butuh WebCrypto `generateKey` (ES256).
-//! - `signDpopProof` FAIL-CLOSED eksplisit: tidak ada crate signing ES256 di
-//!   Cargo.toml (tidak ada `p256`/`ecdsa`/`ring`/`openssl`), dan dependency
-//!   baru dilarang. Fungsi ini selalu mengembalikan error actionable,
-//!   TIDAK PERNAH signature palsu — titik yang butuh proof (code exchange /
-//!   refresh di `googleAiPlanAuth`) dengan demikian gagal dengan jelas.
-//!   Upgrade path: tambah crate P-256 signing, lalu implementasikan header
-//!   `{typ:JWK publik saja}`, claims `{jti, htm:"POST", htu:origin+pathname,
-//!   iat, nonce?}` dan tanda tangan ES256 R||S persis asal.
-//! - Kunci privat (`d`) tidak pernah masuk log/error/tracing.
+//! Implementasi penuh ES256 (`p256`/`ecdsa` sudah ada di Cargo.toml):
+//! - `generateDpopKey`: kunci P-256 baru, JWK privat `{kty,crv,x,y,d}`.
+//! - `signDpopProof`: header `{typ:"dpop+jwt", alg:"ES256", jwk:publik}`,
+//!   claims `{jti, htm:"POST", htu:origin+pathname, iat, nonce?}`,
+//!   signature ES256 R||S base64url. Kunci privat tidak pernah masuk
+//!   header/log/error.
+//! - ZZZ: google-ai-plan lokal (`sign_dpop_proof_local`) adalah wrapper
+//!   atas fungsi ini.
 
 #![allow(dead_code)]
 
@@ -63,25 +56,131 @@ pub fn random_jti() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Pesan error fail-closed `signDpopProof`. Tidak memuat key material atau
-/// nilai claim; cukup actionable bagi koordinator/operator.
-pub const SIGN_DPOP_PROOF_UNAVAILABLE: &str =
-    "DPoP ES256 signing unavailable: no P-256 signing crate in Cargo.toml (dependency baru dilarang); \
-     google-ai-plan token exchange/refresh membutuhkan crate signing ES256 — lihat header modul open-sse/utils/dpop.rs";
+struct GetRandomRng;
+impl rand_core::RngCore for GetRandomRng {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        let _ = self.fill_bytes(&mut b);
+        u32::from_le_bytes(b)
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        let _ = self.fill_bytes(&mut b);
+        u64::from_le_bytes(b)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        let _ = getrandom::fill(dest);
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        getrandom::fill(dest).map_err(|_| rand_core::Error::new(std::io::Error::new(std::io::ErrorKind::Other, "getrandom failed")))
+    }
+}
+impl rand_core::CryptoRng for GetRandomRng {}
 
-/// `signDpopProof({key, url, jti, iat, nonce})` asal — FAIL-CLOSED di port ini.
+fn b64url(data: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(data)
+}
+
+/// `generateDpopKey()` asal: kunci ES256 baru sebagai JWK privat.
+pub fn generate_dpop_key() -> Result<JsonValue, String> {
+    use ecdsa::signature::Keypair;
+    let signing = p256::ecdsa::SigningKey::random(&mut GetRandomRng);
+    let enc = signing.verifying_key().to_encoded_point(false);
+    let x = enc.x().ok_or_else(|| "DPoP: bad P-256 point".to_string())?;
+    let y = enc.y().ok_or_else(|| "DPoP: bad P-256 point".to_string())?;
+    Ok(serde_json::json!({
+        "kty": "EC", "crv": "P-256",
+        "x": b64url(x.as_slice()), "y": b64url(y.as_slice()),
+        "d": b64url(signing.to_bytes().as_slice()),
+    }))
+}
+
+/// Normalisasi `htu`: origin+pathname (idempoten untuk URL yang sudah
+/// dinormalisasi pemanggil, mis. google-ai-plan exchange memakai [`dpop_htu`]).
+fn normalize_htu(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(u) => {
+            let origin = u.origin().ascii_serialization();
+            if origin == "null" { url.to_string() } else { format!("{origin}{}", u.path()) }
+        }
+        Err(_) => url.to_string(),
+    }
+}
+
+/// `signDpopProof({key, url, jti, iat, nonce})` asal: ES256 RFC 9449.
 ///
-/// ponytail: selalu Err([`SIGN_DPOP_PROOF_UNAVAILABLE`]). Tidak ada signature
-/// palsu/hampa yang dikembalikan. Upgrade path: implementasikan ES256 persis
-/// asal setelah crate signing ditambahkan oleh koordinator.
+/// ponytail: deviasi dari `sign_dpop_proof_local` lama hanya pada
+/// normalisasi `htu` (lokal mengasumsikan URL sudah ternormalisasi;
+/// pemanggil lama seperti googleAiPlanAuth/cursorSession meneruskan
+/// tokenUrl mentah, jadi normalisasi dilakukan di sini dan idempoten).
 pub fn sign_dpop_proof(
-    _key: Option<&JsonValue>,
-    _url: &str,
-    _jti: &str,
-    _iat: i64,
-    _nonce: Option<&str>,
+    key: Option<&JsonValue>,
+    url: &str,
+    jti: &str,
+    iat: i64,
+    nonce: Option<&str>,
 ) -> Result<String, String> {
-    Err(SIGN_DPOP_PROOF_UNAVAILABLE.to_string())
+    use ecdsa::signature::Signer as _;
+    let key = key.ok_or_else(|| "DPoP: private JWK required".to_string())?;
+    if !is_dpop_private_jwk(Some(key)) {
+        return Err("DPoP: invalid private JWK".to_string());
+    }
+    if jti.is_empty() {
+        return Err("DPoP: jti required".to_string());
+    }
+    let dec = |k: &str| -> Result<Vec<u8>, String> {
+        let s = key.get(k).and_then(JsonValue::as_str).unwrap_or("");
+        URL_SAFE_NO_PAD
+            .decode(s)
+            .map_err(|_| format!("DPoP: bad JWK field {k}"))
+    };
+    let d_bytes = dec("d")?;
+    let signing = p256::ecdsa::SigningKey::from_slice(&d_bytes)
+        .map_err(|e| format!("DPoP: bad P-256 scalar: {e}"))?;
+    let header = serde_json::json!({
+        "typ": "dpop+jwt", "alg": "ES256",
+        "jwk": { "kty": "EC", "crv": "P-256", "x": key["x"].clone(), "y": key["y"].clone() },
+    });
+    let mut claims = serde_json::json!({
+        "jti": jti, "htm": "POST", "htu": normalize_htu(url), "iat": iat,
+    });
+    if let Some(n) = nonce.filter(|s| !s.is_empty()) {
+        claims["nonce"] = serde_json::json!(n);
+    }
+    let input = format!(
+        "{}.{}",
+        b64url(header.to_string().as_bytes()),
+        b64url(claims.to_string().as_bytes())
+    );
+    let sig: p256::ecdsa::Signature = signing.sign(input.as_bytes());
+    Ok(format!("{input}.{}", b64url(sig.to_bytes().as_slice())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dpop_proof_roundtrip() {
+        let key = generate_dpop_key().unwrap();
+        assert!(is_dpop_private_jwk(Some(&key)));
+        let proof = sign_dpop_proof(Some(&key), "https://oauth2.googleapis.com/token?x=1", "jti-1", 1700000000, Some("n-1")).unwrap();
+        let parts: Vec<&str> = proof.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let dec = |s: &str| URL_SAFE_NO_PAD.decode(s).unwrap();
+        let header: JsonValue = serde_json::from_slice(&dec(parts[0])).unwrap();
+        assert_eq!(header["typ"], "dpop+jwt");
+        assert_eq!(header["alg"], "ES256");
+        assert!(header["jwk"].get("d").is_none());
+        let claims: JsonValue = serde_json::from_slice(&dec(parts[1])).unwrap();
+        assert_eq!(claims["htu"], "https://oauth2.googleapis.com/token");
+        assert_eq!(claims["jti"], "jti-1");
+        assert_eq!(dec(parts[2]).len(), 64);
+        // fail-closed tanpa key/JWK invalid
+        assert!(sign_dpop_proof(None, "https://x/token", "j", 1, None).is_err());
+        assert!(sign_dpop_proof(Some(&serde_json::json!({"kty":"RSA"})), "https://x/token", "j", 1, None).is_err());
+        assert!(sign_dpop_proof(Some(&key), "https://x/token", "", 1, None).is_err());
+    }
 }
 
 pub fn module_name() -> &'static str {
