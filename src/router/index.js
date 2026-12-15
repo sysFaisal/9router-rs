@@ -153,17 +153,30 @@ const router = createRouter({
 // wajib terautentikasi bila requireLogin=true. Status dibaca dari
 // GET /api/auth/status (cookie same-origin); gagal jaringan dibiarkan
 // lanjut agar halaman menampilkan error server apa adanya.
+// Klik menu terasa delay bila guard mem-fetch ulang di setiap navigasi:
+// promise status disimpan sekali per muat halaman (login/logout memuat
+// ulang halaman penuh, jadi sesi selalu segar). Upgrade path: invalidasi
+// eksplisit bila login/logout menjadi client-side tanpa reload.
+let authStatusPromise = null;
+function getAuthStatus() {
+  if (!authStatusPromise) {
+    authStatusPromise = (async () => {
+      try {
+        const res = await fetch('/api/auth/status');
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    })();
+  }
+  return authStatusPromise;
+}
 router.beforeEach(async (to) => {
   if (!to.path.startsWith('/dashboard')) return true;
-  try {
-    const res = await fetch('/api/auth/status');
-    if (!res.ok) return true;
-    const data = await res.json();
-    if (data.requireLogin === true && data.authenticated !== true) {
-      return { path: '/login' };
-    }
-  } catch {
-    return true;
+  const data = await getAuthStatus();
+  if (data && data.requireLogin === true && data.authenticated !== true) {
+    return { path: '/login' };
   }
   return true;
 });
