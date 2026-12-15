@@ -1,8 +1,18 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/components/UsageChart.js. Asal memakai recharts + fetch /api/usage/chart — recharts diganti SVG area sepadan (tanpa library chart baru); data kini dari GET /api/usage/chart nyata per props.period (pola usage.rs Leptos, gagal -> error apa adanya, chart kosong) kecuali caller meneruskan props.data; toggle Tokens/Requests/Cost lokal dipertahankan. -->
+<!-- ponytail: port 1:1 dari 9router usage/components/UsageChart.js (recharts AreaChart). Render diganti vue-echarts dengan option meniru recharts asal (grid dashed, tooltip hover, gradasi area, dot saat hover); data tetap GET /api/usage/chart nyata per props.period (gagal -> error apa adanya), atau props.data bila caller meneruskannya. Toggle Tokens/Requests/Cost lokal dipertahankan. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
+import * as echarts from "echarts/core";
+import { LineChart } from "echarts/charts";
+import { GridComponent, TooltipComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+import VChart from "vue-echarts";
 import Card from "@/shared/components/Card.vue";
 import { fmtCompactTokens } from "./tokenDisplay.vue";
+import { useChartThemeColors } from "./chartTheme";
+
+const tc = useChartThemeColors();
+
+echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 const fmtCost = (n) => `$${(n || 0).toFixed(4)}`;
 const fmtRequests = (n) => String(n || 0);
@@ -27,7 +37,6 @@ const VIEW_CONFIG = {
 };
 
 const viewMode = ref("tokens");
-const hoverIndex = ref(-1);
 const fetchedChart = ref(null);
 const chartError = ref("");
 const chartSeq = ref(0);
@@ -59,44 +68,73 @@ const chartData = computed(() => props.data ?? fetchedChart.value ?? []);
 const cfg = computed(() => VIEW_CONFIG[viewMode.value]);
 const hasData = computed(() => chartData.value.some((d) => (d[cfg.value.dataKey] || 0) > 0));
 
-const W = 720;
-const H = 220;
-const PAD_L = 52;
-const PAD_R = 8;
-const PAD_T = 8;
-const PAD_B = 24;
 
-const maxValue = computed(() => Math.max(1, ...chartData.value.map((d) => d[cfg.value.dataKey] || 0)));
-
-function xAt(i) {
-  const n = chartData.value.length;
-  if (n <= 1) return PAD_L;
-  return PAD_L + (i * (W - PAD_L - PAD_R)) / (n - 1);
-}
-function yAt(v) {
-  return PAD_T + (1 - (v || 0) / maxValue.value) * (H - PAD_T - PAD_B);
-}
-
-const linePath = computed(() => {
-  const pts = chartData.value.map((d, i) => `${xAt(i).toFixed(1)},${yAt(d[cfg.value.dataKey]).toFixed(1)}`);
-  return pts.length ? `M${pts.join(" L")}` : "";
+const option = computed(() => {
+  const c = cfg.value;
+  const labels = chartData.value.map((d) => d.label);
+  const values = chartData.value.map((d) => d[c.dataKey] || 0);
+  return {
+    animation: false,
+    grid: { left: 4, right: 8, top: 8, bottom: 0, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "line", lineStyle: { color: tc.value.border, type: "dashed" } },
+      backgroundColor: tc.value.surface,
+      borderColor: tc.value.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      textStyle: { color: tc.value.textMain, fontSize: 12 },
+      formatter: (params) => {
+        const p = params[0];
+        return `${p.axisValue} · ${c.label}: ${c.formatter(p.value)}`;
+      },
+    },
+    xAxis: {
+      type: "category",
+      data: labels,
+      boundaryGap: false,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: tc.value.textMuted,
+        fontSize: 10,
+        // ponytail: recharts interval="preserveStartEnd" meniru dengan sampling manual tiap ceil(n/12).
+        interval: (i) => i === 0 || i === labels.length - 1 || i % Math.ceil(labels.length / 12) === 0,
+      },
+    },
+    yAxis: {
+      type: "value",
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { show: true, lineStyle: { color: tc.value.border, type: "dashed", opacity: 0.6 } },
+      axisLabel: {
+        color: tc.value.textMuted,
+        fontSize: 10,
+        formatter: (v) => c.formatter(v),
+      },
+    },
+    series: [
+      {
+        name: c.label,
+        type: "line",
+        data: values,
+        smooth: true,
+        symbol: "circle",
+        symbolSize: 8,
+        showSymbol: false,
+        lineStyle: { color: c.color, width: 2 },
+        itemStyle: { color: c.color, opacity: 0 },
+        emphasis: { focus: "series", itemStyle: { opacity: 1, borderColor: "#fff", borderWidth: 1.5 } },
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: c.color + "40" },
+            { offset: 1, color: c.color + "00" },
+          ]),
+        },
+      },
+    ],
+  };
 });
-const areaPath = computed(() =>
-  linePath.value ? `${linePath.value} L${xAt(chartData.value.length - 1).toFixed(1)},${H - PAD_B} L${PAD_L},${H - PAD_B} Z` : "",
-);
-
-const yTicks = computed(() => [0, 0.25, 0.5, 0.75, 1].map((f) => ({
-  y: PAD_T + (1 - f) * (H - PAD_T - PAD_B),
-  label: cfg.value.formatter(maxValue.value * f),
-})));
-
-const xLabels = computed(() =>
-  chartData.value.map((d, i) => ({ i, x: xAt(i), label: d.label })).filter((_, i) => i % 2 === 0 || i === chartData.value.length - 1),
-);
-
-function onHover(i) {
-  hoverIndex.value = i;
-}
 </script>
 
 <template>
@@ -120,70 +158,6 @@ function onHover(i) {
 
     <div v-if="chartError" role="alert" class="h-48 flex items-center justify-center text-sm text-red-500">{{ chartError }}</div>
     <div v-else-if="!hasData" class="h-48 flex items-center justify-center text-text-muted text-sm">No data for this period</div>
-    <div v-else class="relative">
-      <svg
-        :viewBox="`0 0 ${W} ${H}`"
-        class="block h-[220px] w-full text-text-muted"
-        role="img"
-        :aria-label="`${cfg.label} chart`"
-        @mouseleave="hoverIndex = -1"
-      >
-        <defs>
-          <linearGradient :id="`usage-${cfg.gradId}`" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" :stop-color="cfg.color" stop-opacity="0.25" />
-            <stop offset="95%" :stop-color="cfg.color" stop-opacity="0" />
-          </linearGradient>
-        </defs>
-        <g v-for="(t, ti) in yTicks" :key="ti">
-          <line :x1="PAD_L" :x2="W - PAD_R" :y1="t.y" :y2="t.y" stroke="var(--color-border)" stroke-dasharray="3 3" stroke-opacity="0.6" />
-          <text :x="PAD_L - 8" :y="t.y + 3" text-anchor="end" font-size="10" fill="currentColor" fill-opacity="0.5">{{ t.label }}</text>
-        </g>
-        <path :d="areaPath" :fill="`url(#usage-${cfg.gradId})`" stroke="none" />
-        <path :d="linePath" fill="none" :stroke="cfg.color" stroke-width="2" />
-        <template v-for="(d, i) in chartData" :key="i">
-          <circle
-            v-if="hoverIndex >= 0"
-            :cx="xAt(hoverIndex)"
-            :cy="yAt(chartData[hoverIndex]?.[cfg.dataKey])"
-            r="4"
-            :fill="cfg.color"
-            stroke="#fff"
-            stroke-width="1.5"
-          />
-          <rect
-            :x="xAt(i) - 10"
-            :y="PAD_T"
-            :width="20"
-            :height="H - PAD_T - PAD_B"
-            fill="transparent"
-            @mouseenter="onHover(i)"
-          />
-        </template>
-        <text
-          v-for="xl in xLabels"
-          :key="xl.i"
-          :x="xl.x"
-          :y="H - 6"
-          text-anchor="middle"
-          font-size="10"
-          fill="currentColor"
-          fill-opacity="0.5"
-        >{{ xl.label }}</text>
-      </svg>
-      <div
-        v-if="hoverIndex >= 0 && chartData[hoverIndex]"
-        class="pointer-events-none absolute top-1 z-10 rounded-xl border px-2.5 py-1.5 text-xs shadow-lg"
-        :style="{
-          left: `${Math.min(88, Math.max(2, (xAt(hoverIndex) / W) * 100 - 6))}%`,
-          backgroundColor: 'var(--color-surface)',
-          borderColor: 'var(--color-border)',
-          color: 'var(--color-text-main)',
-        }"
-      >
-        <span class="font-medium">{{ chartData[hoverIndex].label }}</span>
-        <span class="text-text-muted"> · {{ cfg.label }}: </span>
-        <span class="tabular-nums font-semibold">{{ cfg.formatter(chartData[hoverIndex][cfg.dataKey]) }}</span>
-      </div>
-    </div>
+    <VChart v-else :option="option" autoresize style="height: 220px" />
   </Card>
 </template>

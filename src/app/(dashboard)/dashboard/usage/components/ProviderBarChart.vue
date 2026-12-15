@@ -1,8 +1,18 @@
-<!-- ponytail: port visual dari 9router usage/components/ProviderBarChart.js. Asal memakai recharts BarChart — di sini diganti div/grid CSS setara (tanpa library chart baru) agar bar mengisi kolom responsif; toggle Tokens/Requests lokal dipertahankan. Nama provider dari prop `providerNames` (id -> nama), fallback id apa adanya. -->
+<!-- ponytail: port 1:1 dari 9router usage/components/ProviderBarChart.js (recharts BarChart). Render diganti vue-echarts dengan option meniru recharts asal (grid dashed horizontal, tick formatter truncate 10 char, YAxis width 50, Tooltip style, Bar radius [4,4,0,0] maxBarSize 48, warna urut COLORS, height 180). Nama provider dari prop providerNames (id -> nama, dari nodeNames backend), fallback id apa adanya. Toggle Tokens/Requests lokal dipertahankan. -->
 <script setup>
 import { computed, ref } from "vue";
+import * as echarts from "echarts/core";
+import { BarChart } from "echarts/charts";
+import { GridComponent, TooltipComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+import VChart from "vue-echarts";
 import Card from "@/shared/components/Card.vue";
 import { fmtCompactTokens } from "./tokenDisplay.vue";
+import { useChartThemeColors } from "./chartTheme";
+
+const tc = useChartThemeColors();
+
+echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4", "#10b981", "#f97316"];
 
@@ -20,10 +30,7 @@ const chartData = computed(() => {
   const names = props.providerNames || {};
   return Object.entries(src)
     .map(([id, data]) => ({
-      id,
       name: names[id] || id,
-      promptTokens: data.promptTokens || 0,
-      completionTokens: data.completionTokens || 0,
       tokens: (data.promptTokens || 0) + (data.completionTokens || 0),
       requests: data.requests || 0,
     }))
@@ -33,12 +40,60 @@ const chartData = computed(() => {
 
 const fmt = computed(() => (viewMode.value === "tokens" ? fmtCompactTokens : String));
 const label = computed(() => (viewMode.value === "tokens" ? "Tokens" : "Requests"));
-const maxValue = computed(() => Math.max(1, ...chartData.value.map((d) => d[viewMode.value])));
 
-// gridline 0/50/100% seperti recharts CartesianGrid horizontal + YAxis.
-const ticks = [0, 0.5, 1];
 
-const trunc = (v, max = 14) => (v && v.length > max ? v.slice(0, max) + "…" : v || "");
+const option = computed(() => ({
+  animation: false,
+  grid: { left: 0, right: 8, top: 8, bottom: 4, containLabel: true },
+  tooltip: {
+    trigger: "axis",
+    axisPointer: { type: "shadow", shadowStyle: { color: "transparent" } },
+    backgroundColor: tc.value.surface,
+    borderColor: tc.value.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    textStyle: { color: tc.value.textMain, fontSize: 12 },
+    formatter: (params) => {
+      const p = params[0];
+      return `${p.name} · ${label.value}: ${fmt.value(p.value)}`;
+    },
+  },
+  xAxis: {
+    type: "category",
+    data: chartData.value.map((d) => d.name),
+    axisLine: { show: false },
+    axisTick: { show: false },
+    axisLabel: {
+      color: tc.value.textMuted,
+      fontSize: 10,
+      interval: 0,
+      formatter: (v) => (v && v.length > 10 ? v.slice(0, 10) + "…" : v),
+    },
+  },
+  yAxis: {
+    type: "value",
+    width: 50,
+    axisLine: { show: false },
+    axisTick: { show: false },
+    splitLine: { show: true, lineStyle: { color: tc.value.border, type: "dashed", opacity: 0.6 } },
+    axisLabel: {
+      color: tc.value.textMuted,
+      fontSize: 10,
+      formatter: (v) => fmt.value(v),
+    },
+  },
+  series: [
+    {
+      name: label.value,
+      type: "bar",
+      data: chartData.value.map((d, i) => ({
+        value: d[viewMode.value],
+        itemStyle: { color: COLORS[i % COLORS.length] + "D9", borderRadius: [4, 4, 0, 0] },
+      })),
+      barMaxWidth: 48,
+    },
+  ],
+}));
 </script>
 
 <template>
@@ -64,54 +119,6 @@ const trunc = (v, max = 14) => (v && v.length > max ? v.slice(0, max) + "…" : 
     </div>
 
     <div v-if="!chartData.length" class="h-44 flex items-center justify-center text-text-muted text-sm">No provider usage yet</div>
-    <div v-else class="flex min-w-0 gap-2">
-      <div class="relative h-44 w-10 shrink-0" aria-hidden="true">
-        <span
-          v-for="f in ticks"
-          :key="f"
-          class="absolute right-0 -translate-y-1/2 text-[10px] tabular-nums text-text-muted/60"
-          :style="{ top: `${(1 - f) * 100}%` }"
-        >{{ fmt(maxValue * f) }}</span>
-      </div>
-      <div class="relative min-w-0 flex-1">
-        <div class="absolute inset-0" aria-hidden="true">
-          <div
-            v-for="f in ticks"
-            :key="f"
-            class="absolute inset-x-0 border-t border-dashed border-border/60"
-            :style="{ top: `${(1 - f) * 100}%`, opacity: 0.6 }"
-          />
-        </div>
-        <div class="relative flex h-44 items-end gap-2 px-1">
-          <div
-            v-for="(d, i) in chartData"
-            :key="d.id"
-            class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
-            :title="`${d.name}: ${fmt(d[viewMode])} ${label}`"
-          >
-            <span class="text-[11px] font-medium tabular-nums text-text-muted">{{ fmt(d[viewMode]) }}</span>
-            <!-- ponytail: wrapper flex-1 + bar absolut agar % tinggi punya referensi pasti (kolom flex tanpa tinggi membuat bar colaps) -->
-            <div class="relative w-full flex-1">
-              <div
-                class="absolute bottom-0 left-1/2 w-full max-w-16 -translate-x-1/2 rounded-t-[4px]"
-                :style="{
-                  height: `${Math.max(2, (d[viewMode] / maxValue) * 100)}%`,
-                  backgroundColor: COLORS[i % COLORS.length],
-                  opacity: 0.85,
-                }"
-              />
-            </div>
-          </div>
-        </div>
-        <div class="relative mt-1 flex gap-2 px-1">
-          <span
-            v-for="d in chartData"
-            :key="`${d.id}-label`"
-            class="min-w-0 flex-1 truncate text-center text-[10px] text-text-muted/70"
-            :title="d.name"
-          >{{ trunc(d.name) }}</span>
-        </div>
-      </div>
-    </div>
+    <VChart v-else :option="option" autoresize style="height: 180px" />
   </Card>
 </template>

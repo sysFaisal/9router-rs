@@ -1,10 +1,21 @@
-<!-- ponytail: port visual dari 9router usage/components/TopModelsChart.js. Asal memakai recharts layout vertical — di sini diganti div/CSS setara (tanpa library chart baru); label nilai dibaca di luar ujung bar seperti asal, toggle Tokens/Requests lokal dipertahankan. -->
+<!-- ponytail: port 1:1 dari 9router usage/components/TopModelsChart.js (recharts BarChart layout vertical). Render diganti vue-echarts dengan option meniru recharts asal (grid dashed vertikal, YAxis width 110 truncate 16 char, margin right 40, Tooltip style, Bar radius [0,4,4,0] maxBarSize 28, warna urut COLORS, height 180, slice 5). Toggle Tokens/Requests lokal dipertahankan. -->
 <script setup>
 import { computed, ref } from "vue";
+import * as echarts from "echarts/core";
+import { BarChart } from "echarts/charts";
+import { GridComponent, TooltipComponent } from "echarts/components";
+import { CanvasRenderer } from "echarts/renderers";
+import VChart from "vue-echarts";
 import Card from "@/shared/components/Card.vue";
 import { fmtCompactTokens } from "./tokenDisplay.vue";
+import { useChartThemeColors } from "./chartTheme";
+
+const tc = useChartThemeColors();
+
+echarts.use([BarChart, GridComponent, TooltipComponent, CanvasRenderer]);
 
 const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6"];
+
 const truncate = (s, max = 16) => (s && s.length > max ? s.slice(0, max) + "…" : s || "");
 
 // ponytail: data hanya dari props (parent fetch /api/usage/stats); tanpa props kosong jujur.
@@ -30,7 +41,63 @@ const chartData = computed(() => {
 
 const fmt = computed(() => (viewMode.value === "tokens" ? fmtCompactTokens : String));
 const label = computed(() => (viewMode.value === "tokens" ? "Tokens" : "Requests"));
-const maxValue = computed(() => Math.max(1, ...chartData.value.map((d) => d[viewMode.value])));
+
+
+const option = computed(() => {
+  // ponytail: ECharts kategori vertikal menggambar dari bawah; recharts dari atas, jadi data dibalik agar urutan sama.
+  const rows = [...chartData.value].reverse();
+  return {
+    animation: false,
+    grid: { left: 4, right: 40, top: 4, bottom: 4, containLabel: true },
+    tooltip: {
+      trigger: "axis",
+      axisPointer: { type: "shadow", shadowStyle: { color: "transparent" } },
+      backgroundColor: tc.value.surface,
+      borderColor: tc.value.border,
+      borderWidth: 1,
+      borderRadius: 12,
+      textStyle: { color: tc.value.textMain, fontSize: 12 },
+      formatter: (params) => {
+        const p = params[0];
+        return `${p.name} · ${label.value}: ${fmt.value(p.value)}`;
+      },
+    },
+    xAxis: {
+      type: "value",
+      axisLine: { show: false },
+      axisTick: { show: false },
+      splitLine: { show: true, lineStyle: { color: tc.value.border, type: "dashed", opacity: 0.6 } },
+      axisLabel: {
+        color: tc.value.textMuted,
+        fontSize: 10,
+        formatter: (v) => fmt.value(v),
+      },
+    },
+    yAxis: {
+      type: "category",
+      data: rows.map((d) => d.name),
+      width: 110,
+      axisLine: { show: false },
+      axisTick: { show: false },
+      axisLabel: {
+        color: tc.value.textMuted,
+        fontSize: 10,
+        formatter: (v) => truncate(v, 16),
+      },
+    },
+    series: [
+      {
+        name: label.value,
+        type: "bar",
+        data: rows.map((d, i) => ({
+          value: d[viewMode.value],
+          itemStyle: { color: COLORS[(rows.length - 1 - i) % COLORS.length] + "D9", borderRadius: [0, 4, 4, 0] },
+        })),
+        barMaxWidth: 28,
+      },
+    ],
+  };
+});
 </script>
 
 <template>
@@ -56,22 +123,6 @@ const maxValue = computed(() => Math.max(1, ...chartData.value.map((d) => d[view
     </div>
 
     <div v-if="!chartData.length" class="h-44 flex items-center justify-center text-text-muted text-sm">No model usage yet</div>
-    <div v-else class="flex flex-col gap-2.5 py-1">
-      <div
-        v-for="(d, i) in chartData"
-        :key="d.name"
-        class="flex items-center gap-2"
-        :title="`${d.name}: ${fmt(d[viewMode])} ${label}`"
-      >
-        <span class="w-[110px] shrink-0 truncate text-[11px] text-text-muted" :title="d.name">{{ truncate(d.name) }}</span>
-        <div class="h-6 min-w-0 flex-1">
-          <div
-            class="h-full rounded-r-[4px]"
-            :style="{ width: `${Math.max(1.5, (d[viewMode] / maxValue) * 72)}%`, backgroundColor: COLORS[i % COLORS.length], opacity: 0.85 }"
-          />
-        </div>
-        <span class="w-14 shrink-0 text-[11px] font-medium tabular-nums text-text-muted">{{ fmt(d[viewMode]) }}</span>
-      </div>
-    </div>
+    <VChart v-else :option="option" autoresize style="height: 180px" />
   </Card>
 </template>
