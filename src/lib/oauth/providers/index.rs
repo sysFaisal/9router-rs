@@ -266,7 +266,7 @@ pub async fn generate_auth_data(provider_name: &str, redirect_uri: &str, meta: &
             chatgpt_prepared = Some(prep);
         }
         ProviderId::Zed => {
-            // prepareConfig zed mengembalikan Err eksplisit (RSA belum terport).
+            // prepareConfig zed: RSA-2048 keygen via createZedNativeAuthData.
             let port = meta.get("nativeAppPort").and_then(|v| v.as_i64()).and_then(|p| u16::try_from(p).ok());
             let prepared = crate::oauth::providers::zed::prepare_config(port).await?;
             if let Some(sid) = prepared.get("systemId").and_then(|v| v.as_str()) {
