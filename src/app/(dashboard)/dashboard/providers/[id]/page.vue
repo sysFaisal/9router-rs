@@ -197,12 +197,34 @@ const isOpenAICompatible = computed(() => providerId.value.startsWith("openai-co
 const isAnthropicCompatible = computed(() => providerId.value.startsWith("anthropic-compatible-"));
 const isCompatible = computed(() => isOpenAICompatible.value || isAnthropicCompatible.value);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewNodes = {
-  "openai-compatible-prod": { id: "openai-compatible-prod", name: "OpenAI Compatible (Prod)", type: "openai-compatible", apiType: "chat", prefix: "oc-prod", baseUrl: "https://api.openai.com/v1" },
-  "anthropic-compatible-prod": { id: "anthropic-compatible-prod", name: "Anthropic Compatible (Prod)", type: "anthropic-compatible", prefix: "ac-prod", baseUrl: "https://api.anthropic.com/v1" },
-};
-const providerNode = computed(() => previewNodes[providerId.value] || null);
+const providerNodes = ref([]);
+const providerNodesLoading = ref(false);
+const providerNodesError = ref("");
+const providerNode = computed(() => providerNodes.value.find((n) => n && n.id === providerId.value) || null);
+const providerNotFound = computed(() => {
+  if (!isCompatible.value) return !previewById[providerId.value];
+  return !providerNodesLoading.value && !providerNodesError.value && !providerNode.value;
+});
+async function fetchProviderNodesDetail() {
+  if (!isCompatible.value) return;
+  providerNodesLoading.value = true;
+  providerNodesError.value = "";
+  try {
+    const res = await fetch("/api/provider-nodes", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    const items = data && Array.isArray(data.nodes) ? data.nodes : null;
+    if (!items) throw new Error("Invalid provider nodes response");
+    providerNodes.value = items
+      .filter((n) => n && String(n.id || "").trim())
+      .map((n) => ({ id: String(n.id), name: String(n.name || n.id), type: n.type, apiType: n.apiType, prefix: n.prefix, baseUrl: n.baseUrl }));
+  } catch (error) {
+    providerNodes.value = [];
+    providerNodesError.value = error?.message || "Failed to load provider";
+  } finally {
+    providerNodesLoading.value = false;
+  }
+}
 
 const providerInfo = computed(() => {
   const node = providerNode.value;
@@ -335,11 +357,17 @@ function resolveThinkingSuffix(modelId) {
   return levels && levels.includes(thinkingMode.value) ? thinkingMode.value : null;
 }
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const previewProxyPools = [
-  { id: "pool-1", name: "Default Pool", proxyUrl: "http://127.0.0.1:7890", noProxy: "localhost,127.0.0.1", isActive: true },
-];
-const proxyPools = ref([...previewProxyPools]);
+const proxyPools = ref([]);
+async function fetchDetailProxyPools() {
+  try {
+    const res = await fetch("/api/proxy-pools", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !Array.isArray(data.proxyPools)) return;
+    proxyPools.value = data.proxyPools;
+  } catch {
+    proxyPools.value = [];
+  }
+}
 const connections = ref([]);
 const connFetchSeq = ref(0);
 const disabledFetchSeq = ref(0);
@@ -396,18 +424,14 @@ async function fetchDisabledModels() {
 watch(
   providerId,
   (id) => {
-    const oauth = isOAuth.value;
-    connections.value = id
-      ? [
-          { id: "conn-1", provider: id, authType: oauth ? "oauth" : "apikey", name: oauth ? "work@example.com" : "Production Key", email: oauth ? "work@example.com" : undefined, testStatus: "active", isActive: true, priority: 1, providerSpecificData: { proxyPoolId: "pool-1" } },
-          { id: "conn-2", provider: id, authType: oauth ? "oauth" : "apikey", name: oauth ? "personal@example.com" : "Dev Key", email: oauth ? "personal@example.com" : undefined, testStatus: "active", isActive: true, priority: 2, providerSpecificData: {} },
-        ]
-      : [];
+    connections.value = [];
     selectedConnectionIds.value = [];
     disabledModelIds.value = [];
     modelTestResults.value = {};
     oneByOneResults.value = {};
     oneByOneSummary.value = null;
+    fetchProviderNodesDetail();
+    fetchDetailProxyPools();
     fetchDetailConnections();
     fetchDisabledModels();
   },
@@ -876,7 +900,9 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
 </script>
 
 <template>
-  <div v-if="!providerInfo" class="text-center py-20">
+  <div v-if="providerNodesLoading" class="text-center py-20 text-sm text-text-muted">Loading provider...</div>
+  <div v-else-if="providerNodesError" role="alert" class="text-center py-20 text-sm text-red-700 dark:text-red-400">{{ providerNodesError }}</div>
+  <div v-else-if="providerNotFound" class="text-center py-20">
     <p class="text-text-muted">Provider not found</p>
     <RouterLink to="/dashboard/providers" class="text-primary mt-4 inline-block">Back to Providers</RouterLink>
   </div>
