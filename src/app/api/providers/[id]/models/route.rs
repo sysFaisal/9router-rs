@@ -1,7 +1,7 @@
 //! Port GET /api/providers/[id]/models (1:1 dari 9router, termasuk live resolvers
 //! Rust yang sudah terport dan katalog statis registry crate-root sebagai fallback).
 //! ponytail: refresh-on-401 OAuth generik (`buildOAuthResolver` codex/gemini-cli)
-//! dan katalog `providerModels.js` standalone belum terport sebagai modul crate —
+//! belum terport sebagai resolver terpisah di handler ini —
 //! jalur itu memakai fetch langsung tanpa persist refresh, katalog statis dari
 //! registry crate → upgrade: sambungkan tokenRefresh + getModelsByProviderId bila terdaftar.
 use axum::{extract::{Path, State}, http::StatusCode, response::{IntoResponse, Response}, Json};
@@ -192,9 +192,23 @@ pub async fn get(s: State<AppState>, Path(id): Path<String>) -> Response {
             return fallback("cursor", "Cursor returned no live models; falling back to static catalog.");
         }
         "kimchi" => {
-            // ponytail: resolver kimchi live (resolveKimchiModels) belum terport —
-            // modul hanya menyimpan metadata cache. Jatuh ke katalog statis + warning.
-            let _ = crate::open_sse_services_kimchi_models::get_cached_kimchi_model_metadata("");
+            // Asal: resolveKimchiModels({accessToken, apiKey, psd}, {forceRefresh:true}).
+            let opts = crate::open_sse_services_kimchi_models::KimchiResolveOptions {
+                force_refresh: true,
+                endpoint: None,
+            };
+            let r = crate::open_sse_services_kimchi_models::resolve_kimchi_models(
+                Some(&creds(serde_json::Map::new())),
+                &opts,
+            )
+            .await;
+            let m: Vec<Value> = r
+                .as_ref()
+                .map(|c| c.models.clone())
+                .unwrap_or_default();
+            if !m.is_empty() {
+                return Json(json!({"provider": provider.clone(), "connectionId": conn.get("id").cloned().unwrap_or(Value::Null), "models": with_caps(&provider, &m)})).into_response();
+            }
             return fallback("kimchi", "Kimchi returned no live models; falling back to static catalog.");
         }
         "zed" => {
@@ -245,12 +259,19 @@ pub async fn get(s: State<AppState>, Path(id): Path<String>) -> Response {
             return fallback(&provider, &format!("{label} returned no live models; falling back to static catalog."));
         }
         "kiro" => {
-            // ponytail: resolver kiro (resolve_kiro_models) future-nya belum Send
-            // (guard Mutex hidup lintas .await di open-sse/services/kiroModels.rs),
-            // sehingga handler ini tidak bisa diregister Axum. Fallback statis
-            // dipakai sampai guard di-scope di file pemiliknya.
-            // upgrade: scope guard catalog_cache di resolve_kiro_models, lalu
-            // panggil resolver live di sini.
+            // Asal: resolveKiroModels({accessToken, refreshToken, psd}) ->
+            // live bila ada, else katalog statis + warning.
+            let c = creds(serde_json::Map::new());
+            let r = crate::open_sse_services_kiro_models::resolve_kiro_models(
+                Some(&c),
+                false,
+                None,
+            )
+            .await;
+            let m = models_from_result(r.as_ref());
+            if !m.is_empty() {
+                return Json(json!({"provider": provider.clone(), "connectionId": conn.get("id").cloned().unwrap_or(Value::Null), "models": with_caps(&provider, &m)})).into_response();
+            }
             return fallback("kiro", "Kiro returned no models; falling back to static catalog.");
         }
         _ => {}
