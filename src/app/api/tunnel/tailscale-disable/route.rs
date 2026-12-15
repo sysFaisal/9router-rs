@@ -42,8 +42,15 @@ pub fn lang_display_name(code: &str) -> String {
     }
 }
 
-pub async fn post() -> Response {
+pub async fn post(axum::extract::State(state): axum::extract::State<crate::AppState>) -> Response {
     let result = crate::stub_lib_tunnel_tailscale_manager::disable_tailscale().await;
+    // configureTunnelMonitoring(getSettings()) asal — `.then()` fire-and-forget.
+    match crate::db::repos::settingsRepo::get_settings(&state.db).await {
+        Ok(s) => crate::stub_shared_services_initializeApp::configure_tunnel_monitoring(
+            &state.db, &s,
+        ),
+        Err(e) => tracing::warn!("Tailscale monitor update failed: {e}"),
+    }
     Json(result).into_response()
 }
 
