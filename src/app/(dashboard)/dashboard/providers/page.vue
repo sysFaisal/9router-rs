@@ -77,7 +77,11 @@ function connFromApiList(v) {
   const provider = String(v.provider || "").trim();
   if (!provider) return null;
   const ts = String(v.testStatus || "").toLowerCase();
-  const status = nonEmpty(v.lastError) || nonEmpty(v.errorCode) || ["error", "expired", "unavailable"].includes(ts) ? "error" : "active";
+  // testStatus="unavailable" asal = cooldown per-model (markAccountUnavailable), bukan error koneksi permanen.
+  // Bila semua modelLock_ sudah kedaluwarsa/null, koneksi kembali aktif (pola getEffectiveStatus asal).
+  const hasActiveLock = Object.entries(v).some(([k, val]) => k.startsWith("modelLock_") && val && new Date(val).getTime() > Date.now());
+  const expiredUnavailable = ts === "unavailable" && !hasActiveLock;
+  const status = expiredUnavailable ? "active" : nonEmpty(v.lastError) || nonEmpty(v.errorCode) || ["error", "expired", "unavailable"].includes(ts) ? "error" : "active";
   return {
     ...v,
     id: String(v.id || ""),

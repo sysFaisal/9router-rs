@@ -347,6 +347,8 @@ watch(
     fetchDetailProxyPools();
     fetchDetailConnections();
     fetchDisabledModels();
+    fetchAliasesPage();
+    fetchCustomModelsPage();
   },
   { immediate: true },
 );
