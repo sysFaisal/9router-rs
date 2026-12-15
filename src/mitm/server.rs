@@ -1,30 +1,222 @@
 //! Port dari 9router `src/mitm/server.js` (MITM TLS intercept server).
 //!
-//! ponytail: TLS termination (SNI → leaf cert per domain) + HTTP/2
-//! passthrough upstream butuh `tokio-rustls`/`rustls` server config
-//! dengan dynamic cert resolver + `h2` client — crate tersebut ada di
-//! cache lokal tapi BELUM di `Cargo.toml`, dan `Cargo.toml` dilarang
-//! diedit di slice ini. Jadi `run_server` fail-closed dengan pesan
-//! eksplisit (jangan palsukan status berjalan). Logika murni request
-//! routing (health, anti-loop, tool/chat/model mapping, passthrough
-//! HTTP/1.1 URL/header rewrite, HOST_REWRITE) diport penuh di sini dan
-//! dipakai begitu TLS transport ditambahkan (koordinator putuskan
-//! crate terpusat).
-//! Upgrade path: tambah `tokio-rustls` + `h2` + `rustls-pemfile` ke
-//! Cargo.toml, implementasikan `SniCertResolver` (certCache) di atas
-//! `get_cert_for_domain`, lalu `passthrough_http2` via `h2::client`.
-//! SECURITY: upstream dial ke IP hasil resolve 8.8.8.8 (bypass hosts
-//! MITM loop) persis asal; `rejectUnauthorized:false` hanya untuk
+//! Transport TLS nyata: listener :443 `tokio-rustls`/`rustls` 0.23
+//! dengan resolver SNI (`SniCertResolver`) yang memanggil
+//! `stub_mitm_cert_generate::get_cert_for_domain` (leaf per domain
+//! ditandatangani Root CA di `stub_mitm_cert_rootCA`, rcgen).
+//! Request terdekripsi diteruskan ke `handle_request` yang sudah
+//! ada lewat `BufferedSink` (mengimplementasikan trait sinkron
+//! `ResponseSink` di `stub_mitm_handlers_base`; status/headers/body
+//! dikumpulkan lalu ditulis balik — routing TIDAK ditulis ulang).
+//! ALPN `h2` → framing HTTP/2 via crate `h2`; ALPN `http/1.1` atau
+//! tanpa ALPN → HTTP/1.1 manual, upstream tetap `passthrough_https`.
+//! Tanpa Root CA valid / bind :443 gagal → `Err` eksplisit
+//! (fail-closed, jangan palsukan status berjalan).
+//! Catatan: `http` crate bukan dependency langsung root — dipakai
+//! lewat re-export `axum::http` (tipe sama dengan yang dipakai h2).
+//! SECURITY: upstream dial via hostname dengan resolver sistem
+//! (`tokio::net::lookup_host`);
+//! IP hasil resolve hanya dicek dan dibuang (dial tetap hostname,
+//! perilaku asal dipertahankan). `rejectUnauthorized:false` hanya untuk
 //! koneksi upstream tersebut (perilaku asal, dipertahankan).
+//! ponytail: belum ada DNS client eksplisit (mis. 8.8.8.8) untuk bypass
+//! `/etc/hosts`; tambah resolver eksplisit bila loop hosts perlu dihindari.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
+
+use futures_util::StreamExt as _;
 
 use crate::stub_mitm_config::{
     extract_model, get_tool_for_host, is_binary_data, is_chat_request, is_model_no_map,
 };
 use crate::stub_mitm_handlers_base::ResponseSink;
 use crate::stub_mitm_logger::{err_msg, log_msg};
+
+const REASON_PHRASES: &[(u16, &str)] = &[
+    (200, "OK"),
+    (201, "Created"),
+    (204, "No Content"),
+    (301, "Moved Permanently"),
+    (302, "Found"),
+    (304, "Not Modified"),
+    (400, "Bad Request"),
+    (401, "Unauthorized"),
+    (403, "Forbidden"),
+    (404, "Not Found"),
+    (405, "Method Not Allowed"),
+    (408, "Request Timeout"),
+    (409, "Conflict"),
+    (413, "Payload Too Large"),
+    (429, "Too Many Requests"),
+    (500, "Internal Server Error"),
+    (501, "Not Implemented"),
+    (502, "Bad Gateway"),
+    (503, "Service Unavailable"),
+    (504, "Gateway Timeout"),
+];
+
+fn reason_phrase(status: u16) -> &'static str {
+    REASON_PHRASES
+        .iter()
+        .find(|(code, _)| *code == status)
+        .map(|(_, phrase)| *phrase)
+        .unwrap_or("Status")
+}
+
+/// Sink buffered: kumpulkan status/headers/body dari `handle_request`
+/// (trait sinkron `ResponseSink`), tulis balik ke stream setelahnya.
+#[derive(Default)]
+struct BufferedSink {
+    status: u16,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+    sent: bool,
+}
+
+impl ResponseSink for BufferedSink {
+    fn write_head(&mut self, status: u16, headers: &HashMap<String, String>) {
+        self.status = status;
+        // Header map tidak berurutan; transport menulis apa adanya.
+        self.headers = headers.clone();
+        self.sent = true;
+    }
+    fn write(&mut self, data: &[u8]) {
+        self.body.extend_from_slice(data);
+    }
+    fn end(&mut self, data: &[u8]) {
+        self.body.extend_from_slice(data);
+    }
+    fn headers_sent(&self) -> bool {
+        self.sent
+    }
+}
+
+/// Resolver SNI rustls: leaf per domain via `get_cert_for_domain`
+/// (setara `certCache` asal) + cache in-memory per proses.
+#[derive(Debug)]
+struct SniCertResolver {
+    provider: Arc<rustls::crypto::CryptoProvider>,
+    cache: std::sync::Mutex<HashMap<String, Arc<rustls::sign::CertifiedKey>>>,
+}
+
+impl SniCertResolver {
+    fn new(provider: Arc<rustls::crypto::CryptoProvider>) -> Self {
+        Self {
+            provider,
+            cache: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn resolve_domain(&self, domain: &str) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        let key = domain.to_ascii_lowercase();
+        if let Some(hit) = self.cache.lock().unwrap().get(&key) {
+            return Some(hit.clone());
+        }
+        let (key_pem, cert_pem) =
+            crate::stub_mitm_cert_generate::get_cert_for_domain(&key)?;
+        let certs = pem_cert_chain(&cert_pem)?;
+        let key_der = pem_private_key_der(&key_pem)?;
+        let certified =
+            rustls::sign::CertifiedKey::from_der(certs, key_der, &self.provider).ok()?;
+        let arc = Arc::new(certified);
+        let mut cache = self.cache.lock().unwrap();
+        // ponytail: cache SNI dibatasi 512 entri; penuh → clear (regenerasi leaf berikutnya).
+        if cache.len() >= 512 { cache.clear(); }
+        cache.insert(key, arc.clone());
+        Some(arc)
+    }
+}
+
+impl rustls::server::ResolvesServerCert for SniCertResolver {
+    fn resolve(
+        &self,
+        client_hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        let name = client_hello.server_name()?;
+        self.resolve_domain(name)
+    }
+}
+
+/// Parse semua blok CERTIFICATE dari PEM → DER (rustls-pemfile
+/// bukan dependency langsung; parse manual base64 seperti
+/// `pem_to_der` di rootCA). Isi key/cert tidak pernah di-log.
+fn pem_cert_chain(pem: &str) -> Option<Vec<rustls::pki_types::CertificateDer<'static>>> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    let mut b64 = String::new();
+    for line in pem.lines() {
+        let t = line.trim();
+        if t == "-----BEGIN CERTIFICATE-----" {
+            in_block = true;
+            b64.clear();
+            continue;
+        }
+        if t == "-----END CERTIFICATE-----" {
+            if in_block && !b64.is_empty() {
+                let der = decode_b64(&b64)?;
+                out.push(rustls::pki_types::CertificateDer::from(der));
+            }
+            in_block = false;
+            continue;
+        }
+        if in_block {
+            b64.push_str(t);
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Private key PEM pertama → DER berlabel tipe yang benar untuk
+/// `PrivateKeyDer` (PKCS#8 / SEC1 EC / PKCS#1 RSA).
+fn pem_private_key_der(
+    pem: &str,
+) -> Option<rustls::pki_types::PrivateKeyDer<'static>> {
+    use base64::Engine as _;
+    let mut label = "";
+    let mut b64 = String::new();
+    let mut found: Option<(String, Vec<u8>)> = None;
+    for line in pem.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("-----BEGIN ") {
+            label = rest.trim_end_matches('-');
+            b64.clear();
+            continue;
+        }
+        if t.starts_with("-----END ") {
+            if !b64.is_empty() {
+                found = Some((
+                    label.to_string(),
+                    base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()).ok()?,
+                ));
+                break;
+            }
+            label = "";
+            continue;
+        }
+        if !label.is_empty() && !t.starts_with(':') {
+            b64.push_str(t);
+        }
+    }
+    let (label, der) = found?;
+    Some(match label.as_str() {
+        "EC PRIVATE KEY" => rustls::pki_types::PrivateKeyDer::Sec1(der.into()),
+        "RSA PRIVATE KEY" => rustls::pki_types::PrivateKeyDer::Pkcs1(der.into()),
+        // "PRIVATE KEY" (PKCS#8) dan label tak dikenal: coba PKCS#8;
+        // CertifiedKey::from_der akan menolak bila bentuknya salah.
+        _ => rustls::pki_types::PrivateKeyDer::Pkcs8(der.into()),
+    })
+}
+
+fn decode_b64(s: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.decode(s.as_bytes()).ok()
+}
 
 pub const LOCAL_PORT: u16 = 443;
 pub const INTERNAL_REQUEST_HEADER_NAME: &str = "x-request-source";
@@ -137,13 +329,11 @@ pub fn decide_route(
     }
 }
 
-/// Resolve IP via 8.8.8.8 (bypass `/etc/hosts` MITM loop).
+/// Resolve IP via resolver sistem (`tokio::net::lookup_host`); IP hanya
+/// untuk cek resolve — dial upstream tetap via hostname (perilaku asal).
 pub async fn resolve_target_ip(hostname: &str) -> Result<String, String> {
-    // ponytail: tanpa crate dns ketik, gunakan std resolver dengan
-    // timeout; 8.8.8.8 eksplisit butuh DNS client crate — seam:
-    // `std::net::ToSocketAddrs` memakai /etc/hosts yang bisa loop.
-    // Pakai reqwest-free approach: lookup via `dns` sistem sebagai
-    // fallback aman, dan dokumentasikan gap di worker_done.
+    // ponytail: resolver sistem memakai /etc/hosts yang bisa loop;
+    // DNS client eksplisit (mis. 8.8.8.8) belum ada — upgrade path bila perlu.
     let addr = format!("{hostname}:443");
     let mut iter = tokio::net::lookup_host(&addr).await.map_err(|e| e.to_string())?;
     match iter.next() {
@@ -152,7 +342,8 @@ pub async fn resolve_target_ip(hostname: &str) -> Result<String, String> {
     }
 }
 
-/// Passthrough HTTP/1.1 ke upstream (IP resolve eksplisit, SNI = host).
+/// Passthrough HTTP/1.1 ke upstream via hostname (SNI = host); IP hasil
+/// resolve hanya dicek lalu dibuang (perilaku asal dipertahankan).
 /// Dipakai sebagai fallback bila ALPN bukan h2 (persis asal).
 pub async fn passthrough_https(
     method: &str,
@@ -202,24 +393,304 @@ pub async fn passthrough_https(
     Ok((status, out_headers, bytes))
 }
 
-/// Jalankan server MITM (TLS intercept :443). Fail-closed seam — lihat header modul.
+/// Jalankan server MITM (TLS intercept :443) — listener nyata.
+///
+/// Fail-closed eksplisit (tidak pernah palsu berjalan):
+/// - Root CA hilang/kedaluwarsa → generate via `generate_cert`;
+///   gagal → `Err` apa adanya, listener TIDAK di-bind.
+/// - Bind :443 gagal (port sibuk/tanpa izin) → `Err` eksplisit
+///   menyebut alamat + penyebab OS, bukan sukses palsu.
 pub async fn run_server() -> Result<(), String> {
     // Clear stale dump files on every MITM start (persis asal: server.js baris 20).
     crate::stub_mitm_logger::clear_dump_dir();
     // Pastikan Root CA ada (asal: generate bila hilang, exit(1) bila gagal).
     let key = crate::stub_mitm_paths::mitm_dir().join("rootCA.key");
     let cert = crate::stub_mitm_paths::mitm_dir().join("rootCA.crt");
-    if !key.exists() || !cert.exists() {
+    if !key.exists() || !cert.exists() || crate::stub_mitm_cert_rootCA::is_cert_expired(&cert) {
         log_msg("Root CA missing, generating...");
         crate::stub_mitm_cert_generate::generate_cert()
-            .map_err(|e| format!("Root CA not found: {e}"))?;
+            .map_err(|e| format!("Root CA not found and generate failed: {e}"))?;
     }
-    Err(
-        "MITM TLS server unavailable: tokio-rustls/h2 crates not in Cargo.toml \
-         (coordinator decision required); routing logic (decide_route/passthrough) \
-         is ported, transport seam fail-closed, server NOT started"
-            .to_string(),
-    )
+
+    let provider =
+        Arc::new(rustls::crypto::ring::default_provider());
+    let resolver = Arc::new(SniCertResolver::new(provider.clone()));
+    let mut config = rustls::ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("rustls protocol versions: {e}"))?
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+
+    let addr = format!("0.0.0.0:{LOCAL_PORT}");
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .map_err(|e| format!("bind {addr} failed (port busy or no permission): {e}"))?;
+    log_msg(&format!("MITM TLS listening on {addr}"));
+
+    loop {
+        match listener.accept().await {
+            Ok((stream, peer)) => {
+                let acceptor = acceptor.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = serve_tls_conn(stream, acceptor).await {
+                        err_msg(&format!("mitm conn {peer}: {e}"));
+                    }
+                });
+            }
+            Err(e) => {
+                // Satu accept error tidak mematikan server: log lalu lanjut.
+                err_msg(&format!("accept on {addr} failed: {e}"));
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            }
+        }
+    }
+}
+
+/// Satu koneksi TLS: handshake, lalu cabang ALPN.
+async fn serve_tls_conn(
+    stream: tokio::net::TcpStream,
+    acceptor: tokio_rustls::TlsAcceptor,
+) -> Result<(), String> {
+    let tls = acceptor
+        .accept(stream)
+        .await
+        .map_err(|e| format!("TLS handshake: {e}"))?;
+    let is_h2 = tls.get_ref().1.alpn_protocol() == Some(b"h2".as_slice());
+    if is_h2 {
+        serve_http2(tls).await
+    } else {
+        serve_http1(tls).await
+    }
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+
+    #[test]
+    fn pem_roundtrips() {
+        let cert_pem = "-----BEGIN CERTIFICATE-----\naGVsbG8=\n-----END CERTIFICATE-----\n";
+        let chain = pem_cert_chain(cert_pem).expect("satu cert");
+        assert_eq!(chain.len(), 1);
+        assert_eq!(&chain[0][..], b"hello");
+        assert!(pem_cert_chain("tidak ada blok").is_none());
+
+        // SEC1 label EC (P-384 dari rcgen adalah PKCS8 "PRIVATE KEY").
+        let ec_pem = "-----BEGIN PRIVATE KEY-----\naGVsbG8=\n-----END PRIVATE KEY-----\n";
+        let der = pem_private_key_der(ec_pem).expect("pkcs8");
+        assert_eq!(der.secret_der(), b"hello");
+    }
+
+    #[test]
+    fn buffered_sink_collects() {
+        let mut s = BufferedSink::default();
+        assert!(!s.headers_sent());
+        let mut h = HashMap::new();
+        h.insert("Content-Type".to_string(), "application/json".to_string());
+        s.write_head(200, &h);
+        assert!(s.headers_sent());
+        s.write(b"he");
+        s.end(b"llo");
+        assert_eq!(s.status, 200);
+        assert_eq!(s.body, b"hello");
+    }
+}
+
+/// HTTP/1.1 di atas stream TLS: baca request → `handle_request` →
+/// tulis balik (satu request per koneksi; klien MITM menutup setelahnya).
+async fn serve_http1<S>(mut tls: S) -> Result<(), String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let mut raw: Vec<u8> = Vec::with_capacity(16 * 1024);
+    let mut buf = [0u8; 16 * 1024];
+    let head_end = loop {
+        let n = tls
+            .read(&mut buf)
+            .await
+            .map_err(|e| format!("read: {e}"))?;
+        if n == 0 {
+            return Ok(());
+        }
+        raw.extend_from_slice(&buf[..n]);
+        if let Some(pos) = find_subslice(&raw, b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if raw.len() > 64 * 1024 {
+            return Err("request head terlalu besar".to_string());
+        }
+    };
+
+    let head = String::from_utf8_lossy(&raw[..head_end]).to_string();
+    let mut lines = head.split("\r\n");
+    let request_line = lines.next().unwrap_or("");
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_string();
+    let url = parts.next().unwrap_or("/").to_string();
+
+    let mut headers: HashMap<String, String> = HashMap::new();
+    for line in lines {
+        if line.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_string(), v.trim().to_string());
+        }
+    }
+    let content_length: usize = headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+        .and_then(|(_, v)| v.parse::<usize>().ok())
+        .unwrap_or(0);
+
+    let mut body: Vec<u8> = raw[head_end..].to_vec();
+    while body.len() < content_length {
+        let n = tls
+            .read(&mut buf)
+            .await
+            .map_err(|e| format!("read body: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        body.extend_from_slice(&buf[..n]);
+    }
+    body.truncate(content_length);
+
+    let mut sink = BufferedSink::default();
+    handle_request(&method, &url, &headers, &body, &mut sink).await;
+    if !sink.sent {
+        sink.status = 200;
+    }
+
+    let mut out = String::new();
+    out.push_str(&format!(
+        "HTTP/1.1 {} {}\r\n",
+        sink.status,
+        reason_phrase(sink.status)
+    ));
+    let has_cl = sink
+        .headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("content-length"));
+    for (k, v) in &sink.headers {
+        if has_cl && k.eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        out.push_str(&format!("{k}: {v}\r\n"));
+    }
+    if !has_cl {
+        out.push_str(&format!("content-length: {}\r\n", sink.body.len()));
+    }
+    out.push_str("\r\n");
+    tls.write_all(out.as_bytes())
+        .await
+        .map_err(|e| format!("write head: {e}"))?;
+    tls.write_all(&sink.body)
+        .await
+        .map_err(|e| format!("write body: {e}"))?;
+    tls.flush().await.map_err(|e| format!("flush: {e}"))?;
+    Ok(())
+}
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// HTTP/2 di atas stream TLS (ALPN `h2`): tiap stream → `handle_request`
+/// lewat `BufferedSink`, respons dikirim dengan satu DATA frame.
+async fn serve_http2<S>(tls: S) -> Result<(), String>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    // ponytail: free fn handshake (B = Bytes tetap dari h2) — konfigurasi
+    // default, tanpa Builder; upgrade ke Builder bila perlu settings khusus.
+    let mut conn = h2::server::handshake(tls)
+        .await
+        .map_err(|e| format!("h2 handshake: {e}"))?;
+    loop {
+        match conn.accept().await {
+            Some(Ok((request, respond))) => {
+                tokio::spawn(async move {
+                    if let Err(e) = serve_h2_stream(request, respond).await {
+                        err_msg(&format!("mitm h2 stream: {e}"));
+                    }
+                });
+            }
+            Some(Err(e)) => return Err(format!("h2 accept: {e}")),
+            None => return Ok(()),
+        }
+    }
+}
+
+async fn serve_h2_stream(
+    mut request: axum::http::Request<h2::RecvStream>,
+    mut respond: h2::server::SendResponse<axum::body::Bytes>,
+) -> Result<(), String>
+{
+    use futures_util::StreamExt as _;
+    let method = request.method().to_string();
+    let url = request
+        .uri()
+        .path_and_query()
+        .map(|pq| pq.as_str().to_string())
+        .unwrap_or_else(|| request.uri().path().to_string());
+    let mut headers: HashMap<String, String> = HashMap::new();
+    for (k, v) in request.headers().iter() {
+        if let Ok(s) = v.to_str() {
+            headers.insert(k.to_string(), s.to_string());
+        }
+    }
+    if !headers
+        .keys()
+        .any(|k| k.eq_ignore_ascii_case("host"))
+    {
+        if let Some(host) = request.uri().host() {
+            headers.insert("host".to_string(), host.to_string());
+        }
+    }
+
+    let body_stream = request.body_mut();
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(frame) = body_stream.next().await {
+        match frame {
+            Ok(bytes) => body.extend_from_slice(&bytes),
+            Err(e) => return Err(format!("h2 body: {e}")),
+        }
+    }
+
+    let mut sink = BufferedSink::default();
+    handle_request(&method, &url, &headers, &body, &mut sink).await;
+    if !sink.sent {
+        sink.status = 200;
+    }
+
+    let mut resp = axum::http::Response::builder().status(sink.status);
+    for (k, v) in &sink.headers {
+        if k.eq_ignore_ascii_case("content-length") {
+            continue;
+        }
+        resp = resp.header(k.as_str(), v.as_str());
+    }
+    let resp = resp
+        .body(())
+        .map_err(|e| format!("h2 response build: {e}"))?;
+    let mut send = respond
+        .send_response(resp, false)
+        .map_err(|e| format!("h2 send_response: {e}"))?;
+    // B = axum::body::Bytes (= bytes::Bytes, re-export axum) — sama dengan
+    // B dari h2::server::handshake free fn, tanpa dependency `bytes` baru.
+    let frame = axum::body::Bytes::copy_from_slice(&sink.body);
+    send.send_data(frame, true).map_err(|e| format!("h2 send_data: {e}"))?;
+    Ok(())
 }
 
 /// Handler request tanpa socket (untuk test + wiring transport nanti):

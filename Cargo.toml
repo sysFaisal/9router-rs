@@ -34,3 +34,11 @@ base64 = { version = "0.22", default-features = false, features = ["alloc"] }
 hmac = "0.12"
 sha2 = "0.10"
 url = "2"
+toml = "1"
+yaml_serde = "0.10"
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+h2 = { version = "0.4", features = ["stream"] }
+rcgen = { version = "0.14", features = ["aws_lc_rs"] }
+x509-cert = "0.2"
+aes-gcm = "0.10"
