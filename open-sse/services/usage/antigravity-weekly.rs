@@ -236,7 +236,7 @@ async fn fetch_weekly_inner(
         Some(p) => json!({ "project": p }).to_string(),
         None => "{}".to_string(),
     };
-    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body), ..Default::default() };
+    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body.into_bytes()), ..Default::default() };
     let response = match fetch_with_timeout(&url, &options, 10000, proxy_options).await {
         Ok(r) => r,
         Err(_) => return json!({}),

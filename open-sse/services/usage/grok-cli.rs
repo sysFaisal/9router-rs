@@ -362,7 +362,7 @@ pub async fn fetch_grok_cli_credits_config(
     let options = ProxyAwareFetchOptions {
         method: Some("POST".to_string()),
         headers,
-        body: Some(String::new()),
+        body: Some(Vec::new()),
         ..Default::default()
     };
     let response = proxy_aware_fetch(GRPC_CREDITS_URL, &options, proxy_options).await.ok()?;

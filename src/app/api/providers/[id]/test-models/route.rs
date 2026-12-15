@@ -7,12 +7,9 @@ use futures_util::future::join_all;
 use serde_json::{json, Value};
 use crate::AppState;
 
-// ponytail: ping.rs sibling belum terdaftar di tree (models/mod.rs hanya
-// alias/custom/disabled) — deklarasi inline agar route ini mandiri.
-// Koordinator: daftarkan `models/test/ping.rs` sekali di main.rs lalu
-// hapus deklarasi ini dan pakai path crate-nya.
-#[path = "../../../models/test/ping.rs"]
-mod ping;
+// `ping.rs` terdaftar sekali sebagai `models_api::test::ping` (index.rs tree);
+// route ini memakai modul yang sama persis `models/test/route.rs`.
+use crate::proxy::models_api::test::ping;
 
 fn reg_to_json(v: &crate::registry::Value) -> Value {
     match v {

@@ -1148,7 +1148,7 @@ impl QoderExecutor {
                 let opts = ProxyAwareFetchOptions {
                     method: Some("POST".to_string()),
                     headers,
-                    body: Some(attempt_encoded),
+                    body: Some(attempt_encoded.into_bytes()),
                     ..Default::default()
                 };
                 let send = proxy_aware_fetch(&url, &opts, proxy_opts.as_ref());

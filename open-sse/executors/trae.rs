@@ -579,7 +579,8 @@ impl TraeExecutor {
             headers.clone(),
             Some(
                 serde_json::to_string(&body)
-                    .map_err(|e| format!("serialize request body: {e}"))?,
+                    .map_err(|e| format!("serialize request body: {e}"))?
+                    .into_bytes(),
             ),
         );
         let res = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None).await?;

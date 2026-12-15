@@ -657,8 +657,10 @@ impl DefaultExecutor {
         }
         apply_auth(&mut headers, &desc, credentials);
 
-        // anthropic provider + clientBeta: merge; selain itu jalur Claude
-        // cloaking belum diport penuh (applyClaudeRequestHeaders no-op di slice ini).
+        // anthropic provider + clientBeta: merge; selain itu
+        // applyClaudeRequestHeaders(headers, provider, model, body, credentials)
+        // persis upstream — cloaking beroperasi di atas object header, jadi
+        // Headers(Rust) di-round-trip lewat Map<String, Value>.
         let client_beta = credentials
             .get("rawHeaders")
             .and_then(|h| h.get("anthropic-beta"))
@@ -669,6 +671,24 @@ impl DefaultExecutor {
                 let merged = merge_anthropic_beta(&[headers.get("Anthropic-Beta"), Some(client_beta)]);
                 headers.set("Anthropic-Beta", &merged);
             }
+        } else {
+            let mut map: Map<String, JsonValue> = headers
+                .0
+                .iter()
+                .map(|(k, v)| (k.clone(), JsonValue::String(v.clone())))
+                .collect();
+            crate::open_sse_utils_claude_cloaking::apply_claude_request_headers(
+                &mut map,
+                &self.provider,
+                if model.is_empty() { None } else { Some(model) },
+                body,
+                Some(credentials),
+            );
+            headers = Headers(
+                map.iter()
+                    .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect(),
+            );
         }
 
         // Claude OAuth: align x-claude-code-session-id with metadata.user_id.session_id if missing

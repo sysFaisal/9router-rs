@@ -3,14 +3,14 @@
 //! Server-side Xiaomi account session login (mimics MiMo Desktop's login surface).
 //!
 //! ponytail: seam di luar owner —
-//! - `open-sse/shared/mimoAccount.js` (`getMimoAccountCookie`) dan
-//!   `open-sse/utils/proxyFetch.js` (`proxyAwareFetch`) adalah worker lain.
-//!   Di Rust, `ensure_service_session` memakai seam lokal fail-closed di
-//!   bawah (`set_service_exchange_hook`): default TIDAK pernah mengklaim
-//!   sukses palsu — tanpa hook terdaftar, exchange gagal eksplisit (backoff
-//!   60s persis JS). Koordinator me-wire hook ke
-//!   `crate::open_sse_shared_mimo_account::get_mimo_account_cookie` saat
-//!   integrasi di `main.rs`.
+//! - `open-sse/shared/mimoAccount.js` (`getMimoAccountCookie`) adalah worker
+//!   lain. Di Rust, hook bawaan `ensure_service_session`
+//!   (`real_service_exchange_hook` di bawah) memanggil exchange asli
+//!   `crate::open_sse_executors::mimo_account::exchange_pass_token_for_service_cookie`
+//!   — padanan dynamic import JS di `ensureServiceSession`. Override lewat
+//!   `set_service_exchange_hook` (di-wire `main.rs`) tetap menang bila
+//!   terdaftar. Kegagalan exchange tetap jujur `false` + backoff 60s persis
+//!   JS; TIDAK PERNAH mengklaim sukses palsu.
 //! - `socks-proxy-agent` (undici/http module) tidak ada padanannya di Cargo.toml;
 //!   `login_fetch` memakai reqwest (socks feature sudah aktif) untuk semua
 //!   proxy socks/http — semantik egress sama, tanpa crate baru.
@@ -520,8 +520,31 @@ fn service_exchange_slot() -> &'static Mutex<Option<ServiceExchangeHook>> {
     SERVICE_EXCHANGE_HOOK.get_or_init(|| Mutex::new(None))
 }
 
-/// Koordinator me-wire hook ini saat integrasi. Tanpa hook, exchange
-/// fail-closed (lihat `ensure_service_session`).
+/// Hook bawaan (padanan dynamic import `open-sse/shared/mimoAccount.js`
+/// di `ensureServiceSession` JS): tukar passToken via exchange asli
+/// `mimoAccount` (2 fase serviceLogin + clientSign, cache/dedup di sana).
+/// Override eksplisit lewat [`set_service_exchange_hook`] tetap menang.
+fn real_service_exchange_hook(
+    region: String,
+    pass_token: String,
+    user_id: Option<String>,
+    c_user_id: Option<String>,
+    proxy_url: Option<String>,
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+    Box::pin(async move {
+        crate::open_sse_executors::mimo_account::exchange_pass_token_for_service_cookie(
+            &region,
+            &pass_token,
+            user_id.as_deref(),
+            c_user_id.as_deref(),
+            proxy_url.as_deref(),
+        )
+        .await
+    })
+}
+
+/// Override opsional untuk exchange (di-wire `main.rs`); tanpa override,
+/// `service_exchange_hook` jatuh ke [`real_service_exchange_hook`].
 pub fn set_service_exchange_hook(hook: ServiceExchangeHook) {
     if let Ok(mut g) = service_exchange_slot().lock() {
         *g = Some(hook);
@@ -529,7 +552,11 @@ pub fn set_service_exchange_hook(hook: ServiceExchangeHook) {
 }
 
 fn service_exchange_hook() -> Option<ServiceExchangeHook> {
-    service_exchange_slot().lock().ok().and_then(|g| *g)
+    service_exchange_slot()
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .or(Some(real_service_exchange_hook))
 }
 
 fn t_now() -> String {
@@ -563,9 +590,10 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
  * Redeem the captured passToken for a mimo-server service session.
  * @returns true when the me probe answers 200 (logged in).
  *
- * ponytail: tanpa hook exchange terdaftar (worker open-sse/shared belum
- * di-wire), fungsi ini fail-closed persis cabang gagal JS: mencatat backoff
- * 60s dan mengembalikan false. TIDAK PERNAH mengklaim sukses palsu.
+ * ponytail: hook bawaan memanggil exchange asli `mimoAccount` (padanan
+ * dynamic import JS); `set_service_exchange_hook` (main.rs) menimpa bila
+ * terdaftar. Kegagalan exchange tetap fail-closed persis cabang gagal JS:
+ * mencatat backoff 60s dan mengembalikan false. TIDAK PERNAH sukses palsu.
  */
 pub async fn ensure_service_session(sess: &mut MimoSession) -> bool {
     let id = match read_session_identity(sess) {
@@ -1518,8 +1546,22 @@ mod tests {
         assert_eq!(sess.status, "done");
     }
 
+    fn no_service_cookie_hook(
+        _region: String,
+        _pass_token: String,
+        _user_id: Option<String>,
+        _c_user_id: Option<String>,
+        _proxy_url: Option<String>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<String>> + Send>> {
+        let none: Option<String> = None;
+        Box::pin(async move { none })
+    }
+
     #[tokio::test]
-    async fn ensure_service_session_fail_closed_without_hook() {
+    async fn ensure_service_session_false_when_exchange_returns_none() {
+        // Hook eksplisit gagal: false + backoff (tidak pernah sukses palsu),
+        // tanpa jaringan nyata (hook bawaan akan melakukan handshake SSO).
+        set_service_exchange_hook(no_service_cookie_hook);
         let mut sess = begin_session("sgp");
         sess.jar.insert(
             "passToken|account.xiaomi.com|/".to_string(),
@@ -1530,7 +1572,6 @@ mod tests {
                 path: "/".to_string(),
             },
         );
-        // Tanpa hook terdaftar: false (tidak pernah sukses palsu).
         assert!(!ensure_service_session(&mut sess).await);
     }
 

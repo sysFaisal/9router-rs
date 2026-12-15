@@ -175,7 +175,7 @@ pub async fn fetch_with(
     let opts = ProxyAwareFetchOptions {
         method: Some(method.to_string()),
         headers,
-        body,
+        body: body.map(|b| b.into_bytes()),
         ..Default::default()
     };
     patched_fetch(url, &opts).await

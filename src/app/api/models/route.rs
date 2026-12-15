@@ -15,13 +15,9 @@ use axum::{
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
 
-// ponytail: `open-sse/providers/thinkingLevels.rs` belum terdaftar di
-// `src/main.rs`; pola lokal yang sama dipakai `open-sse/executors/codex.rs`
-// dan `opencode.rs`. Upgrade: daftarkan modul global lalu hapus seam ini.
-#[path = "../../../../open-sse/providers/thinkingLevels.rs"]
-mod thinking_levels_local;
+/// `getThinkingLevels` global (`open_sse_providers_thinking_levels`).
 fn get_thinking_levels_local(provider: Option<&str>, model: Option<&str>) -> Option<Vec<String>> {
-    thinking_levels_local::get_thinking_levels(provider, model)
+    crate::open_sse_providers_thinking_levels::get_thinking_levels(provider, model)
 }
 
 fn get_provider_alias(provider_id: &str) -> String {

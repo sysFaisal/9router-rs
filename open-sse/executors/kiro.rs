@@ -2669,7 +2669,7 @@ impl KiroExecutor {
         let options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers: headers.clone(),
-            body: Some(payload.clone()),
+            body: Some(payload.clone().into_bytes()),
             ..Default::default()
         };
         let mut response = match crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
@@ -2895,7 +2895,7 @@ impl KiroExecutor {
                 let request = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
                     method: Some("POST".to_string()),
                     headers: headers.clone(),
-                    body: Some(body_str.clone()),
+                    body: Some(body_str.clone().into_bytes()),
                     force_fresh_socket: force_fresh_socket_by_url.get(&idx).copied().unwrap_or(false),
                     ..Default::default()
                 };

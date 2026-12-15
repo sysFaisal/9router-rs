@@ -968,36 +968,12 @@ async fn main() -> anyhow::Result<()> {
     // Token/cookie tidak pernah di-log; kegagalan -> None (fail-closed).
     crate::stub_lib_mimoLoginSession::set_service_exchange_hook(|region, pass_token, user_id, c_user_id, proxy_url| {
         Box::pin(async move {
-            let mut psd = serde_json::Map::new();
-            psd.insert("mimoPassToken".to_string(), serde_json::Value::String(pass_token));
-            if !region.is_empty() {
-                psd.insert("region".to_string(), serde_json::Value::String(region));
-            }
-            if let Some(v) = user_id {
-                if !v.is_empty() {
-                    psd.insert("mimoUserId".to_string(), serde_json::Value::String(v));
-                }
-            }
-            if let Some(v) = c_user_id {
-                if !v.is_empty() {
-                    psd.insert("mimoCUserId".to_string(), serde_json::Value::String(v));
-                }
-            }
-            let psd = serde_json::Value::Object(psd);
-            let proxy_options = match &proxy_url {
-                Some(u) if !u.trim().is_empty() => {
-                    let mut obj = serde_json::Map::new();
-                    obj.insert("enabled".to_string(), serde_json::Value::Bool(true));
-                    obj.insert("url".to_string(), serde_json::Value::String(u.clone()));
-                    crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(
-                        &serde_json::Value::Object(obj),
-                    ))
-                }
-                _ => crate::open_sse_utils_proxy_fetch::ProxyOptions::default(),
-            };
-            crate::open_sse_executors::mimo_account::get_mimo_account_cookie(
-                Some(&psd),
-                Some(&proxy_options),
+            crate::open_sse_executors::mimo_account::exchange_pass_token_for_service_cookie(
+                &region,
+                &pass_token,
+                user_id.as_deref(),
+                c_user_id.as_deref(),
+                proxy_url.as_deref(),
             )
             .await
         })

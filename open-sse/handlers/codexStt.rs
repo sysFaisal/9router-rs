@@ -240,10 +240,6 @@ async fn transcribe_codex_inner(
         body.extend_from_slice(&audio.bytes);
         body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
 
-        // ponytail: lihat header modul — proxy_aware_fetch hanya menerima
-        // body String; byte biner di-lossy per byte sampai
-        // ProxyAwareFetchOptions.body menjadi Vec<u8>.
-        let body_string: String = body.iter().map(|&b| b as char).collect();
         let mut headers = vec![
             ("Authorization".to_string(), format!("Bearer {access_token}")),
             ("ChatGPT-Account-Id".to_string(), account_id.clone()),
@@ -274,7 +270,7 @@ async fn transcribe_codex_inner(
                     })
                     .collect::<axum::http::HeaderMap>(),
             )
-            .body(body_string)
+            .body(body)
             .send()
             .await
             .map_err(|_| failure(502, "Codex transcription failed"))?;

@@ -183,8 +183,8 @@ async fn fetch_conn_proxy(
             method: Some(method.to_string()),
             headers: headers.clone(),
             body: body.as_ref().map(|b| match b {
-                JsonValue::String(s) => s.clone(),
-                other => other.to_string(),
+                JsonValue::String(s) => s.clone().into_bytes(),
+                other => other.to_string().into_bytes(),
             }),
             ..Default::default()
         };
@@ -216,8 +216,8 @@ async fn fetch_conn_proxy(
             method: Some(method.to_string()),
             headers: headers.clone(),
             body: body.as_ref().map(|b| match b {
-                JsonValue::String(s) => s.clone(),
-                other => other.to_string(),
+                JsonValue::String(s) => s.clone().into_bytes(),
+                other => other.to_string().into_bytes(),
             }),
             ..Default::default()
         };

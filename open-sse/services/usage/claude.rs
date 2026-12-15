@@ -358,7 +358,7 @@ pub async fn consume_claude_reset_grant(
         "request_id": uuid::Uuid::new_v4().to_string(),
     })
     .to_string();
-    let post_opts = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body), ..Default::default() };
+    let post_opts = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body.into_bytes()), ..Default::default() };
     let res = proxy_aware_fetch(&url, &post_opts, proxy_options).await.map_err(|e| e.to_string())?;
     let status = res.status().as_u16();
     let ok = res.status().is_success();

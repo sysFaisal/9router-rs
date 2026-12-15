@@ -1278,7 +1278,7 @@ impl CursorExecutor {
         let options = ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers: headers.clone(),
-            body: Some(String::from_utf8_lossy(body).to_string()),
+            body: Some(body.to_vec()),
             ..Default::default()
         };
         let response = proxy_aware_fetch(url, &options, proxy_options).await?;
@@ -2097,7 +2097,7 @@ impl CursorExecutor {
                     let options = ProxyAwareFetchOptions {
                         method: Some("POST".to_string()),
                         headers: hdrs,
-                        body: Some(body),
+                        body: Some(body.into_bytes()),
                         ..Default::default()
                     };
                     let response = proxy_aware_fetch(&url, &options, proxy_options.as_ref())

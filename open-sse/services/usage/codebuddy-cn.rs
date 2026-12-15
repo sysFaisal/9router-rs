@@ -129,7 +129,7 @@ async fn get_codebuddy_usage(
     let options = ProxyAwareFetchOptions {
         method: Some("POST".to_string()),
         headers,
-        body: Some("{}".to_string()),
+        body: Some(b"{}".to_vec()),
         ..Default::default()
     };
     let response = match proxy_aware_fetch(&url, &options, proxy_options).await {

@@ -187,7 +187,7 @@ async fn post_connect_json(
     proxy_options: Option<&ProxyOptions>,
 ) -> Result<reqwest::Response, String> {
     let headers = connect_json_headers(access_token, machine_id)?;
-    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some("{}".to_string()), ..Default::default() };
+    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(b"{}".to_vec()), ..Default::default() };
     proxy_aware_fetch(url, &options, proxy_options).await
 }
 

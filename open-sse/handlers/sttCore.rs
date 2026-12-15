@@ -699,9 +699,6 @@ async fn transcribe_xai(
     });
 
     let (boundary, body) = build_multipart(&parts);
-    // ponytail: lihat header modul — body biner di-string-kan per byte
-    // sampai ProxyAwareFetchOptions.body menjadi Vec<u8>.
-    let body_string: String = body.iter().map(|&b| b as char).collect();
     let mut header_pairs = build_auth_headers(cfg, Some(token));
     header_pairs.push((
         "Content-Type".into(),
@@ -716,7 +713,7 @@ async fn transcribe_xai(
     let options = ProxyAwareFetchOptions {
         method: Some("POST".into()),
         headers,
-        body: Some(body_string),
+        body: Some(body),
         force_fresh_socket: false,
         strict_tls: false,
     };

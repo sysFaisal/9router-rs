@@ -1111,7 +1111,7 @@ impl AntigravityExecutor {
         let options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers,
-            body: Some(body),
+            body: Some(body.into_bytes()),
             ..Default::default()
         };
         let response = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(

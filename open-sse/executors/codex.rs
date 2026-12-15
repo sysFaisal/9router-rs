@@ -380,13 +380,9 @@ fn resolve_cache_session_id(body: &JsonValue, credentials: &JsonValue) -> String
     )
 }
 
-#[path = "../providers/thinkingLevels.rs"]
-mod thinking_levels;
-
-/// `getThinkingLevels("codex", model)` — modul lokal, pola opencode.rs;
-/// `providers/thinkingLevels.rs` belum terdaftar di `src/main.rs`.
+/// `getThinkingLevels("codex", model)` — modul global terdaftar.
 fn thinking_levels_seam(model: &str) -> Option<Vec<String>> {
-    thinking_levels::get_thinking_levels(Some("codex"), Some(model))
+    crate::open_sse_providers_thinking_levels::get_thinking_levels(Some("codex"), Some(model))
 }
 
 /// `normalizeReasoningEffort(model, value)`.

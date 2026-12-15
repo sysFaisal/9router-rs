@@ -398,7 +398,7 @@ impl ZedExecutor {
         let fetch_options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers,
-            body: Some(payload.to_string()),
+            body: Some(payload.to_string().into_bytes()),
             ..Default::default()
         };
         let options = zed_auth::ZedFetchOptions {

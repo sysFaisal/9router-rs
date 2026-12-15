@@ -55,7 +55,7 @@ async fn get_gemini_subscription_info(
     headers.set("Authorization", &format!("Bearer {access_token}"));
     headers.set("Content-Type", "application/json");
     let body = json!({ "metadata": client_metadata() }).to_string();
-    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body), ..Default::default() };
+    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body.into_bytes()), ..Default::default() };
     let response = fetch_with_timeout(&url, &options, 10000, proxy_options).await.ok()?;
     if !response.status().is_success() {
         return None;
@@ -97,7 +97,7 @@ pub async fn get_gemini_usage(
     headers.set("Authorization", &format!("Bearer {token}"));
     headers.set("Content-Type", "application/json");
     let body = json!({ "project": project_id }).to_string();
-    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body), ..Default::default() };
+    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body.into_bytes()), ..Default::default() };
     let response = match fetch_with_timeout(&url, &options, 10000, proxy_options).await {
         Ok(r) => r,
         Err(e) => return json!({ "message": format!("Gemini CLI error: {e}") }),
@@ -152,7 +152,7 @@ async fn get_antigravity_subscription_info(
     headers.set("User-Agent", ANTIGRAVITY_IDE_USER_AGENT);
     headers.set("Content-Type", "application/json");
     let body = json!({ "metadata": client_metadata(), "mode": 1 }).to_string();
-    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body), ..Default::default() };
+    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body.into_bytes()), ..Default::default() };
     let response = fetch_with_timeout(&url, &options, 10000, proxy_options).await.ok()?;
     if !response.status().is_success() {
         return None;
@@ -360,7 +360,7 @@ pub async fn get_antigravity_usage(
         Some(p) => json!({ "project": p }).to_string(),
         None => "{}".to_string(),
     };
-    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body), ..Default::default() };
+    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body.into_bytes()), ..Default::default() };
     let response = match fetch_with_timeout(&url, &options, 10000, proxy_options).await {
         Ok(r) => r,
         Err(e) => return json!({ "message": format!("Antigravity error: {e}") }),

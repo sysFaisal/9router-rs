@@ -22,8 +22,7 @@ use crate::providers_capabilities::{get_capabilities_for_model, Capabilities, Th
 /// `concerns/thinking.rs`; di-re-export agar pemakai lama path ini tetap jalan.
 pub use crate::open_sse_translator::concerns_thinking::LEVEL_TO_BUDGET;
 
-#[path = "../../providers/thinkingLevels.rs"]
-mod thinking_levels;
+use crate::open_sse_providers_thinking_levels as thinking_levels;
 
 /// `stripThinkingSuffix(model)` (thinkingUnified.js asal).
 pub fn strip_thinking_suffix(model: &str) -> String {
