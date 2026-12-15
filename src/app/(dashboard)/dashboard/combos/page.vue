@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Combos nyata via /api/combos; picker memakai ModelSelectModal shared dengan grouping provider nyata dari /api/providers + /api/provider-nodes + /api/models/alias + /api/models/custom; caps dari GET /v1/models (field capabilities). Strategy/capacity-adapter state lokal mengikuti Leptos combos.rs. Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
+<!-- ponytail: port visual 1:1 dari 9router combos/page.js. Combos nyata via /api/combos; picker memakai ModelSelectModal shared dengan grouping provider nyata dari /api/providers + /api/provider-nodes + /api/models/alias + /api/models/custom; caps dari GET /v1/models (field capabilities). Settings comboStrategies+capacityAdapter dimuat GET /api/settings saat mount dan PATCH saat berubah (prune saat combo dihapus) seperti upstream. Select/SmartPolicyModal/CapacityBadges shared dipakai langsung. Drag dnd-kit asal diganti tombol move up/down yang sudah ada di asal (handle visual dipertahankan). -->
 <script setup>
 import { computed, onMounted, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -149,9 +149,22 @@ const policies = computed(() => [
   { id: "custom", title: "Custom Threshold", badge: `Adaptive ≥${policyModal.value.threshold}%`, badgeVariant: "default", icon: "tune", desc: "Configure your own confidence threshold required to trigger a model switch." },
 ]);
 
-// Capacity adapter state lokal (tidak ada endpoint settings-nya di halaman ini)
+// Capacity adapter dimuat dari /api/settings (normalizeCapEntry upstream, upgrade legacy).
 function emptyCapEntry() {
   return { enabled: true, roundRobin: false, models: [] };
+}
+function normalizeCapEntry(entry) {
+  if (Array.isArray(entry)) {
+    return { enabled: true, roundRobin: false, models: entry.map((e) => (e?.model || e)).filter(Boolean) };
+  }
+  if (entry && typeof entry === "object") {
+    return {
+      enabled: entry.enabled !== false,
+      roundRobin: !!entry.roundRobin,
+      models: Array.isArray(entry.models) ? entry.models.filter(Boolean) : [],
+    };
+  }
+  return { ...emptyCapEntry() };
 }
 const capacityAdapter = ref({
   vision: { enabled: true, roundRobin: false, models: [] },
@@ -182,13 +195,30 @@ function strategyOf(combo) {
 function currentStrategy(combo) {
   return strategyOf(combo).fallbackStrategy || "fallback";
 }
-function setStrategyPatch(comboName, patch) {
-  comboStrategies.value = { ...comboStrategies.value, [comboName]: { ...(comboStrategies.value[comboName] || {}), ...patch } };
-  if (!comboStrategies.value[comboName].fallbackStrategy || comboStrategies.value[comboName].fallbackStrategy === "fallback") {
-    const next = { ...comboStrategies.value };
-    delete next[comboName];
-    comboStrategies.value = next;
+async function persistComboStrategies(updated) {
+  const snapshot = comboStrategies.value;
+  comboStrategies.value = updated;
+  try {
+    await apiJson("/api/settings", { method: "PATCH", body: JSON.stringify({ comboStrategies: updated }) });
+  } catch (e) {
+    comboStrategies.value = snapshot;
+    pageError.value = apiErrorMessage(e);
   }
+}
+function setStrategyPatch(comboName, patch) {
+  const updated = { ...comboStrategies.value };
+  const next = { ...(updated[comboName] || {}), ...patch };
+  if (!next.fallbackStrategy || next.fallbackStrategy === "fallback") {
+    delete updated[comboName];
+  } else {
+    updated[comboName] = next;
+  }
+  void persistComboStrategies(updated);
+}
+function pruneStrategiesForNames(names, base = comboStrategies.value) {
+  const updated = { ...base };
+  for (const name of names) delete updated[name];
+  return updated;
 }
 function capsForModel(model) {
   return comboByName.value[model] ? aggregateComboCapabilities(comboByName.value[model], comboByName.value) : getCaps(model);
@@ -271,9 +301,23 @@ async function loadCatalogModels() {
     customModels.value = Array.isArray(customRes.value?.models) ? customRes.value.models : [];
   } else pageError.value = pageError.value || apiErrorMessage(customRes.reason);
 }
+async function loadSettings() {
+  try {
+    const data = await apiJson("/api/settings");
+    comboStrategies.value = data?.comboStrategies && typeof data.comboStrategies === "object" && !Array.isArray(data.comboStrategies) ? data.comboStrategies : {};
+    const rawAdapter = data?.capacityAdapter && typeof data.capacityAdapter === "object" ? data.capacityAdapter : {};
+    const normalized = { ...capacityAdapter.value };
+    for (const cap of CAPACITY_ADAPTER_CAPS) normalized[cap.key] = normalizeCapEntry(rawAdapter[cap.key]);
+    capacityAdapter.value = normalized;
+  } catch (e) {
+    // ponytail: gagal load settings tidak menghalangi daftar combo; error ditampilkan apa adanya.
+    pageError.value = pageError.value || apiErrorMessage(e);
+  }
+}
 onMounted(() => {
   void loadCombos();
   void loadCatalogModels();
+  void loadSettings();
 });
 
 function toggleSelect(id) {
@@ -299,6 +343,7 @@ function openDeleteConfirm(combo) {
       pageError.value = "";
       try {
         await apiJson(`/api/combos/${combo.id}`, { method: "DELETE" });
+        await persistComboStrategies(pruneStrategiesForNames([combo.name]));
         confirmState.value = null;
         selectedIds.value = selectedIds.value.filter((x) => x !== combo.id);
         await loadCombos();
@@ -335,15 +380,18 @@ function openBulkDeleteConfirm() {
           if (!firstError) firstError = apiErrorMessage(e);
         }
       }
+      const deletedNames = combos.value.filter((c) => ids.includes(c.id)).map((c) => c.name);
       deleteBusy.value = false;
       bulkBusy.value = false;
       confirmState.value = null;
       if (failed === 0) {
         selectedIds.value = [];
+        await persistComboStrategies(pruneStrategiesForNames(deletedNames));
       } else if (failed === ids.length) {
         pageError.value = firstError || "Permintaan gagal. Silakan coba lagi.";
       } else {
         pageError.value = `Sebagian penghapusan gagal: ${failed} dari ${ids.length} gagal. ${firstError}`;
+        await persistComboStrategies(pruneStrategiesForNames(deletedNames));
       }
       await loadCombos();
     },
@@ -351,16 +399,13 @@ function openBulkDeleteConfirm() {
 }
 function onBulkStrategyChange(value) {
   const v = typeof value === "string" ? value : value.target.value;
-  if (!v) return;
+  if (!v || selectedCombos.value.length === 0) return;
+  const updated = { ...comboStrategies.value };
   for (const combo of selectedCombos.value) {
-    if (v === "fallback") {
-      const next = { ...comboStrategies.value };
-      delete next[combo.name];
-      comboStrategies.value = next;
-    } else {
-      setStrategyPatch(combo.name, { fallbackStrategy: v });
-    }
+    if (v === "fallback") delete updated[combo.name];
+    else updated[combo.name] = { ...(updated[combo.name] || {}), fallbackStrategy: v };
   }
+  void persistComboStrategies(updated);
   if (typeof value !== "string") value.target.value = "";
 }
 
@@ -395,7 +440,7 @@ function onPickerSelect(model) {
     const key = ctx.slice(4);
     const entry = capacityAdapter.value[key] || emptyCapEntry();
     if (!entry.models.includes(value)) {
-      capacityAdapter.value = { ...capacityAdapter.value, [key]: { ...entry, models: [...entry.models, value] } };
+      void persistCapacityAdapter({ ...capacityAdapter.value, [key]: { ...entry, models: [...entry.models, value] } });
     }
     return;
   }
@@ -410,7 +455,7 @@ function onPickerDeselect(model) {
     const key = ctx.slice(4);
     const entry = capacityAdapter.value[key] || emptyCapEntry();
     const next = entry.models.filter((m) => m !== value);
-    capacityAdapter.value = { ...capacityAdapter.value, [key]: { ...entry, models: next.length === 0 ? [DEFAULT_FALLBACK_MODEL] : next } };
+    void persistCapacityAdapter({ ...capacityAdapter.value, [key]: { ...entry, models: next.length === 0 ? [DEFAULT_FALLBACK_MODEL] : next } });
     return;
   }
   if (ctx === "judge" || ctx === "router") {
@@ -454,7 +499,7 @@ function savePolicy(payload) {
     });
   }
   policyModal.value.open = false;
-  // ponytail: save policy hanya state lokal, tidak ada fetch.
+  // ponytail: save policy kini PATCH /api/settings via setStrategyPatch->persistComboStrategies.
 }
 
 // Form modal
@@ -542,10 +587,20 @@ function closeForm() {
   showCreateModal.value = false;
 }
 
-// Capacity adapter helpers
+// Capacity adapter helpers — setiap perubahan PATCH /api/settings {capacityAdapter} (upstream handleSetCapacityAdapter).
+async function persistCapacityAdapter(next) {
+  const snapshot = capacityAdapter.value;
+  capacityAdapter.value = next;
+  try {
+    await apiJson("/api/settings", { method: "PATCH", body: JSON.stringify({ capacityAdapter: next }) });
+  } catch (e) {
+    capacityAdapter.value = snapshot;
+    pageError.value = apiErrorMessage(e);
+  }
+}
 function capPatch(key, patch) {
   const entry = capacityAdapter.value[key] || emptyCapEntry();
-  capacityAdapter.value = { ...capacityAdapter.value, [key]: { ...entry, ...patch } };
+  void persistCapacityAdapter({ ...capacityAdapter.value, [key]: { ...entry, ...patch } });
 }
 function capModels(key) {
   return capacityAdapter.value[key]?.models || [];

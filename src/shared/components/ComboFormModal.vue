@@ -1,9 +1,10 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/ComboFormModal.js. Alias model asal dimuat dari API — di slice statis hanya dari prop `modelAliases`. ModelSelectModal asal tidak dibuat di tugas ini (lihat komentar pemicu Add Model); Save asal meneruskan pilihan ke callback pemakai — dipertahankan sebagai emit `save` lokal. ModelItem asal dirender inline di template utama (state edit per indeks) agar tidak perlu file komponen terpisah. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/ComboFormModal.js. Add Model membuka ModelSelectModal shared (activeProviders/modelAliases/kindFilter/addedModelValues/closeOnSelect=false) dengan onSelect/onDeselect/onSelectBatch/onDeselectBatch seperti upstream; alias dimuat GET /api/models/alias saat dibuka bila prop kosong. Save meneruskan pilihan via emit `save` (kontrak Vue lokal). -->
 <script setup>
 import { computed, reactive, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Input from "@/shared/components/Input.vue";
 import Button from "@/shared/components/Button.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import { translate } from "@/i18n/runtime.js";
 
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
@@ -20,7 +21,8 @@ const props = defineProps({
 
 const emit = defineEmits(["close", "save", "update:isOpen"]);
 
-// ponytail: ModelSelectModal.js asal tidak dibuat di tugas ini — pemicu Add Model dibuat disabled/no-op berpenunjuk; ganti dengan ModelSelectModal.vue saat terport, lalu hubungkan onSelect/onDeselect/onSelectBatch/onDeselectBatch, activeProviders, modelAliases, kindFilter, addedModelValues, closeOnSelect asal, atau isi slot `model-picker`.
+const showModelSelect = ref(false);
+const fetchedAliases = ref({});
 
 const name = ref("");
 const models = reactive([]);
@@ -55,9 +57,35 @@ watch(
   () => {
     if (!props.isOpen) return;
     initForm();
+    if (!Object.keys(props.modelAliases || {}).length) {
+      fetch("/api/models/alias", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (d) fetchedAliases.value = d.aliases || {}; })
+        .catch(() => {});
+    }
   },
   { immediate: true },
 );
+
+const pickerAliases = computed(() => (Object.keys(props.modelAliases || {}).length ? props.modelAliases : fetchedAliases.value));
+
+function handleAddModel(model) {
+  const value = model?.value;
+  if (value && !models.includes(value)) models.push(value);
+}
+function handleDeselectModel(model) {
+  const value = model?.value;
+  const idx = models.indexOf(value);
+  if (idx !== -1) models.splice(idx, 1);
+}
+function handleSelectBatch(items) {
+  const vals = (items || []).map((m) => m?.value || m?.name || m).filter(Boolean);
+  models.splice(0, models.length, ...new Set([...models, ...vals]));
+}
+function handleDeselectBatch(items) {
+  const vals = new Set((items || []).map((m) => m?.value || m?.name || m).filter(Boolean));
+  models.splice(0, models.length, ...models.filter((m) => !vals.has(m)));
+}
 
 function validateName(value) {
   if (!value.trim()) {
@@ -226,11 +254,10 @@ async function handleSave() {
             </button>
           </div>
         </div>
-        <!-- ponytail: pemicu Add Model disabled/no-op — ModelSelectModal.js asal belum dibuat di tugas ini; ganti dengan ModelSelectModal.vue saat terport, atau isi slot `model-picker` dari pemakai. -->
         <button
           type="button"
-          disabled
-          class="w-full mt-2 py-2 border border-dashed border-black/10 dark:border-white/10 rounded-lg text-xs text-primary font-medium flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="w-full mt-2 py-2 border border-dashed border-black/10 dark:border-white/10 rounded-lg text-xs text-primary font-medium hover:text-primary hover:border-primary/50 transition-colors flex items-center justify-center gap-1"
+          @click="showModelSelect = true"
         >
           <span class="material-symbols-outlined text-[16px]">add</span>
           Add Model
@@ -246,4 +273,20 @@ async function handleSave() {
       </div>
     </div>
   </Modal>
+
+  <ModelSelectModal
+    :is-open="showModelSelect"
+    title="Add Model to Combo"
+    :close-on-select="false"
+    :active-providers="activeProviders"
+    :model-aliases="pickerAliases"
+    :kind-filter="kindFilter"
+    :added-model-values="models"
+    @select="handleAddModel"
+    @deselect="handleDeselectModel"
+    @select-batch="handleSelectBatch"
+    @deselect-batch="handleDeselectBatch"
+    @close="showModelSelect = false"
+    @update:is-open="showModelSelect = $event"
+  />
 </template>

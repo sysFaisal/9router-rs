@@ -20,17 +20,11 @@
 //! dipanggil pada titik yang sama persis (termasuk `await` JS yang menyala
 //! sinkron di port ini karena tidak ada I/O di dalam callback asal pada
 //! jalur image; pemanggil non-blocking tetap aman).
-//! ponytail (executor `noAuth`/`refreshCredentials`): JS membaca
-//! `getExecutor(provider).noAuth` dan `executor.refreshCredentials`.
-//! Di Rust executor tree tidak mengekspos `no_auth`/`refresh_credentials`
-//! publik untuk semua provider; seam lokal fail-closed diterapkan:
-//! refresh hanya dicoba bila executor khusus provider itu punya jalur
-//! refresh yang terport — sampai saat itu `executor_no_auth` membaca
-//! flag registry adapter (`sdwebui`/`comfyui` `noAuth` asal) dan
-//! `refresh_credentials` mengembalikan `None` (token TIDAK di-refresh,
-//! respons 401/403 diteruskan sebagai error upstream persis seperti
-//! cabang `refresh failed` asal). Lihat [`executor_no_auth`] dan
-//! `refresh_credentials_with_retry` di bawah.
+//! Executor `noAuth`/`refreshCredentials` (JS: `getExecutor(provider)`):
+//! dispatch seragam `crate::open_sse_executors::Executor::{no_auth,
+//! refresh_credentials}` — varian tanpa override mengembalikan `None`
+//! (base JS), persis cabang `refresh failed` asal. Retry loop 3x
+//! `refreshWithRetry` asal dipertahankan (jeda attempt*1000ms).
 
 #![allow(dead_code)]
 
@@ -204,28 +198,39 @@ fn format_error(message: &str, provider: &str, model: &str, status: u16) -> Stri
     )
 }
 
-/// ponytail: seam `executor.noAuth` — lihat header modul.
-fn executor_no_auth(adapter: &ImageAdapter) -> bool {
-    adapter.no_auth()
+/// `getExecutor(provider).noAuth` asal via dispatch Executor seragam.
+fn executor_no_auth(provider: &str) -> bool {
+    crate::open_sse_executors::get_executor(provider).no_auth()
 }
 
-/// `refreshWithRetry(() => executor.refreshCredentials(credentials, log), 3, log)` asal.
-///
-/// ponytail: executor tree Rust belum mengekspos `refresh_credentials`
-/// publik seragam; seam ini mengembalikan `None` (refresh gagal — pemanggil
-/// mencatat `refresh failed` persis cabang asal dan respons 401/403
-/// diteruskan). Retry loop 3x dipertahankan bentuknya agar saat executor
-/// refresh tersedia, satu badan fungsi diganti tanpa mengubah pemanggil.
-async fn refresh_credentials_with_retry<F, Fut>(
-    refresh_once: F,
-    _retries: u32,
-) -> Option<JsonValue>
-where
-    F: Fn() -> Fut,
-    Fut: std::future::Future<Output = Option<JsonValue>>,
-{
-    // Satu percobaan di build ini (seam fail-closed); lihat header modul.
-    refresh_once().await
+/// `refreshWithRetry(() => executor.refreshCredentials(credentials, log), 3, log)`
+/// asal: 3 attempt, jeda `attempt*1000` ms sebelum attempt > 0, semua
+/// gagal -> `None` (pemanggil mencatat `refresh failed` persis asal).
+async fn refresh_credentials_with_retry(
+    provider: &str,
+    credentials: &JsonValue,
+) -> Option<JsonValue> {
+    let executor = crate::open_sse_executors::get_executor(provider);
+    for attempt in 0..3u32 {
+        if attempt > 0 {
+            tracing::debug!(
+                target: "TOKEN_REFRESH",
+                "Retry {attempt}/3 after {}ms",
+                attempt * 1000
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(u64::from(attempt) * 1000)).await;
+        }
+        if let Some(result) = executor.refresh_credentials(credentials).await {
+            return Some(result);
+        }
+        tracing::warn!(
+            target: "TOKEN_REFRESH",
+            "Attempt {}/3 failed",
+            attempt + 1
+        );
+    }
+    tracing::warn!(target: "TOKEN_REFRESH", "All 3 retry attempts failed");
+    None
 }
 
 /// `handleImageGenerationCore({...})` asal — orchestrator persis JS.
@@ -338,13 +343,14 @@ pub async fn handle_image_generation_core(
         }
     };
 
-    // 401/403 — token refresh (skipped for noAuth providers).
+    // 401/403 — token refresh (skipped for noAuth providers): executor
+    // dispatch seragam (JS `executor = getExecutor(provider)` tepat di sini).
     let status_now = provider_response.status().as_u16();
-    if !executor_no_auth(&adapter)
-        && !adapter.no_auth()
+    let may_refresh = !adapter.no_auth() && !executor_no_auth(provider);
+    if may_refresh
         && (status_now == http_status::UNAUTHORIZED || status_now == http_status::FORBIDDEN)
     {
-        let new_credentials = refresh_credentials_with_retry(|| async { None::<JsonValue> }, 3).await;
+        let new_credentials = refresh_credentials_with_retry(provider, credentials).await;
         if let Some(new_creds) = &new_credentials {
             let has_token = new_creds.get("accessToken").map(|v| !v.is_null()).unwrap_or(false)
                 || new_creds.get("apiKey").map(|v| !v.is_null()).unwrap_or(false);
@@ -819,6 +825,15 @@ mod tests {
         assert_eq!(out.status, 400);
         let body: JsonValue = serde_json::from_slice(&out.body).unwrap();
         assert!(body["error"]["message"].as_str().unwrap().contains("does not support image generation"));
+    }
+
+    #[tokio::test]
+    async fn executor_refresh_without_token_stays_none() {
+        // Dispatch nyata: base variants/claude tanpa jalur refresh -> None
+        // (tanpa jaringan), persis cabang refresh-failed asal.
+        assert!(refresh_credentials_with_retry("claude", &json!({ "accessToken": "a" })).await.is_none());
+        assert!(executor_no_auth("opencode"));
+        assert!(!executor_no_auth("claude"));
     }
 
     #[tokio::test]

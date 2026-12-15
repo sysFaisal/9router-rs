@@ -142,6 +142,19 @@ async fn stamp_peer_headers(
     {
         let h = req.headers_mut();
         let via_proxy = h.contains_key("x-forwarded-for") || h.contains_key("x-real-ip");
+        // x-forwarded-proto/-host hanya dipercaya dari reverse proxy
+        // loopback yang membawa token peer proses (pola x-9r-via-proxy):
+        // selain itu header klien selalu di-strip (host-header poisoning).
+        let fwd_proto_ok = peer_ip_is_loopback(&peer.ip())
+            && h.get("x-9r-via-proxy").is_some()
+            && h.get("x-9r-peer-token")
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v == peer_token())
+                .unwrap_or(false);
+        if !fwd_proto_ok {
+            h.remove("x-forwarded-proto");
+            h.remove("x-forwarded-host");
+        }
         h.remove("x-9r-real-ip");
         h.remove("x-9r-peer-token");
         h.remove("x-9r-via-proxy");

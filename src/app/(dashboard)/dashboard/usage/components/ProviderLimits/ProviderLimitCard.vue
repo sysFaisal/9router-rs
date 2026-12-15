@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router ProviderLimits/ProviderLimitCard.js. Refresh lokal (refreshing state) dipertahankan sebagai visual; onRefresh asal dari caller — di slice statis tombol hanya memicu handler lokal tanpa fetch/sukses palsu. -->
+<!-- ponytail: port 1:1 dari 9router ProviderLimits/ProviderLimitCard.js. Refresh button emit "refresh" dan memanggil prop onRefresh bila ada (parent fetch quota force); refreshing state lokal hanya selama handler parent berjalan. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -31,7 +31,7 @@ const refreshing = ref(false);
 
 async function handleRefresh() {
   if (refreshing.value) return;
-  // ponytail: refresh non-operasional di slice statis — hanya state visual lokal.
+  emit("refresh");
   if (typeof props.onRefresh === "function") {
     refreshing.value = true;
     try {
@@ -39,9 +39,7 @@ async function handleRefresh() {
     } finally {
       refreshing.value = false;
     }
-    return;
   }
-  emit("refresh");
 }
 
 function getProviderColor() {

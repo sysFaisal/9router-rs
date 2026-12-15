@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/ChangelogModal.js. Asal memuat CHANGELOG.md dari GitHub lalu mengonversinya menjadi HTML — di slice statis tidak ada pemuatan jaringan/markdown; isi hanya dari prop `html` (terjemahan HTML siap tampil) bila pemakai menyediakannya, selain itu badan kosong seperti keadaan belum termuat asal. -->
+<!-- ponytail: upstream ChangelogModal.js memuat markdown dari GITHUB_CONFIG.changelogUrl lalu marked.parse() tanpa sanitasi. Di port ini pemuatan+konversi dilakukan pemanggil (HeaderMenu) dan hasilnya diteruskan via prop `html`; modal hanya merender `html` (v-html seperti upstream dangerouslySetInnerHTML) plus prop loading/error opsional bila pemanggil menyediakannya. Tidak ada sanitizer di upstream maupun di sini (marked mentah) — lihat laporan handler. -->
 <script setup>
 import { computed, ref } from "vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -7,6 +7,8 @@ import { useDialogBehavior } from "@/shared/utils/dialog.js";
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
   html: { type: String, default: "" },
+  loading: { type: Boolean, default: false },
+  error: { type: String, default: "" },
 });
 
 const emit = defineEmits(["close", "update:isOpen"]);
@@ -54,8 +56,12 @@ useDialogBehavior({
         </button>
       </div>
       <div class="p-6 overflow-y-auto flex-1">
-        <!-- ponytail: isi HTML hanya dari prop `html`; tanpa prop tampilkan badan kosong (keadaan belum termuat asal), tidak ada pemanggilan jaringan. -->
-        <div v-if="content" class="changelog-body text-text-main" v-html="content" />
+        <div v-if="loading" class="flex items-center justify-center py-10 text-text-muted">
+          <span class="material-symbols-outlined animate-spin mr-2">progress_activity</span>
+          Loading...
+        </div>
+        <div v-else-if="error" class="text-red-500 py-4">Failed to load changelog: {{ error }}</div>
+        <div v-else-if="content" class="changelog-body text-text-main" v-html="content" />
       </div>
     </div>
   </div>

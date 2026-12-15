@@ -588,9 +588,19 @@ pub async fn post(
                         if !known.is_empty() { m.insert("clientId".into(), json!(known)); }
                     }
                 }
-                // ponytail: redirectUri/codeVerifier/nonce sesi tidak diekspos
-                // SessionStatus Rust — exchange memakai nilai client bila ada.
-                let token_data = match crate::oauth::providers::index::exchange_tokens(&provider, &code, &redirect_uri, &code_verifier, &state, &meta).await {
+                // Nonce/verifier/redirect WAJIB dari sesi server-side
+                // (bukan nilai client): sesi mentah diambil di sini dan
+                // hanya dipakai lokal untuk panggilan exchange.
+                let (eff_redirect, eff_verifier) = match crate::oauth::utils::server::get_chat_gpt_session_raw(&state) {
+                    Some(raw) => {
+                        if let Some(m) = meta.as_object_mut() {
+                            m.insert("nonce".into(), json!(raw.nonce.clone().unwrap_or_default()));
+                        }
+                        (raw.redirect_uri.clone(), raw.code_verifier.clone())
+                    }
+                    None => (redirect_uri.clone(), code_verifier.clone()),
+                };
+                let token_data = match crate::oauth::providers::index::exchange_tokens(&provider, &code, &eff_redirect, &eff_verifier, &state, &meta).await {
                     Ok(t) => t,
                     Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
                 };

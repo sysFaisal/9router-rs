@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Katalog provider kini dari GET /api/providers/catalog (registry backend), custom node dari GET /api/provider-nodes, connections dari GET /api/connections; models/disabled kini nyata GET+POST+DELETE dengan rollback snapshot; toggle aktif kini PUT /api/connections/{id} dengan rollback (pola provider_detail.rs Leptos). Save/delete/test/import/aliases/custom kini nyata (POST /api/providers, DELETE /api/providers/{id}, POST /api/providers/{id}/test, GET+POST+DELETE /api/models/alias|custom, import via GET /api/providers/{id}/models + POST /api/models/custom); thinking-mode & round-robin strategy & auto-ping save tetap state lokal (tidak ada sukses palsu, tidak ada token tersimpan). Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard dipakai langsung (aliran OAuth di dalamnya non-operasional di slice statis); Select thinking-mode lokal dipertahankan karena styling pill khusus berbeda dari Select shared; file shared tidak diubah. -->
+<!-- ponytail: port visual 1:1 dari 9router providers/[id]/page.js. Katalog provider kini dari GET /api/providers/catalog (registry backend), custom node dari GET /api/provider-nodes, connections dari GET /api/connections; models/disabled kini nyata GET+POST+DELETE dengan rollback snapshot; toggle aktif kini PUT /api/connections/{id} dengan rollback (pola provider_detail.rs Leptos). Save/delete/test/import/aliases/custom kini nyata (POST /api/providers, DELETE /api/providers/{id}, POST /api/providers/{id}/test, GET+POST+DELETE /api/models/alias|custom, import via GET /api/providers/{id}/models + POST /api/models/custom); delete node DELETE /api/provider-nodes/{id}; thinking-mode PATCH /api/settings {providerThinking}; round-robin PATCH {providerStrategies}; auto-ping PATCH {claudeAutoPing|codexAutoPing} dengan rollback snapshot. Shared OAuthModal/KiroOAuthWrapper/CursorAuthModal/ZedAuthModal/XiaomiMimoAuthModal/IFlowCookieModal/GitLabAuthModal/EditConnectionModal/NoAuthProxyCard dipakai langsung (aliran OAuth di dalamnya non-operasional di slice statis); Select thinking-mode lokal dipertahankan karena styling pill khusus berbeda dari Select shared; file shared tidak diubah. -->
 <script setup>
 import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -349,6 +349,7 @@ watch(
     fetchDisabledModels();
     fetchAliasesPage();
     fetchCustomModelsPage();
+    fetchDetailSettings();
   },
   { immediate: true },
 );
@@ -534,9 +535,73 @@ function handleApplyOneToOne() {
   if (activePools.value.length === 0) return;
   applyProxyAssignments(connections.value.map((c, i) => ({ connectionId: c.id, proxyPoolId: activePools.value[i % activePools.value.length].id })));
 }
+async function saveProviderStrategy(strategy, stickyLimit, prevStrategy, prevStickyLimit) {
+  try {
+    const settingsRes = await fetch("/api/settings", { cache: "no-store", credentials: "same-origin" });
+    const settingsData = settingsRes.ok ? await settingsRes.json().catch(() => ({})) : {};
+    const current = settingsData.providerStrategies || {};
+    const override = {};
+    if (strategy) override.fallbackStrategy = strategy;
+    if (strategy === "round-robin" && stickyLimit !== "") override.stickyRoundRobinLimit = Number(stickyLimit) || 3;
+    const updated = { ...current };
+    if (Object.keys(override).length === 0) delete updated[providerId.value];
+    else updated[providerId.value] = override;
+    const res = await fetch("/api/settings", { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerStrategies: updated }) });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+  } catch (e) {
+    modelsTestError.value = e?.message || "Error saving provider strategy";
+    if (prevStrategy !== undefined) providerStrategy.value = prevStrategy;
+    if (prevStickyLimit !== undefined) providerStickyLimit.value = prevStickyLimit;
+  }
+}
 function onRoundRobinToggle(enabled) {
-  providerStrategy.value = enabled ? "round-robin" : null;
+  const prevStrategy = providerStrategy.value;
+  const prevStickyLimit = providerStickyLimit.value;
+  const strategy = enabled ? "round-robin" : null;
+  const sticky = enabled ? (providerStickyLimit.value || "1") : providerStickyLimit.value;
   if (enabled && !providerStickyLimit.value) providerStickyLimit.value = "1";
+  providerStrategy.value = strategy;
+  void saveProviderStrategy(strategy, sticky, prevStrategy, prevStickyLimit);
+}
+function onStickyLimitChange(value) {
+  const prevStickyLimit = providerStickyLimit.value;
+  providerStickyLimit.value = value;
+  void saveProviderStrategy("round-robin", value, providerStrategy.value, prevStickyLimit);
+}
+async function saveThinkingConfig(mode) {
+  try {
+    const settingsRes = await fetch("/api/settings", { cache: "no-store", credentials: "same-origin" });
+    const settingsData = settingsRes.ok ? await settingsRes.json().catch(() => ({})) : {};
+    const current = settingsData.providerThinking || {};
+    const updated = { ...current };
+    if (!mode || mode === "auto") delete updated[providerId.value];
+    else updated[providerId.value] = { mode };
+    const res = await fetch("/api/settings", { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerThinking: updated }) });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+  } catch (e) {
+    modelsTestError.value = e?.message || "Error saving thinking config";
+  }
+}
+async function fetchDetailSettings() {
+  try {
+    const res = await fetch("/api/settings", { cache: "no-store", credentials: "same-origin" });
+    if (!res.ok) return;
+    const settingsData = await res.json().catch(() => ({}));
+    const override = (settingsData.providerStrategies || {})[providerId.value] || {};
+    providerStrategy.value = override.fallbackStrategy || null;
+    providerStickyLimit.value = override.stickyRoundRobinLimit != null ? String(override.stickyRoundRobinLimit) : "1";
+    const thinkingCfg = (settingsData.providerThinking || {})[providerId.value] || {};
+    thinkingMode.value = thinkingCfg.mode || "auto";
+    const autoPingSettingsKey = AUTO_PING_SETTINGS_KEYS[providerId.value];
+    const apCfg = autoPingSettingsKey ? settingsData[autoPingSettingsKey] || {} : {};
+    autoPing.value = { enabled: apCfg.enabled === true, connections: apCfg.connections || {}, schedules: apCfg.schedules || {} };
+  } catch { /* ponytail: gagal fetch pertahankan state lokal */ }
 }
 const stopOneByOneRef = { current: false };
 async function fetchAliasesPage() {
@@ -750,21 +815,49 @@ function handleDeleteNode() {
   confirmState.value = {
     title: "Delete Compatible Node",
     message: `Delete this ${isAnthropicCompatible.value ? "Anthropic" : "OpenAI"} Compatible node?`,
-    onConfirm: () => {
+    onConfirm: async () => {
       confirmState.value = null;
-      router.push("/dashboard/providers");
+      try {
+        const res = await fetch(`/api/provider-nodes/${encodeURIComponent(providerId.value)}`, { method: "DELETE", credentials: "same-origin" });
+        if (res.ok) router.push("/dashboard/providers");
+        else {
+          const data = await res.json().catch(() => ({}));
+          modelsTestError.value = data?.error || `HTTP ${res.status}`;
+        }
+      } catch (e) {
+        modelsTestError.value = e?.message || "Error deleting provider node";
+      }
     },
   };
 }
+async function saveAutoPing(next) {
+  const autoPingSettingsKey = AUTO_PING_SETTINGS_KEYS[providerId.value];
+  if (!autoPingSettingsKey) return;
+  const snapshot = autoPing.value;
+  autoPing.value = next;
+  try {
+    const res = await fetch("/api/settings", { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [autoPingSettingsKey]: next }) });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+  } catch (e) {
+    autoPing.value = snapshot;
+    modelsTestError.value = e?.message || "Error saving auto-ping config";
+  }
+}
 function handleSaveAutoPing(connectionId, result) {
-  autoPing.value = {
+  void saveAutoPing({
     ...autoPing.value,
     connections: { ...autoPing.value.connections, [connectionId]: result.reactive },
     schedules: { ...autoPing.value.schedules, [connectionId]: result.schedule },
-  };
+  });
   scheduleConnection.value = null;
 }
-function handleThinkingModeChange(value) { thinkingMode.value = value; }
+function handleThinkingModeChange(value) {
+  thinkingMode.value = value;
+  void saveThinkingConfig(value);
+}
 function existingAliasFor(model) {
   const full = `${providerStorageAlias.value}/${model.id}`;
   const old = `${providerId.value}/${model.id}`;
@@ -847,7 +940,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
           <Button size="sm" icon="add" class-name="w-full sm:w-auto" @click="addConnectionError = ''; showAddApiKeyModal = true">Add API Key</Button>
           <Button size="sm" variant="secondary" icon="edit" class-name="w-full sm:w-auto" @click="showEditNodeModal = true">Edit</Button>
-          <!-- ponytail: Delete node masih confirm lokal lalu kembali ke list TANPA fetch — route DELETE /api/provider-nodes/{id} terdaftar di proxy.rs; wire butuh keputusan navigasi (di luar audit komentar ini, lihat laporan). -->
+          <!-- ponytail: Delete node kini DELETE /api/provider-nodes/{id}; navigasi hanya setelah ok (handleDeleteNode). -->
           <Button size="sm" variant="secondary" icon="delete" class-name="w-full sm:w-auto" @click="handleDeleteNode">Delete</Button>
         </div>
       </div>
@@ -887,7 +980,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
                 :value="providerStickyLimit"
                 placeholder="1"
                 class="h-8 w-14 rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:border-brand-500/40"
-                @input="providerStickyLimit = $event.target.value"
+                @change="onStickyLimitChange($event.target.value)"
               />
             </div>
           </div>
@@ -1000,7 +1093,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         <div class="flex items-center gap-3">
           <h2 class="flex h-9 items-center text-lg font-semibold">Available Models</h2>
           <div v-if="providerThinkingLevels" class="relative">
-            <!-- ponytail: Select thinking-mode lokal dipertahankan (pill h-9 khusus, bukan Select shared) — thinking-save asal memanggil API settings; static preview -> state lokal saja. -->
+            <!-- ponytail: Select thinking-mode lokal dipertahankan (pill h-9 khusus, bukan Select shared) — save kini PATCH /api/settings {providerThinking} (handleThinkingModeChange). -->
             <select
               :value="thinkingMode"
               title="Appends (level) suffix to copied model names"

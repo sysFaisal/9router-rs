@@ -1,16 +1,21 @@
-<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/index.js (1740 baris). Connections kini dari GET /api/connections nyata (quotas kosong dari API, jangan fabrikasi angka, pola quota.rs Leptos; gagal -> data kosong); visibility codex kini GET+PUT /api/settings nyata dengan rollback snapshot; Toggle connection kini PUT /api/connections/{id} nyata dengan rollback snapshot (pola providers/page.vue). Aksi server lain (refresh/edit/delete/reset/bulk/save auto-ping & credential) tetap no-op visual tanpa sukses palsu; countdown auto-refresh statis (tanpa interval/polling). Tooltip shared belum terport -> title attr lokal. EditConnectionModal & AutoPingScheduleModal shared belum terport -> Modal lokal non-operasional di file ini (ponytail penunjuk komponen asal). Pagination footer dirender lokal setara asal bila totalPages > 1. -->
+<!-- ponytail: port dari 9router ProviderLimits/index.js. Connections dari GET /api/connections; quota per-connection GET /api/usage/{id} (+?force=1 saat refresh) diparsing parseQuotaData (utils.vue). visibility codex GET+PUT /api/settings rollback; toggle PUT /api/connections/{id} rollback. Reset POST claude-reset (grantId) / POST codex-reset-credits; delete DELETE /api/providers/{id}; bulk PUT /api/providers/{id} {isActive}; edit via shared EditConnectionModal (onSave PUT /api/providers/{id}); auto-ping via shared AutoPingScheduleModal (PATCH /api/settings di modal + state lokal); auto-refresh polling REFRESH_INTERVAL_MS + countdown detik, dibersihkan onUnmounted. Pagination footer lokal setara asal. -->
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import QuotaTable from "./QuotaTable.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
-import Modal from "@/shared/components/Modal.vue";
 import ConfirmModal from "@/shared/components/ConfirmModal.vue";
 import UsageCredentialModal from "./UsageCredentialModal.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
+import EditConnectionModal from "@/shared/components/EditConnectionModal.vue";
+import AutoPingScheduleModal from "@/app/(dashboard)/dashboard/providers/[id]/AutoPingScheduleModal.vue";
 import {
+  parseQuotaData,
+  REFRESH_INTERVAL_MS,
+  CLAUDE_REFRESH_INTERVAL_MS,
+  AUTO_REFRESH_STORAGE_KEY,
   filterQuotasByVisibility,
   getHiddenQuotaRows,
   getQuotaVisibilityKey,
@@ -72,10 +77,67 @@ function connFromApiQuota(v) {
     isActive: v.isActive === undefined || v.isActive === null ? true : v.isActive,
     testStatus: typeof v.testStatus === "string" ? v.testStatus : undefined,
     providerSpecificData: v.providerSpecificData && typeof v.providerSpecificData === "object" ? v.providerSpecificData : {},
-    // ponytail: GET /api/connections tidak memproduksi field quota rows; quotas conn nyata kosong, jangan fabrikasi angka.
-    quotas: [],
+    quotas: Array.isArray(v.quotas) ? v.quotas : [],
   };
 }
+const quotaLoading = ref({});
+const quotaErrors = ref({});
+const refreshingAll = ref(false);
+const deletingId = ref(null);
+const togglingId = ref(null);
+const bulkToggling = ref(false);
+const tickCountRef = ref(0);
+let refreshInterval = null;
+let countdownInterval = null;
+
+async function fetchQuota(connectionId, provider, { force = false } = {}) {
+  if (!connectionId) return;
+  quotaLoading.value = { ...quotaLoading.value, [connectionId]: true };
+  quotaErrors.value = { ...quotaErrors.value, [connectionId]: null };
+  try {
+    const res = await fetch(`/api/usage/${encodeURIComponent(connectionId)}${force ? "?force=1" : ""}`, { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 404) return;
+    if (res.status === 401) {
+      quotaData.value = { ...quotaData.value, [connectionId]: { quotas: [], message: data.error || res.statusText || null, plan: null, raw: data } };
+      return;
+    }
+    if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
+    quotaData.value = {
+      ...quotaData.value,
+      [connectionId]: { quotas: parseQuotaData(provider, data), plan: data.plan || null, message: data.message || null, raw: data },
+    };
+  } catch (error) {
+    quotaErrors.value = { ...quotaErrors.value, [connectionId]: error?.message || "Failed to fetch quota" };
+  } finally {
+    quotaLoading.value = { ...quotaLoading.value, [connectionId]: false };
+  }
+}
+
+async function refreshProvider(connectionId, provider) {
+  await fetchQuota(connectionId, provider, { force: true });
+}
+
+async function refreshAll(force = false) {
+  if (refreshingAll.value) return;
+  refreshingAll.value = true;
+  countdown.value = Math.round(REFRESH_INTERVAL_MS / 1000);
+  const tick = (tickCountRef.value += 1);
+  const claudeEvery = Math.max(1, Math.round(CLAUDE_REFRESH_INTERVAL_MS / REFRESH_INTERVAL_MS));
+  const shouldFetch = (conn) => force || conn.provider !== "claude" || tick % claudeEvery === 0;
+  try {
+    await fetchQuotaConnections();
+    const visible = connections.value;
+    const keep = new Set(visible.map((c) => c.id));
+    quotaData.value = Object.fromEntries(Object.entries(quotaData.value).filter(([id]) => keep.has(id)));
+    await Promise.all(visible.filter(shouldFetch).map((conn) => fetchQuota(conn.id, conn.provider, { force })));
+  } catch (error) {
+    connectionsError.value = error?.message || "Failed to refresh";
+  } finally {
+    refreshingAll.value = false;
+  }
+}
+
 function connectionsResponseError(data, status) {
   return data?.error ? String(data.error) : `HTTP ${status}`;
 }
@@ -88,7 +150,12 @@ async function fetchQuotaConnections() {
     if (!res.ok) throw new Error(connectionsResponseError(data, res.status));
     if (!Array.isArray(data)) throw new Error("Invalid connections response");
     connections.value = data.map(connFromApiQuota).filter(Boolean);
-    quotaData.value = {};
+    const seeded = {};
+    for (const c of connections.value) {
+      if (c.quotas?.length) seeded[c.id] = { quotas: c.quotas, plan: null, message: null, raw: null };
+    }
+    quotaData.value = seeded;
+    await Promise.all(connections.value.map((conn) => fetchQuota(conn.id, conn.provider)));
   } catch (error) {
     connectionsError.value = error?.message || "Failed to load providers";
   } finally {
@@ -105,17 +172,60 @@ async function fetchQuotaVisibility() {
     if (Array.isArray(hidden)) {
       quotaVisibility.value = { ...quotaVisibility.value, codex: { hidden: hidden.filter((x) => typeof x === "string") } };
     }
+    if (v.quotaVisibility && typeof v.quotaVisibility === "object") {
+      for (const [prov, vis] of Object.entries(v.quotaVisibility)) {
+        if (vis && Array.isArray(vis.hidden)) {
+          quotaVisibility.value = { ...quotaVisibility.value, [prov]: { hidden: vis.hidden.filter((x) => typeof x === "string") } };
+        }
+      }
+    }
+    autoPingConfigs.value = {
+      claude: v.claudeAutoPing && typeof v.claudeAutoPing === "object" ? v.claudeAutoPing : { connections: {}, schedules: {} },
+      codex: v.codexAutoPing && typeof v.codexAutoPing === "object" ? v.codexAutoPing : { connections: {}, schedules: {} },
+    };
   } catch (e) {
     connectionsError.value = connectionsError.value || (e?.message || "Failed to load settings");
   }
 }
+const autoRefresh = ref(true);
+const countdown = ref(60);
+const hasHydratedAutoRefresh = ref(false);
 onMounted(() => {
   loadCatalogNames();
   fetchQuotaConnections();
   fetchQuotaVisibility();
+  try {
+    const stored = window.localStorage.getItem(AUTO_REFRESH_STORAGE_KEY);
+    autoRefresh.value = stored === null ? true : stored === "true";
+    hasHydratedAutoRefresh.value = true;
+  } catch {
+    hasHydratedAutoRefresh.value = true;
+  }
 });
-const autoRefresh = ref(true);
-const countdown = ref(60);
+
+
+watch(autoRefresh, (on) => {
+  if (!hasHydratedAutoRefresh.value) return;
+  try { window.localStorage.setItem(AUTO_REFRESH_STORAGE_KEY, String(on)); } catch { /* best-effort */ }
+});
+
+function stopAutoRefreshTimers() {
+  if (refreshInterval) { clearInterval(refreshInterval); refreshInterval = null; }
+  if (countdownInterval) { clearInterval(countdownInterval); countdownInterval = null; }
+}
+
+watch([autoRefresh, hasHydratedAutoRefresh], ([on, hydrated]) => {
+  stopAutoRefreshTimers();
+  if (!hydrated || !on) return;
+  refreshInterval = setInterval(() => { refreshAll(); }, REFRESH_INTERVAL_MS);
+  countdownInterval = setInterval(() => {
+    countdown.value = countdown.value <= 1 ? Math.round(REFRESH_INTERVAL_MS / 1000) : countdown.value - 1;
+  }, 1000);
+});
+
+onUnmounted(() => {
+  stopAutoRefreshTimers();
+});
 const autoPingConfigs = ref({
   claude: { connections: {}, schedules: {} },
   codex: { connections: {}, schedules: {} },
@@ -326,41 +436,148 @@ function handleViewClaudeResets(connection, resetCredits) {
   resetCreditsState.value = { connection, loading: false, error: null, data: { kind: "claude", ...resetCredits } };
 }
 
-function handleViewCodexResetCredits(connection) {
-  // ponytail: reset credits hanya dari quotaData backend (GET /api/connections quotas); kosong bila backend tidak memberi.
-  const raw = quotaData.value[connection.id]?.raw?.resetCredits || {};
-  const credits = Array.isArray(raw.credits) ? [...raw.credits] : [];
-  credits.sort((a, b) => {
-    const aTime = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.POSITIVE_INFINITY;
-    const bTime = b.expiresAt ? new Date(b.expiresAt).getTime() : Number.POSITIVE_INFINITY;
-    return aTime - bTime;
+async function handleViewCodexResetCredits(connection) {
+  resetCreditsState.value = { connection, loading: true, error: null, data: null };
+  try {
+    const res = await fetch(`/api/usage/${encodeURIComponent(connection.id)}/codex-reset-credits`, { credentials: "same-origin", cache: "no-store" });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(result.error || result.message || "Failed to load Codex reset credits");
+    const credits = Array.isArray(result.credits) ? [...result.credits] : [];
+    credits.sort((a, b) => {
+      const aTime = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.POSITIVE_INFINITY;
+      const bTime = b.expiresAt ? new Date(b.expiresAt).getTime() : Number.POSITIVE_INFINITY;
+      return aTime - bTime;
+    });
+    resetCreditsState.value = { connection, loading: false, error: null, data: { ...result, credits } };
+  } catch (error) {
+    resetCreditsState.value = { connection, loading: false, error: error?.message || "Failed to load Codex reset credits", data: null };
+  }
+}
+
+async function onResetConfirm() {
+  const state = resetConfirmState.value;
+  if (!state?.connection?.id || resettingLimitId.value) return;
+  const conn = state.connection;
+  resettingLimitId.value = conn.id;
+  quotaErrors.value = { ...quotaErrors.value, [conn.id]: null };
+  try {
+    const res = conn.provider === "claude"
+      ? await fetch(`/api/usage/${encodeURIComponent(conn.id)}/claude-reset`, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ grantId: quotaData.value[conn.id]?.raw?.resetCredits?.nextGrantId }),
+        })
+      : await fetch(`/api/usage/${encodeURIComponent(conn.id)}/codex-reset-credits`, { method: "POST", credentials: "same-origin" });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(result.message || result.error || result.code || "Failed to reset limit");
+    resetConfirmState.value = null;
+    await fetchQuota(conn.id, conn.provider, { force: true });
+  } catch (error) {
+    quotaErrors.value = { ...quotaErrors.value, [conn.id]: error?.message || "Failed to reset limit" };
+    resetConfirmState.value = null;
+  } finally {
+    resettingLimitId.value = null;
+  }
+}
+
+async function onEditSave(payload) {
+  const conn = selectedConnection.value;
+  if (!conn?.id) return;
+  const res = await fetch(`/api/providers/${encodeURIComponent(conn.id)}`, {
+    method: "PUT",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
   });
-  resetCreditsState.value = { connection, loading: false, error: null, data: { ...raw, credits } };
-}
-
-function onResetConfirm() {
-  // ponytail: reset limit non-operasional di slice statis — dialog ditutup tanpa fetch/sukses palsu.
-  resetConfirmState.value = null;
-}
-
-function onEditSave() {
-  // ponytail: EditConnectionModal shared belum terport — save non-operasional, modal ditutup tanpa fetch.
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Failed to save connection (${res.status})`);
+  }
+  await fetchQuotaConnections();
   showEditModal.value = false;
   selectedConnection.value = null;
+  await fetchQuota(conn.id, conn.provider);
 }
 
-function onScheduleSave() {
-  // ponytail: AutoPingScheduleModal shared belum terport — save non-operasional.
+function onScheduleSave(result) {
+  const conn = scheduleConnection.value;
+  if (conn) {
+    const provider = conn.provider;
+    const prev = autoPingConfigs.value[provider] || {};
+    autoPingConfigs.value = {
+      ...autoPingConfigs.value,
+      [provider]: {
+        ...prev,
+        connections: { ...(prev.connections || {}), [conn.id]: result.reactive },
+        schedules: { ...(prev.schedules || {}), [conn.id]: result.schedule },
+      },
+    };
+  }
   scheduleConnection.value = null;
 }
 
-function onUsageCredentialSaved() {
-  // ponytail: credential save non-operasional (ditangani di UsageCredentialModal) — tidak ada refresh palsu.
+async function onUsageCredentialSaved() {
+  const conn = usageCredentialConnection.value;
+  if (conn?.id) await fetchQuota(conn.id, conn.provider, { force: true });
+  usageCredentialConnection.value = null;
+}
+
+async function handleDeleteConnection(conn) {
+  const id = conn?.id;
+  if (!id || deletingId.value) return;
+  if (typeof window !== "undefined" && !window.confirm("Delete this connection?")) return;
+  deletingId.value = id;
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(id)}`, { method: "DELETE", credentials: "same-origin" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const nextQuota = { ...quotaData.value };
+    delete nextQuota[id];
+    quotaData.value = nextQuota;
+    await fetchQuotaConnections();
+  } catch (error) {
+    connectionsError.value = error?.message || "Failed to delete connection";
+  } finally {
+    deletingId.value = null;
+  }
+}
+
+async function bulkSetActive(ids, isActive) {
+  if (!ids.length || bulkToggling.value) return;
+  bulkToggling.value = true;
+  try {
+    await Promise.all(ids.map((id) => fetch(`/api/providers/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isActive }),
+    })));
+    await fetchQuotaConnections();
+  } catch (error) {
+    connectionsError.value = error?.message || "Failed to update connections";
+  } finally {
+    bulkToggling.value = false;
+  }
+}
+
+function isConnectionDepleted(conn) {
+  const quotas = quotaData.value[conn.id]?.quotas;
+  if (!quotas?.length) return false;
+  return quotas.some((q) => q.total > 0 && (q.used / q.total) * 100 >= 95);
+}
+
+function handleDisableDepleted() {
+  bulkSetActive(sortedConnections.value.filter((c) => (c.isActive ?? true) && isConnectionDepleted(c)).map((c) => c.id), false);
+}
+
+function handleEnableAvailable() {
+  bulkSetActive(sortedConnections.value.filter((c) => !(c.isActive ?? true) && !isConnectionDepleted(c)).map((c) => c.id), true);
 }
 
 // Toggle connection nyata: PUT /api/connections/{id} {isActive} dengan rollback snapshot (pola providers/page.vue handleToggleProvider).
 async function handleToggleConnection(conn, nextActive) {
-  if (!conn?.id || typeof nextActive !== "boolean") return;
+  if (!conn?.id || typeof nextActive !== "boolean" || togglingId.value) return;
+  togglingId.value = conn.id;
   const snapshot = connections.value;
   connections.value = connections.value.map((c) => (c.id === conn.id ? { ...c, isActive: nextActive } : c));
   try {
@@ -374,6 +591,8 @@ async function handleToggleConnection(conn, nextActive) {
     fetchQuotaConnections();
   } catch {
     connections.value = snapshot;
+  } finally {
+    togglingId.value = null;
   }
 }
 
@@ -613,23 +832,25 @@ function onCustomPageSizeCommit() {
           <span class="hidden sm:inline">Expiring first</span>
         </button>
 
-        <!-- Bulk: disable depleted (ponytail: non-operasional di slice statis) -->
+        <!-- Bulk: disable depleted -->
         <button
           type="button"
-          :disabled="!depletedIds.length"
+          :disabled="!depletedIds.length || bulkToggling"
           class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-red-500 lg-inset transition-colors disabled:opacity-50"
           title="Disable connections with depleted quota on the current page"
+          @click="handleDisableDepleted"
         >
           <span class="material-symbols-outlined" style="font-size: 16px">block</span>
           <span class="hidden sm:inline">Turn off Empty</span>
         </button>
 
-        <!-- Bulk: enable available (ponytail: non-operasional di slice statis) -->
+        <!-- Bulk: enable available -->
         <button
           type="button"
-          :disabled="!availableIds.length"
+          :disabled="!availableIds.length || bulkToggling"
           class="flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs text-emerald-500 lg-inset transition-colors disabled:opacity-50"
           title="Enable connections that still have quota on the current page"
+          @click="handleEnableAvailable"
         >
           <span class="material-symbols-outlined" style="font-size: 16px">check_circle</span>
           <span class="hidden sm:inline">Turn on Available</span>
@@ -649,15 +870,16 @@ function onCustomPageSizeCommit() {
           <span v-if="autoRefresh" class="text-[10px] tabular-nums text-text-muted">({{ countdown }}s)</span>
         </button>
 
-        <!-- Refresh all button (ponytail: non-operasional di slice statis) -->
+        <!-- Refresh all button -->
         <button
           type="button"
           class="flex size-9 shrink-0 items-center justify-center rounded-full text-text-primary transition-colors hover:bg-black/5 lg-inset disabled:opacity-50 dark:hover:bg-white/5"
           title="Refresh all"
           aria-label="Refresh all"
-          disabled
+          :disabled="refreshingAll"
+          @click="refreshAll(true)"
         >
-          <span class="material-symbols-outlined" style="font-size: 16px">refresh</span>
+          <span class="material-symbols-outlined" :class="refreshingAll ? 'animate-spin' : ''" style="font-size: 16px">refresh</span>
         </button>
       </div>
     </div>
@@ -765,9 +987,10 @@ function onCustomPageSizeCommit() {
                 title="Refresh quota"
                 aria-label="Refresh quota"
                 class="flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-black/5 disabled:opacity-50 dark:hover:bg-white/5"
-                disabled
+                :disabled="quotaLoading[conn.id]"
+                @click="refreshProvider(conn.id, conn.provider)"
               >
-                <span class="material-symbols-outlined text-[18px] text-text-muted">refresh</span>
+                <span class="material-symbols-outlined text-[18px] text-text-muted" :class="quotaLoading[conn.id] ? 'animate-spin' : ''">refresh</span>
               </button>
               <!-- ponytail: edit membuka modal placeholder lokal & delete no-op tanpa fetch; toggle connection kini PUT /api/connections/{id} nyata (handleToggleConnection). -->
               <button
@@ -784,6 +1007,8 @@ function onCustomPageSizeCommit() {
                 title="Delete connection"
                 aria-label="Delete connection"
                 class="flex h-8 w-8 items-center justify-center rounded-lg text-red-500 transition-colors hover:bg-red-500/10 disabled:opacity-50"
+                :disabled="deletingId === conn.id"
+                @click="handleDeleteConnection(conn)"
               >
                 <span class="material-symbols-outlined text-[18px]">delete</span>
               </button>
@@ -803,6 +1028,7 @@ function onCustomPageSizeCommit() {
             :show-sort-label="conn.provider === 'codex' && quotaSortMode !== 'default'"
             :on-hide-quota="(quotaRow) => handleHideQuota(conn.provider, quotaRow)"
           />
+          <p v-if="quotaErrors[conn.id]" class="px-2 py-1 text-[11px] text-red-500">{{ quotaErrors[conn.id] }}</p>
           <div
             v-if="USAGE_CREDENTIALS[conn.provider] && (quotaData[conn.id]?.quotas?.length || 0) === 0"
             class="flex flex-col items-center justify-center gap-2 py-5 text-center"
@@ -1028,32 +1254,22 @@ function onCustomPageSizeCommit() {
       @saved="onUsageCredentialSaved"
     />
 
-    <!-- ponytail: EditConnectionModal shared belum terport Vue — placeholder lokal non-operasional (penunjuk komponen asal). -->
-    <Modal :is-open="showEditModal" title="Edit Connection" @close="showEditModal = false; selectedConnection = null">
-      <div class="flex flex-col gap-3">
-        <p class="text-sm text-text-muted">
-          {{ selectedConnection ? `${providerLabel(selectedConnection.provider)} — ${getConnectionLabel(selectedConnection) || selectedConnection.id}` : "" }}
-        </p>
-        <p class="text-sm text-text-muted">Connection editing is not available here; open the provider page to edit connections.</p>
-        <div class="flex gap-2">
-          <Button full-width @click="onEditSave">Save</Button>
-          <Button variant="ghost" full-width @click="showEditModal = false; selectedConnection = null">Cancel</Button>
-        </div>
-      </div>
-    </Modal>
+    <EditConnectionModal
+      :is-open="showEditModal"
+      :connection="selectedConnection"
+      :on-save="onEditSave"
+      :on-close="() => { showEditModal = false; selectedConnection = null; }"
+      @close="showEditModal = false; selectedConnection = null"
+    />
 
-    <!-- ponytail: AutoPingScheduleModal shared belum terport Vue — placeholder lokal non-operasional (penunjuk komponen asal). -->
-    <Modal :is-open="Boolean(scheduleConnection)" title="Auto-ping Schedule" @close="scheduleConnection = null">
-      <div class="flex flex-col gap-3">
-        <p class="text-sm text-text-muted">
-          {{ scheduleConnection ? `${providerLabel(scheduleConnection.provider)} — ${getConnectionLabel(scheduleConnection) || scheduleConnection.id}` : "" }}
-        </p>
-        <p class="text-sm text-text-muted">Auto-ping configuration is not available here.</p>
-        <div class="flex gap-2">
-          <Button full-width @click="onScheduleSave">Save</Button>
-          <Button variant="ghost" full-width @click="scheduleConnection = null">Cancel</Button>
-        </div>
-      </div>
-    </Modal>
+    <AutoPingScheduleModal
+      v-if="scheduleConnection"
+      :is-open="Boolean(scheduleConnection)"
+      :connection="scheduleConnection"
+      :reactive="autoPingConfigs[scheduleConnection.provider]?.connections?.[scheduleConnection.id] === true"
+      :schedule="autoPingConfigs[scheduleConnection.provider]?.schedules?.[scheduleConnection.id] || null"
+      :on-save="onScheduleSave"
+      :on-close="() => { scheduleConnection = null; }"
+    />
   </div>
 </template>

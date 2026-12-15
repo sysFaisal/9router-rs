@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Keys/settings kini nyata via /api/keys + /api/settings (PATCH, credentials same-origin); gagal fetch -> error apa adanya, daftar kosong. Tunnel/tailscale enable-disable tetap no-op visual mengikuti Leptos endpoint.rs (payload asal tidak ditiru). Copy-to-clipboard lokal dipertahankan. -->
+<!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Keys/settings nyata via /api/keys + /api/settings; tunnel/tailscale handlers POST /api/tunnel/enable|disable|tailscale-enable|tailscale-disable|tailscale-install lalu refresh GET /api/tunnel/status; error server ditampilkan apa adanya. -->
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -8,7 +8,7 @@ import Modal from "@/shared/components/Modal.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 import ConfirmModal from "@/shared/components/ConfirmModal.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
-import { TUNNEL_BENEFITS } from "./endpointConstants.vue";
+import { TUNNEL_BENEFITS, TUNNEL_PING_INTERVAL_MS, TUNNEL_PING_MAX_MS } from "./endpointConstants.vue";
 import EndpointRow from "./components/EndpointRow.vue";
 import StatusAlert from "./components/StatusAlert.vue";
 import Tooltip from "./components/Tooltip.vue";
@@ -322,26 +322,323 @@ async function handleSaveKeyEdit() {
   }
 }
 
-// ponytail: tunnel/tailscale enable-disable/ping non-operasional di slice statis.
-function handleEnableTunnel() {
+async function pingTunnelHealth(...urls) {
+  tunnelLoading.value = true;
+  tunnelProgress.value = "Waiting for tunnel ready...";
+  const targets = urls.filter(Boolean).map((u) => `${u}/api/health`);
+  const start = Date.now();
+  while (Date.now() - start < TUNNEL_PING_MAX_MS) {
+    await new Promise((r) => setTimeout(r, TUNNEL_PING_INTERVAL_MS));
+    const ok = await Promise.any(targets.map(async (h) => {
+      const p = await fetch(h, { mode: "cors", cache: "no-store" });
+      if (p.ok) return true;
+      throw new Error("not ready");
+    })).catch(() => false);
+    if (ok) {
+      tunnelEnabledManaged.value = true;
+      tunnelLoading.value = false;
+      tunnelProgress.value = "";
+      return true;
+    }
+    if ((Date.now() - start) % 10000 < TUNNEL_PING_INTERVAL_MS) {
+      try {
+        const statusRes = await fetch("/api/tunnel/status", { credentials: "same-origin" });
+        if (statusRes.ok) {
+          const status = await statusRes.json().catch(() => ({}));
+          if (!status.tunnel?.enabled) {
+            tunnelStatus.value = { type: "error", message: "Tunnel process stopped unexpectedly." };
+            tunnelLoading.value = false;
+            tunnelProgress.value = "";
+            return false;
+          }
+        }
+      } catch { /* ignore */ }
+    }
+  }
+  tunnelStatus.value = { type: "error", message: "Tunnel created but not reachable. Please try again." };
+  tunnelLoading.value = false;
+  tunnelProgress.value = "";
+  return false;
+}
+
+async function handleEnableTunnel() {
   showEnableTunnelModal.value = false;
+  tunnelLoading.value = true;
+  tunnelStatus.value = null;
+  tunnelProgress.value = "Creating tunnel...";
+  let polling = true;
+  const pollProgress = async () => {
+    while (polling) {
+      try {
+        const r = await fetch("/api/tunnel/status", { credentials: "same-origin" });
+        if (r.ok) {
+          const s = await r.json().catch(() => ({}));
+          if (s.download?.downloading) tunnelProgress.value = `Downloading cloudflared... ${s.download.progress}%`;
+          else if (polling) tunnelProgress.value = "Creating tunnel...";
+        }
+      } catch { /* ignore */ }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  };
+  pollProgress();
+  try {
+    const res = await fetch("/api/tunnel/enable", { method: "POST", credentials: "same-origin" });
+    polling = false;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      tunnelStatus.value = { type: "error", message: data.error || "Failed to enable tunnel" };
+      return;
+    }
+    const url = data.tunnelUrl;
+    if (!url) {
+      tunnelStatus.value = { type: "error", message: "No tunnel URL returned" };
+      return;
+    }
+    tunnelUrl.value = url;
+    tunnelPublicUrl.value = data.publicUrl || "";
+    await pingTunnelHealth(data.publicUrl, url);
+  } catch (error) {
+    tunnelStatus.value = { type: "error", message: error.message };
+  } finally {
+    polling = false;
+    tunnelLoading.value = false;
+    tunnelProgress.value = "";
+    await loadTunnelStatus();
+  }
 }
-function handleDisableTunnel() {
-  showDisableTunnelModal.value = false;
+
+async function handleDisableTunnel() {
+  tunnelLoading.value = true;
+  tunnelStatus.value = null;
+  try {
+    const res = await fetch("/api/tunnel/disable", { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      tunnelEnabledManaged.value = false;
+      tunnelUrl.value = "";
+      showDisableTunnelModal.value = false;
+      tunnelStatus.value = { type: "success", message: "Tunnel disabled" };
+    } else {
+      tunnelStatus.value = { type: "error", message: data.error || "Failed to disable tunnel" };
+    }
+  } catch (error) {
+    tunnelStatus.value = { type: "error", message: error.message };
+  } finally {
+    tunnelLoading.value = false;
+    await loadTunnelStatus();
+  }
 }
-function handleInstallTailscale() {
-  // ponytail: install tailscale non-operasional.
+
+async function checkTailscaleInstalled() {
+  tsInstalled.value = null;
+  try {
+    const res = await fetch("/api/tunnel/tailscale-check", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      tsInstalled.value = data.installed;
+      return data;
+    }
+  } catch { /* ignore */ }
+  tsInstalled.value = false;
+  return { installed: false };
 }
-function handleConnectTailscale() {
-  showTsModal.value = false;
-}
-function handleDisableTailscale() {
-  showDisableTsModal.value = false;
-}
-function handleOpenTsModal() {
+
+async function handleInstallTailscale() {
+  tsInstalling.value = true;
   tsStatus.value = null;
   tsInstallLog.value = [];
-  showTsModal.value = true;
+  try {
+    const res = await fetch("/api/tunnel/tailscale-install", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sudoPassword: tsSudoPassword.value }),
+    });
+    tsSudoPassword.value = "";
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() || "";
+      for (const part of parts) {
+        const lines = part.split("\n");
+        let event = "progress";
+        let data = null;
+        for (const line of lines) {
+          if (line.startsWith("event: ")) event = line.slice(7).trim();
+          if (line.startsWith("data: ")) {
+            try { data = JSON.parse(line.slice(6)); } catch { /* skip */ }
+          }
+        }
+        if (!data) continue;
+        if (event === "progress") {
+          tsInstallLog.value = [...tsInstallLog.value.slice(-50), data.message];
+        } else if (event === "done") {
+          tsInstalled.value = true;
+          tsInstalling.value = false;
+          showTsModal.value = false;
+          handleConnectTailscale();
+          return;
+        } else if (event === "error") {
+          tsStatus.value = { type: "error", message: data.error || "Install failed" };
+        }
+      }
+    }
+  } catch (e) {
+    tsStatus.value = { type: "error", message: e.message };
+  } finally {
+    tsInstalling.value = false;
+    await loadTunnelStatus();
+  }
+}
+
+async function pingTsHealth(url) {
+  tsProgress.value = "Waiting for Tailscale ready...";
+  const healthUrl = `${url}/api/health`;
+  const start = Date.now();
+  while (Date.now() - start < TUNNEL_PING_MAX_MS) {
+    await new Promise((r) => setTimeout(r, TUNNEL_PING_INTERVAL_MS));
+    try {
+      const ping = await fetch(healthUrl, { mode: "no-cors", cache: "no-store" });
+      if (ping.ok || ping.type === "opaque") return true;
+    } catch { /* not ready yet */ }
+  }
+  return false;
+}
+
+function requestUserAuth(url, label) {
+  tsAuthUrl.value = url;
+  tsAuthLabel.value = label;
+}
+
+async function pollFunnelEnable(enableUrl) {
+  requestUserAuth(enableUrl, "Open Funnel Settings");
+  tsProgress.value = "Click \"Open Funnel Settings\" to enable Funnel...";
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 3000));
+    try {
+      const res = await fetch("/api/tunnel/tailscale-enable", { method: "POST", credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.success) {
+        clearUserAuth();
+        tsUrl.value = data.tunnelUrl || "";
+        const ok3 = await pingTsHealth(data.tunnelUrl);
+        tsEnabledManaged.value = true;
+        tsStatus.value = ok3 ? null : { type: "warning", message: "Connected but not reachable yet." };
+        return;
+      }
+      if (data.funnelNotEnabled) continue;
+      if (data.error) {
+        clearUserAuth();
+        tsStatus.value = { type: "error", message: data.error };
+        return;
+      }
+    } catch { /* retry */ }
+  }
+  clearUserAuth();
+  tsStatus.value = { type: "error", message: "Timed out waiting for Funnel to be enabled." };
+}
+
+async function handleConnectTailscale() {
+  showTsModal.value = false;
+  tsConnecting.value = true;
+  tsLoading.value = true;
+  tsStatus.value = null;
+  tsProgress.value = "Connecting...";
+  clearUserAuth();
+  try {
+    const res = await fetch("/api/tunnel/tailscale-enable", { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.success) {
+      tsUrl.value = data.tunnelUrl || "";
+      const reachable = await pingTsHealth(data.tunnelUrl);
+      tsEnabledManaged.value = true;
+      tsStatus.value = reachable ? null : { type: "warning", message: "Connected but not reachable yet." };
+      return;
+    }
+    if (data.needsLogin && data.authUrl) {
+      requestUserAuth(data.authUrl, "Open Login Page");
+      tsProgress.value = "Login required — click \"Open Login Page\" to continue";
+      for (let i = 0; i < 40; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        try {
+          const r2 = await fetch("/api/tunnel/tailscale-check", { credentials: "same-origin" });
+          if (r2.ok) {
+            const check = await r2.json().catch(() => ({}));
+            if (check.loggedIn) {
+              clearUserAuth();
+              tsProgress.value = "Starting funnel...";
+              const res2 = await fetch("/api/tunnel/tailscale-enable", { method: "POST", credentials: "same-origin" });
+              const data2 = await res2.json().catch(() => ({}));
+              if (res2.ok && data2.success) {
+                tsUrl.value = data2.tunnelUrl || "";
+                const ok2 = await pingTsHealth(data2.tunnelUrl);
+                tsEnabledManaged.value = true;
+                tsStatus.value = ok2 ? null : { type: "warning", message: "Connected but not reachable yet." };
+              } else if (data2.funnelNotEnabled && data2.enableUrl) {
+                await pollFunnelEnable(data2.enableUrl);
+              } else {
+                tsStatus.value = { type: "error", message: data2.error || "Failed to start funnel" };
+              }
+              return;
+            }
+          }
+        } catch { /* retry */ }
+      }
+      clearUserAuth();
+      tsStatus.value = { type: "error", message: "Login timed out. Please try again." };
+      return;
+    }
+    if (data.funnelNotEnabled && data.enableUrl) {
+      await pollFunnelEnable(data.enableUrl);
+      return;
+    }
+    tsStatus.value = { type: "error", message: data.error || "Failed to connect" };
+  } catch (error) {
+    tsStatus.value = { type: "error", message: error.message };
+  } finally {
+    tsLoading.value = false;
+    tsConnecting.value = false;
+    tsProgress.value = "";
+    clearUserAuth();
+    await loadTunnelStatus();
+  }
+}
+
+async function handleDisableTailscale() {
+  tsLoading.value = true;
+  tsStatus.value = null;
+  try {
+    const res = await fetch("/api/tunnel/tailscale-disable", { method: "POST", credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      tsEnabledManaged.value = false;
+      tsUrl.value = "";
+      showDisableTsModal.value = false;
+      tsStatus.value = { type: "success", message: "Tailscale disabled" };
+    } else {
+      tsStatus.value = { type: "error", message: data.error || "Failed to disable Tailscale" };
+    }
+  } catch (e) {
+    tsStatus.value = { type: "error", message: e.message };
+  } finally {
+    tsLoading.value = false;
+    await loadTunnelStatus();
+  }
+}
+async function handleOpenTsModal() {
+  tsStatus.value = null;
+  tsInstallLog.value = [];
+  const data = await checkTailscaleInstalled();
+  if (data?.installed && data?.hasCachedPassword) {
+    handleConnectTailscale();
+  } else {
+    showTsModal.value = true;
+  }
 }
 function clearUserAuth() {
   tsAuthUrl.value = "";

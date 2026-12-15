@@ -26,17 +26,29 @@
 //!   [`TranslatorState`] dengan field yang dipetakan jelas (nama field Rust
 //!   snake_case, komentar menyebut nama field JS asal).
 //! - Langkah pipeline yang bergantung file stub Fase 0 di luar scope slice
-//!   ini dilewati eksplisit dengan komentar `ponytail:` (fungsi + file asal).
+//!   ini (kini hanya blok cloaking Antigravity yang nonaktif di asal)
+//!   dilewati eksplisit dengan komentar `ponytail:` (fungsi + file asal).
 //!
-//! Langkah yang dilewati di slice ini (lihat komentar `ponytail:` di fungsi):
-//! - `normalizeThinkingConfig` (`services/provider.js` — stub Fase 0)
-//! - `captureSessionId` (`utils/sessionManager.js` — stub Fase 0)
-//! - `applyThinking` (`concerns/thinkingUnified.js` — butuh capabilities/
-//!   thinkingLevels/provider stub; `captureThinking`-nya saja yang diport
-//!   di `concerns/thinkingUnified.rs`)
-//! - `cloakClaudeTools`/`decloakStreamChunk` (`utils/claudeCloaking.js` — stub)
-//! - `restoreToolNames` (`utils/opencodeFingerprint.js` — stub)
-//! - `ensureStreamToolCallIds` (`utils/streamHelpers.js` — stub)
+//! Langkah pipeline yang kini terhubung (semua helper sudah terport):
+//! - `normalizeThinkingConfig` (`services/provider.rs` ->
+//!   `crate::open_sse_services_provider::normalize_thinking_config`)
+//! - `captureSessionId` (`utils/sessionManager.rs` ->
+//!   `crate::open_sse_utils_session_manager::capture_session_id`; ditulis ke
+//!   `credentials._clientSessionId` bila credentials ada, scope = targetFormat)
+//! - `applyThinking` (`concerns/thinkingUnified.rs::apply_thinking`, intent
+//!   dari `captureThinking` pre-translation; dilewati hanya untuk kiro
+//!   openai/claude persis asal)
+//! - `cloakClaudeTools`/`decloakStreamChunk` (`utils/claudeCloaking.rs`),
+//!   bersama `restoreToolNames` (`utils/opencodeFingerprint.rs`) — ketiganya
+//!   terhubung konsisten: cloak hanya untuk provider quirk
+//!   `cloakToolsOnOAuth` + token OAuth `sk-ant-oat`; decloak/restore aktif
+//!   di semua jalur `translate_response` (no-op bila map kosong).
+//! - `ensureStreamToolCallIds` (`utils/streamHelpers.rs`) di jalur
+//!   same-format `translate_response`, state `stream_tool_call_ids`
+//!   menjembatani tipe `HashMap<i64, String>` state ke `HashMap<Number, String>`
+//!   helper (index non-integer dikumpulkan apa adanya seperti Map JS).
+//!
+//! Langkah yang masih dilewati eksplisit:
 //! - `AntigravityExecutor.cloakTools` (komentar nonaktif di asal; `executors/antigravity.rs` stub)
 //! - `reqLogger.logOpenAIRequest` (logger param; di Rust diteruskan sebagai
 //!   closure opsional di [`TranslateRequestParams::req_logger`], default None)
@@ -90,7 +102,7 @@ pub mod concerns_prefetch;
 
 pub use formats::FORMATS;
 
-use concerns_thinking_unified::capture_thinking;
+use concerns_thinking_unified::{apply_thinking, capture_thinking};
 use concerns_tool_call::{ensure_tool_call_ids, fix_missing_tool_responses};
 use formats::claude::{ensure_trailing_user_turn, prepare_claude_request, PrepareClaudeParams};
 use formats::openai::{filter_to_openai_format, FilterOptions};
@@ -259,10 +271,15 @@ fn register_request_openai_responses() {
 
 fn provider_quirk_bool(provider: Option<&str>, key: &str) -> bool {
     let Some(provider) = provider else { return false };
-    crate::registry::by_id(provider)
-        .and_then(|def| def.get("quirks"))
-        .and_then(|q| q.get(key))
-        .and_then(|v| v.as_bool())
+    let Some(def) = crate::registry::by_id(provider) else { return false };
+    // JS asal: PROVIDERS[id] = buildTransport(transport) — `quirks` hidup di
+    // transport (`transport.quirks`), bukan top-level registry entry. Cek
+    // transport dulu (bentuk registry saat ini), lalu top-level (bila pindah).
+    let in_quirks = |q: Option<&crate::registry::Value>| -> Option<bool> {
+        q.and_then(|q| q.get(key)).and_then(|v| v.as_bool())
+    };
+    in_quirks(def.jget(&["transport", "quirks"]))
+        .or_else(|| in_quirks(def.get("quirks")))
         .unwrap_or(false)
 }
 
@@ -396,9 +413,7 @@ pub fn translate_request(
     strip_content_types(&mut result, &strip_refs);
 
     // Normalize thinking config while preserving user and tool-result turns.
-    // ponytail: `normalizeThinkingConfig` dari `services/provider.js` masih
-    // stub Fase 0 di luar scope slice ini — langkah dilewati eksplisit.
-    // Upgrade path: port services/provider.js lalu panggil di sini.
+    crate::open_sse_services_provider::normalize_thinking_config(&mut result);
 
     // Always ensure tool_calls have id (some providers require it)
     ensure_tool_call_ids(&mut result);
@@ -416,13 +431,25 @@ pub fn translate_request(
     let thinking_intent = capture_thinking(&result);
 
     // Capture session id from the original body (envelope still intact, e.g. antigravity request.sessionId)
-    // ponytail: `captureSessionId` dari `utils/sessionManager.js` masih stub
-    // Fase 0 di luar scope — client_session_id selalu None di slice ini dan
-    // `credentials._clientSessionId` tidak ditulis. Upgrade path: port
-    // sessionManager lalu hasilkan di sini; prepare_claude_request menerima
-    // session_id sebagai parameter (lihat PrepareClaudeParams).
-    let client_session_id: Option<String> = None;
-    let _ = &client_session_id;
+    // JS: captureSessionId(result, credentials, connectionId, targetFormat);
+    // credentials diteruskan immutable di Rust — tulis `_clientSessionId` ke
+    // salinan lokal untuk translator hilir (gemini-cli/antigravity envelope).
+    let client_session_id = crate::open_sse_utils_session_manager::capture_session_id(
+        Some(&result),
+        params.credentials.as_ref(),
+        params.connection_id.as_deref(),
+        target_format,
+    );
+    let mut credentials_with_session: Option<Value> = params.credentials.clone();
+    if let Some(creds) = credentials_with_session.as_mut() {
+        if let Some(obj) = creds.as_object_mut() {
+            obj.insert(
+                "_clientSessionId".to_string(),
+                Value::String(client_session_id.clone()),
+            );
+        }
+    }
+    let credentials_ref: Option<&Value> = credentials_with_session.as_ref();
 
     let translation_options = TranslationOptions {
         preserve_cache_control: target_format == FORMATS::OPENAI
@@ -440,7 +467,7 @@ pub fn translate_request(
                 model,
                 &result,
                 stream,
-                params.credentials.as_ref(),
+                credentials_ref,
                 &translation_options,
             );
         } else {
@@ -451,7 +478,7 @@ pub fn translate_request(
                         model,
                         &result,
                         stream,
-                        params.credentials.as_ref(),
+                        credentials_ref,
                         &translation_options,
                     );
                     // Log OpenAI intermediate format
@@ -469,7 +496,7 @@ pub fn translate_request(
                         model,
                         &result,
                         stream,
-                        params.credentials.as_ref(),
+                        credentials_ref,
                         &empty_options,
                     );
                 }
@@ -481,19 +508,16 @@ pub fn translate_request(
     // Kiro's GenerateAssistantResponse request does not accept the generic top-level
     // `thinking` field; its translators map thinking intent to KAS-compatible
     // systemPrompt/additionalModelRequestFields instead.
-    //
-    // ponytail: `applyThinking` dari `concerns/thinkingUnified.js` di-skip di
-    // slice ini — ia bergantung pada `providers/capabilities.js`,
-    // `providers/thinkingLevels.js`, `providers/index.js`, dan
-    // `concerns/thinking.js` yang masih stub Fase 0. `thinking_intent` sudah
-    // di-capture (captureThinking diport di concerns/thinkingUnified.rs) tapi
-    // belum diterapkan. Upgrade path: port apply_thinking + dependensinya
-    // lalu panggil di sini menggantikan blok skip ini.
     let kiro_thinking_mapped_by_translator = target_format == FORMATS::KIRO
         && (source_format == FORMATS::OPENAI || source_format == FORMATS::CLAUDE);
     if !kiro_thinking_mapped_by_translator {
-        let _ = &thinking_intent;
-        // applyThinking(targetFormat, model, result, provider, thinkingIntent) — di-skip (ponytail di atas).
+        apply_thinking(
+            target_format,
+            model,
+            &mut result,
+            params.provider.as_deref(),
+            thinking_intent.as_ref(),
+        );
     }
 
     // Always normalize to clean OpenAI format when target is OpenAI
@@ -516,7 +540,7 @@ pub fn translate_request(
         let prepare = params.prepare_claude.clone().unwrap_or_default();
         let mut prepare = prepare;
         if prepare.session_id.is_none() {
-            prepare.session_id = client_session_id.clone();
+            prepare.session_id = Some(client_session_id.clone());
         }
         prepare_claude_request(
             &mut result,
@@ -541,14 +565,27 @@ pub fn translate_request(
     }
 
     // Claude cloaking: rename client tools with CLAUDE_TOOL_SUFFIX (anti-ban)
-    // quirk: only providers flagged cloakToolsOnOAuth, and only with an OAuth token
+    // quirk: only providers flagged cloakToolsOnOAuth, and only with an OAuth token.
+    // JS: cloakClaudeTools(result) returns {body, toolNameMap}; map non-empty
+    // ditulis ke `_toolNameMap` (chatCore membacanya ke state response untuk
+    // decloak/restore — lihat translate_response).
     if provider_cloak_tools_on_oauth(params.provider.as_deref()) {
         let api_key = credentials_api_key(params.credentials.as_ref());
         if api_key.as_deref().is_some_and(|k| k.contains("sk-ant-oat")) {
-            // ponytail: `cloakClaudeTools` dari `utils/claudeCloaking.js` masih
-            // stub Fase 0 di luar scope — langkah cloaking dilewati eksplisit
-            // (body tidak diubah, `_toolNameMap` tidak ditulis). Upgrade path:
-            // port claudeCloaking lalu panggil di sini.
+            let (cloaked_body, tool_name_map) =
+                crate::open_sse_utils_claude_cloaking::cloak_claude_tools(&result);
+            result = cloaked_body;
+            if let Some(map) = tool_name_map {
+                if !map.is_empty() {
+                    let obj_map: serde_json::Map<String, Value> = map
+                        .into_iter()
+                        .map(|(k, v)| (k, Value::String(v)))
+                        .collect();
+                    if let Some(obj) = result.as_object_mut() {
+                        obj.insert("_toolNameMap".to_string(), Value::Object(obj_map));
+                    }
+                }
+            }
         }
     }
 
@@ -618,9 +655,9 @@ pub struct TranslatorState {
     pub usage: Option<Value>,
     /// `contentBlockIndex` (awal -1)
     pub content_block_index: i64,
-    /// `toolNameMap` — ditulis translate_request cloaking (slice ini: selalu kosong;
-    /// lihat ponytail cloak di translate_request). Dipakai translate_response
-    /// untuk restore/decloak.
+    /// `toolNameMap` — ditulis translate_request cloaking (`_toolNameMap` pada
+    /// body hasil translate_request; chatCore memindahkannya ke state ini).
+    /// Dipakai translate_response untuk restore/decloak.
     pub tool_name_map: HashMap<String, String>,
     /// Field state tambahan dari translator pair (mis. `toolCallIndex`,
     /// `functionIndex`, `geminiToolCallCount`, `sessionId`) yang tidak masuk
@@ -792,15 +829,35 @@ pub fn needs_translation(source_format: &str, target_format: &str) -> bool {
 }
 
 /// `restoreToolNames(results, toolNameMap)` lokal-pipeline (index.js asal
-/// memanggilnya di semua jalur return translate_response).
-///
-/// ponytail: `restoreToolNames` dari `utils/opencodeFingerprint.js` masih
-/// stub Fase 0 di luar scope slice ini — implementasi di sini adalah no-op
-/// eksplisit (mengembalikan results apa adanya) dengan kontrak sama seperti
-/// asal (Array -> Array). Upgrade path: port opencodeFingerprint lalu
-/// ganti isi fungsi ini.
-fn restore_tool_names(results: Vec<Value>, _tool_name_map: &HashMap<String, String>) -> Vec<Value> {
+/// memanggilnya di semua jalur return translate_response) — kini diteruskan
+/// ke helper terport `utils/opencodeFingerprint.rs::restore_tool_names`
+/// per elemen (map kosong = passthrough apa adanya, mis. jalur non-cloak).
+fn restore_tool_names(results: Vec<Value>, tool_name_map: &HashMap<String, String>) -> Vec<Value> {
+    if tool_name_map.is_empty() {
+        return results;
+    }
     results
+        .into_iter()
+        .map(|r| crate::open_sse_utils_opencode_fingerprint::restore_tool_names(&r, tool_name_map))
+        .collect()
+}
+
+/// Jembatan tipe state `HashMap<i64, String>` -> helper streamHelpers
+/// `HashMap<Number, String>`: muat state ke map Number, panggil helper,
+/// tulis balik index integer. Index non-integer pada chunk tetap diproses
+/// helper (seperti Map JS) tapi tidak round-trip ke state integer-typed.
+fn ensure_stream_tool_call_ids_state(chunk: &mut Value, state: &mut TranslatorState) {
+    let mut seen: HashMap<serde_json::Number, String> = state
+        .stream_tool_call_ids
+        .iter()
+        .map(|(idx, id)| (serde_json::Number::from(*idx), id.clone()))
+        .collect();
+    crate::open_sse_utils_stream_helpers::ensure_stream_tool_call_ids(chunk, &mut seen);
+    for (num, id) in seen {
+        if let Some(idx) = num.as_i64() {
+            state.stream_tool_call_ids.insert(idx, id);
+        }
+    }
 }
 
 /// `translateResponse(targetFormat, sourceFormat, chunk, state)` —
@@ -820,16 +877,18 @@ pub fn translate_response(
         // Same-format (openai→openai) passthrough: the upstream chunk reaches the
         // client as-is. A fragment that opens a new tool-call index without an id
         // aborts strict OpenAI-compatible clients (#4992) — mint/reuse one first.
-        //
-        // ponytail: `ensureStreamToolCallIds` dari `utils/streamHelpers.js`
-        // masih stub Fase 0 di luar scope — langkah mint/reuse id dilewati
-        // eksplisit (state.streamToolCallIds tetap ada, tidak diisi di sini).
-        // Upgrade path: port streamHelpers lalu panggil di sini.
-        let _ = &state.stream_tool_call_ids;
-        // decloakStreamChunk(chunk, state?.toolNameMap) dari
-        // `utils/claudeCloaking.js` — stub Fase 0, di-skip (ponytail sama
-        // seperti cloak di translate_request).
-        return restore_tool_names(vec![chunk.clone()], &state.tool_name_map);
+        let mut working = chunk.clone();
+        ensure_stream_tool_call_ids_state(&mut working, state);
+        // JS: restoreToolNames(decloakStreamChunk(chunk, state.toolNameMap),
+        // state.toolNameMap) — decloak hanya untuk chunk claude content_block_start.
+        let map_ref = if state.tool_name_map.is_empty() {
+            None
+        } else {
+            Some(&state.tool_name_map)
+        };
+        let decloaked =
+            crate::open_sse_utils_claude_cloaking::decloak_stream_chunk(&working, map_ref);
+        return restore_tool_names(vec![decloaked], &state.tool_name_map);
     }
 
     let mut results: Vec<Value> = vec![chunk.clone()];
@@ -910,3 +969,187 @@ pub mod web_tools;
 pub mod deepseek_web_tools;
 #[path = "deepseekWebToolBinding.rs"]
 pub mod deepseek_web_tool_binding;
+
+#[cfg(test)]
+mod pipeline_tests {
+    use super::*;
+
+    fn last_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+        v.get(key).and_then(|x| x.as_str())
+    }
+
+    #[test]
+    fn translate_response_same_format_ensures_tool_call_ids() {
+        init_translators();
+        let mut state = init_state(FORMATS::OPENAI);
+        let chunk = json!({
+            "choices": [{
+                "delta": { "tool_calls": [{ "index": 0, "function": {"name": "read", "arguments": "{}"} }] }
+            }]
+        });
+        let out = translate_response(FORMATS::OPENAI, FORMATS::OPENAI, &chunk, &mut state);
+        assert_eq!(out.len(), 1);
+        let tc = &out[0]["choices"][0]["delta"]["tool_calls"][0];
+        let id = tc.get("id").and_then(|v| v.as_str()).expect("minted id");
+        assert!(!id.is_empty(), "ensureStreamToolCallIds must mint an id");
+
+        // Second fragment same index without id reuses the minted id.
+        let out2 = translate_response(FORMATS::OPENAI, FORMATS::OPENAI, &chunk, &mut state);
+        let id2 = out2[0]["choices"][0]["delta"]["tool_calls"][0]
+            .get("id")
+            .and_then(|v| v.as_str())
+            .expect("reused id");
+        assert_eq!(id, id2);
+    }
+
+    #[test]
+    fn translate_request_applies_thinking_intent_to_openai() {
+        init_translators();
+        let body = json!({
+            "messages": [{ "role": "user", "content": "hi" }],
+            "reasoning_effort": "high",
+            "thinking": {"type": "enabled"}
+        });
+        // normalizeThinkingConfig keeps thinking (last role user); capture
+        // reads effort=high; applyThinking rewrites to reasoning_effort.
+        let params = TranslateRequestParams {
+            provider: Some("openai".to_string()),
+            ..TranslateRequestParams::default()
+        };
+        let result = translate_request(
+            FORMATS::OPENAI,
+            FORMATS::OPENAI,
+            "gpt-5",
+            &body,
+            false,
+            &params,
+        );
+        assert_eq!(last_str(&result, "reasoning_effort"), Some("high"));
+        assert!(result.get("thinking").is_none());
+    }
+
+    #[test]
+    fn translate_request_normalizes_thinking_when_last_turn_not_user() {
+        init_translators();
+        let body = json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "ok"}
+            ],
+            "thinking": {"type": "enabled", "budget_tokens": 4096}
+        });
+        let params = TranslateRequestParams::default();
+        let result = translate_request(
+            FORMATS::OPENAI,
+            FORMATS::OPENAI,
+            "gpt-5",
+            &body,
+            false,
+            &params,
+        );
+        // normalizeThinkingConfig strips `thinking` (non-user tail) before
+        // capture; no intent remains, so no reasoning_effort is applied.
+        assert!(result.get("thinking").is_none());
+        assert!(result.get("reasoning_effort").is_none());
+    }
+
+    #[test]
+    fn cloak_roundtrip_via_translate_response_same_format() {
+        init_translators();
+        // Provider "claude" carries transport.quirks.cloakToolsOnOAuth=true;
+        // OAuth token sk-ant-oat is the upstream gate.
+        let body = json!({
+            "messages": [{
+                "role": "user",
+                "content": [{ "type": "text", "text": "hi" }]
+            }],
+            "tools": [{
+                "name": "my_custom_tool",
+                "description": "d",
+                "input_schema": {"type": "object", "properties": {}}
+            }]
+        });
+        let params = TranslateRequestParams {
+            credentials: Some(json!({ "accessToken": "sk-ant-oat-test" })),
+            provider: Some("claude".to_string()),
+            ..TranslateRequestParams::default()
+        };
+        let result = translate_request(
+            FORMATS::CLAUDE,
+            FORMATS::CLAUDE,
+            "claude-sonnet-4-5",
+            &body,
+            false,
+            &params,
+        );
+        let tools = result.get("tools").and_then(|t| t.as_array()).expect("tools");
+        assert!(
+            tools.iter().any(|t| {
+                t.get("name").and_then(|v| v.as_str()) == Some("my_custom_tool_ide")
+                    || t.get("name").and_then(|v| v.as_str())
+                        .map(|n| n.ends_with("_ide"))
+                        .unwrap_or(false)
+            }),
+            "cloakClaudeTools must suffix client tools: {tools:?}"
+        );
+        let map_obj = result
+            .get("_toolNameMap")
+            .and_then(|m| m.as_object())
+            .expect("_toolNameMap written");
+        let suffixed: String = map_obj
+            .keys()
+            .find(|k| k.ends_with("_ide") && map_obj.get(*k).and_then(|v| v.as_str()) == Some("my_custom_tool"))
+            .cloned()
+            .expect("suffixed->original entry");
+
+        // Seed state like chatCore does from `_toolNameMap`, then a streamed
+        // claude tool_use block carrying the cloaked name must decloak back.
+        let mut state = init_state(FORMATS::CLAUDE);
+        for (k, v) in map_obj {
+            if let Some(s) = v.as_str() {
+                let _ = s;
+                state.tool_name_map.insert(k.clone(), v.as_str().unwrap_or("").to_string());
+            }
+        }
+        let chunk = json!({
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {"type": "tool_use", "id": "toolu_1", "name": suffixed, "input": {}}
+        });
+        let out = translate_response(FORMATS::CLAUDE, FORMATS::CLAUDE, &chunk, &mut state);
+        assert_eq!(out.len(), 1);
+        let name = out[0]["content_block"]["name"].as_str().expect("name");
+        assert_eq!(name, "my_custom_tool");
+    }
+
+    #[test]
+    fn no_cloak_without_oauth_token() {
+        init_translators();
+        let body = json!({
+            "messages": [{ "role": "user", "content": [{ "type": "text", "text": "hi" }] }],
+            "tools": [{
+                "name": "my_custom_tool",
+                "description": "d",
+                "input_schema": {"type": "object", "properties": {}}
+            }]
+        });
+        let params = TranslateRequestParams {
+            credentials: Some(json!({ "apiKey": "sk-ant-api03-not-oauth" })),
+            provider: Some("claude".to_string()),
+            ..TranslateRequestParams::default()
+        };
+        let result = translate_request(
+            FORMATS::CLAUDE,
+            FORMATS::CLAUDE,
+            "claude-sonnet-4-5",
+            &body,
+            false,
+            &params,
+        );
+        assert!(result.get("_toolNameMap").is_none());
+        let tools = result.get("tools").and_then(|t| t.as_array()).expect("tools");
+        assert!(tools.iter().all(|t| {
+            t.get("name").and_then(|v| v.as_str()) != Some("my_custom_tool_ide")
+        }));
+    }
+}

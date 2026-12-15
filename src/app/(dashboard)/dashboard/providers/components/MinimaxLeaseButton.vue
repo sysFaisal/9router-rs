@@ -1,21 +1,54 @@
-<!-- ponytail: port 1:1 dari 9router providers/components/MinimaxLeaseButton.js. Lease-connect asal memanggil API broker desktop -> lokal no-op visual (tidak ada fetch, tidak ada koneksi palsu); tombol tetap bisa diklik tapi tidak berubah state. -->
+<!-- ponytail: port 1:1 dari 9router providers/components/MinimaxLeaseButton.js. Click POST /api/oauth/{providerId}/lease-connect; onConnected() hanya setelah ok. -->
 <script setup>
+import { ref } from "vue";
+import Button from "@/shared/components/Button.vue";
+import { translate } from "@/i18n/runtime.js";
+
 const props = defineProps({
   providerId: { type: String, required: true },
   onConnected: { type: Function, default: undefined },
   size: { type: String, default: "sm" },
 });
-void props;
+
+const busy = ref(false);
+const error = ref("");
+const busyTitle = translate("Borrow the signed-in MiniMax Code desktop app's login — no second sign-in, refresh stays with the desktop app");
+
+async function handleConnect() {
+  busy.value = true;
+  error.value = "";
+  try {
+    const res = await fetch(`/api/oauth/${props.providerId}/lease-connect`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      error.value = data.error || "Could not reach the MiniMax Code desktop app";
+      return;
+    }
+    if (typeof props.onConnected === "function") props.onConnected();
+  } catch (err) {
+    error.value = err?.message || "Could not reach the MiniMax Code desktop app";
+  } finally {
+    busy.value = false;
+  }
+}
 </script>
 
 <template>
-  <!-- ponytail: Connect asal memanggil API lease; belum ada endpoint -> no-op lokal, tanpa toast sukses. -->
-  <button
-    type="button"
-    :class="`lg-btn inline-flex items-center justify-center gap-2 font-semibold cursor-pointer whitespace-nowrap transition-all duration-150 ease-out active:scale-[0.97] h-7 px-3 text-xs rounded-full bg-white/50 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/14 border border-border text-text-main`"
-    title="Borrow the signed-in MiniMax Code desktop app's login — no second sign-in, refresh stays with the desktop app"
-  >
-    <span aria-hidden="true" class="material-symbols-outlined text-[18px]">desktop_windows</span>
-    Use Desktop App
-  </button>
+  <span class="inline-flex flex-col">
+    <Button
+      :size="size"
+      icon="desktop_windows"
+      variant="secondary"
+      :disabled="busy"
+      :title="busyTitle"
+      @click="handleConnect"
+    >
+      {{ busy ? translate("Connecting...") : translate("Use Desktop App") }}
+    </Button>
+    <p v-if="error" class="w-full text-xs text-red-500 break-words">{{ error }}</p>
+  </span>
 </template>

@@ -6,15 +6,13 @@
 //! `execute` mendelegasi ke super lalu `normalizeQuotaResponse`, dan
 //! `refreshCredentials` lease/OAuth (ponytail di bawah).
 //!
-//! Lease mode di origin meminjam token dari broker desktop lokal
-//! (`services/minimaxCodeLease.js`, socket unix/pipe + capability file) —
-//! broker itu belum terport di slice ini, jadi koneksi lease tidak
-//! pernah meminjam token: `execute` mengembalikan respons error 503 yang
-//! jelas (pola `error_response` executor lain) dan `refresh_credentials`
-//! lease mengembalikan `None`. Jalur OAuth mendelegasi ke
-//! `refreshMiniMaxCodeToken` bila padanannya sudah ada di tree Rust —
-//! saat slice ini ditulis `open-sse/services/tokenRefresh.rs` dan
-//! `services/tokenRefresh/providers.rs` masih stub, jadi selalu `None`.
+//! Lease mode meminjam token dari broker desktop lokal lewat
+//! `crate::open_sse_services_minimax_code_lease::get_lease_token`
+//! (cache single-flight + resolusi data-dir sama seperti asal):
+//! `execute` menyisipkan `accessToken` lease ke credentials sebelum
+//! dispatch, kegagalan borrow dibungkus 503 dengan pesan broker.
+//! `refresh_credentials` lease = invalidate + borrow ulang; OAuth =
+//! `refresh_minimax_code_token` di `open_sse_services_token_refresh_providers`.
 
 #![allow(dead_code)]
 
@@ -65,15 +63,8 @@ pub fn minimax_code_response_headers_timeout_ms() -> u64 {
         .unwrap_or_else(super::base::fetch_connect_timeout_ms)
 }
 
-/// ponytail: padanan lokal `isLeaseConnection(credentials)` dari
-/// `services/minimaxCodeLease.js` (`credentials?.authType === "mcode-lease"`).
-/// Service lease itu masih stub di tree Rust dan broker desktop tidak
-/// terport pada slice ini, tetapi predikatnya murni lokal — cukup
-/// dibaca langsung agar jalur lease bisa ditandai tanpa meminjam token.
-/// Upgrade path: ganti dengan `minimax_code_lease::is_lease_connection`
-/// saat service lease terport.
 fn is_lease_connection(credentials: &JsonValue) -> bool {
-    credentials.get("authType").and_then(JsonValue::as_str) == Some("mcode-lease")
+    crate::open_sse_services_minimax_code_lease::is_lease_connection(Some(credentials))
 }
 
 /// `QUOTA_RE.test(text)` — lihat doc [`QUOTA_WORDS`].
@@ -222,29 +213,40 @@ impl MinimaxCodeExecutor {
         &self.inner.provider
     }
 
-    /// `execute(args)` — port perilaku asal dengan ponytail lease:
-    /// - lease connection: JANGAN pinjam token dari broker (belum
-    ///   terport) — kembalikan error 503 yang jelas;
-    /// - selain itu: delegasi DefaultExecutor(provider) lalu
-    ///   `normalize_quota_response` pada hasilnya.
+    /// `execute(args)` asal: lease connection meminjam token broker
+    /// (`get_lease_token`, cache single-flight) dan menyisipkan
+    /// `accessToken` sebelum dispatch; gagal borrow -> 503 dengan pesan
+    /// broker (tidak pernah dispatch tanpa token). Selain itu delegasi
+    /// DefaultExecutor(provider) lalu `normalize_quota_response`.
     async fn execute_with_normalize(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
-        credentials: &JsonValue,
+        credentials_in: &JsonValue,
     ) -> Result<reqwest::Response, String> {
-        if is_lease_connection(credentials) {
-            // ponytail: lease broker desktop (services/minimaxCodeLease.js)
-            // belum terport — jangan pinjam token, jangan dispatch
-            // tanpa token. Upgrade path: port lease client +
-            // getLeaseToken, lalu pinjam `accessToken` per request
-            // seperti asal sebelum super.execute.
-            return Ok(error_response(
-                503,
-                "MiniMax Code lease broker is not ported yet: desktop app lease connection cannot borrow a token in this build",
-            ));
-        }
+        let mut lease_credentials;
+        let credentials: &JsonValue = if is_lease_connection(credentials_in) {
+            let lease =
+                match crate::open_sse_services_minimax_code_lease::get_lease_token(Some(credentials_in))
+                    .await
+                {
+                    Ok(lease) => lease,
+                    Err(err) => {
+                        return Ok(error_response(
+                            503,
+                            &format!("MiniMax Code lease borrow failed: {}", err.message),
+                        ));
+                    }
+                };
+            lease_credentials = credentials_in.clone();
+            if let Some(obj) = lease_credentials.as_object_mut() {
+                obj.insert("accessToken".to_string(), JsonValue::String(lease.access_token));
+            }
+            &lease_credentials
+        } else {
+            credentials_in
+        };
         // Mirror DefaultExecutor::execute_common: sisipkan model/stream
         // ke body object sebelum dispatch.
         let mut effective_body = body.clone();
@@ -281,31 +283,31 @@ impl MinimaxCodeExecutor {
     }
 
     /// `refreshCredentials(credentials, log)` asal:
-    /// - lease: invalidate + pinjam lease baru — ponytail: broker belum
-    ///   terport, selalu `None`;
+    /// - lease: invalidate cache lalu borrow lease baru ->
+    ///   `{ accessToken }`; gagal borrow -> `None` (log warn TOKEN);
     /// - OAuth tanpa `refreshToken`: `None` (persis asal);
-    /// - OAuth dengan `refreshToken`: panggil padanan
-    ///   `refreshMiniMaxCodeToken` bila sudah ada di tree Rust — saat ini
-    ///   belum ada (`tokenRefresh.rs` stub), jadi `None` + ponytail.
+    /// - OAuth dengan `refreshToken`:
+    ///   `refresh_minimax_code_token(provider, refreshToken)` asal.
     pub async fn refresh_credentials(&self, credentials: &JsonValue) -> Option<JsonValue> {
         if is_lease_connection(credentials) {
-            // ponytail: invalidateLeaseToken + getLeaseToken butuh broker
-            // desktop lokal yang belum terport.
+            crate::open_sse_services_minimax_code_lease::invalidate_lease_token(Some(credentials), "upstream 401");
+            return match crate::open_sse_services_minimax_code_lease::get_lease_token(Some(credentials)).await {
+                Ok(lease) => Some(json!({ "accessToken": lease.access_token })),
+                Err(err) => {
+                    tracing::warn!(target: "TOKEN", "MCODE lease refresh failed: {}", err.message);
+                    None
+                }
+            };
+        }
+        let refresh_token = credentials.get("refreshToken").and_then(JsonValue::as_str)?;
+        if refresh_token.is_empty() {
             return None;
         }
-        if credentials
-            .get("refreshToken")
-            .and_then(JsonValue::as_str)
-            .map(|s| s.is_empty())
-            .unwrap_or(true)
-        {
-            return None;
-        }
-        // ponytail: `refreshMiniMaxCodeToken(provider, refreshToken, log)`
-        // dari services/tokenRefresh.js belum ada padanan Rust di tree
-        // (tokenRefresh.rs/providers.rs masih stub). Upgrade path:
-        // panggil fungsi itu di sini begitu tokenRefresh terport.
-        None
+        crate::open_sse_services_token_refresh_providers::refresh_minimax_code_token(
+            &self.inner.provider,
+            refresh_token,
+        )
+        .await
     }
 }
 
@@ -327,4 +329,23 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MinimaxCodeExecutor {
 
 pub fn module_name() -> &'static str {
     "open-sse/executors/minimax-code.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lease_predicate_delegates_to_service() {
+        assert!(is_lease_connection(&json!({ "authType": "mcode-lease" })));
+        assert!(!is_lease_connection(&json!({ "authType": "oauth" })));
+        assert!(!is_lease_connection(&json!({})));
+    }
+
+    #[tokio::test]
+    async fn oauth_refresh_without_token_is_none() {
+        let ex = MinimaxCodeExecutor::new("minimax-code");
+        assert!(ex.refresh_credentials(&json!({ "accessToken": "a" })).await.is_none());
+        assert!(ex.refresh_credentials(&json!({ "refreshToken": "" })).await.is_none());
+    }
 }

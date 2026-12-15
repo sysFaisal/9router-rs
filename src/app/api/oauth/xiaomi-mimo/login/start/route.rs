@@ -1,10 +1,8 @@
 //! Port POST /api/oauth/xiaomi-mimo/login/start (1:1 dari 9router).
-//! ponytail: `mimoLoginSession` terdaftar privat (`stub_lib_mimoLoginSession`)
-//! di crate root — pemakaian hanya seam lokal: dua hop login boleh gagal
-//! eksplisit, cookie sesi dibangun dari helper lokal yang identik (base64url
-//! JSON jar). Probe proxy lokal (CONNECT) memakai TcpStream native.
-//! Upgrade: jadikan `lib/mimoLoginSession.rs` modul publik lalu panggil
-//! `begin_session/login_upstream_fetch/absorb_set_cookies/encode_session_cookie`.
+//! Cookie sesi memakai `crate::stub_lib_mimoLoginSession::begin_session` +
+//! `session_cookie_header_value` (nama `9r_mimo_login`, format v2 jar, Path=/)
+//! agar parser status (`session_from_cookie_header`) cocok persis.
+//! Probe proxy lokal (CONNECT) memakai TcpStream native.
 use axum::{extract::State, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}, Json};
 use serde_json::{json, Value};
 use crate::AppState;
@@ -101,9 +99,7 @@ pub async fn post(State(_s): State<AppState>, headers: HeaderMap, Json(body): Js
     let origin = format!("http://{host}");
     // ponytail: rewriteMimoBases penuh ada di modul privat — di sini path SPA
     // diambil apa adanya dari Location (path+query), origin proxy ditangani
-    // koordinator di proxy.rs. Cookie sesi: state acak + region (JS membawa jar
-    // penuh; tanpa modul publik sesi tidak dapat dibawa antar-request, status
-    // akan melaporkan expired — fail-closed, bukan sukses palsu).
+    // koordinator di proxy.rs.
     let page_path = {
         let u = &page_loc;
         let after_host = u.split("//").nth(1).unwrap_or(u.as_ref());
@@ -113,8 +109,14 @@ pub async fn post(State(_s): State<AppState>, headers: HeaderMap, Json(body): Js
         }
     };
     let state = uuid::Uuid::new_v4().to_string();
-    let cookie_val = format!("{state}|{region}");
-    let set_cookie = format!("9r_mimo_login={cookie_val}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900");
+    // Cookie body must match mimoLoginSession's parser (v2.<b64url JSON jar>):
+    // a bare `state|region` value decodes to expired in status. Reuse the
+    // shared encoder so start/status agree on name (`9r_mimo_login`), body
+    // format, Path=/ and Max-Age exactly.
+    let mut sess = crate::stub_lib_mimoLoginSession::begin_session(&region);
+    sess.state = state.clone();
+    sess.proxy_url = egress.clone();
+    let set_cookie = crate::stub_lib_mimoLoginSession::session_cookie_header_value(&sess);
     let mut resp = (StatusCode::OK, Json(json!({"success": true, "state": state, "pageUrl": page_path, "region": region}))).into_response();
     resp.headers_mut().insert("set-cookie", set_cookie.parse().unwrap());
     resp

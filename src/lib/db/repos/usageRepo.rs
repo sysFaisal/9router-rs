@@ -7,16 +7,16 @@
 //! static Mutex — satu proses, sama seperti asal.
 //! ponytail #2: timer pending 60s JS menjadi lazy-prune saat
 //! getActiveRequests/track dipanggil (tidak ada task background).
-//! ponytail #3: calculateCost butuh tabel pricing statis Agent E
-//! (open-sse/providers/pricing.js) — di sini user-pricing dari pricingRepo
-//! saja + `base_pricing` argumen ({} sampai Agent E selesai). Rumus
-//! calculateCostFromTokens di-port 1:1 di bawah.
+//! ponytail #3: calculateCost — user-pricing dari pricingRepo menang,
+//! lalu katalog statis `providers_pricing::get_pricing_for_model`
+//! (MODEL/PRICING patterns) + `get_default_pricing()` sebagai base
+//! fallback persis asal. Rumus calculateCostFromTokens di-port 1:1 di bawah.
 //! ponytail #4: statsEmitter (EventEmitter JS) menjadi broadcast mpsc
 //! sederhana tanpa dependensi baru; debounce 150ms dipertahankan.
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -401,15 +401,57 @@ pub fn calculate_cost_from_tokens(tokens: &Value, pricing: &Value) -> f64 {
     cost
 }
 
+/// `PROVIDER_PRICING` statis (`getDefaultPricing()`) sebagai JSON
+/// `{provider: {model: {input,output,cached,reasoning,cache_creation}}}` —
+/// bentuk yang sama dengan argumen `base_pricing` pemanggil lama (`{}`).
+/// ponytail: dibangun sekali via OnceLock (katalog kecil, linear scan).
+fn default_base_pricing_json() -> &'static Value {
+    static CACHE: OnceLock<Value> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        let mut root = Map::new();
+        for (provider, models) in crate::providers_pricing::get_default_pricing() {
+            let mut pmap = Map::new();
+            for (model, p) in *models {
+                let mut entry = Map::new();
+                if let Some(v) = p.input { entry.insert("input".into(), json!(v)); }
+                if let Some(v) = p.output { entry.insert("output".into(), json!(v)); }
+                if let Some(v) = p.cached { entry.insert("cached".into(), json!(v)); }
+                if let Some(v) = p.reasoning { entry.insert("reasoning".into(), json!(v)); }
+                if let Some(v) = p.cache_creation { entry.insert("cache_creation".into(), json!(v)); }
+                pmap.insert(model.to_string(), Value::Object(entry));
+            }
+            root.insert(provider.to_string(), Value::Object(pmap));
+        }
+        Value::Object(root)
+    })
+}
+
 async fn calculate_cost(db: &DbPool, provider: Option<&str>, model: Option<&str>, tokens: &Value, base_pricing: &Value) -> f64 {
     let (Some(provider), Some(model)) = (provider, model) else { return 0.0 };
     if tokens.as_object().map(|o| o.is_empty()).unwrap_or(true) || provider.is_empty() || model.is_empty() {
         return 0.0;
     }
-    match pricingRepo::get_pricing_for_model(db, Some(provider), Some(model), base_pricing).await {
-        Ok(Some(pricing)) => calculate_cost_from_tokens(tokens, &pricing),
-        _ => 0.0,
+    // Urutan asal: user pricing -> base_pricing pemanggil -> katalog default.
+    // Pemanggil lama mengirim `{}` sehingga katalog default yang dipakai.
+    let effective = if base_pricing.as_object().map(|o| !o.is_empty()).unwrap_or(false) {
+        base_pricing
+    } else {
+        default_base_pricing_json()
+    };
+    if let Ok(Some(pricing)) = pricingRepo::get_pricing_for_model(db, Some(provider), Some(model), effective).await {
+        return calculate_cost_from_tokens(tokens, &pricing);
     }
+    // Fallback katalog penuh (MODEL_PRICING/PATTERN, bukan hanya PROVIDER).
+    if let Some(p) = crate::providers_pricing::get_pricing_for_model(Some(provider), Some(model)) {
+        let mut entry = Map::new();
+        if let Some(v) = p.input { entry.insert("input".into(), json!(v)); }
+        if let Some(v) = p.output { entry.insert("output".into(), json!(v)); }
+        if let Some(v) = p.cached { entry.insert("cached".into(), json!(v)); }
+        if let Some(v) = p.reasoning { entry.insert("reasoning".into(), json!(v)); }
+        if let Some(v) = p.cache_creation { entry.insert("cache_creation".into(), json!(v)); }
+        return calculate_cost_from_tokens(tokens, &Value::Object(entry));
+    }
+    0.0
 }
 
 fn get_local_date_key(timestamp: Option<&str>) -> String {
@@ -514,7 +556,8 @@ fn aggregate_entry_to_day(day: &mut Map<String, Value>, entry: &Value) {
 }
 
 /// `saveRequestUsage(entry)` — 3 writes dalam SATU transaction.
-/// `base_pricing` = PROVIDER_PRICING statis ({} sampai Agent E selesai).
+/// `base_pricing` = PROVIDER_PRICING statis; `{}` dari pemanggil lama jatuh
+/// ke `get_default_pricing()` + katalog `get_pricing_for_model` di calculate_cost.
 pub async fn save_request_usage(db: &DbPool, entry: &Value, base_pricing: &Value) -> Result<()> {
     let mut entry = entry.clone();
     if get_str(&entry, "timestamp").is_none() {

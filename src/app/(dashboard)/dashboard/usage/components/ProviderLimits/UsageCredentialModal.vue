@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router ProviderLimits/UsageCredentialModal.js. Save asal PUT /api/providers/:id — di slice statis dibuat non-operasional: validasi lokal saja, tidak ada fetch dan tidak ada sukses palsu (modal tetap terbuka dengan pesan validasi bila kosong; bila terisi, modal ditutup tanpa klaim tersimpan). -->
+<!-- ponytail: port 1:1 dari 9router ProviderLimits/UsageCredentialModal.js. Save PUT /api/providers/{id} dengan providerSpecificData gabungan (field kosong write-only tidak dikirim); error ditampilkan, tidak ada sukses palsu. -->
 <script setup>
 import { ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
@@ -38,8 +38,8 @@ watch(
   { immediate: true },
 );
 
-function handleSave() {
-  if (!props.connection?.id) return;
+async function handleSave() {
+  if (!props.connection?.id || saving.value) return;
   const fields = props.credential?.fields || [];
   const providerSpecificData = {};
   for (const field of fields) {
@@ -57,8 +57,26 @@ function handleSave() {
     error.value = "Enter a value to save.";
     return;
   }
+  // Write-only: field kosong tidak dikirim (nilai tersimpan di server dipertahankan).
+  // Merge di atas providerSpecificData koneksi yang ada agar key lain tak terhapus server-side.
+  const merged = { ...(props.connection.providerSpecificData || {}), ...providerSpecificData };
   error.value = null;
-  // ponytail: save credential non-operasional di slice statis — tidak ada fetch, tidak ada toast sukses palsu.
+  saving.value = true;
+  try {
+    const res = await fetch(`/api/providers/${encodeURIComponent(props.connection.id)}`, {
+      method: "PUT",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ providerSpecificData: merged }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || data.message || `Failed to save (${res.status})`);
+  } catch (e) {
+    error.value = e?.message || "Failed to save credential";
+    return;
+  } finally {
+    saving.value = false;
+  }
   emit("saved");
   emit("close");
 }

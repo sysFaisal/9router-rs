@@ -18,12 +18,11 @@
 //! [`execute_executor_driven_video`] match pada provider yang terport dan
 //! seam fail-closed untuk sisanya — pesan persis cabang
 //! `has no executor video support` asal. Jangan return sukses palsu.
-//! ponytail (`refreshTokenByProvider`): port penuh `services/tokenRefresh.js`
-//! belum terdaftar sebagai satu fungsi publik; seam lokal di bawah
-//! mengembalikan `None` (refresh gagal -> log `video refresh failed` persis
-//! cabang asal, respons 401/403 diteruskan) sampai koordinator
-//! mendaftarkan `refresh_token_by_provider` dari
-//! `services/tokenRefresh/providers.rs` + `oauthCredentialManager.rs`.
+//! `refreshTokenByProvider(provider, credentials)`: fungsi live di
+//! `crate::sse_services::token_refresh::refresh_token_by_provider`
+//! (`src/sse/services/tokenRefresh.rs`, wrapper di atas
+//! `open_sse_services_token_refresh_providers`) — dipanggil langsung di
+//! cabang 401/403 asal; gagal -> log `video refresh failed` persis asal.
 //! ponytail (Response JS): hasil `{ success, response, status?, error? }`
 //! menjadi [`VideoProxyResult`] (status/header/body) pola repo ini.
 //! ponytail (log JS -> tracing target sama: `"TOKEN"`).
@@ -201,13 +200,13 @@ fn url_encode_component(s: &str) -> String {
     out
 }
 
-/// ponytail: seam `refreshTokenByProvider` — lihat header modul. Selalu
-/// `None` di build ini (refresh gagal, cabang asal diteruskan).
+/// `refreshTokenByProvider(provider, credentials)` asal — delegasi live
+/// ke `src/sse/services/tokenRefresh.rs` (di-import, tidak diubah).
 async fn refresh_token_by_provider_seam(
-    _provider: &str,
-    _credentials: &JsonValue,
+    provider: &str,
+    credentials: &JsonValue,
 ) -> Option<JsonValue> {
-    None
+    crate::sse_services::token_refresh::refresh_token_by_provider(provider, credentials).await
 }
 
 fn cred_str(credentials: &JsonValue, key: &str) -> Option<String> {
@@ -776,6 +775,12 @@ mod tests {
         assert_eq!(out.status, 400);
         let body: JsonValue = serde_json::from_slice(&out.body).unwrap();
         assert!(body["error"]["message"].as_str().unwrap().contains("Unknown video action"));
+    }
+
+    #[tokio::test]
+    async fn refresh_seam_without_refresh_token_is_none() {
+        // Live seam: tanpa refreshToken -> None segera (tanpa jaringan).
+        assert!(refresh_token_by_provider_seam("xai", &json!({ "accessToken": "a" })).await.is_none());
     }
 
     #[tokio::test]

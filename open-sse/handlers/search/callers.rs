@@ -20,12 +20,12 @@
 //!   object JS dipertahankan lewat `serde_json::Map` (preserve_order
 //!   aktif di tree ini karena serde_json dipakai di mana-mana dengan
 //!   `Map` berurutan).
-//! - SSRF `assertPublicUrl` asal (`src/shared/utils/ssrfGuard.js`)
-//!   belum terport penuh di tree Rust (stub `stub_shared_utils_ssrfGuard`).
-//!   Seam lokal [`assert_public_url`] di bawah mengimplementasikan
-//!   layer 1 asal 1:1 (literal host/IP check) supaya override
-//!   `baseUrl` dari klien tetap fail-closed; koordinator menggantinya
-//!   dengan `fetchPublic` penuh saat ssrfGuard terport.
+//! - SSRF `assertPublicUrl` asal kini memakai port penuh di
+//!   `crate::stub_shared_utils_ssrfGuard` (lapis 1 literal + lapis 2 DNS
+//!   di [`assert_public_url_resolved`]); seam lokal [`assert_public_url`]
+//!   tetap lapis 1 sinkron untuk `resolveBaseUrl` saat build-request
+//!   (dispatcher [`crate::open_sse_handlers_search_index`] memvalidasi
+//!   ulang lapis 2+3 di `fetch_public` sebelum fetch).
 
 #![allow(dead_code)]
 
@@ -256,19 +256,17 @@ fn is_blocked_host(host: &str) -> bool {
     false
 }
 
-/// `assertPublicUrl(rawUrl)` asal — layer 1 saja (tanpa DNS).
-/// ponytail: `assertPublicUrlResolved` (layer 2, DNS) + `fetchPublic`
-/// (layer 3, redirect manual) adalah `stub_shared_utils_ssrfGuard`
-/// yang belum terport; seam ini fail-closed untuk literal host/IP.
-/// Upgrade path: ganti isi dengan ssrfGuard penuh saat terport.
+/// `assertPublicUrl(rawUrl)` asal — lapis 1 (literal, sinkron).
+/// DNS (lapis 2) + redirect manual (lapis 3) hidup di port penuh
+/// `crate::stub_shared_utils_ssrfGuard`; delegasi async di bawah.
 pub fn assert_public_url(raw_url: &str) -> Result<(), String> {
-    let parsed = url::Url::parse(raw_url).map_err(|e| e.to_string())?;
-    let hostname = parsed.host_str().unwrap_or("");
-    let host = normalize_host(hostname);
-    if is_blocked_host(&host) {
-        return Err("Blocked URL: internal host".to_string());
-    }
-    Ok(())
+    crate::stub_shared_utils_ssrfGuard::assert_public_url(raw_url)
+}
+
+/// `assertPublicUrlResolved(rawUrl)` asal — lapis 1 + DNS lapis 2.
+/// Dipakai dispatcher di `index.rs` (seam SSRF call site lapis 2).
+pub async fn assert_public_url_resolved(raw_url: &str) -> Result<(), String> {
+    crate::stub_shared_utils_ssrfGuard::assert_public_url_resolved(raw_url).await
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────

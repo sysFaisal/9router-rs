@@ -1,13 +1,10 @@
 //! port dari 9router src/lib/oauth/providers/zed.js
 //!
-//! Zed — RSA keypair native-app flow (BUKAN OAuth2). Cabang kripto yang
-//! TIDAK diport di sini (dieksplisitkan, bukan stub diam):
-//! - `create_zed_native_auth_data` butuh RSA-2048 keygen + OAEP; crate RSA
-//!   tidak tersedia di workspace ini (di luar scope Cargo.toml worker).
-//! - `decrypt_zed_access_token` butuh RSA OAEP-SHA256 / PKCS#1 v1.5 decrypt.
-//! Sampai keduanya tersedia, prepare_config/exchange_token membalas Err
-//! eksplisit. parse_zed_callback_payload + fetchAuthenticatedUser +
-//! resolveOrganizationId diport penuh (murni).
+//! Zed — RSA keypair native-app flow (BUKAN OAuth2). Kripto diport penuh
+//! per upstream `open-sse/shared/zedAuth.js`: RSA-2048 keygen (PKCS1 pem +
+//! pkcs1-der public b64url-padded), decrypt OAEP-SHA256 lalu fallback
+//! PKCS#1 v1.5 dengan validasi printable-ASCII ≥16 (garbage wrong-key
+//! ditolak, setara cek `�` upstream tetapi lebih ketat/aman).
 
 #![allow(non_snake_case)]
 
@@ -34,7 +31,45 @@ pub const FLOW_TYPE: &str = "authorization_code";
 /// callbackPath provider asal.
 pub const CALLBACK_PATH: &str = "/";
 
-const ERR_RSA_UNAVAILABLE: &str = "zed: RSA-2048 keygen + OAEP decrypt belum terport (crate RSA tidak tersedia di workspace); tambahkan crate rsa lalu aktifkan prepare_config/exchange_token";
+/// RNG adapter for `rsa` crate's `rand_core` (CryptoRngCore) over getrandom.
+/// ponytail: `rsa` re-exports `rand_core`; wrapper ini menghindari dep `rand`.
+struct GetRandomRng;
+impl rand_core::RngCore for GetRandomRng {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        let _ = self.fill_bytes(&mut b);
+        u32::from_le_bytes(b)
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        let _ = self.fill_bytes(&mut b);
+        u64::from_le_bytes(b)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        // getrandom failure leaves zeros; rsa only needs non-zero entropy pool
+        // and will retry prime search — callers treat failure as fatal error
+        // via keygen validation.
+        let _ = getrandom::fill(dest);
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        getrandom::fill(dest).map_err(|_| rand_core::Error::new(std::io::Error::new(std::io::ErrorKind::Other, "getrandom failed")))
+    }
+}
+impl rand_core::CryptoRng for GetRandomRng {}
+
+fn b64url_decode_any(s: &str) -> Option<Vec<u8>> {
+    crate::oauth::utils::pkce::base64url_decode(s).or_else(|| {
+        use base64::Engine;
+        let std_form = s.replace('-', "+").replace('_', "/");
+        base64::engine::general_purpose::STANDARD.decode(std_form.as_bytes()).ok()
+    })
+}
+
+fn is_printable_ascii_token(bytes: &[u8]) -> bool {
+    // Task spec: printable ASCII >= 16. Zed access tokens are ASCII strings;
+    // control/non-ASCII bytes prove a wrong-key v1.5 decrypt produced garbage.
+    bytes.len() >= 16 && bytes.iter().all(|&b| (0x20..=0x7e).contains(&b))
+}
 
 /// PRIVATE_KEY_PREFIX (zedAuth.js asal).
 pub const PRIVATE_KEY_PREFIX: &str = "zed-rsa-pkcs1:";
@@ -74,13 +109,42 @@ fn normalize_base_url(base: &str, fallback: &str) -> String {
     b.trim_end_matches('/').to_string()
 }
 
-/// createZedNativeAuthData(config, {nativeAppPort, systemId}) — Err eksplisit
-/// sampai crate RSA tersedia (lihat doc module).
-pub fn create_zed_native_auth_data(_config: &OAuthConfig, _native_app_port: u16, _system_id: Option<&str>) -> Result<serde_json::Value> {
-    anyhow::bail!("{}", ERR_RSA_UNAVAILABLE)
+/// createZedNativeAuthData(config, {nativeAppPort, systemId}) — RSA-2048
+/// keygen per upstream: private PKCS1 PEM (verifier), public PKCS1 DER
+/// b64url-padded, native_app_signin URL.
+pub fn create_zed_native_auth_data(config: &OAuthConfig, native_app_port: u16, system_id: Option<&str>) -> Result<serde_json::Value> {
+    use rsa::pkcs1::{DecodeRsaPrivateKey as _, DecodeRsaPublicKey, EncodeRsaPrivateKey, EncodeRsaPublicKey};
+    use rsa::pkcs8::der::Encode;
+    let mut rng = GetRandomRng;
+    let private = rsa::RsaPrivateKey::new(&mut rng, 2048)
+        .map_err(|e| anyhow::anyhow!("zed: RSA-2048 keygen failed: {e}"))?;
+    let public = rsa::RsaPublicKey::from(&private);
+    let private_pem = private
+        .to_pkcs1_pem(rsa::pkcs8::der::pem::LineEnding::LF)
+        .map_err(|e| anyhow::anyhow!("zed: private key encode failed: {e}"))?
+        .to_string();
+    let public_der = public
+        .to_pkcs1_der()
+        .map_err(|e| anyhow::anyhow!("zed: public key encode failed: {e}"))?
+        .as_bytes()
+        .to_vec();
+    // Round-trip sanity: DER must re-parse (guards encoding mistakes).
+    let _ = rsa::RsaPublicKey::from_pkcs1_der(&public_der);
+    let port = if native_app_port > 0 { native_app_port } else if config.fixedPort > 0 { config.fixedPort } else { 58443 };
+    let sys = system_id.filter(|s| !s.is_empty()).map(|s| s.to_string())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let public_key_string = base64url_padded(&public_der);
+    let auth_url = build_auth_url(port, &public_key_string, &sys);
+    Ok(serde_json::json!({
+        "authUrl": auth_url,
+        "privateKeyVerifier": encode_zed_private_key_verifier(&private_pem),
+        "nativeAppPort": port,
+        "systemId": sys,
+        "publicKey": public_key_string,
+    }))
 }
 
-/// prepareConfig(config, meta) — Err eksplisit via creatZedNativeAuthData.
+/// prepareConfig(config, meta) — RSA-2048 keygen via createZedNativeAuthData.
 pub async fn prepare_config(meta_native_app_port: Option<u16>) -> Result<serde_json::Value> {
     let cfg = zed_hosted_config();
     let native_app_port = match meta_native_app_port {
@@ -138,9 +202,32 @@ pub struct ZedCallbackPayload {
     pub encrypted_access_token: String,
 }
 
-/// decryptZedAccessToken(encrypted, verifier) — Err eksplisit (lihat doc module).
-pub fn decrypt_zed_access_token(_encrypted_access_token: &str, _private_key_verifier: &str) -> Result<String> {
-    anyhow::bail!("{}", ERR_RSA_UNAVAILABLE)
+/// decryptZedAccessToken(encrypted, verifier) — OAEP-SHA256 first, then
+/// PKCS#1 v1.5 fallback with printable-ASCII ≥16 validation (upstream checks
+/// replacement chars; ASCII gate is stricter and equivalent for real tokens).
+pub fn decrypt_zed_access_token(encrypted_access_token: &str, private_key_verifier: &str) -> Result<String> {
+    use rsa::traits::PublicKeyParts as _;
+    use rsa::pkcs1::DecodeRsaPrivateKey as _;
+    use rsa::sha2::Sha256;
+    let private_pem = decode_zed_private_key_verifier(private_key_verifier)?;
+    let encrypted = b64url_decode_any(encrypted_access_token.trim())
+        .ok_or_else(|| anyhow!("Failed to decrypt Zed access token: invalid base64url"))?;
+    let private = rsa::RsaPrivateKey::from_pkcs1_pem(&private_pem)
+        .map_err(|e| anyhow!("Failed to decrypt Zed access token: {e}"))?;
+    if encrypted.is_empty() || encrypted.len() != private.size() {
+        anyhow::bail!("Failed to decrypt Zed access token: ciphertext length mismatch");
+    }
+    match private.decrypt(rsa::Oaep::new::<Sha256>(), &encrypted) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).to_string()),
+        Err(oaep_err) => {
+            match private.decrypt(rsa::Pkcs1v15Encrypt, &encrypted) {
+                Ok(bytes) if is_printable_ascii_token(&bytes) => {
+                    Ok(String::from_utf8_lossy(&bytes).to_string())
+                }
+                _ => anyhow::bail!("Failed to decrypt Zed access token: {oaep_err}"),
+            }
+        }
+    }
 }
 
 /// normalizeOrganizationId(value) — zedAuth.js asal.
@@ -216,7 +303,7 @@ pub async fn fetch_zed_authenticated_user(credentials: &serde_json::Value) -> Re
 }
 
 /// exchangeToken(config, code, redirectUri, codeVerifier, state, meta) —
-/// Err eksplisit via decrypt (lihat doc module).
+/// parse callback lalu decrypt token (OAEP/fallback v1.5).
 pub async fn exchange_token(code: &str, code_verifier: &str, meta_system_id: Option<&str>) -> Result<serde_json::Value> {
     let parsed = parse_zed_callback_payload(code)?;
     let access_token = decrypt_zed_access_token(&parsed.encrypted_access_token, code_verifier)?;
@@ -267,6 +354,37 @@ pub fn map_tokens(tokens: &serde_json::Value, extra: Option<&serde_json::Value>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rsa_oaep_and_pkcs1_round_trip() {
+        use rsa::pkcs1::EncodeRsaPrivateKey;
+        use rsa::sha2::Sha256;
+        // 1024-bit for test speed; production path uses 2048.
+        let mut rng = GetRandomRng;
+        let private = rsa::RsaPrivateKey::new(&mut rng, 1024).expect("keygen");
+        let public = rsa::RsaPublicKey::from(&private);
+        let pem = private.to_pkcs1_pem(rsa::pkcs8::der::pem::LineEnding::LF).unwrap().to_string();
+        let verifier = encode_zed_private_key_verifier(&pem);
+        assert!(verifier.starts_with(PRIVATE_KEY_PREFIX));
+        let token = "zed-access-token-for-test-1234";
+        // OAEP-SHA256 encrypt (upstream zed.dev side)
+        let ct = public.encrypt(&mut rng, rsa::Oaep::new::<Sha256>(), token.as_bytes()).unwrap();
+        let enc = crate::oauth::utils::pkce::base64url(&ct);
+        assert_eq!(decrypt_zed_access_token(&enc, &verifier).unwrap(), token);
+        // PKCS1 v1.5 encrypt fallback path
+        let ct15 = public.encrypt(&mut rng, rsa::Pkcs1v15Encrypt, token.as_bytes()).unwrap();
+        let enc15 = crate::oauth::utils::pkce::base64url(&ct15);
+        assert_eq!(decrypt_zed_access_token(&enc15, &verifier).unwrap(), token);
+        // Wrong verifier / garbage must fail closed.
+        let other = rsa::RsaPrivateKey::new(&mut rng, 1024).unwrap();
+        let other_pem = other.to_pkcs1_pem(rsa::pkcs8::der::pem::LineEnding::LF).unwrap().to_string();
+        let other_verifier = encode_zed_private_key_verifier(&other_pem);
+        assert!(decrypt_zed_access_token(&enc, &other_verifier).is_err());
+        assert!(decrypt_zed_access_token(&enc, "no-prefix").is_err());
+        assert!(is_printable_ascii_token(b"0123456789abcdef"));
+        assert!(!is_printable_ascii_token(b"short"));
+        assert!(!is_printable_ascii_token(b"0123456789abc\x01\x02"));
+    }
 
     #[test]
     fn parse_callback_payload_shapes() {

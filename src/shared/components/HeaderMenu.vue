@@ -1,7 +1,9 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/HeaderMenu.js. ChangelogModal asal tidak dibuat di tugas ini: pemicu Change Log disabled/no-op berponytail (slot changelog poke tetap menerima komponen pemanggil bila sudah terport). Shutdown asal fetch /api/version/shutdown -> no-op lokal (ConfirmModal dipertahankan, tanpa jaringan). -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/HeaderMenu.js. Shutdown POST /api/version/shutdown (upstream; tidak ada fallback /api/shutdown). Change Log: HeaderMenu fetch GITHUB_CONFIG.changelogUrl + konversi markdown->html lalu render ChangelogModal langsung; slot changelog pemanggil (Header.vue) tetap dihormati. -->
 <script setup>
 import { onBeforeUnmount, ref, watch } from "vue";
 import ConfirmModal from "@/shared/components/ConfirmModal.vue";
+import ChangelogModal from "@/shared/components/ChangelogModal.vue";
+import { GITHUB_CONFIG } from "@/shared/constants/config.js";
 import { cn } from "@/shared/utils/cn.js";
 
 const props = defineProps({
@@ -13,6 +15,10 @@ const emit = defineEmits(["logout"]);
 const isOpen = ref(false);
 const shutdownOpen = ref(false);
 const isShuttingDown = ref(false);
+const changelogOpen = ref(false);
+const changelogHtml = ref("");
+const changelogLoading = ref(false);
+const changelogError = ref("");
 const menuRef = ref(null);
 const menuPanelRef = ref(null);
 const triggerRef = ref(null);
@@ -76,10 +82,75 @@ function handleMenuKeyDown(event) {
   }
 }
 
-// ponytail: shutdown asal fetch POST /api/version/shutdown -> no-op lokal; ConfirmModal dipertahankan tanpa jaringan, tanpa toast sukses palsu.
-function handleShutdown() {
+async function handleShutdown() {
+  isShuttingDown.value = true;
+  try {
+    await fetch("/api/version/shutdown", { method: "POST" });
+  } catch (e) {
+    // Expected to fail as server shuts down; ignore error
+  }
   isShuttingDown.value = false;
   shutdownOpen.value = false;
+}
+
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// ponytail: upstream memakai lib `marked` (tidak ada di package.json repo ini dan menambah dep dilarang); konversi markdown->HTML minimal setara untuk CHANGELOG (heading/list/paragraph/link/code) dengan escape dulu, tanpa sanitizer tambahan — lihat laporan.
+function markdownToHtml(md) {
+  const lines = String(md).split(/\r?\n/);
+  const out = [];
+  let inList = false;
+  let inCode = false;
+  const closeList = () => { if (inList) { out.push("</ul>"); inList = false; } };
+  const inline = (t) =>
+    escapeHtml(t)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_m, label, url) =>
+        /^(https?:\/\/|mailto:)/i.test(url)
+          ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+          : label
+      );
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, "");
+    if (/^```/.test(line)) { closeList(); out.push(inCode ? "</code></pre>" : "<pre><code>"); inCode = !inCode; continue; }
+    if (inCode) { out.push(escapeHtml(line)); continue; }
+    const heading = line.match(/^(#{1,6})\s+(.*)$/);
+    if (heading) { closeList(); const level = heading[1].length; out.push(`<h${level}>${inline(heading[2])}</h${level}>`); continue; }
+    const item = line.match(/^\s*[-*+]\s+(.*)$/);
+    if (item) { if (!inList) { out.push("<ul>"); inList = true; } out.push(`<li>${inline(item[1])}</li>`); continue; }
+    closeList();
+    if (line.trim()) out.push(`<p>${inline(line)}</p>`);
+  }
+  closeList();
+  if (inCode) out.push("</code></pre>");
+  return out.join("\n");
+}
+
+async function openChangelog() {
+  close();
+  changelogOpen.value = true;
+  if (changelogHtml.value || changelogLoading.value) return;
+  changelogLoading.value = true;
+  changelogError.value = "";
+  try {
+    const res = await fetch(GITHUB_CONFIG.changelogUrl);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const md = await res.text();
+    changelogHtml.value = markdownToHtml(md);
+  } catch (err) {
+    changelogError.value = err?.message || "Failed to load";
+  } finally {
+    changelogLoading.value = false;
+  }
 }
 
 function handleLogout() {
@@ -120,26 +191,14 @@ const menuItemClass = (danger) =>
       aria-label="App menu"
       @keydown="handleMenuKeyDown"
     >
-      <!-- ponytail: ChangelogModal.js belum terport di tugas ini; pemanggil boleh menyisipkan lewat slot changelog. Tanpa slot, item ini disabled/no-op. -->
-      <slot v-if="$slots.changelog" name="changelog" :close="close">
-        <button
-          type="button"
-          role="menuitem"
-          :class="menuItemClass(false)"
-          @click="close"
-        >
-          <span aria-hidden="true" class="material-symbols-outlined text-[18px] text-text-muted">history</span>
-          <span class="flex-1 text-left">Change Log</span>
-        </button>
-      </slot>
+      <!-- ponytail: slot changelog pemanggil tetap dihormati bila ada; tanpa slot, item ini memuat+merender changelog sendiri (upstream HeaderMenu). Header.vue saat ini mengisi slot dengan modal kosong — lihat laporan. -->
+      <slot v-if="$slots.changelog" name="changelog" :close="close" />
       <button
         v-else
         type="button"
         role="menuitem"
-        disabled
-        aria-disabled="true"
-        title="Change Log — ChangelogModal belum terport"
-        :class="cn(menuItemClass(false), 'opacity-50 cursor-not-allowed')"
+        :class="menuItemClass(false)"
+        @click="openChangelog"
       >
         <span aria-hidden="true" class="material-symbols-outlined text-[18px] text-text-muted">history</span>
         <span class="flex-1 text-left">Change Log</span>
@@ -168,6 +227,16 @@ const menuItemClass = (danger) =>
       </button>
     </div>
   </div>
+
+  <ChangelogModal
+    v-if="!$slots.changelog"
+    :is-open="changelogOpen"
+    :html="changelogHtml"
+    :loading="changelogLoading"
+    :error="changelogError"
+    @close="changelogOpen = false"
+    @update:is-open="changelogOpen = $event"
+  />
 
   <ConfirmModal
     :is-open="shutdownOpen"

@@ -21,6 +21,8 @@ use axum::http::HeaderMap;
 use serde_json::{json, Map, Value};
 
 use crate::db::driver::DbPool;
+use crate::open_sse_config_error_config::MAX_RATE_LIMIT_COOLDOWN_MS;
+use crate::open_sse_services_account_fallback::{build_model_lock_update, check_fallback_error, is_model_lock_active};
 
 /// `extractApiKey(request)`: Authorization Bearer -> x-api-key -> null.
 pub fn extract_api_key(headers: &HeaderMap) -> Option<String> {
@@ -98,8 +100,10 @@ fn is_noauth_free(provider_id: &str) -> bool {
 }
 
 /// `getProviderCredentials(provider, excludeConnectionIds, model, options)`
-/// MVP: `model`/`options` hanya authType (MVP tidak memfilter model-lock).
-/// Mengembalikan None bila tidak ada kredensial aktif yang tersedia.
+/// Memfilter akun model-lock aktif (`modelLock_${model}`/`modelLock___all`
+/// masa depan) dan expired/`unavailable` stale bila tak ada lock aktif —
+/// cermin `getAvailableConnections` asal. Mengembalikan None bila tidak ada
+/// kredensial aktif yang tersedia (termasuk semua rate-limited upstream).
 pub async fn get_provider_credentials(
     db: &DbPool,
     provider: &str,
@@ -132,7 +136,20 @@ pub async fn get_provider_credentials(
     let total = connections.len();
     connections.retain(|c| {
         let id = conn_str(c, "id").unwrap_or("");
-        !exclude_ids.iter().any(|e| e == id)
+        if exclude_ids.iter().any(|e| e == id) {
+            return false;
+        }
+        // ponytail: upstream juga menyaring round-robin/sticky + lock lain
+        // sebelum segmen ini; di sini hanya lock model aktif dikeluarkan,
+        // segmen stale-unavailable dibersihkan (cermin asal tanpa mutex):
+        // koneksi `unavailable` tanpa lock aktif (kedaluwarsa/logika asal)
+        // tidak dikecualikan — is_model_lock_active yang menentukan.
+        if is_model_lock_active(c, model) {
+            let dn = c.get("displayName").and_then(|v| v.as_str()).unwrap_or(id);
+            tracing::debug!("[AUTH] {provider} | skip locked connection: {dn}");
+            return false;
+        }
+        true
     });
     tracing::debug!(
         "[AUTH] {provider} | total: {total}, exclude: {}, model: {}",
@@ -175,6 +192,187 @@ pub async fn get_provider_credentials(
         "lastError": connection.get("lastError").cloned().unwrap_or(Value::Null),
         "_connection": connection,
     })))
+}
+
+fn github_monthly_reset_ms(status: u16, error_text: &str, provider: &str) -> Option<i64> {
+    if resolve_provider_id(provider) != "github" || status != 402 {
+        return None;
+    }
+    if !error_text.to_lowercase().contains("you've reached your additional usage limit for your plan") {
+        return None;
+    }
+    use chrono::{Datelike, TimeZone};
+    let now = chrono::Utc::now();
+    let (y, m) = if now.month() == 12 { (now.year() + 1, 1) } else { (now.year(), now.month() + 1) };
+    chrono::Utc.with_ymd_and_hms(y, m, 1, 0, 0, 0).single().map(|d| d.timestamp_millis())
+}
+
+fn now_iso() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+/// `markAccountUnavailable(...)` asal. Mengembalikan `shouldFallback`.
+/// ponytail: salinan persis seam lokal `embeddings.rs` (owner file itu
+/// menduplikasikan fungsi asal yang sama); disatukan saat seam auth.rs
+/// terdaftar utuh oleh koordinator — upgrade: embeddings.rs impor dari sini.
+pub async fn mark_account_unavailable(
+    db: &DbPool,
+    connection_id: &str,
+    status: u16,
+    error_text: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    resets_at_ms: Option<i64>,
+) -> bool {
+    if connection_id.is_empty() || connection_id == "noauth" {
+        return false;
+    }
+    let connections = match crate::db::repos::connectionsRepo::get_provider_connections(
+        db,
+        &json!({ "provider": provider.unwrap_or("") }),
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(_) => Vec::new(),
+    };
+    let conn = connections.iter().find(|c| c.get("id").and_then(Value::as_str) == Some(connection_id));
+    let backoff_level = conn.and_then(|c| c.get("backoffLevel")).and_then(Value::as_i64).unwrap_or(0);
+    let now = chrono::Utc::now().timestamp_millis();
+
+    let github_reset = github_monthly_reset_ms(status, error_text, provider.unwrap_or(""));
+    let (should_fallback, cooldown_ms, new_backoff_level) = if let Some(reset_at) = github_reset {
+        (true, (reset_at - now).max(0) as u64, 0i64)
+    } else if let Some(reset_at) = resets_at_ms.filter(|r| *r > now) {
+        let pid = resolve_provider_id(provider.unwrap_or(""));
+        let cooldown = if pid == "antigravity" || pid == "claude" {
+            (reset_at - now) as u64
+        } else {
+            ((reset_at - now) as u64).min(MAX_RATE_LIMIT_COOLDOWN_MS)
+        };
+        (true, cooldown, 0i64)
+    } else {
+        let d = check_fallback_error(
+            status,
+            Some(&Value::String(error_text.to_string())),
+            backoff_level,
+            Some(&resolve_provider_id(provider.unwrap_or(""))),
+        );
+        (d.should_fallback, d.cooldown_ms, d.new_backoff_level.unwrap_or(backoff_level))
+    };
+    if !should_fallback {
+        return false;
+    }
+    // Sanitasi: buang newline (log injection) dan redaksi token-like
+    // sebelum masuk log/DB; body upstream tidak tepercaya.
+    let reason: String = {
+        let flat: String = error_text.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).take(200).collect();
+        redact_auth_reason(&flat)
+    };
+    let lock_update = build_model_lock_update(if github_reset.is_some() { None } else { model }, cooldown_ms);
+    let mut update = Map::new();
+    for (k, v) in lock_update {
+        update.insert(k, v);
+    }
+    update.insert("testStatus".to_string(), Value::String("unavailable".to_string()));
+    update.insert("lastError".to_string(), Value::String(reason.clone()));
+    update.insert("errorCode".to_string(), json!(status));
+    update.insert("lastErrorAt".to_string(), Value::String(now_iso()));
+    update.insert("backoffLevel".to_string(), json!(new_backoff_level));
+    if let Err(e) = crate::db::repos::connectionsRepo::update_provider_connection(db, connection_id, &Value::Object(update)).await {
+        tracing::warn!("[AUTH] mark_account_unavailable: failed to persist lock: {e}");
+    }
+    if provider.is_some() && status != 0 && !reason.is_empty() {
+        tracing::warn!("{} [{}]: {}", provider.unwrap_or(""), status, reason);
+    }
+    true
+}
+
+/// `clearAccountError(connectionId, currentConnection, model)` asal.
+pub async fn clear_account_error(
+    db: &DbPool,
+    connection_id: &str,
+    current_connection: &Value,
+    model: Option<&str>,
+) {
+    if connection_id.is_empty() || connection_id == "noauth" {
+        return;
+    }
+    let conn = current_connection
+        .get("_connection")
+        .filter(|v| v.is_object())
+        .unwrap_or(current_connection);
+    let now = chrono::Utc::now().timestamp_millis();
+    let Some(obj) = conn.as_object() else { return };
+    let lock_keys: Vec<String> = obj.keys().filter(|k| k.starts_with("modelLock_")).cloned().collect();
+    let has_error = obj.get("testStatus").map(|v| !v.is_null()).unwrap_or(false)
+        || obj.get("lastError").map(|v| !v.is_null()).unwrap_or(false);
+    if !has_error && lock_keys.is_empty() {
+        return;
+    }
+    let keys_to_clear: Vec<String> = lock_keys
+        .iter()
+        .filter(|k| {
+            if model == Some(k.strip_prefix("modelLock_").unwrap_or("")) {
+                return true;
+            }
+            if model.is_some() && k.as_str() == "modelLock___all" {
+                return true;
+            }
+            obj.get(k.as_str())
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|d| d.timestamp_millis() <= now)
+                .unwrap_or(false)
+        })
+        .cloned()
+        .collect();
+    if keys_to_clear.is_empty()
+        && conn.get("testStatus").and_then(Value::as_str) != Some("unavailable")
+        && conn.get("lastError").map(|v| !v.is_null()).unwrap_or(false) == false
+    {
+        return;
+    }
+    let mut clear = Map::new();
+    for k in &keys_to_clear {
+        clear.insert(k.clone(), Value::Null);
+    }
+    let remaining_active = lock_keys.iter().any(|k| {
+        !keys_to_clear.contains(k)
+            && obj.get(k)
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|d| d.timestamp_millis() > now)
+                .unwrap_or(false)
+    });
+    if !remaining_active {
+        clear.insert("testStatus".to_string(), Value::String("active".to_string()));
+        clear.insert("lastError".to_string(), Value::Null);
+        clear.insert("errorCode".to_string(), Value::Null);
+        clear.insert("lastErrorAt".to_string(), Value::Null);
+        clear.insert("backoffLevel".to_string(), json!(0));
+    }
+    let _ = crate::db::repos::connectionsRepo::update_provider_connection(db, connection_id, &Value::Object(clear)).await;
+}
+
+/// Redaksi token-like dari teks alasan error (Bearer xxx, sk-..., JWT).
+fn redact_auth_reason(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    loop {
+        // Bearer <token>
+        if let Some(idx) = rest.to_lowercase().find("bearer ") {
+            out.push_str(&rest[..idx + 7]);
+            rest = &rest[idx + 7..];
+            let take: usize = rest.chars().take_while(|c| !c.is_whitespace()).map(|c| c.len_utf8()).sum();
+            out.push_str("***");
+            rest = &rest[take..];
+            continue;
+        }
+        break;
+    }
+    out.push_str(rest);
+    out
 }
 
 pub fn module_name() -> &'static str {

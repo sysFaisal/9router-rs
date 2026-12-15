@@ -8,13 +8,14 @@
 //! `consume_claude_reset_grant`.
 //!
 //! ponytail (koordinator):
-//! - `resolveQoderCredentials` (`services/qoderModels.rs`) masih stub
-//!   (`module_name` saja, tidak terdaftar di `src/main.rs`). Jalur qoder/qoder-cn
-//!   memperlakukan resolusi sebagai null (fallback `connection.accessToken`)
-//!   persis cabang `.catch(() => null)` asal, lalu memanggil `misc::get_qoder_usage`.
-//! - `getMiniMaxCodeUsage` (`services/minimaxCodeUsage.rs`) masih stub dan
-//!   tidak terdaftar. Handler minimax-code(-global) mengembalikan pesan eksplisit
-//!   "not implemented" sampai modul itu diport (lihat laporan wiring).
+//! - qoder/qoder-cn: `resolve_qoder_credentials` (`services/qoderModels.rs`,
+//!   terdaftar `open_sse_services_qoder_models`) dipanggil persis
+//!   `getQoderUsageFor` asal — `Err`/resolved-tanpa-token jatuh ke fallback
+//!   `.catch(() => null)` -> `connection.accessToken`, tanpa perubahan
+//!   perilaku bila token bukan PAT (resolve mengembalikan credentials apa adanya).
+//! - minimax-code(-global): `get_minimax_code_usage`
+//!   (`open_sse_services_minimax_code_usage`, terdaftar) dipanggil dengan
+//!   connection JSON penuh (lease borrow bila `authType=mcode-lease`).
 //! - Handler yang melempar di asal (github, codex) dibungkus di sini menjadi
 //!   `{message}` berbentuk object JS asal (soft-failure), bukan Err.
 //! - `proxyOptions` dikonversi sekali dari JSON connection-context via
@@ -96,14 +97,31 @@ fn api_key_or_token<'a>(api_key: Option<&'a str>, access_token: Option<&'a str>)
     api_key.filter(|s| !s.is_empty()).or(access_token)
 }
 
-/// `getQoderUsageFor(c)` asal. ponytail: `resolveQoderCredentials` stub ->
-/// resolved selalu null; fallback `accessToken` persis `.catch(() => null)`.
+/// `getQoderUsageFor(c)` asal: resolve kredensial (PAT -> job token),
+/// `Err` -> null persis `.catch(() => null)`; token efektif =
+/// `resolved?.accessToken || c.accessToken` (string non-kosong).
 async fn get_qoder_usage_for(
+    connection: &JsonValue,
     access_token: Option<&str>,
     proxy_options: Option<&ProxyOptions>,
+    proxy_options_json: Option<&JsonValue>,
     provider: &str,
 ) -> JsonValue {
-    get_qoder_usage(access_token, proxy_options, provider).await
+    let resolved = crate::open_sse_services_qoder_models::resolve_qoder_credentials(
+        Some(connection),
+        proxy_options_json,
+        None,
+    )
+    .await
+    .ok()
+    .flatten();
+    let effective = resolved
+        .as_ref()
+        .and_then(|r| r.get("accessToken"))
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty())
+        .or(access_token);
+    get_qoder_usage(effective, proxy_options, provider).await
 }
 
 /// `getUsageForProvider(connection, proxyOptions, options)` asal.
@@ -145,7 +163,7 @@ pub async fn get_usage_for_provider(
         }
         "kiro" => get_kiro_usage(access_token, provider_specific_data, proxy_options.as_ref()).await,
         "qoder" | "qoder-cn" => {
-            get_qoder_usage_for(access_token, proxy_options.as_ref(), provider).await
+            get_qoder_usage_for(connection, access_token, proxy_options.as_ref(), proxy_options_json, provider).await
         }
         "iflow" => get_iflow_usage(access_token).await,
         "ollama" => get_ollama_usage(api_key, provider_specific_data, proxy_options.as_ref()).await,
@@ -156,11 +174,7 @@ pub async fn get_usage_for_provider(
             get_mini_max_usage(api_key, provider, proxy_options.as_ref()).await
         }
         "minimax-code" | "minimax-code-global" => {
-            // ponytail: `getMiniMaxCodeUsage` (services/minimaxCodeUsage.rs)
-            // masih stub tidak terdaftar — jangan panik; laporkan eksplisit.
-            json!({
-                "message": "Usage API not implemented for minimax-code (handler pending port of services/minimaxCodeUsage.js).",
-            })
+            crate::open_sse_services_minimax_code_usage::get_minimax_code_usage(connection).await
         }
         "vercel-ai-gateway" => {
             get_vercel_ai_gateway_usage(api_key, proxy_options.as_ref()).await
@@ -278,9 +292,14 @@ mod tests {
         let conn2 = json!({ "provider": "iflow", "accessToken": "x" });
         let out2 = rt.block_on(async { get_usage_for_provider(&conn2, None, false).await });
         assert_eq!(out2["message"], json!("iFlow connected. Usage tracked per request."));
-        // minimax-code: handler stub dilaporkan eksplisit (bukan panic/404 asing)
+        // minimax-code tanpa token -> handler nyata melaporkan not-implemented
+        // (site/token guard di get_minimax_code_usage), bukan stub lokal.
         let conn3 = json!({ "provider": "minimax-code" });
         let out3 = rt.block_on(async { get_usage_for_provider(&conn3, None, false).await });
-        assert!(out3["message"].as_str().unwrap().contains("not implemented"));
+        assert_eq!(out3["message"], json!("Usage API not implemented for minimax-code"));
+        // qoder tanpa token -> resolve no-op, pesan misc::get_qoder_usage persis.
+        let conn4 = json!({ "provider": "qoder" });
+        let out4 = rt.block_on(async { get_usage_for_provider(&conn4, None, false).await });
+        assert_eq!(out4["message"], json!("Qoder usage unavailable: no access token"));
     }
 }

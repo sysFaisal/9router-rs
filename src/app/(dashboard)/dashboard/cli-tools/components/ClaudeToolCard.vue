@@ -180,10 +180,35 @@ function handleOneMContextToggle(enabled) {
   });
 }
 
-// ponytail: Toggle Filter Naming asal mem-PATCH /api/settings — dibuat state lokal di slice statis.
-function handleCcFilterNamingToggle(event) {
-  ccFilterNaming.value = event.target.checked;
+async function handleCcFilterNamingToggle(event) {
+  const value = event.target.checked;
+  ccFilterNaming.value = value;
+  try {
+    const res = await fetch("/api/settings", {
+      method: "PATCH",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ccFilterNaming: value }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data?.error || `HTTP ${res.status}`);
+    }
+  } catch (e) {
+    message.value = { type: "error", text: e?.message || "Failed to save settings" };
+    ccFilterNaming.value = !value;
+  }
 }
+async function loadCcFilterNaming() {
+  try {
+    const res = await fetch("/api/settings", { credentials: "same-origin" });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      ccFilterNaming.value = !!data.ccFilterNaming;
+    }
+  } catch { /* kosong sampai settings nyata termuat */ }
+}
+onMounted(loadCcFilterNaming);
 
 
 function openModelPicker(alias) {

@@ -6,14 +6,9 @@
 //! open-sse/config/chatgpt.js asal (klien JSON tidak tersedia di tree oauth;
 //! nilai disalin dari berkas asal).
 //!
-//! Cabang yang TIDAK diport: `verifyIdentity` memakai `jose`
-//! createRemoteJWKSet + jwtVerify RS256 — crate JWKS/JWT tidak tersedia di
-//! workspace ini. exchange_token membalas Err eksplisit setelah token
-//! endpoint berhasil bila verifikasi identitas tidak dapat dilakukan;
-//! build_auth_url + issued-client-id guard + map_tokens diport penuh.
-//! ponytail: ganti Err di verify_identity dengan jose-padanan (fetch JWKS +
-//! RS256 verify) bila crate jwt tersedia; sampai saat itu login SIWC gagal
-//! keras daripada menyimpan koneksi tak terverifikasi.
+//! `verifyIdentity` diport penuh: fetch JWKS dari CHATGPT_JWKS_URL lalu
+//! verifikasi RS256 + iss/aud/exp/nonce via `crate::auth::oidc` (fail-closed;
+//! lihat `verify_identity` / `verify_identity_with_jwks`).
 
 #![allow(non_snake_case)]
 
@@ -129,10 +124,38 @@ pub struct VerifiedIdentity {
     pub email: Option<String>,
 }
 
-/// verifyIdentity(idToken, clientId, nonce) — Err eksplisit: JWKS RS256
-/// verifikasi (jose) tidak tersedia di workspace (lihat doc module).
-pub fn verify_identity(_id_token: &str, _client_id: &str, _nonce: &str) -> Result<VerifiedIdentity> {
-    anyhow::bail!("ChatGPT SIWC identity verification (JWKS RS256) belum terport: crate JWT/JWKS tidak tersedia di workspace")
+/// Pure verify core (offline-testable): RS256 signature + iss/aud/exp/nbf via
+/// OIDC helper against an already-fetched JWKS. Fail-closed. Audience is the
+/// issued `oaiapp_…` client id (upstream SIWC `jwtVerify` config).
+pub fn verify_identity_with_jwks(id_token: &str, client_id: &str, nonce: &str, jwks: &serde_json::Value) -> Result<VerifiedIdentity> {
+    let claims = crate::auth::oidc::verify_oidc_id_token_with_jwks(
+        id_token, CHATGPT_ISSUER, client_id, jwks, nonce,
+    ).map_err(|e| anyhow::anyhow!("ChatGPT SIWC identity verification failed: {e}"))?;
+    let subject = claims.get("sub").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    if subject.is_empty() {
+        anyhow::bail!("ChatGPT SIWC identity verification failed: missing sub claim");
+    }
+    Ok(VerifiedIdentity {
+        subject,
+        email: claims.get("email").and_then(|v| v.as_str()).map(|s| s.to_string()).filter(|s| !s.is_empty()),
+    })
+}
+
+/// verifyIdentity(idToken, clientId, nonce) — fetch JWKS from
+/// CHATGPT_JWKS_URL (upstream `createRemoteJWKSet` + `jwtVerify` RS256) and
+/// verify signature + iss/aud/exp/nonce. Fail-closed on any mismatch.
+pub async fn verify_identity(id_token: &str, client_id: &str, nonce: &str) -> Result<VerifiedIdentity> {
+    let jwks: serde_json::Value = reqwest::Client::new()
+        .get(CHATGPT_JWKS_URL)
+        .send()
+        .await
+        .map_err(|e| anyhow!("ChatGPT JWKS fetch failed: {e}"))?
+        .error_for_status()
+        .map_err(|e| anyhow!("ChatGPT JWKS fetch failed: {e}"))?
+        .json()
+        .await
+        .map_err(|e| anyhow!("ChatGPT JWKS parse failed: {e}"))?;
+    verify_identity_with_jwks(id_token, client_id, nonce, &jwks)
 }
 
 /// Klaim ID token yang belum terverifikasi-semantik (hanya decode untuk
@@ -149,7 +172,7 @@ pub fn decode_unverified_claims(id_token: &str) -> serde_json::Value {
 
 /// exchangeToken(config, code, redirectUri, codeVerifier, state, meta)
 /// Urutan asal dipertahankan: verifikasi issued id → POST token → pastikan
-/// access_token → verifyIdentity (di sini Err eksplisit, lihat doc module).
+/// access_token → verifyIdentity (JWKS RS256, fail-closed).
 pub async fn exchange_token(
     cfg: &OAuthConfig,
     code: &str,
@@ -180,7 +203,7 @@ pub async fn exchange_token(
     if s_field(&tokens, "access_token").is_empty() {
         anyhow::bail!("ChatGPT sign-in returned no access token");
     }
-    let verified = verify_identity(&s_field(&tokens, "id_token"), &client_id, meta_nonce)?;
+    let verified = verify_identity(&s_field(&tokens, "id_token"), &client_id, meta_nonce).await?;
     let mut out = tokens.clone();
     if let Some(o) = out.as_object_mut() {
         o.insert("_clientId".into(), serde_json::json!(client_id));
@@ -240,6 +263,21 @@ mod tests {
         let p2 = prepare_config("");
         let url2 = build_auth_url(&p2, "http://localhost:1456/auth/callback", "st", "ch");
         assert!(url2.contains("agent_name_hint=ChatGPT"), "{url2}");
+    }
+
+    #[test]
+    fn verify_identity_with_jwks_offline_vector() {
+        // Same fixed RS256 vector as oidc tests, but ChatGPT issuer/audience.
+        // (Vector was signed for idp.example.com, so iss must reject here.)
+        let jwks = serde_json::json!({ "keys": [{
+            "kty": "RSA", "kid": "test-1",
+            "n": "wFiGg3_GqcQXiSnpvAAfvUnVYNVmsnh-kUKBww7MUNwoTzbuAPym68KnEOYQtknCCvI-Xnbf7SB6HB_B6BTh73msAg0HS0HMnOTk2p-PgjoWYNYsx1bOCGbI045TexgW6fl40RJxKlIZlV6WWfj3h9CDNRvHRGPHQK2ovVnNyvH3LAI7ko0TvWH49UrRwntNiCqOj7yC7GpD9MXKXghndYOba4r-laBbQg46gq5C0Otw9eH0Chg1QPoQDa5Vx0W3RkeL-Jw_9BwDC-Hdd10FblmJcOJ37Vj3FI3cykhfINq5NSA57_lvSwtBtCoDgW_vk3j2EcFpEv6nMRptIcaCUw",
+            "e": "AQAB",
+        }]});
+        let token = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsImtpZCI6InRlc3QtMSJ9.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlLmNvbSIsImF1ZCI6ImNsaWVudDEyMyIsInN1YiI6InVzZXItMSIsImVtYWlsIjoiYUBleGFtcGxlLmNvbSIsImV4cCI6NDEwMjQ0NDgwMCwiaWF0IjoxNzk3MzQzOTk3LCJub25jZSI6Im5vbmNlLWFiYyJ9.ixGQCY4fZ31MQG8kcc6pZrLBTdg61ToswA0lLBbU8WXt8Owr_g9bzGE5k2NL0Q2OCdagDMOLKr7TUQ3zsJD1PYiwxO80yIXZ8cBGYwnik0gVbdNvy4ub0tbsdeyuyDWlodyd-SQQ2RHa8rlSiWJ9p9FRuZ0lQbF3IIeHex1KXgbTZYv_uBcLBuUGTNrXBEek83Nbpxz7K4lj4xasoKSYTzKgjR7lKXhhhaxF09jSa0QelSNXRwCJ5N4mZmDTbB7gaF51KoxgiyIC6PRbxBFOIsHy1LfHWdKuuB0rX0qWWaqYmi6l5ITNz8wylIlUk5u3TfptN4usB5VnRvd8Dr6RQ";
+        // iss is idp.example.com, not auth.openai.com → must fail closed.
+        assert!(verify_identity_with_jwks(token, "client123", "nonce-abc", &jwks).is_err());
+        assert!(verify_identity_with_jwks("garbage", "oaiapp_x", "", &jwks).is_err());
     }
 
     #[test]
