@@ -188,6 +188,18 @@ static OPENAI_TTS_CONFIG: TtsModelConfig = TtsModelConfig {
     all_voices: &VOICES_FULL,
 };
 
+static OPENROUTER_TTS_CONFIG: TtsModelConfig = TtsModelConfig {
+    models: &[
+        TtsModel { id: "openai/gpt-4o-mini-tts", name: "GPT-4o Mini TTS", type_: "tts" },
+        TtsModel { id: "openai/tts-1-hd", name: "TTS-1 HD", type_: "tts" },
+        TtsModel { id: "openai/tts-1", name: "TTS-1", type_: "tts" },
+    ],
+    // JS voices per-model: gpt-4o-mini-tts=VOICES_FULL, tts-1*=VOICES_STANDARD;
+    // slice tunggal port ini memakai FULL (allVoices) — first_voice sama.
+    voices: &VOICES_FULL,
+    all_voices: &VOICES_FULL,
+};
+
 static GEMINI_TTS_CONFIG: TtsModelConfig = TtsModelConfig {
     models: &[
         TtsModel { id: "gemini-3.1-flash-tts-preview", name: "Gemini 3.1 Flash TTS", type_: "tts" },
@@ -230,6 +242,7 @@ static PHONON_TTS_CONFIG: TtsModelConfig = TtsModelConfig {
 pub const TTS_MODELS_CONFIG: TtsModelsConfig = TtsModelsConfig {
     entries: &[
         ("openai", OPENAI_TTS_CONFIG),
+        ("openrouter", OPENROUTER_TTS_CONFIG),
         ("gemini", GEMINI_TTS_CONFIG),
         ("xiaomi-mimo", XIAOMI_MIMO_TTS_CONFIG),
         ("ollama-local", PHONON_TTS_CONFIG),
