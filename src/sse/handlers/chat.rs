@@ -304,6 +304,13 @@ pub async fn handle_single_model_chat(
                 raw_headers.cloned().unwrap_or_else(|| Value::Object(Default::default())),
             );
         }
+        // ponytail: pending/usage tracking — jalur chat utama sebelumnya tidak
+        // pernah mencatat usage (saveUsageStats hanya terpanggil dari
+        // streamingHandler yang tidak terhubung), sehingga Usage selalu
+        // statis. Sekarang pending ditandai sebelum dispatch dan usage
+        // disimpan sesudah response sukses, persis chatCore.js asal.
+        // Upgrade path: requestDetail (tab Details) bila jalur itu diprioritaskan.
+        crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, true, false);
         let result = handle_chat_core(
             &executor,
             &provider,
@@ -317,8 +324,29 @@ pub async fn handle_single_model_chat(
 
         match result {
             Ok(resp) => {
+                crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
                 let status = resp.status();
                 if status.is_success() || !is_retryable(status) || conn_id.is_empty() || conn_id == "noauth" {
+                    if status.is_success() {
+                        let db_usage = db.clone();
+                        let provider_c = provider.clone();
+                        let model_c = model.clone();
+                        let conn_c = conn_id.clone();
+                        let endpoint_c = endpoint.to_string();
+                        return record_response_usage(resp, move |usage| async move {
+                            save_usage_stats_entry(
+                                &db_usage,
+                                &provider_c,
+                                &model_c,
+                                usage.as_ref(),
+                                Some(&conn_c),
+                                None,
+                                Some(&endpoint_c),
+                            )
+                            .await;
+                        })
+                        .await;
+                    }
                     return resp;
                 }
                 tracing::warn!(
@@ -330,6 +358,7 @@ pub async fn handle_single_model_chat(
                 last_response = Some(resp);
             }
             Err(e) => {
+                crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, true);
                 tracing::error!("[CHAT] handleChatCore failed for {provider}/{model}: {e}");
                 return error_response(StatusCode::BAD_GATEWAY, &format!("{e}"));
             }
@@ -339,4 +368,161 @@ pub async fn handle_single_model_chat(
 
 pub fn module_name() -> &'static str {
     "src/sse/handlers/chat.js"
+}
+
+/// `extractUsageFromResponse` lokal — mirror port di
+/// open-sse/handlers/chatCore/requestDetail.rs, tetapi modul itu tidak
+/// terdaftar di tree main.rs (chatCore lama tidak memakai file-file
+/// chatCore/*.rs itu), jadi jalur hidup ini memakai salinan lokal.
+/// ponytail: lompatkan ke modul requestDetail bila chatCore lama diganti.
+fn extract_usage_from_response(response_body: Option<&Value>) -> Option<Value> {
+    let response_body = response_body?;
+    if !response_body.is_object() { return None; }
+    let usage = response_body.get("usage")?;
+    if usage.is_null() { return None; }
+    let get = |k: &str| usage.get(k).cloned().filter(|v| !v.is_null());
+    let mut m = serde_json::Map::new();
+    if let Some(inp) = get("input_tokens") {
+        let cached = get("cached_tokens")
+            .or_else(|| usage.get("input_tokens_details").and_then(|d| d.get("cached_tokens")).cloned().filter(|v| !v.is_null()));
+        m.insert("prompt_tokens".into(), inp);
+        m.insert("completion_tokens".into(), get("output_tokens").unwrap_or(Value::Null));
+        m.insert("cached_tokens".into(), cached.unwrap_or(Value::Null));
+        m.insert("cache_creation_input_tokens".into(), get("cache_creation_input_tokens").unwrap_or(Value::Null));
+        return Some(Value::Object(m));
+    }
+    if usage.get("prompt_tokens").is_some_and(|v| !v.is_null()) {
+        m.insert("prompt_tokens".into(), get("prompt_tokens").unwrap_or(Value::Null));
+        m.insert("completion_tokens".into(), get("completion_tokens").unwrap_or(Value::Null));
+        m.insert("cached_tokens".into(), get("cached_tokens").unwrap_or(Value::Null));
+        m.insert("cache_creation_input_tokens".into(), get("cache_creation_input_tokens").unwrap_or(Value::Null));
+        return Some(Value::Object(m));
+    }
+    if let Some(md) = usage.get("usageMetadata") {
+        let md_get = |k: &str| md.get(k).cloned().filter(|v| !v.is_null());
+        m.insert("prompt_tokens".into(), md_get("promptTokenCount").unwrap_or(Value::Null));
+        m.insert("completion_tokens".into(), md_get("candidatesTokenCount").unwrap_or(Value::Null));
+        m.insert("cached_tokens".into(), md_get("cachedContentTokenCount").unwrap_or(Value::Null));
+        m.insert("thoughts_tokens".into(), md_get("thoughtsTokenCount").unwrap_or(Value::Null));
+        return Some(Value::Object(m));
+    }
+    if usage.get("prompt_eval_count").is_some() || usage.get("eval_count").is_some() {
+        m.insert("prompt_tokens".into(), get("prompt_eval_count").unwrap_or(Value::Null));
+        m.insert("completion_tokens".into(), get("eval_count").unwrap_or(Value::Null));
+        m.insert("total_tokens".into(), get("total_tokens").unwrap_or(Value::Null));
+        return Some(Value::Object(m));
+    }
+    Some(usage.clone())
+}
+
+/// `saveUsageStats` lokal — mirror port requestDetail.rs (lihat catatan di
+/// atas) yang memanggil `usageRepo::save_request_usage`, yang di ujungnya
+/// emit "update" ke stats emitter (sumber SSE /api/usage/stream).
+async fn save_usage_stats_entry(
+    db: &DbPool,
+    provider: &str,
+    model: &str,
+    tokens: Option<&Value>,
+    connection_id: Option<&str>,
+    api_key: Option<&str>,
+    endpoint: Option<&str>,
+) {
+    let Some(tokens) = tokens else { return };
+    if !tokens.is_object() { return; }
+    let tok = |keys: &[&str]| -> i64 {
+        keys.iter().find_map(|k| tokens.get(*k)).and_then(Value::as_i64).unwrap_or(0)
+    };
+    if tok(&["input_tokens", "prompt_tokens"]) == 0 && tok(&["output_tokens", "completion_tokens"]) == 0 { return; }
+    let normalized = json!({
+        "prompt_tokens": tok(&["prompt_tokens", "input_tokens"]),
+        "completion_tokens": tok(&["completion_tokens", "output_tokens"]),
+        "cached_tokens": tok(&["cached_tokens", "cache_read_input_tokens"]),
+        "cache_creation_input_tokens": tok(&["cache_creation_input_tokens", "cache_creation_tokens"]),
+    });
+    let entry = json!({
+        "provider": provider,
+        "model": model,
+        "tokens": normalized,
+        "timestamp": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        "connectionId": connection_id,
+        "apiKey": api_key,
+        "endpoint": endpoint,
+    });
+    let _ = crate::db::repos::usageRepo::save_request_usage(db, &entry, &json!({})).await;
+}
+
+/// Ambil usage dari `data:` terakhir stream yang berisi objek `usage`
+/// (chunk penutup OpenAI SSE), lalu tulis via `on_usage` — saveUsageStats
+/// adalah fire-and-forget di JS asal, hazardous bila sinkron menahan stream.
+fn extract_stream_usage(text: &str) -> Option<Value> {
+    let mut found: Option<Value> = None;
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("data:") else { continue };
+        let payload = rest.trim();
+        if payload.is_empty() || payload == "[DONE]" { continue; }
+        if let Ok(chunk) = serde_json::from_str::<Value>(payload) {
+            if chunk.get("usage").is_some_and(|u| !u.is_null()) {
+                if let Some(u) = extract_usage_from_response(Some(&chunk)) {
+                    found = Some(u);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// Setelah response sukses: JSON dibaca penuh lalu usage-nya disimpan;
+/// SSE ("text/event-stream") dibungkus stream tap yang menyimpan usage
+/// saat stream selesai, tanpa mengubah bytes yang diteruskan ke klien.
+async fn record_response_usage<F, Fut>(resp: Response, on_usage: F) -> Response
+where
+    F: FnOnce(Option<Value>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let (parts, body) = resp.into_parts();
+    let content_type = parts
+        .headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if content_type.contains("text/event-stream") {
+        let buf: Vec<u8> = Vec::new();
+        let stream = axum::body::Body::into_data_stream(body);
+        let tapped = futures_util::stream::unfold((stream, buf, Some(on_usage)), |(mut s, mut buf, cb)| async move {
+            const TAP_CAP: usize = 1 << 20;
+            match futures_util::StreamExt::next(&mut s).await {
+                Some(Ok(chunk)) => {
+                    if buf.len() < TAP_CAP {
+                        let room = TAP_CAP - buf.len();
+                        buf.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    }
+                    Some((Ok::<_, axum::Error>(chunk), (s, buf, cb)))
+                }
+                other => {
+                    if let Some(cb) = cb {
+                        let usage = extract_stream_usage(&String::from_utf8_lossy(&buf));
+                        cb(usage).await;
+                    }
+                    match other {
+                        Some(Err(e)) => Some((Err::<_, axum::Error>(e), (s, buf, None))),
+                        _ => None,
+                    }
+                }
+            }
+        });
+        return Response::from_parts(parts, axum::body::Body::from_stream(tapped));
+    }
+    let status = parts.status;
+    let bytes = match axum::body::to_bytes(body, usize::MAX).await {
+        Ok(b) => b,
+        Err(_) => return Response::from_parts(parts, axum::body::Body::empty()),
+    };
+    if status.is_success() {
+        if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+            let usage = extract_usage_from_response(Some(&v));
+            on_usage(usage).await;
+        }
+    }
+    Response::from_parts(parts, axum::body::Body::from(bytes))
 }
