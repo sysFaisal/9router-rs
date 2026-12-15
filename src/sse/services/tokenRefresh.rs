@@ -41,13 +41,13 @@
 //! bawah meneruskan proxy hasil resolve psd ke semua cabang jaringan:
 //! google (gemini-cli/antigravity/gemini), claude/iflow/github/kimi via
 //! generic, codex, xai/grok-cli/gcli, codebuddy(-intl), trae, cline/
-//! clinepass, nous, chatgpt, minimax-code(-global), opencode-go/zen, dan
-//! vertex/vertex-partner (`refresh_vertex_token` di open-sse slice).
+//! clinepass, nous, chatgpt, minimax-code(-global), opencode-go/zen,
+//! vertex/vertex-partner (`refresh_vertex_token` di open-sse slice), dan
+//! google-ai-plan (`refresh_google_ai_plan_token` di googleAiPlanAuth slice).
 //! Pool-only + strict gagal tertutup di `proxy_aware_fetch` (tidak
 //! downgrade ke direct). Pengecualian tanpa jaringan/proxy: `zed` +
-//! `windsurf` (selalu null; windsurf menerima param tapi tidak memakainya),
-//! dan `google-ai-plan` (handler executor di luar cakupan file ini, belum
-//! menerima proxyOptions — tetap direct, lihat laporan). Convenience
+//! `windsurf` (selalu null; windsurf menerima param tapi tidak memakainya).
+//! Convenience
 //! wrapper publik di file ini (`refresh_google_token` dst.) sengaja tetap
 //! tanpa param proxy (pemanggil lama tanpa credentials, mis. testUtils):
 //! mereka memanggil providers dengan `None`; jalur ber-proxy selalu lewat
@@ -429,11 +429,10 @@ pub async fn refresh_token_by_provider(provider: &str, credentials: &Value) -> O
         "nous" => providers::refresh_nous_token(refresh_token, proxy_options.as_ref()).await,
         "chatgpt" => providers::refresh_chatgpt_token(Some(credentials), proxy_options.as_ref()).await,
         // DPoP-bound grant: proof key di psd.dpopJwk; handler menerima credentials penuh.
-        // ponytail: handler executor ini di luar cakupan — belum menerima
-        // proxyOptions, jadi cabang ini tetap direct sampai executornya
-        // ditambah param proxy (upgrade path: tambah param di sana, teruskan
-        // `proxy_options.as_ref()` dari sini).
-        "google-ai-plan" => crate::open_sse_executors::open_sse_services_google_ai_plan_auth::refresh_google_ai_plan_token(credentials).await.ok().flatten(),
+        // ponytail proxy: token endpoint kini proxy-aware via
+        // `proxy_options.as_ref()` (hasil resolve psd di atas, sama seperti
+        // cabang jaringan lain); `None` -> direct di handler.
+        "google-ai-plan" => crate::open_sse_executors::open_sse_services_google_ai_plan_auth::refresh_google_ai_plan_token(credentials, proxy_options.as_ref()).await.ok().flatten(),
         // Service-account JSON di apiKey (handler asal); bentuk hasil {accessToken, expiresAt(ms)}.
         "vertex" | "vertex-partner" => async {
             match str_field(credentials, "apiKey").and_then(crate::open_sse_services_token_refresh::parse_vertex_sa_json) {

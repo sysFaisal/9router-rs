@@ -20,6 +20,13 @@
 //! - `fetch` + `AbortSignal.timeout(30s)` asal dipetakan ke reqwest dengan
 //!   `redirect::Policy::none()` (`redirect: "error"` asal: redirect tidak
 //!   pernah diikuti) dan timeout 30 detik per request.
+//! - ponytail proxy: [`refresh_google_ai_plan_token`] menerima
+//!   `proxy_options: Option<&ProxyOptions>` eksplisit; `Some` -> token
+//!   endpoint lewat `proxy_aware_fetch` (pool-only + strict gagal tertutup di
+//!   sana, timeout 30s dipertahankan via `tokio::time::timeout`), `None` ->
+//!   reqwest direct persis sebelumnya. `exchange_google_ai_plan_code` belum
+//!   membawa credentials/proxy sehingga tetap `None` (upgrade path: tambah
+//!   param proxy di sana bila sign-in perlu proxy koneksi).
 //! - `log` JS (`{warn?, error?}` target `"TOKEN_REFRESH"`) diganti `tracing`
 //!   dengan target yang sama dan teks yang sama.
 //! - `Date.parse(response.headers.get("date"))` memakai
@@ -37,7 +44,9 @@ use std::sync::OnceLock;
 use serde_json::{json, Value as JsonValue};
 
 use super::open_sse_utils_dpop::{is_dpop_private_jwk, random_jti, sha256_base64_url, sign_dpop_proof};
+use crate::open_sse_executors::base::Headers;
 use crate::open_sse_executors::open_sse_services_token_refresh_dedup::dedup_refresh;
+use crate::open_sse_utils_proxy_fetch::{proxy_aware_fetch, ProxyAwareFetchOptions, ProxyOptions};
 
 /// `GOOGLE_AI_PLAN_PROVIDER` asal.
 pub const GOOGLE_AI_PLAN_PROVIDER: &str = "google-ai-plan";
@@ -125,7 +134,8 @@ fn form_encode(value: &str) -> String {
 /// ponytail: `redirect: "error"` asal dipetakan ke
 /// `reqwest::redirect::Policy::none()` — redirect tidak pernah diikuti dan
 /// kegagalan jaringan apa pun mengembalikan Err (asal: throw, pemanggil
-/// menangkap).
+/// menangkap). Jalur proxy (`Some`) lewat `proxy_aware_fetch` yang client
+/// cache-nya mengikuti redirect default; timeout 30s tetap dipertahankan.
 struct PostTokenResult {
     ok: bool,
     status: u16,
@@ -146,7 +156,11 @@ fn parse_http_date_s(header: Option<&str>) -> Option<i64> {
         .map(|dt| dt.timestamp())
 }
 
-async fn post_token(form: &[(String, String)], proof: &str) -> Result<PostTokenResult, String> {
+async fn post_token(
+    form: &[(String, String)],
+    proof: &str,
+    proxy_options: Option<&ProxyOptions>,
+) -> Result<PostTokenResult, String> {
     let cfg = client_config();
     let token_url = cfg
         .token_url
@@ -169,20 +183,52 @@ async fn post_token(form: &[(String, String)], proof: &str) -> Result<PostTokenR
         .map(|(k, v)| format!("{}={}", form_encode(k), form_encode(v)))
         .collect::<Vec<_>>()
         .join("&");
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(std::time::Duration::from_millis(TOKEN_REQUEST_TIMEOUT_MS))
-        .build()
-        .map_err(|e| format!("google-ai-plan token request setup failed: {e}"))?;
-    let response = client
-        .post(&token_url)
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("Accept", "application/json")
-        .header("DPoP", proof)
-        .body(body)
-        .send()
-        .await
-        .map_err(|e| format!("google-ai-plan token request failed: {e}"))?;
+    let response = match proxy_options {
+        Some(po) => {
+            let mut headers = Headers::new();
+            headers.set("Content-Type", "application/x-www-form-urlencoded");
+            headers.set("Accept", "application/json");
+            headers.set("DPoP", proof);
+            let opts = ProxyAwareFetchOptions {
+                method: Some("POST".to_string()),
+                headers,
+                body: Some(body.into_bytes()),
+                ..Default::default()
+            };
+            // ponytail: ProxyAwareFetchOptions tidak membawa timeout_ms;
+            // timeout 30s asal dipertahankan dengan membungkus future-nya.
+            match tokio::time::timeout(
+                std::time::Duration::from_millis(TOKEN_REQUEST_TIMEOUT_MS),
+                proxy_aware_fetch(&token_url, &opts, Some(po)),
+            )
+            .await
+            {
+                Ok(result) => result
+                    .map_err(|e| format!("google-ai-plan token request failed: {e}"))?,
+                Err(_) => {
+                    return Err(format!(
+                        "google-ai-plan token request failed: timeout after {TOKEN_REQUEST_TIMEOUT_MS}ms"
+                    ))
+                }
+            }
+        }
+        None => {
+            let client = reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_millis(TOKEN_REQUEST_TIMEOUT_MS))
+                .build()
+                .map_err(|e| format!("google-ai-plan token request setup failed: {e}"))?;
+            client
+                .post(&token_url)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("Accept", "application/json")
+                .header("DPoP", proof)
+                .body(body)
+                .send()
+                .await
+                .map_err(|e| format!("google-ai-plan token request failed: {e}"))?
+        }
+    };
     let status = response.status().as_u16();
     let date_header = response
         .headers()
@@ -270,7 +316,7 @@ pub async fn exchange_google_ai_plan_code(input: ExchangeCodeInput<'_>) -> Resul
         ("code_verifier".to_string(), input.code_verifier.to_string()),
         ("redirect_uri".to_string(), input.redirect_uri.to_string()),
     ];
-    let result = post_token(&form, &proof).await?;
+    let result = post_token(&form, &proof, None).await?;
     if !result.ok || !is_valid_token_response(result.json.as_ref()) {
         let detail = result
             .error_description
@@ -310,6 +356,7 @@ fn cred_str<'a>(credentials: &'a JsonValue, key: &str) -> Option<&'a str> {
 /// `network error` (tanpa token/key material) lalu `None`.
 pub async fn refresh_google_ai_plan_token(
     credentials: &JsonValue,
+    proxy_options: Option<&ProxyOptions>,
 ) -> Result<Option<JsonValue>, String> {
     let Some(refresh_token) = cred_str(credentials, "refreshToken") else {
         return Ok(None);
@@ -357,7 +404,7 @@ pub async fn refresh_google_ai_plan_token(
                         refresh_token_owned.clone(),
                     ),
                 ];
-                let result = post_token(&form, &proof).await?;
+                let result = post_token(&form, &proof, proxy_options).await?;
                 let next_nonce = result.nonce.clone().or_else(|| nonce.clone());
 
                 if result.ok && is_valid_token_response(result.json.as_ref()) {
