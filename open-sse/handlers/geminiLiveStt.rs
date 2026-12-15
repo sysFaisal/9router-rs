@@ -5,13 +5,17 @@
 //! di sini, envelope/response shaping tetap di `sttCore`.
 //!
 //! Perbedaan yang dipaksa bahasa/deps:
-//! - WebSocket global Node diganti `tokio-tungstenite` (lazily, di belakang
-//!   seam [`GeminiLiveTransport`]): bila crate itu belum terdaftar di
-//!   `Cargo.toml`, [`transcribe_gemini_live`] fail-closed
-//!   `GeminiLiveError(502, "Gemini Live transport needs global WebSocket (Node >= 22)")`
-//!   — pesan yang sama dengan jalur `!WS` asal. Koordinator: tambahkan
-//!   `tokio-tungstenite` ke `Cargo.toml` lalu implementasikan seam-nya dari
-//!   langkah dial-to-completion di [`run_live_session`].
+//! - WebSocket global Node diganti `tokio-tungstenite` (feature
+//!   `rustls-tls-native-roots`; cache lokal menyediakan crate-nya).
+//!   Promise/timer JS menjadi `tokio::time::timeout` + polling flag
+//!   `cancelled` (padanan `signal?.aborted`); pesan error dan status
+//!   persis asal. Jalur tanpa-WebSocket asal (`!WS` Node < 22) tidak
+//!   punya padanan di Rust karena crate selalu hadir — kegagalan dial
+//!   memetakan ke `GeminiLiveError(502, "...websocket connection failed")`
+//!   persis cabang `onError`/`catch` asal.
+//! - Proxy untuk websocket: JS undici memakai proxy global process;
+//!   di Rust dial langsung (proxy HTTP CONNECT untuk wss belum ada di
+//!   jalur ini) — dicatat sebagai ponytail di `run_live_session`.
 //! - `AbortSignal` JS diganti flag `Arc<AtomicBool>` (bentuk `cancelled`);
 //!   helper di folder ini ([`SIGHUP`]) tidak dipakai — pemanggil sttCore
 //!   meneruskan flag dari request-nya.
@@ -119,14 +123,15 @@ pub fn first_number_field(fields: &[(String, String)], key: &str, fallback: u64)
     }
 }
 
-/// Seam transportasi WebSocket Live. Implementasi tungstenite penuh
-/// ditambahkan koordinator bersama crate-nya; sampai saat itu transpor
-/// default fail-closed dengan pesan `!WS` asal (lihat header modul).
+/// Seam transportasi WebSocket Live (marker ketersediaan untuk
+/// pemanggil/tests; transport nyata di `run_live_session` via
+/// `tokio-tungstenite`).
 pub trait GeminiLiveTransport: Send + Sync {
     fn available(&self) -> bool;
 }
 
-/// Transpor default: tidak tersedia (crate websocket belum terdaftar).
+/// Transpor default jalur-tanpa-crate (dipertahankan untuk pemanggil
+/// lama; `run_live_session` memakai tungstenite langsung).
 #[derive(Debug, Default)]
 pub struct NoWebSocketTransport;
 
@@ -208,30 +213,237 @@ pub async fn transcribe_gemini_live(
 
 /// Langkah socket sesi Live (asal: Promise + bindSocket + timer).
 ///
-/// ponytail: crate `tokio-tungstenite` belum terdaftar di `Cargo.toml`
-/// (aturan bersama: jangan tambah crate sendiri), jadi seam ini
-/// fail-closed dengan pesan jalur-tanpa-WebSocket asal. Upgrade path:
-/// daftarkan `tokio-tungstenite` (cache lokal tersedia) lalu implementasikan
-/// dial (`wss://...BidiGenerateContent?key=`), setup frame, streaming PCM
-/// per [`CHUNK_BYTES`], dan pemetaan frame `setupComplete`/
-/// `inputTranscription`/`turnComplete` persis asal di sini.
+/// Urutan persis asal: dial → kirim setup → tunggu `setupComplete`
+/// (deadline `setup_timeout`) → stream PCM per [`CHUNK_BYTES`] →
+/// `audioStreamEnd` → kumpulkan `inputTranscription` sampai
+/// `turnComplete` (deadline `turn_timeout` sejak setupComplete).
+/// Pembatalan (`cancelled`) dipoll tiap frame masuk dan tiap 100ms
+/// polling tunggu, memetakan ke error 504 asal.
+///
+/// ponytail: dial langsung tanpa proxy — jalur proxyFetch HTTP tidak
+/// punya permukaan websocket; bila koneksi wajib lewat proxy
+/// outbound, tambahkan HTTP CONNECT di sini. Token hanya masuk URL
+/// `?key=` persis asal dan tidak pernah di-log.
 pub async fn run_live_session(
     params: &GeminiLiveParams,
-    _buf: &[u8],
-    _system_text: &str,
-    _transcription_only: bool,
-    _setup_timeout: Duration,
-    _turn_timeout: Duration,
+    buf: &[u8],
+    system_text: &str,
+    transcription_only: bool,
+    setup_timeout: Duration,
+    turn_timeout: Duration,
 ) -> Result<GeminiLiveResult, GeminiLiveError> {
-    let _ = params;
-    let transport = NoWebSocketTransport;
-    if !transport.available() {
-        return Err(GeminiLiveError::new(
-            "Gemini Live transport needs global WebSocket (Node >= 22)",
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+
+    // rustls proses butuh CryptoProvider eksplisit bila fitur crate
+    // hanya menyediakan ring (pola sama dengan jalur TLS lain di repo).
+    // install_default idempoten: panggilan kedua gagal senyap.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    type LiveErr = GeminiLiveError;
+    let cancelled = || params.cancelled.load(Ordering::SeqCst);
+
+    if cancelled() {
+        return Err(LiveErr::new("Transcription cancelled", 504));
+    }
+
+    let url = to_live_ws_url(&params.base_url, &params.token);
+    // Dial (asal: `new WS(url)` + catch → 502 "websocket connection failed").
+    let (mut ws, _resp) = match tokio_tungstenite::connect_async(url.as_str()).await {
+        Ok(v) => v,
+        Err(_) => {
+            return Err(LiveErr::new(
+                "Gemini Live websocket connection failed",
+                502,
+            ))
+        }
+    };
+
+    // onOpen: kirim setup (asal gagal kirim → 502 "setup could not be sent").
+    let setup = setup_frame(&params.model, transcription_only, system_text);
+    if ws
+        .send(Message::Text(setup.to_string().into()))
+        .await
+        .is_err()
+    {
+        let _ = ws.close(None).await;
+        return Err(LiveErr::new(
+            "Gemini Live setup could not be sent",
             502,
         ));
     }
-    unreachable!("seam tungstenite belum dipasang — lihat komentar ponytail di header modul")
+
+    let mut text = String::new();
+    let mut chunks: Vec<String> = Vec::new();
+    let mut setup_complete = false;
+    // Deadline aktif: setup dulu, lalu turn sesudah setupComplete (arm() asal).
+    let mut deadline = tokio::time::Instant::now() + setup_timeout;
+    let mut deadline_msg = "Gemini Live timed out waiting for setupComplete";
+
+    loop {
+        if cancelled() {
+            let _ = ws.close(None).await;
+            return Err(LiveErr::new("Transcription cancelled", 504));
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let frame_fut = ws.next();
+        let msg = tokio::time::timeout(remaining.min(Duration::from_millis(100)), frame_fut).await;
+        let msg = match msg {
+            Err(_) => {
+                if tokio::time::Instant::now() >= deadline {
+                    let _ = ws.close(None).await;
+                    return Err(LiveErr::new(deadline_msg, 504));
+                }
+                continue;
+            }
+            Ok(None) => {
+                // Socket tertutup tanpa close frame (padanan cabang onClose
+                // code !== 1000; code 1000 hanya dari frame Close eksplisit).
+                let partial_ok = !text.trim().is_empty();
+                if partial_ok {
+                    return Ok(GeminiLiveResult { text, chunks });
+                }
+                return Err(LiveErr::new(
+                    "Gemini Live socket closed before completion",
+                    502,
+                ));
+            }
+            Ok(Some(Err(_))) => {
+                return Err(LiveErr::new(
+                    "Gemini Live websocket connection failed",
+                    502,
+                ));
+            }
+            Ok(Some(Ok(m))) => m,
+        };
+
+        match msg {
+            Message::Text(t) => {
+                let Some(frame) = parse_frame(t.as_str()) else { continue };
+                if let Some(err) = frame.get("error") {
+                    let _ = ws.close(None).await;
+                    let status = err.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                    let message = err
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("unknown");
+                    let shown = if status.is_empty() {
+                        format!("Gemini Live error: {message}")
+                    } else {
+                        format!("Gemini Live error ({status}): {message}")
+                    };
+                    return Err(LiveErr::new(shown, 502));
+                }
+                if frame.get("setupComplete").is_some() && !setup_complete {
+                    setup_complete = true;
+                    deadline = tokio::time::Instant::now() + turn_timeout;
+                    deadline_msg = "Gemini Live transcription timed out";
+                    // streamAudio() asal.
+                    let mut send_failed: Option<&'static str> = None;
+                    for chunk in buf.chunks(CHUNK_BYTES) {
+                        let b64 = crate::open_sse_handlers_tts_providers_base::base64_encode(chunk);
+                        let frame = audio_frame(&b64);
+                        if ws
+                            .send(Message::Text(frame.to_string().into()))
+                            .await
+                            .is_err()
+                        {
+                            send_failed =
+                                Some("Gemini Live socket closed while streaming audio");
+                            break;
+                        }
+                        if cancelled() {
+                            let _ = ws.close(None).await;
+                            return Err(LiveErr::new("Transcription cancelled", 504));
+                        }
+                    }
+                    if send_failed.is_none() {
+                        let end = audio_stream_end_frame();
+                        if ws
+                            .send(Message::Text(end.to_string().into()))
+                            .await
+                            .is_err()
+                        {
+                            send_failed =
+                                Some("Gemini Live socket closed before audio ended");
+                        }
+                    }
+                    if let Some(m) = send_failed {
+                        let _ = ws.close(None).await;
+                        return Err(LiveErr::new(m, 502));
+                    }
+                    continue;
+                }
+                let Some(sc) = frame.get("serverContent") else { continue };
+                if !setup_complete {
+                    continue;
+                }
+                let delta = sc
+                    .get("inputTranscription")
+                    .and_then(|v| v.get("text"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if !delta.trim().is_empty() {
+                    text.push_str(delta);
+                    chunks.push(delta.to_string());
+                }
+                if sc.get("turnComplete").and_then(|v| v.as_bool()) == Some(true) {
+                    let _ = ws.close(None).await;
+                    return Ok(GeminiLiveResult { text, chunks });
+                }
+            }
+            Message::Binary(b) => {
+                // parseFrame asal: String(data) lalu JSON.parse — binary
+                // tak ter-parse menghasilkan null (diabaikan). Text frame
+                // adalah jalur Live API; binary diteruskan ke parser sama.
+                let lossy = String::from_utf8_lossy(&b);
+                let Some(frame) = parse_frame(&lossy) else { continue };
+                if frame.get("setupComplete").is_some() && !setup_complete {
+                    // Frame biner setupComplete langka; perlakukan sama
+                    // dengan jalur teks pada iterasi berikut lewat flag —
+                    // kirim audio di sini juga agar sesi tidak menggantung.
+                    setup_complete = true;
+                    deadline = tokio::time::Instant::now() + turn_timeout;
+                    deadline_msg = "Gemini Live transcription timed out";
+                    for chunk in buf.chunks(CHUNK_BYTES) {
+                        let b64 = crate::open_sse_handlers_tts_providers_base::base64_encode(chunk);
+                        let f = audio_frame(&b64);
+                        if ws.send(Message::Text(f.to_string().into())).await.is_err() {
+                            let _ = ws.close(None).await;
+                            return Err(LiveErr::new(
+                                "Gemini Live socket closed while streaming audio",
+                                502,
+                            ));
+                        }
+                    }
+                    let end = audio_stream_end_frame();
+                    if ws.send(Message::Text(end.to_string().into())).await.is_err() {
+                        let _ = ws.close(None).await;
+                        return Err(LiveErr::new(
+                            "Gemini Live socket closed before audio ended",
+                            502,
+                        ));
+                    }
+                }
+            }
+            Message::Close(_) => {
+                // onClose asal: code 1000 + teks → sukses parsial; lain → 502.
+                // tungstenite mengakhiri stream sesudah Close; teks yang
+                // sudah terkumpul dipertahankan persis cabang asal.
+                if !text.trim().is_empty() {
+                    return Ok(GeminiLiveResult { text, chunks });
+                }
+                return Err(LiveErr::new(
+                    "Gemini Live socket closed before completion",
+                    502,
+                ));
+            }
+            Message::Ping(p) => {
+                let _ = ws.send(Message::Pong(p)).await;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Frame setup asal dibangun sebagai JSON (dipakai implementasi tungstenite
@@ -302,20 +514,39 @@ mod tests {
 
     #[tokio::test]
     async fn open_sse_handlers_gemini_live_stt_missing_websocket_fail_closed() {
+        // Kontrak kini: transport tersedia (tokio-tungstenite). Pembatalan
+        // sebelum dial tetap 504 terkendali tanpa panel jaringan.
         let params = GeminiLiveParams {
             base_url: "https://generativelanguage.googleapis.com/v1beta/models".into(),
             model: "gemini-2.5-flash-native-audio-preview-09-17".into(),
             token: "k".into(),
             fields: Vec::new(),
+            cancelled: Arc::new(AtomicBool::new(true)),
+        };
+        let file = SttFile::new(vec![0u8; 1600], "audio.pcm", PCM_MIME);
+        let err = transcribe_gemini_live(&params, &file, PCM_MIME)
+            .await
+            .unwrap_err();
+        assert_eq!(err.status, 504);
+        assert_eq!(err.message, "Transcription cancelled");
+    }
+
+    #[tokio::test]
+    async fn open_sse_handlers_gemini_live_stt_dial_unreachable_fails_502() {
+        // Dial ke host tak-terjangkau memetakan ke 502 terkendali
+        // (cabang catch/onError asal), bukan panic.
+        let params = GeminiLiveParams {
+            base_url: "https://127.0.0.1:1/v1beta/models".into(),
+            model: "gemini-2.5-flash-native-audio-preview-09-17".into(),
+            token: "k".into(),
+            fields: Vec::new(),
             cancelled: Arc::new(AtomicBool::new(false)),
         };
-        // PCM mentah yang valid melewati decode ffmpeg dan sampai ke seam
-        // websocket (fail-closed 502 sampai tokio-tungstenite terdaftar).
         let file = SttFile::new(vec![0u8; 1600], "audio.pcm", PCM_MIME);
         let err = transcribe_gemini_live(&params, &file, PCM_MIME)
             .await
             .unwrap_err();
         assert_eq!(err.status, 502);
-        assert!(err.message.contains("global WebSocket"));
+        assert!(err.message.contains("websocket connection failed"));
     }
 }
