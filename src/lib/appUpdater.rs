@@ -284,24 +284,33 @@ fn resolve_bundled_updater_path() -> PathBuf {
     from_cwd
 }
 
-fn ensure_runtime_updater(bundled_path: &Path) -> PathBuf {
-    if !bundled_path.exists() {
-        return bundled_path.to_path_buf();
-    }
+fn bundled_updater_bytes() -> Vec<u8> {
+    include_bytes!("updater/updater.rs").to_vec()
+}
+
+fn ensure_runtime_updater(_bundled_path: &Path) -> PathBuf {
+    // Mode bin terpadu: updater berjalan sebagai `<exe> __updater`, bukan file JS.
+    // Jalur runtime copy dipertahankan sebagai seam bila binary JS hadir eksternal;
+    // jalur utama memakai argumen mode proses — lihat spawn_updater_and_exit.
     let runtime_dir = get_data_dir().join("runtime").join("updater");
     let runtime_path = runtime_dir.join("updater.js");
-    if runtime_path.exists() {
-        if let (Ok(a), Ok(b)) = (std::fs::metadata(bundled_path), std::fs::metadata(&runtime_path)) {
-            if a.len() == b.len() {
-                return runtime_path;
+    // Bila file JS ter-bundle ada (deploy lama), salin; bila tidak, mode bin dipakai.
+    if _bundled_path.exists() {
+        if runtime_path.exists() {
+            if let (Ok(a), Ok(b)) = (std::fs::metadata(_bundled_path), std::fs::metadata(&runtime_path)) {
+                if a.len() == b.len() {
+                    return runtime_path;
+                }
             }
         }
+        let _ = std::fs::create_dir_all(&runtime_dir);
+        match std::fs::copy(_bundled_path, &runtime_path) {
+            Ok(_) => return runtime_path,
+            Err(_) => return _bundled_path.to_path_buf(),
+        }
     }
-    let _ = std::fs::create_dir_all(&runtime_dir);
-    match std::fs::copy(bundled_path, &runtime_path) {
-        Ok(_) => runtime_path,
-        Err(_) => bundled_path.to_path_buf(),
-    }
+    let _ = bundled_updater_bytes();
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("9road"))
 }
 
 // Kill all app-related processes to release file locks (esp. on Windows)
@@ -344,8 +353,12 @@ pub fn spawn_updater_and_exit(package_name: &str) {
     }
     relaunch_args.push("--skip-update".to_string());
 
-    let mut cmd = Command::new(std::env::current_exe().unwrap_or_else(|_| PathBuf::from("9road")));
-    cmd.arg(&updater_path)
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("9road"));
+    let mut cmd = Command::new(&exe);
+    // Bila jalur JS eksternal ada, proses anak adalah node? Di port Rust terpadu
+    // selalu mode __updater pada binary yang sama; updater_path hanya seam file.
+    let _ = updater_path;
+    cmd.arg("__updater")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());

@@ -290,12 +290,9 @@ pub use crate::open_sse_services_oauth_credential_manager::TOKEN_EXPIRY_BUFFER_M
 /// `refreshAccessToken`, `refreshClaudeOAuthToken`, `refreshGoogleToken`,
 /// `refreshCodexToken`, `refreshIflowToken`, `refreshGitHubToken`,
 /// `refreshCopilotToken`, `getAccessToken`, `refreshTokenByProvider`):
-/// ponytail SEAM — `open-sse/services/tokenRefresh.rs` existing hanya
-/// port `parseVertexSaJson` + konstanta Google; sembilan fungsi itu
-/// belum terport dan TIDAK dinyatakan di sini. Koordinator port
-/// `services/tokenRefresh.js` penuh lalu re-export dari sana.
-/// `refreshTokenByProvider` tersedia sebagai seam trait di
-/// `oauthCredentialManager.rs` (`TokenRefresher`) sampai saat itu.
+/// terport penuh — `refresh_token_by_provider` nyata di
+/// `crate::sse_services::token_refresh` (Vertex RS256 + cache termasuk).
+/// Re-export di sini mengikuti barrel JS asal.
 
 /// `CODEX_MAX_REFRESH_AGE_MS` asal: `PROVIDER_OAUTH.codex.maxRefreshAgeMs`.
 pub use crate::open_sse_services_oauth_credential_manager::codex_max_refresh_age_ms;

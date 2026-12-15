@@ -5,8 +5,8 @@
 //! Seam DB: `&DbPool` ditambahkan ke signature (pola repo).
 //!
 //! ponytail: `refreshAndUpdateCredentials` (route `api/usage/[connectionId]`)
-//! belum terport — diganti `check_and_refresh_token` lokal sebelum probe.
-//! `resolveConnectionProxyConfig` belum terport — `build_proxy_options`
+//! Token segar via `check_and_refresh_token` lokal sebelum probe.
+//! Proxy: `resolveConnectionProxyConfig` nyata — `build_proxy_options` lokal
 //! membaca field legacy `providerSpecificData` apa adanya.
 
 #![allow(dead_code)]
@@ -68,7 +68,8 @@ fn build_proxy_options(config: &Value) -> ProxyOptions {
 async fn probe_connection(db: &DbPool, conn: &Value) -> bool {
     let mut connection = conn.clone();
     let psd = connection.get("providerSpecificData").cloned().unwrap_or(json!({}));
-    let proxy_options = build_proxy_options(&psd);
+    let effective = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+    let proxy_options = build_proxy_options(&effective);
 
     let refreshed = check_and_refresh_token(db, "codex", &connection, false).await;
     if refreshed.get("accessToken").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false) {
