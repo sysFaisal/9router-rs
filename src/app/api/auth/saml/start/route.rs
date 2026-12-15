@@ -1,7 +1,7 @@
 //! Handler Axum port dari 9router `src/app/api/auth/saml/start/route.js`.
-//! GET /api/auth/saml/start — TODO: AuthnRequest belum terporting
-//! (`crate::auth::saml::build_saml_authorize_url` mengembalikan error),
-//! handler ini meneruskannya ke redirect error seperti path catch JS.
+//! GET /api/auth/saml/start — AuthnRequest nyata
+//! (`crate::auth::saml::build_saml_authorize_url`); error diteruskan ke
+//! redirect error seperti path catch JS.
 //!
 //! Coordinator wiring: daftarkan `get(...)` di `src/proxy.rs`.
 
