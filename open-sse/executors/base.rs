@@ -13,9 +13,9 @@
 //!   belum diport; request dikirim dengan `reqwest::Client` dan gate
 //!   connect-timeout memakai `tokio::time::timeout`. Delay retry memakai
 //!   `tokio::time::sleep`.
-//! - `shouldRefreshCredentials` (`services/oauthCredentialManager.js`) belum
-//!   ada di tree Rust; [`BaseExecutor::needs_refresh`] mengembalikan `false`
-//!   (ponytail: sambungkan saat token-refresh Fase 5 masuk).
+//! - `shouldRefreshCredentials` (`services/oauthCredentialManager.js`)
+//!   sudah ada di tree Rust; [`BaseExecutor::needs_refresh`] mendelegasikan
+//!   ke sana persis `needsRefresh(credentials)` asal.
 //! - Header disimpan sebagai [`Headers`] (vec terurut) agar urutan penyisipan
 //!   mengikuti object JS asal; konversi ke `reqwest::header::HeaderMap`
 //!   terjadi tepat sebelum fetch.
@@ -362,10 +362,14 @@ impl BaseExecutor {
         None
     }
 
-    /// `needsRefresh(credentials)`: `shouldRefreshCredentials` belum diport.
-    /// ponytail: selalu false sampai Fase 5 token-refresh masuk.
-    pub fn needs_refresh(&self, _credentials: &JsonValue) -> bool {
-        false
+    /// `needsRefresh(credentials)` — delegasi ke
+    /// `shouldRefreshCredentials(this.provider, credentials)` asal.
+    pub fn needs_refresh(&self, credentials: &JsonValue) -> bool {
+        crate::open_sse_services_oauth_credential_manager::should_refresh_credentials(
+            &self.provider,
+            Some(credentials),
+            None,
+        )
     }
 
     /// `parseError(response, bodyText)`.
@@ -616,4 +620,19 @@ pub fn strip_one_trailing_slash(s: &str) -> &str {
 
 pub fn module_name() -> &'static str {
     "open-sse/executors/base.js"
+}
+
+#[cfg(test)]
+mod needs_refresh_tests {
+    use super::*;
+
+    #[test]
+    fn needs_refresh_delegates_to_oauth_credential_manager() {
+        let executor = BaseExecutor::new("codex", None);
+        let expired = json!({ "refreshToken": "r", "expiresAt": 1_000 });
+        assert!(executor.needs_refresh(&expired));
+        let now = chrono::Utc::now().timestamp_millis();
+        let fresh = json!({ "refreshToken": "r", "expiresAt": 9_999_999_999_999_i64, "lastRefreshAt": now });
+        assert!(!executor.needs_refresh(&fresh));
+    }
 }
