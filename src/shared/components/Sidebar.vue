@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/Sidebar.js. APP_CONFIG/UPDATER_CONFIG asal dari shared/constants/config.js (version dari package.json asal 0.6.2) — dipertahankan apa adanya. Portal React asal -> Teleport Vue. -->
+<!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (.next-cli-build chunk 5497, komponen Sidebar). Kelas lg-* glass lama diganti kelas asal: bg-vibrancy backdrop-blur-xl, item rounded-lg bg-primary/10. Fetch settings/version/shutdown nyata mengikuti asal. -->
 <script setup>
-import { ref } from "vue";
+import { ref, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import { cn } from "@/shared/utils/cn.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
@@ -79,14 +79,25 @@ function isActive(href) {
   return pathname.startsWith(href);
 }
 
-// ponytail: tidak ada fetch edge di sini; enableTranslator dibaca dari route registry lokal (adapter), updateInfo tetap null sampai sumber update terdaftar.
+onMounted(() => {
+  fetch("/api/settings")
+    .then((res) => res.json())
+    .then((data) => { if (data?.enableTranslator) enableTranslator.value = true; })
+    .catch(() => {});
+  const timer = setTimeout(() => {
+    fetch("/api/version")
+      .then((res) => res.json())
+      .then((data) => { if (data.hasUpdate) updateInfo.value = data; })
+      .catch(() => {});
+  }, 2500);
+  return () => clearTimeout(timer);
+});
 
 function handleUpdate() {
   showUpdateModal.value = false;
   isUpdating.value = true;
 }
 
-// ponytail: handleCopyAndShutdown asal memanggil endpoint shutdown setelah countdown — di slice statis hanya menyalin perintah instalasi lokal secara lokal, lalu berhenti di 0 tanpa memanggil shutdown; keadaan disconnected lokal yang sudah ada ditampilkan setelah countdown selesai.
 async function handleCopyAndShutdown() {
   try { await navigator.clipboard.writeText(INSTALL_CMD); } catch {}
   copy(INSTALL_CMD);
@@ -97,6 +108,7 @@ async function handleCopyAndShutdown() {
     shutdownCountdown.value = remaining;
     if (remaining <= 0) {
       clearInterval(timer);
+      fetch("/api/version/shutdown", { method: "POST" }).catch(() => {});
       isDisconnected.value = true;
     }
   }, 1000);
@@ -107,6 +119,17 @@ function handleCancelUpdate() {
   shutdownCountdown.value = 0;
 }
 
+const itemClass = (href) =>
+  cn(
+    "flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
+    isActive(href) ? "bg-primary/10 text-primary" : "text-text-muted hover:bg-surface-2 hover:text-text-main"
+  );
+const iconClass = (href) =>
+  cn(
+    "material-symbols-outlined text-[18px]",
+    isActive(href) ? "fill-1" : "group-hover:text-primary transition-colors"
+  );
+
 const visibleDebugItems = () =>
   debugItems.filter((item) => item.href !== "/dashboard/translator" || enableTranslator.value);
 const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS.includes(k.id));
@@ -114,16 +137,16 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
 
 <template>
   <div>
-    <aside aria-label="Sidebar" class="flex w-72 flex-col lg-glass-strong lg-pane rounded-[28px] overflow-hidden transition-colors duration-300 h-full">
-      <div class="flex items-center gap-2 px-5 pt-4 pb-1.5">
+    <aside aria-label="Sidebar" class="flex w-72 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-colors duration-300 min-h-full">
+      <div class="flex items-center gap-2 px-6 pt-5 pb-2">
         <div class="w-3 h-3 rounded-full bg-[#FF5F56]" />
         <div class="w-3 h-3 rounded-full bg-[#FFBD2E]" />
         <div class="w-3 h-3 rounded-full bg-[#27C93F]" />
       </div>
 
-      <div class="px-5 py-3 flex flex-col gap-2">
+      <div class="px-6 py-4 flex flex-col gap-2">
         <RouterLink to="/dashboard" class="flex items-center gap-3">
-          <div class="flex items-center justify-center size-9 rounded-[12px] bg-gradient-to-br from-brand-500 to-brand-700 ring-1 ring-black/5 dark:ring-white/10">
+          <div class="flex items-center justify-center size-9 rounded-[10px] bg-gradient-to-br from-brand-500 to-brand-700 shadow-[var(--shadow-warm)]">
             <span class="material-symbols-outlined text-white text-[20px]">hub</span>
           </div>
           <div class="flex flex-col">
@@ -132,61 +155,61 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
           </div>
         </RouterLink>
         <div v-if="updateInfo" class="flex flex-col gap-1.5 rounded p-1 -m-1">
-          <span class="text-xs font-semibold text-green-700 dark:text-amber-500">↑ New version available: v{{ updateInfo.latestVersion }}</span>
+          <span class="text-xs font-semibold text-green-600 dark:text-amber-500">↑ New version available: v{{ updateInfo.latestVersion }}</span>
           <div class="flex items-center gap-2">
-            <button type="button" class="px-2 py-1 rounded bg-green-700 hover:bg-green-800 dark:bg-amber-500 dark:hover:bg-amber-600 dark:text-[#1a1a1a] text-[11px] font-semibold transition-colors cursor-pointer" @click="showUpdateModal = true">Update now</button>
+            <button type="button" class="px-2 py-1 rounded bg-green-600 hover:bg-green-700 dark:bg-amber-500 dark:hover:bg-amber-600 text-white text-[11px] font-semibold transition-colors cursor-pointer" @click="showUpdateModal = true">Update now</button>
             <button type="button" class="flex-1 text-left hover:opacity-80 transition-opacity cursor-pointer min-w-0" title="Copy install command" @click="copy(INSTALL_CMD)">
-              <code class="block text-[10px] text-green-700/80 dark:text-amber-400/70 font-mono truncate">{{ copied ? "✓ copied!" : INSTALL_CMD }}</code>
+              <code class="block text-[10px] text-green-600/80 dark:text-amber-400/70 font-mono truncate">{{ copied ? "✓ copied!" : INSTALL_CMD }}</code>
             </button>
           </div>
         </div>
       </div>
 
-      <nav aria-label="Main navigation" class="flex-1 px-3 py-1 space-y-0.5 overflow-y-auto custom-scrollbar">
+      <nav aria-label="Main navigation" class="flex-1 px-4 py-2 space-y-0.5 overflow-y-auto custom-scrollbar">
         <RouterLink
           v-for="item in navItems"
           :key="item.href"
           :to="item.href"
           :aria-current="isActive(item.href) ? 'page' : undefined"
-          :class="cn('lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group', isActive(item.href) ? 'lg-nav-active text-text-main' : 'text-text-muted hover:text-text-main')"
+          :class="itemClass(item.href)"
           @click="onNavClick"
         >
-          <span :class="cn('material-symbols-outlined text-[12px]', isActive(item.href) ? 'fill-1' : 'group-hover:text-primary transition-colors')">{{ item.icon }}</span>
+          <span :class="iconClass(item.href)">{{ item.icon }}</span>
           <span class="text-[13px] font-medium">{{ item.label }}</span>
         </RouterLink>
 
-        <div class="pt-4 mt-2 space-y-0.5">
-          <p class="px-3 text-[11px] font-semibold text-text-muted uppercase tracking-wider mb-1.5">System</p>
+        <div class="pt-3 mt-2 space-y-0.5">
+          <p class="px-4 text-xs font-semibold text-text-muted/60 uppercase tracking-wider mb-2">System</p>
 
           <button
             type="button"
             :aria-expanded="mediaOpen"
             aria-controls="media-providers-subnav"
-            :class="cn('w-full lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group', route.path.startsWith('/dashboard/media-providers') ? 'lg-nav-active text-text-main' : 'text-text-muted hover:text-text-main')"
+            :class="cn('w-full flex items-center gap-3 px-3 py-1 rounded-lg transition-all group', route.path.startsWith('/dashboard/media-providers') ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
             @click="mediaOpen = !mediaOpen"
           >
-            <span class="material-symbols-outlined text-[12px]">perm_media</span>
+            <span class="material-symbols-outlined text-[18px]">perm_media</span>
             <span class="text-[13px] font-medium flex-1 text-left">Media Providers</span>
-            <span class="material-symbols-outlined text-[10px] transition-transform" :style="{ transform: mediaOpen ? 'rotate(180deg)' : 'rotate(0deg)' }">expand_more</span>
+            <span class="material-symbols-outlined text-[14px] transition-transform" :style="{ transform: mediaOpen ? 'rotate(180deg)' : 'rotate(0deg)' }">expand_more</span>
           </button>
-          <div v-if="mediaOpen" id="media-providers-subnav" class="pl-3">
+          <div v-if="mediaOpen" id="media-providers-subnav" class="pl-4">
             <RouterLink
               v-for="kind in visibleMediaKinds"
               :key="kind.id"
               :to="`/dashboard/media-providers/${kind.id}`"
-              :class="cn('lg-nav-item flex items-center gap-2 px-3.5 py-1 rounded-full transition-all group', route.path.startsWith(`/dashboard/media-providers/${kind.id}`) ? 'lg-nav-active text-text-main' : 'text-text-muted hover:text-text-main')"
+              :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(`/dashboard/media-providers/${kind.id}`) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
-              <span class="material-symbols-outlined text-[11px]">{{ kind.icon }}</span>
-              <span class="text-[13px]">{{ kind.label }}</span>
+              <span class="material-symbols-outlined text-[16px]">{{ kind.icon }}</span>
+              <span class="text-sm">{{ kind.label }}</span>
             </RouterLink>
             <RouterLink
               :to="COMBINED_WEB_ITEM.href"
-              :class="cn('lg-nav-item flex items-center gap-2 px-3.5 py-1 rounded-full transition-all group', route.path.startsWith(COMBINED_WEB_ITEM.href) ? 'lg-nav-active text-text-main' : 'text-text-muted hover:text-text-main')"
+              :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(COMBINED_WEB_ITEM.href) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
-              <span class="material-symbols-outlined text-[11px]">{{ COMBINED_WEB_ITEM.icon }}</span>
-              <span class="text-[13px]">{{ COMBINED_WEB_ITEM.label }}</span>
+              <span class="material-symbols-outlined text-[16px]">{{ COMBINED_WEB_ITEM.icon }}</span>
+              <span class="text-sm">{{ COMBINED_WEB_ITEM.label }}</span>
             </RouterLink>
           </div>
 
@@ -195,10 +218,10 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             :key="item.href"
             :to="item.href"
             :aria-current="isActive(item.href) ? 'page' : undefined"
-            :class="cn('lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group', isActive(item.href) ? 'lg-nav-active text-text-main' : 'text-text-muted hover:text-text-main')"
+            :class="itemClass(item.href)"
             @click="onNavClick"
           >
-            <span :class="cn('material-symbols-outlined text-[12px]', isActive(item.href) ? 'fill-1' : 'group-hover:text-primary transition-colors')">{{ item.icon }}</span>
+            <span :class="iconClass(item.href)">{{ item.icon }}</span>
             <span class="text-[13px] font-medium">{{ item.label }}</span>
           </RouterLink>
 
@@ -207,31 +230,31 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             :key="item.href"
             :to="item.href"
             :aria-current="isActive(item.href) ? 'page' : undefined"
-            :class="cn('lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group', isActive(item.href) ? 'lg-nav-active text-text-main' : 'text-text-muted hover:text-text-main')"
+            :class="itemClass(item.href)"
             @click="onNavClick"
           >
-            <span :class="cn('material-symbols-outlined text-[12px]', isActive(item.href) ? 'fill-1' : 'group-hover:text-primary transition-colors')">{{ item.icon }}</span>
+            <span :class="iconClass(item.href)">{{ item.icon }}</span>
             <span class="text-[13px] font-medium">{{ item.label }}</span>
           </RouterLink>
 
-          <a href="https://9remote.cc" target="_blank" rel="noreferrer" :class="cn('lg-nav-item flex items-center gap-3 px-3 py-1.5 rounded-full transition-all group w-full', 'text-text-muted hover:text-text-main')" @click="onNavClick">
-            <span class="material-symbols-outlined text-[12px] group-hover:text-primary transition-colors">computer</span>
+          <a href="https://9remote.cc" target="_blank" rel="noreferrer" class="flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-text-muted hover:bg-surface-2 hover:text-text-main" @click="onNavClick">
+            <span class="material-symbols-outlined text-[18px] group-hover:text-primary transition-colors">computer</span>
             <span class="text-[13px] font-medium">9Remote</span>
-            <span class="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-[3px] bg-orange-500/15 text-orange-700 dark:text-orange-300">HOT</span>
+            <span class="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-[3px] bg-orange-500/15 text-orange-400">HOT</span>
           </a>
 
-          <a href="https://9english.net/" target="_blank" rel="noreferrer" :class="cn('lg-nav-item flex items-center gap-3 px-3 py-1.5 rounded-full transition-all group w-full', 'text-text-muted hover:text-text-main')" @click="onNavClick">
-            <span class="material-symbols-outlined text-[12px] group-hover:text-primary transition-colors">translate</span>
+          <a href="https://9english.net/" target="_blank" rel="noreferrer" class="flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-text-muted hover:bg-surface-2 hover:text-text-main" @click="onNavClick">
+            <span class="material-symbols-outlined text-[18px] group-hover:text-primary transition-colors">translate</span>
             <span class="text-[13px] font-medium">9English</span>
           </a>
 
           <RouterLink
             to="/dashboard/profile"
             :aria-current="isActive('/dashboard/profile') ? 'page' : undefined"
-            :class="cn('lg-nav-item flex items-center gap-2.5 px-3 py-1 rounded-full transition-all group', isActive('/dashboard/profile') ? 'lg-nav-active text-text-main' : 'text-text-muted hover:text-text-main')"
+            :class="itemClass('/dashboard/profile')"
             @click="onNavClick"
           >
-            <span :class="cn('material-symbols-outlined text-[12px]', isActive('/dashboard/profile') ? 'fill-1' : 'group-hover:text-primary transition-colors')">settings</span>
+            <span :class="iconClass('/dashboard/profile')">settings</span>
             <span class="text-[13px] font-medium">Settings</span>
           </RouterLink>
         </div>
@@ -250,27 +273,27 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
     />
 
     <Teleport to="body">
-      <div v-if="isDisconnected || isUpdating" role="alertdialog" aria-modal="true" aria-label="Server status" class="fixed inset-0 z-[100] flex items-center justify-center lg-scrim p-6">
-        <div v-if="isUpdating" class="w-full max-w-lg rounded-[28px] lg-glass-strong border border-border p-6 text-text-main">
+      <div v-if="isDisconnected || isUpdating" role="alertdialog" aria-modal="true" aria-label="Server status" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6">
+        <div v-if="isUpdating" class="w-full max-w-lg rounded-xl bg-neutral-900/95 border border-white/10 p-6 text-white">
           <div class="flex items-center gap-3 mb-4">
-            <div class="flex items-center justify-center size-11 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400">
+            <div class="flex items-center justify-center size-11 rounded-full bg-amber-500/20 text-amber-400">
               <span aria-hidden="true" class="material-symbols-outlined text-[24px]">content_copy</span>
             </div>
             <div>
               <h2 class="text-lg font-semibold">Update 9Router{{ updateInfo?.latestVersion ? ` to v${updateInfo.latestVersion}` : "" }}</h2>
-              <p class="text-xs text-text-muted">
+              <p class="text-xs text-white/60">
                 {{ isDisconnected ? "Server stopped. Paste the command into a terminal to install." : shutdownCountdown > 0 ? `Command copied. Server will stop in ${shutdownCountdown}s...` : "Click the button below to copy the install command and shutdown." }}
               </p>
             </div>
           </div>
-          <p class="text-sm text-text-main mb-2">Install command:</p>
-          <div class="w-full px-3 py-2 rounded-[12px] lg-inset mb-4">
-            <code class="text-xs font-mono text-amber-700 dark:text-amber-400 break-all">{{ INSTALL_CMD }}</code>
+          <p class="text-sm text-white/80 mb-2">Install command:</p>
+          <div class="w-full px-3 py-2 rounded bg-white/5 mb-4">
+            <code class="text-xs font-mono text-amber-400 break-all">{{ INSTALL_CMD }}</code>
           </div>
-          <ol class="text-xs text-text-muted space-y-1 list-decimal list-inside mb-4">
+          <ol class="text-xs text-white/70 space-y-1 list-decimal list-inside mb-4">
             <li>Click <strong>Copy &amp; Shutdown</strong> below.</li>
             <li>Paste the command into your terminal and press Enter.</li>
-            <li>Run <code class="px-1 rounded bg-surface-2 text-green-700 dark:text-green-400">9router</code> again after install.</li>
+            <li>Run <code class="px-1 rounded bg-white/10 text-green-400">9router</code> again after install.</li>
           </ol>
           <Button v-if="isDisconnected" variant="secondary" full-width @click="globalThis.location.reload()">Reload Page</Button>
           <div v-else class="flex gap-2">
@@ -284,7 +307,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
           <div class="flex items-center justify-center size-16 rounded-full bg-red-500/20 text-red-500 mx-auto mb-4">
             <span aria-hidden="true" class="material-symbols-outlined text-[32px]">power_off</span>
           </div>
-          <h2 class="text-xl font-semibold text-text-main mb-2">Server Disconnected</h2>
+          <h2 class="text-xl font-semibold text-white mb-2">Server Disconnected</h2>
           <p class="text-text-muted mb-6">The proxy server has been stopped.</p>
           <Button variant="secondary" @click="globalThis.location.reload()">Reload Page</Button>
         </div>
