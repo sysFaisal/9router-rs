@@ -52,10 +52,20 @@ fn with_caps(provider: &str, models: &[Value]) -> Vec<Value> {
                 .map(str::to_string);
             let Some(id) = id else { return m.clone() };
             let caps = crate::providers_capabilities::get_capabilities_for_model(Some(provider), &id);
-            // ponytail: thinkingLevels belum terdaftar sebagai modul crate (file ada
-            // di open-sse/providers/thinkingLevels.rs) — thinking_levels di-skip;
-            // upgrade: daftarkan modul lalu isi dari get_thinking_levels.
+            // Asal: thinking_levels hanya bila levels non-kosong.
+            let levels = crate::open_sse_providers_thinking_levels::get_thinking_levels(
+                Some(provider),
+                Some(&id),
+            );
             let mut o = m.as_object().cloned().unwrap_or_default();
+            if let Some(levels) = levels {
+                if !levels.is_empty() {
+                    o.insert(
+                        "thinking_levels".into(),
+                        Value::Array(levels.into_iter().map(Value::String).collect()),
+                    );
+                }
+            }
             if !o.contains_key("contextLength") || o["contextLength"].is_null() {
                 o.insert("contextLength".into(), json!(caps.context_window));
             }
