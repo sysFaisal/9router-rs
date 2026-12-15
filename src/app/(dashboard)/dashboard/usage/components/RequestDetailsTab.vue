@@ -77,8 +77,9 @@ async function fetchProvidersList() {
     const res = await fetch("/api/usage/providers", { credentials: "same-origin" });
     const v = await res.json().catch(() => null);
     if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
-    if (!Array.isArray(v)) throw new Error("Invalid usage providers response");
-    const list = v
+    const rawList = Array.isArray(v) ? v : v && Array.isArray(v.providers) ? v.providers : null;
+    if (!rawList) throw new Error("Invalid usage providers response");
+    const list = rawList
       .map((item) => {
         if (typeof item === "string") return { id: item, name: item };
         if (item && typeof item === "object" && typeof item.id === "string") return { id: item.id, name: typeof item.name === "string" && item.name ? item.name : item.id };
