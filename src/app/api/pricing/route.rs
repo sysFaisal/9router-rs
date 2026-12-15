@@ -1,7 +1,7 @@
 //! Port dari 9router `src/app/api/pricing/route.js` (1:1).
 
 
-//! ponytail: GET_DEFAULTS JS memanggil getDefaultPricing() dari open-sse/providers/pricing.js — katalog PROVIDER_PRICING Rust belum terport (hanya match_pattern). get_defaults di sini fail-closed 501 eksplisit, bukan katalog karangan. GET/PATCH/DELETE memakai pricingRepo dengan base {} persis index.rs Rust saat ini.
+//! ponytail: GET_DEFAULTS JS memanggil getDefaultPricing() dari open-sse/providers/pricing.js — katalog PROVIDER_PRICING Rust belum terport (hanya match_pattern di open-sse/providers/pricing.rs; tidak ada sumber datanya di repo ini). get_defaults di sini fail-closed 501 eksplisit, bukan katalog karangan — harga TIDAK dikarang. Upgrade: port PROVIDER_PRICING dari pricing.js asal lalu hubungkan get_defaults ke sana. GET/PATCH/DELETE memakai pricingRepo dengan base {} persis index.rs Rust saat ini.
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;

@@ -347,6 +347,21 @@ async fn spa_not_built() -> impl IntoResponse {
     (StatusCode::OK, "frontend belum di-build")
 }
 
+/// Catch-all terakhir SEBELUM merge SPA: prefix /api/* tak terdaftar dibalas
+/// JSON 404, bukan HTML index dari fallback ServeDir (yang menyamarkan
+/// endpoint hilang sebagai sukses 200). Path frontend (non-/api, non-/v1)
+/// tetap jatuh ke fallback SPA di router() — tidak diubah di sini.
+/// Route /v1/{*path} nyata (501 gateway) terdaftar lebih dulu, tak tersentuh.
+async fn api_not_found(AxumPath(path): AxumPath<String>) -> impl IntoResponse {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({
+            "error": "not_found",
+            "message": format!("No such API route: /api/{path}"),
+        })),
+    )
+}
+
 // Gateway Fase 3 (855362a). Route asal src/app/api/v1/{chat/completions, messages,
 // responses}/route.js semuanya memanggil handleChat(request); endpoint diteruskan
 // ke chatCore.detect_format. MVP: format non-openai dibalas unsupported_format 400
@@ -445,6 +460,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/connections/{id}", axum::routing::get(connections_api::id::route::get).put(connections_api::id::route::put).delete(connections_api::id::route::delete))
         .with_state(auth_api::DbSettingsStore(state.db.clone()));
 
+    // reset/reset-all memakai DbSettingsStore seperti connections (bukan
+    // AppState seperti route::get/patch/delete di atas).
+    let pricing_reset_routes = Router::new()
+        .route("/api/pricing/reset", axum::routing::post(pricing_api::reset::route::post))
+        .route("/api/pricing/reset-all", axum::routing::post(pricing_api::reset_all::route::post))
+        .with_state(auth_api::DbSettingsStore(state.db.clone()));
+
     Router::new()
         .merge(auth_routes)
         .merge(connections_routes)
@@ -526,6 +548,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/oauth/zed/import", axum::routing::post(oauth_api::zed::import::route::post))
         .route("/api/oauth/{provider}/{action}", axum::routing::get(oauth_api::dynamic_provider::dynamic_action::route::get).post(oauth_api::dynamic_provider::dynamic_action::route::post))
         .route("/api/pricing", axum::routing::get(pricing_api::route::get).patch(pricing_api::route::patch).delete(pricing_api::route::delete))
+        .merge(pricing_reset_routes)
         .route("/api/provider-nodes", axum::routing::get(provider_nodes_api::root::get).post(provider_nodes_api::root::post))
         .route("/api/provider-nodes/validate", axum::routing::post(provider_nodes_api::validate::route::post))
         .route("/api/provider-nodes/{id}", axum::routing::put(provider_nodes_api::id::route::put).delete(provider_nodes_api::id::route::delete))
@@ -620,6 +643,13 @@ pub fn router(state: AppState) -> Router {
             }),
         )
         .route("/v1", any(|| async { not_implemented("gateway", "/v1") }))
+        .route("/api", any(|| async {
+            (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "not_found", "message": "No such API route: /api" })),
+            )
+        }))
+        .route("/api/{*path}", any(api_not_found))
         // ponytail: permissive CORS is for local dev only in this scaffold.
         // Tighten origins before any non-local deployment.
         .layer(CorsLayer::permissive())

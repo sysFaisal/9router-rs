@@ -3,3 +3,15 @@
 
 #[path = "route.rs"]
 pub mod route;
+
+#[path = "reset"]
+pub mod reset {
+    #[path = "route.rs"]
+    pub mod route;
+}
+
+#[path = "reset-all"]
+pub mod reset_all {
+    #[path = "route.rs"]
+    pub mod route;
+}
