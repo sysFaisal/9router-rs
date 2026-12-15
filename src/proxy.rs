@@ -530,6 +530,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/provider-nodes/validate", axum::routing::post(provider_nodes_api::validate::route::post))
         .route("/api/provider-nodes/{id}", axum::routing::put(provider_nodes_api::id::route::put).delete(provider_nodes_api::id::route::delete))
         .route("/api/providers", axum::routing::get(providers_api::route::get).post(providers_api::route::post))
+        .route("/api/providers/catalog", axum::routing::get(providers_api::catalog::route::get))
         .route("/api/providers/client", axum::routing::get(providers_api::client::route::get))
         .route("/api/providers/kilo/free-models", axum::routing::get(providers_api::kilo::free_models::route::get))
         .route("/api/providers/suggested-models", axum::routing::get(providers_api::suggested_models::route::get))
