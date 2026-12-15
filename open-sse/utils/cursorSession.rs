@@ -330,8 +330,8 @@ pub struct RefreshedCursorSession {
 /// `refreshCursorSession({...})` asal.
 ///
 /// `send` adalah padanan `fetchImpl`/`proxyAwareFetch` yang
-/// mengembalikan `(status, body_json)`. Kegagalan DPoP selalu
-/// diteruskan sebagai error (fail-closed dari `dpop.rs`).
+/// mengembalikan `(status, body_json)`. Proof ES256 nyata dari
+/// `dpop.rs`; kegagalan signing diteruskan sebagai error fail-closed.
 pub async fn refresh_cursor_session<F, Fut>(
     refresh_token: Option<&str>,
     dpop_jwk: Option<&Value>,

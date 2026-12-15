@@ -3,14 +3,10 @@
 //! exchange dan refresh membawa DPoP proof yang ditandatangani device key
 //! pengikat grant.
 //!
-//! Batas DPoP (eksplisit, mengikuti `open-sse/utils/dpop.rs`):
-//! - `signDpopProof` fail-closed (tidak ada crate signing ES256): titik yang
-//!   butuh proof di sini ([`exchange_google_ai_plan_code`] dan loop refresh
-//!   [`refresh_google_ai_plan_token`]) gagal dengan error yang jelas dan
-//!   dicatat di header modul ini — bukan signature palsu, bukan retry diam.
-//!   `exchange...` mengembalikan Err(`SIGN_DPOP_PROOF_UNAVAILABLE`);
-//!   `refresh...` mengembalikan `None` setelah me-log error yang sama satu
-//!   kali per percobaan (asal: catch di dalam loop mengembalikan `null`).
+//! DPoP ES256 penuh di `open-sse/utils/dpop.rs` (`sign_dpop_proof`):
+//! [`exchange_google_ai_plan_code`] dan loop refresh
+//! [`refresh_google_ai_plan_token`] menandatangani proof nyata; kegagalan
+//! signing/validasi JWK tetap fail-closed dengan error eksplisit.
 //! - `isDpopPrivateJwk`, `sha256Base64Url`, `randomJti` dip port penuh di
 //!   `dpop.rs`; `dedupRefresh` dip port penuh di
 //!   `open-sse/services/tokenRefresh/dedup.rs`.
@@ -254,9 +250,8 @@ pub struct ExchangeCodeInput<'a> {
 /// pernah di-retry. Kegagalan validasi token -> Err dengan teks asal
 /// `Google sign-in failed ({status} {errorDescription || error || ...})`.
 ///
-/// ponytail Batas DPoP: langkah pertama (tanda tangan proof) selalu gagal
-/// di port ini, jadi fungsi ini selalu Err sebelum jaringan disentuh;
-/// code tidak pernah terkirim tanpa proof valid.
+/// Proof ditandatangani lebih dulu; kegagalan signing JWK mengembalikan
+/// Err sebelum jaringan disentuh.
 pub async fn exchange_google_ai_plan_code(input: ExchangeCodeInput<'_>) -> Result<JsonValue, String> {
     let token_url = client_config()
         .token_url
@@ -309,14 +304,10 @@ fn cred_str<'a>(credentials: &'a JsonValue, key: &str) -> Option<&'a str> {
 /// - `Ok(Some(json!({"error": ...})))` untuk dead-grant / tanpa DPoP key
 ///   (asal: `{error: "invalid_grant"}` / `{error: "unrecoverable_refresh_error"}`).
 /// - `Ok(Some({accessToken, refreshToken, expiresIn, providerSpecificData}))`
-///   pada sukses (asal). Saat ini tidak tercapai karena proof fail-closed;
-///   logika sukses/retry nonce/clock dipertahankan persis untuk saat signing
-///   tersedia.
+///   pada sukses (asal), termasuk retry nonce/clock persis asal.
 ///
-/// ponytail Batas DPoP: `sign_dpop_proof` selalu Err; catch loop asal
-/// mengembalikan `null` setelah me-log. Di sini Err proof ditangkap di
-/// titik yang sama (log `network error` yang memuat pesan proof, tanpa
-/// token/key material) lalu mengembalikan `None`.
+/// Err proof (JWK invalid) ditangkap catch loop asal: di-log sebagai
+/// `network error` (tanpa token/key material) lalu `None`.
 pub async fn refresh_google_ai_plan_token(
     credentials: &JsonValue,
 ) -> Result<Option<JsonValue>, String> {

@@ -19,13 +19,8 @@
 //!   dengan pemanggilan modul util tersebut (satu sumber kebenaran) —
 //!   koordinator: hoist, jangan duplikasi lagi.
 //! - Transport HTTP/2 (`http2PostProto`, `agent.api5.cursor.sh` hanya h2)
-//!   TIDAK diport: `Cargo.toml` tidak menyediakan client h2 (reqwest tanpa
-//!   fitur `http2` eksplisit / hyper h2). `fetch_cursor_catalog` adalah
-//!   fail-closed stub yang mengembalikan `None` dengan komentar penanda;
-//!   `resolve_cursor_models` dengan demikian selalu `null` (fallback statis
-//!   pemanggil) sampai h2 tersedia. ponytail: tambah crate `h2`+tokio-rustls
-//!   di Cargo.toml (koordinator) lalu implementasikan `http2PostProto`
-//!   1:1 (unframed protobuf, timeout 10s, status error bertanda).
+//!   diport di `open-sse/utils/http2Client.rs` (h2 + tokio-rustls ALPN h2,
+//!   unframed protobuf, timeout 10s).
 //! - URL dibaca dari registry `crate::registry["cursor"].oauth`
 //!   (`PROVIDER_OAUTH.cursor` asal): `agentEndpoint` + `modelsEndpoint`.
 
@@ -509,14 +504,38 @@ fn build_cursor_headers(access_token: &str, machine_id: Option<&str>, ghost_mode
     h
 }
 
-/// `fetchCursorCatalog(credentials, signal)` asal — BELUM terport:
-/// transport HTTP/2 tak tersedia (lihat header modul). Selalu `None`
-/// sehingga `resolve_cursor_models` jatuh ke fallback statis pemanggil,
-/// sama seperti kegagalan fetch asal (`return null`).
-pub async fn fetch_cursor_catalog(_credentials: Option<&JsonValue>) -> Option<JsonValue> {
-    // ponytail: butuh client h2 (agent.api5.cursor.sh HTTP/2-only).
-    // Upgrade path: implementasikan http2PostProto 1:1 di sini.
-    None
+/// `fetchCursorCatalog(credentials, signal)` asal: unary POST protobuf
+/// kosong via h2; status != 200 / transport error -> `None` (asal throw
+/// ditangkap `resolveCursorModels` -> `null`).
+pub async fn fetch_cursor_catalog(credentials: Option<&JsonValue>) -> Option<JsonValue> {
+    let access_token = credentials.and_then(|c| c.get("accessToken")).and_then(JsonValue::as_str)?;
+    let machine_id = credentials.and_then(|c| c.get("providerSpecificData")).and_then(|d| d.get("machineId")).and_then(JsonValue::as_str)?;
+    let url = get_cursor_models_url()?;
+    if access_token.is_empty() || machine_id.is_empty() {
+        return None;
+    }
+    let ghost_mode = credentials
+        .and_then(|c| c.get("providerSpecificData"))
+        .and_then(|d| d.get("ghostMode"))
+        .and_then(JsonValue::as_bool)
+        .map(|b| b)
+        .unwrap_or(true);
+    let built = build_cursor_headers(access_token, Some(machine_id), ghost_mode);
+    let mut hdrs: Vec<(String, String)> = built.0.clone();
+    hdrs.retain(|(k, _)| !k.eq_ignore_ascii_case("connect-accept-encoding") && !k.eq_ignore_ascii_case("connect-protocol-version"));
+    for (k, v) in hdrs.iter_mut() {
+        if k.eq_ignore_ascii_case("content-type") {
+            *v = "application/proto".to_string();
+        }
+    }
+    hdrs.push(("accept".into(), "application/proto".into()));
+    let (status, _resp_hdrs, body) = crate::open_sse_utils_http2_client::http2_post_proto(&url, &hdrs, &[], FETCH_TIMEOUT_MS).await.ok()?;
+    if status != 200 {
+        tracing::warn!(target: "CURSOR_MODELS", "Cursor GetUsableModels returned {status}");
+        return None;
+    }
+    let models = parse_cursor_usable_models(&body);
+    Some(merge_cursor_model_flags(&JsonValue::Array(models), &body))
 }
 
 /// `resolveCursorModels(credentials, options)` asal (cache + fail-null).

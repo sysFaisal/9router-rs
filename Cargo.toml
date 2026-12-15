@@ -16,6 +16,7 @@ path = "tests/harness.rs"
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.6", features = ["fs", "cors", "trace", "compression-gzip"] }
+http = "1"
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "tls-rustls"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "socks", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
@@ -39,6 +40,9 @@ yaml_serde = "0.10"
 tokio-rustls = "0.26"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 h2 = { version = "0.4", features = ["stream"] }
+bytes = "1"
+webpki-roots = "0.26"
+flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 rcgen = { version = "0.14", features = ["aws_lc_rs"] }
 x509-cert = "0.2"
 aes-gcm = "0.10"

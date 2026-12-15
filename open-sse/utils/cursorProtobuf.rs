@@ -1119,17 +1119,13 @@ pub fn build_tool_result_request(tool_result: &JsonValue) -> Vec<u8> {
     encode_field(2, WIRE_TYPE::LEN, &FieldValue::Bytes(cv2_result))
 }
 
-/// `wrapConnectRPCFrame(payload, compress = false)` asal.
-///
-/// ponytail: `compress=true` butuh `zlib.gzipSync` — `flate2` tidak ada di
-/// Cargo.toml dan dependency baru dilarang, jadi cabang itu mengembalikan
-/// `Err` eksplisit (lihat doc modul). Jalur `false` identik asal.
+/// `wrapConnectRPCFrame(payload, compress = false)` asal (`zlib.gzipSync`).
 pub fn wrap_connect_rpc_frame(payload: &[u8], compress: bool) -> Result<Vec<u8>, String> {
     let final_payload: Vec<u8>;
     let mut flags: u8 = 0x00;
 
     if compress {
-        final_payload = gzip(payload).ok_or_else(gzip_unavailable)?;
+        final_payload = gzip(payload).ok_or_else(|| "cursorProtobuf: gzip failed".to_string())?;
         flags = 0x01;
     } else {
         final_payload = payload.to_vec();
@@ -1147,21 +1143,23 @@ pub fn wrap_connect_rpc_frame(payload: &[u8], compress: bool) -> Result<Vec<u8>,
     Ok(frame)
 }
 
-fn gzip_unavailable() -> String {
-    "cursorProtobuf: gzip unavailable (no flate2 crate in Cargo.toml)".to_string()
+/// `zlib.gzipSync` asal via `flate2` (rust_backend).
+pub fn gzip(payload: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Write;
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    enc.write_all(payload).ok()?;
+    enc.finish().ok()
 }
 
-/// `zlib.gzipSync` asal — tidak tersedia (lihat doc modul): `None` selalu.
-pub fn gzip(_payload: &[u8]) -> Option<Vec<u8>> {
-    None
-}
-
-/// `zlib.gunzipSync` asal — tidak tersedia (lihat doc modul): `None` selalu.
-/// Pemanggil `cursorSession.rs` meneruskan `?` pada `Option` sehingga
-/// kegagalan gunzip menjadi `null` persis catch asal di
-/// `cursorConnectTrailerError`.
-pub fn gunzip(_payload: &[u8]) -> Option<Vec<u8>> {
-    None
+/// `zlib.gunzipSync` asal via `flate2`. Gagal -> `None` (pemanggil
+/// meneruskan `?` pada `Option` sehingga kegagalan gunzip menjadi `null`
+/// persis catch asal di `cursorConnectTrailerError`).
+pub fn gunzip(payload: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut dec = flate2::read::GzDecoder::new(payload);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).ok()?;
+    Some(out)
 }
 
 /// `generateCursorBody(messages, modelName, tools = [], reasoningEffort = null, forceAgentMode = false)` asal.
@@ -1325,7 +1323,7 @@ pub fn parse_connect_rpc_frame(buffer: &[u8]) -> Option<ConnectRpcFrame> {
             Some(decompressed) => payload = decompressed,
             None => {
                 // asal: catch menelan error dan payload mentah dipertahankan.
-                log("PARSE", &format!("Decompression failed: {}", gzip_unavailable()));
+                log("PARSE", "Decompression failed");
             }
         }
     }
