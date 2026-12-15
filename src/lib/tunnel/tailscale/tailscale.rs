@@ -1090,7 +1090,7 @@ where
  * Start tailscaled.
  * - With sudoPassword: TUN mode (root) → Funnel TLS works
  * - Without: userspace-networking fallback (no sudo, but Funnel TLS unstable)
- * State always lives in ~/.9router/tailscale/ via --statedir.
+ * State always lives in ~/.9road/tailscale/ via --statedir.
  */
 pub async fn start_daemon_with_password(sudo_password: &str) {
     if IS_WINDOWS {

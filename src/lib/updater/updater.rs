@@ -119,7 +119,7 @@ fn get_data_dir() -> PathBuf {
             .unwrap_or_else(|| home_dir().join("AppData").join("Roaming"));
         return base.join("9router");
     }
-    home_dir().join(".9router")
+    home_dir().join(".9road")
 }
 
 fn home_dir() -> PathBuf {

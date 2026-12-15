@@ -51,7 +51,7 @@ fn kill_mitm_by_pid_file() {
             None => PathBuf::new(),
         }
     } else {
-        home_dir().join(".9router")
+        home_dir().join(".9road")
     };
     let mitm_pid_file = mitm_dir.join("mitm").join(".mitm.pid");
     if !mitm_pid_file.exists() {
@@ -260,7 +260,7 @@ fn get_data_dir() -> PathBuf {
         };
         return base.join("9router");
     }
-    home_dir().join(".9router")
+    home_dir().join(".9road")
 }
 
 fn resolve_bundled_updater_path() -> PathBuf {

@@ -843,7 +843,7 @@ fn env_port() -> u16 {
 }
 
 /// Satu-satunya resolver DATA_DIR runtime: delegasi ke `db::paths::data_dir`
-/// (env DATA_DIR else default `~/.9router` sesuai kontrak PLAN.md, dengan
+/// (env DATA_DIR else default `~/.9road` sesuai kontrak PLAN.md, dengan
 /// guard EACCES + Windows-Unix-path seperti `dataDir.js` asal). Ekspansi
 /// leading `~/` dilakukan di sini karena `paths.rs` tidak meng-expand-nya —
 /// pola yang sama dipakai `DATA_DIR=~/...` di `.env`.

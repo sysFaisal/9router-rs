@@ -39,8 +39,8 @@ pub fn hosts_file() -> std::path::PathBuf {
 
 /// Atomic write Windows hosts dengan rollback (`.new` → `.bak` → target).
 pub fn atomic_write_hosts_win(target: &std::path::Path, original: &str, next: &str) -> Result<(), String> {
-    let tmp_new = format!("{}.9router.new", target.display());
-    let tmp_bak = format!("{}.9router.bak", target.display());
+    let tmp_new = format!("{}.9road.new", target.display());
+    let tmp_bak = format!("{}.9road.bak", target.display());
     let run = || -> Result<(), String> {
         std::fs::write(&tmp_new, next).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&tmp_bak);
