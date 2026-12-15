@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use crate::db::driver::DbPool;
 use crate::open_sse_handlers::chat_core::{handle_chat_core, TokenSaverOptions};
 use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key, mask_key};
+use crate::sse_services::token_refresh::check_and_refresh_token;
 use crate::sse_services::model::{get_combo_models, get_model_info};
 
 /// `errorResponse(status, message)` gaya asal: `{"error": message}`.
@@ -252,8 +253,9 @@ pub async fn handle_single_model_chat(
     // Account fallback loop MVP: coba kredensial berikutnya untuk status
     // retryable. ponytail: markAccountUnavailable/clearAccountError (model
     // lock di DB) belum diport — kegagalan tidak mengunci akun.
-    // ponytail: checkAndRefreshToken belum diport — token kedaluwarsa
-    // diteruskan apa adanya; upstream 401 akan terasa sebagai kegagalan nyata.
+    // Token direfresh proaktif sebelum dispatch (checkAndRefreshToken asal):
+    // tanpa ini accessToken OAuth yang kedaluwarsa dikirim apa adanya dan
+    // upstream membalas 401 invalid credentials.
     let mut exclude_ids: Vec<String> = Vec::new();
     let mut last_response: Option<Response> = None;
     let mut last_status: Option<StatusCode> = None;
@@ -296,6 +298,10 @@ pub async fn handle_single_model_chat(
         }
 
         let executor = crate::open_sse_executors::get_executor(&provider);
+        // Asal: `checkAndRefreshToken(provider, credentials)` sebelum dispatch —
+        // refresh bila expiresAt sudah lewat lead time; gagal refresh tetap
+        // memakai kredensial tersimpan, error upstream tampil apa adanya.
+        let credentials = check_and_refresh_token(db, &provider, &credentials, false).await;
         // Asal: `credentials.rawHeaders = clientRawRequest.headers` (chatCore.js:183).
         let mut credentials = credentials;
         if let Some(obj) = credentials.as_object_mut() {

@@ -145,6 +145,14 @@ pub fn log_line(args: &[serde_json::Value]) {
     append_line(to_log_line(args));
 }
 
+/// Kaitkan output proses ke buffer Console Log: tulis baris mentah dari
+/// tracing event (MakeWriter) ke `append_line`, persis asal yang menambal
+/// `console.*`. Dipakai `main.rs` dari startup agar halaman /dashboard/
+/// console-log menampilkan log server nyata secara live.
+pub fn capture_line(line: &str) {
+    append_line(strip_ansi(line.trim_end_matches(['\n', '\r'])));
+}
+
 pub fn init_console_log_capture() {
     let mut st = state().lock().unwrap();
     if st.patched {
