@@ -82,7 +82,16 @@ const DISPLAY_KEYS: &[&str] = &[
 ];
 
 /// `GET /api/providers/catalog`
-pub async fn get(_state: State<crate::AppState>) -> axum::response::Response {
+/// Query `?lite=1` / `?lite=true`: entry tanpa `models` (array model statis semua
+/// provider adalah porsi terbesar katalog; hanya halaman detail provider yang
+/// memakainya). Tanpa query, bentuk penuh persis seperti sebelumnya.
+pub async fn get(
+    _state: State<crate::AppState>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::response::Response {
+    let lite = params
+        .get("lite")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let mut providers = Vec::new();
     for def in crate::registry::all() {
         let alias = def
@@ -101,11 +110,17 @@ pub async fn get(_state: State<crate::AppState>) -> axum::response::Response {
             "hasOAuth": def.get("hasOAuth").and_then(|v| v.as_bool()).unwrap_or(false),
             "hidden": def.get("hidden").and_then(|v| v.as_bool()).unwrap_or(false),
             "authModes": def.get("authModes").map(reg_to_json).unwrap_or_else(|| json!([])),
-            "models": def
-                .models()
-                .map(|list| list.iter().map(reg_to_json).collect::<Vec<Value>>())
-                .unwrap_or_default(),
         });
+        if !lite {
+            entry.as_object_mut().expect("entry selalu object").insert(
+                "models".into(),
+                Value::Array(
+                    def.models()
+                        .map(|list| list.iter().map(reg_to_json).collect::<Vec<Value>>())
+                        .unwrap_or_default(),
+                ),
+            );
+        }
         let obj = entry.as_object_mut().expect("entry selalu object");
         obj.insert(
             "directAuthModes".into(),

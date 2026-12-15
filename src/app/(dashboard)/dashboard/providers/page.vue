@@ -34,7 +34,7 @@ async function fetchProviderCatalog() {
   catalogLoading.value = true;
   catalogError.value = "";
   try {
-    const data = await cachedGet("/api/providers/catalog", 30000);
+    const data = await cachedGet("/api/providers/catalog?lite=1", 30000);
     if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
     catalogProviders.value = data.providers.filter((r) => r && String(r.id || "").trim());
   } catch (error) {

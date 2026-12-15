@@ -18,7 +18,7 @@ const aliasLoadError = ref("");
 async function loadMediaCatalog() {
   try {
     const [catRes, v1Res] = await Promise.all([
-      fetch("/api/providers/catalog", { credentials: "same-origin" }),
+      fetch("/api/providers/catalog?lite=1", { credentials: "same-origin" }),
       fetch("/v1/models", { credentials: "same-origin" }),
     ]);
     const catData = await catRes.json().catch(() => null);

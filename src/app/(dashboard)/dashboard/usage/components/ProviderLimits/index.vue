@@ -32,7 +32,7 @@ import {
 const AI_PROVIDER_NAMES = {};
 async function loadCatalogNames() {
   try {
-    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+    const res = await fetch("/api/providers/catalog?lite=1", { credentials: "same-origin" });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
     if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");

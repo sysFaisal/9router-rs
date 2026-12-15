@@ -1,6 +1,13 @@
 /* source() sets scan base to src/ for both webpack + Turbopack; auto-detection still skips binaries + gitignore */
 @import "tailwindcss" source("../../");
-@import "material-symbols/outlined.css" layer(base);
+/* ponytail: font ikon di-slice dari material-symbols penuh (3,96MB, 6587 glyph) ke subset ~147 ikon yang dipakai src + ligature GSUB dipertahankan: 424KB. Nama file lokal agar Vite men-hash-nya. Unduh ulang subset dari woff2 asli bila ikon baru ditambah dan belum ada di subset (tambah nama ke daftar subset lalu subsetting ulang). */
+@font-face {
+  font-family: "Material Symbols Outlined";
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: block;
+  src: url("./fonts/material-symbols-outlined.woff2") format("woff2");
+}
 
 @custom-variant dark (&:where(.dark, .dark *));
 

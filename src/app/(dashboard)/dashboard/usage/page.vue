@@ -108,7 +108,7 @@ async function loadUsageProviders() {
         if (!v || !Array.isArray(v.nodes)) throw new Error("Invalid provider nodes response");
         return v;
       }),
-      cachedGet("/api/providers/catalog", 30000),
+      cachedGet("/api/providers/catalog?lite=1", 30000),
     ]);
     const conns = connData && Array.isArray(connData.connections) ? connData.connections : null;
     if (!conns) throw new Error("Invalid providers response");

@@ -79,7 +79,7 @@ async function fetchData() {
       fetch("/api/models/alias", { credentials: "same-origin" }),
       fetch("/api/models/custom", { cache: "no-store", credentials: "same-origin" }),
       fetch("/api/models", { credentials: "same-origin" }),
-      fetch("/api/providers/catalog", { credentials: "same-origin" }),
+      fetch("/api/providers/catalog?lite=1", { credentials: "same-origin" }),
     ]);
     const customData = await customRes.json().catch(() => null);
     if (!customRes.ok) throw new Error(customData?.error ? String(customData.error) : `HTTP ${customRes.status}`);
