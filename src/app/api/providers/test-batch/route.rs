@@ -1,6 +1,5 @@
 //! Port POST /api/providers/test-batch (1:1 dari 9router).
-//! ponytail: `testSingleConnection` penuh belum terport (lihat testUtils) — seam
-//! fail-closed di sana berlaku di sini juga; auth-grouping identik asal memakai
+//! `testSingleConnection` terport penuh (testUtils.rs); auth-grouping identik asal memakai
 //! registry crate-root sebagai sumber tabel FREE/OAUTH/APIKEY.
 use axum::{extract::State, http::StatusCode, response::{IntoResponse, Response}, Json};
 use serde_json::{json, Value};
