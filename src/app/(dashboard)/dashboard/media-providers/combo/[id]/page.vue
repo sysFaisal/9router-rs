@@ -257,7 +257,7 @@ async function handleDelete() {
         </Button>
       </div>
       <pre class="text-xs font-mono bg-black/[0.03] dark:bg-white/[0.03] p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-all">
-        curl -X POST http://localhost:20128/v1/web/fetch \
+        curl -X POST http://localhost:20228/v1/web/fetch \
           -H "Content-Type: application/json" \
           -H "Authorization: Bearer YOUR_KEY" \
           -d '{"model": "My Combo", "url": "https://example.com", "format": "markdown"}'

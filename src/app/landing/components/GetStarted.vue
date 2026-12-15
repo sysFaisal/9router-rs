@@ -41,7 +41,7 @@ function handleCopy(text) {
               <div class="flex-none w-8 h-8 rounded-full bg-[#e56a4a]/20 text-[#e56a4a] flex items-center justify-center font-bold">3</div>
               <div>
                 <h4 class="font-bold text-lg">Route Requests</h4>
-                <p class="text-sm text-white/50 mt-1">Point your CLI tools to http://localhost:20128</p>
+                <p class="text-sm text-white/50 mt-1">Point your CLI tools to http://localhost:20228</p>
               </div>
             </div>
           </div>
@@ -70,8 +70,8 @@ function handleCopy(text) {
 
               <div class="text-white/60 mb-6">
                 <span class="text-[#e56a4a]">&gt;</span> Starting 9Router...<br />
-                <span class="text-[#e56a4a]">&gt;</span> Server running on <span class="text-blue-400">http://localhost:20128</span><br />
-                <span class="text-[#e56a4a]">&gt;</span> Dashboard: <span class="text-blue-400">http://localhost:20128/dashboard</span><br />
+                <span class="text-[#e56a4a]">&gt;</span> Server running on <span class="text-blue-400">http://localhost:20228</span><br />
+                <span class="text-[#e56a4a]">&gt;</span> Dashboard: <span class="text-blue-400">http://localhost:20228/dashboard</span><br />
                 <span class="text-green-400">&gt;</span> Ready to route! ✓
               </div>
 

@@ -32,7 +32,7 @@ use serde_json::Value;
 use crate::stub_mitm_dns_dnsConfig as dns;
 use crate::stub_mitm_logger::{err_msg, log_msg};
 
-pub const DEFAULT_MITM_ROUTER_BASE: &str = "http://localhost:20128";
+pub const DEFAULT_MITM_ROUTER_BASE: &str = "http://localhost:20228";
 pub const MITM_PORT: u16 = 443;
 pub const MITM_WIN_NODE_PORT: u16 = 8443;
 pub const MITM_MAX_RESTARTS: u32 = 5;

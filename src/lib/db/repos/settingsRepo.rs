@@ -15,9 +15,8 @@ use super::super::driver::DbPool;
 use super::super::helpers::jsonCol::{now_iso, parse_json, stringify_json};
 use super::super::helpers::nullBytes::strip_null_bytes;
 
-// ponytail: port 1:1 dari DEFAULT_SETTINGS asal; mitmRouterBaseUrl tetap
-// http://localhost:20128 apa adanya (port 20228 hanya default binary/server).
-const DEFAULT_MITM_ROUTER_BASE: &str = "http://localhost:20128";
+// ponytail: kontrak 9road memakai port runtime 20228 untuk router lokal.
+const DEFAULT_MITM_ROUTER_BASE: &str = "http://localhost:20228";
 
 fn cap_entry(enabled: bool) -> Value {
     let mut m = Map::new();

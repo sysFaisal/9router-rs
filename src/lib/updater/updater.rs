@@ -12,7 +12,7 @@
 //! server TCP mentah menulis respons JSON yang sama (status + body persis).
 //! Env UPDATER_* dibaca persis asal (defaults: port 20129, tail 8, retries 3,
 //! retry-delay 5000, linger 30000, wait-min 3000, wait-max 15000, check 500,
-//! app-port 20128). Exit proses (`process.exit`) dipertahankan lewat
+//! app-port 20228 untuk kontrak runtime 9road). Exit proses (`process.exit`) dipertahankan lewat
 //! linger + `std::process::exit` di akhir `run_updater`.
 //! Upgrade path: bila axum tersedia untuk proses ini, server diganti axum
 //! (kontrak /update/status sama).
@@ -68,7 +68,7 @@ pub fn updater_config() -> UpdaterConfig {
         wait_min_ms: env_parse("UPDATER_WAIT_MIN_MS", 3000),
         wait_max_ms: env_parse("UPDATER_WAIT_MAX_MS", 15000),
         wait_check_ms: env_parse("UPDATER_WAIT_CHECK_MS", 500),
-        app_port: env_parse("UPDATER_APP_PORT", 20128) as u16,
+        app_port: env_parse("UPDATER_APP_PORT", 20228) as u16,
     }
 }
 
@@ -527,7 +527,7 @@ mod tests {
         let cfg = updater_config();
         assert_eq!(cfg.tail_lines, 8);
         assert_eq!(cfg.max_retries, 3);
-        assert_eq!(cfg.app_port, 20128);
+        assert_eq!(cfg.app_port, 20228);
         // PORT env test mungkin menimpa enumerasi — hanya cek positif.
         assert!(cfg.port > 0);
     }

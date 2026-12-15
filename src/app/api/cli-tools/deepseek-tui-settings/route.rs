@@ -7,10 +7,14 @@ use super::super::common::*;
 fn path() -> std::path::PathBuf { jpath(&[".deepseek/config.toml"]) }
 
 fn is_9router_base_url(u: &str) -> bool {
-    // Kartu Vue menulis effectiveBaseUrl (default http://localhost:20128/v1, dapat tunnel/tailscale/cloud/custom);
-    // host localhost/127.0.0.1 port persis 20128 atau mengandung 9router. JANGAN "/v1" saja (terlalu longgar).
+    // Kartu Vue menulis effectiveBaseUrl (default http://localhost:20228/v1, dapat tunnel/tailscale/cloud/custom);
+    // host localhost/127.0.0.1 port 20228 atau port legacy 20128, atau mengandung 9router. JANGAN "/v1" saja (terlalu longgar).
     let low = u.to_ascii_lowercase();
-    low.contains("9router") || low.contains("127.0.0.1:20128") || low.contains("localhost:20128")
+    low.contains("9router")
+        || low.contains("127.0.0.1:20228")
+        || low.contains("localhost:20228")
+        || low.contains("127.0.0.1:20128")
+        || low.contains("localhost:20128")
 }
 fn is_ours(root: &toml::Table) -> bool {
     root.get("providers").and_then(|p| p.get("openai")).and_then(|o| o.get("base_url")).and_then(|v| v.as_str()).map(is_9router_base_url).unwrap_or(false)

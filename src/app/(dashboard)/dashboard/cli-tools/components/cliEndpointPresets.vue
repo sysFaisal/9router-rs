@@ -81,7 +81,7 @@ export function rememberEndpoint(baseUrl, { tunnelPublicUrl, tailscaleUrl, cloud
   const url = stripSlash(baseUrl);
   if (!url) return null;
 
-  const builtIns = [`http://127.0.0.1:20128`, tunnelPublicUrl, tailscaleUrl, cloudUrl]
+  const builtIns = [`http://127.0.0.1:20228`, tunnelPublicUrl, tailscaleUrl, cloudUrl]
     .filter(Boolean)
     .flatMap((u) => [stripSlash(u), `${stripSlash(u)}/v1`]);
   if (builtIns.includes(url)) return null;
