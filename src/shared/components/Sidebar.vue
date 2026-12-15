@@ -1,7 +1,7 @@
 <!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (.next-cli-build chunk 5497, komponen Sidebar). Kelas lg-* glass lama diganti kelas asal: bg-vibrancy backdrop-blur-xl, item rounded-lg bg-primary/10. Fetch settings nyata mengikuti asal; fetch version/update dihapus atas permintaan user (nama diganti 9road). -->
 <script setup>
 import { ref, onMounted } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { cn } from "@/shared/utils/cn.js";
 import Button from "./Button.vue";
 
@@ -54,6 +54,45 @@ function onNavClick() {
 }
 
 const route = useRoute();
+const router = useRouter();
+// ponytail: klik pertama per halaman membayar unduhan chunk lazy-nya (terasa
+// delay), sama seperti asal Next.js yang mem-prefetch Link sidebar. Hover
+// memicu resolve route lebih dulu sehingga chunk mulai termuat sebelum
+// klik; idle me-resolve chunk sidebar biasa sesudah mount. Chunk Usage
+// (ECharts ~205KB gzip) sengaja TIDAK di-idle-prefetch — hanya hover.
+const prefetched = new Set();
+function prefetchRoute(to) {
+  if (!to || prefetched.has(to)) return;
+  prefetched.add(to);
+  // router.resolve() sinkron di vue-router (bukan Promise) — matched langsung.
+  let resolved;
+  try { resolved = router.resolve(to); } catch { return; }
+  for (const record of resolved.matched || []) {
+    if (typeof record.component === "function") {
+      Promise.resolve(record.component()).catch(() => {});
+    }
+  }
+}
+const IDLE_PREFETCH_HREFS = [
+  "/dashboard",
+  "/dashboard/endpoint",
+  "/dashboard/providers",
+  "/dashboard/combos",
+  "/dashboard/quota",
+  "/dashboard/token-saver",
+  "/dashboard/cli-tools",
+  "/dashboard/media-providers/web",
+  "/dashboard/media-providers/embedding",
+  "/dashboard/media-providers/image",
+  "/dashboard/media-providers/video",
+  "/dashboard/media-providers/tts",
+  "/dashboard/media-providers/stt",
+  "/dashboard/media-providers/systemone",
+  "/dashboard/proxy-pools",
+  "/dashboard/skills",
+  "/dashboard/console-log",
+  "/dashboard/profile",
+];
 const mediaOpen = ref(false);
 const isDisconnected = ref(false);
 const enableTranslator = ref(false);
@@ -71,6 +110,8 @@ onMounted(() => {
     .then((res) => res.json())
     .then((data) => { if (data?.enableTranslator) enableTranslator.value = true; })
     .catch(() => {});
+  const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
+  idle(() => { for (const href of IDLE_PREFETCH_HREFS) prefetchRoute(href); }, { timeout: 4000 });
 });
 
 const itemClass = (href) =>
@@ -99,7 +140,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
       </div>
 
       <div class="px-6 py-4 flex flex-col gap-2">
-        <RouterLink to="/dashboard" class="flex items-center gap-3">
+        <RouterLink to="/dashboard" class="flex items-center gap-3" @mouseenter="prefetchRoute('/dashboard')" @focus="prefetchRoute('/dashboard')">
           <div class="flex items-center justify-center size-9 rounded-[10px] bg-gradient-to-br from-brand-500 to-brand-700 shadow-[var(--shadow-warm)]">
             <span class="material-symbols-outlined text-white text-[20px]">hub</span>
           </div>
@@ -115,6 +156,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
           v-for="item in navItems"
           :key="item.href"
           :to="item.href"
+          @mouseenter="prefetchRoute(item.href)"
+          @focus="prefetchRoute(item.href)"
           :aria-current="isActive(item.href) ? 'page' : undefined"
           :class="itemClass(item.href)"
           @click="onNavClick"
@@ -142,6 +185,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
               v-for="kind in visibleMediaKinds"
               :key="kind.id"
               :to="`/dashboard/media-providers/${kind.id}`"
+              @mouseenter="prefetchRoute(`/dashboard/media-providers/${kind.id}`)"
+              @focus="prefetchRoute(`/dashboard/media-providers/${kind.id}`)"
               :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(`/dashboard/media-providers/${kind.id}`) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
@@ -150,6 +195,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             </RouterLink>
             <RouterLink
               :to="COMBINED_WEB_ITEM.href"
+              @mouseenter="prefetchRoute(COMBINED_WEB_ITEM.href)"
+              @focus="prefetchRoute(COMBINED_WEB_ITEM.href)"
               :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(COMBINED_WEB_ITEM.href) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
@@ -162,6 +209,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             v-for="item in systemItems"
             :key="item.href"
             :to="item.href"
+            @mouseenter="prefetchRoute(item.href)"
+            @focus="prefetchRoute(item.href)"
             :aria-current="isActive(item.href) ? 'page' : undefined"
             :class="itemClass(item.href)"
             @click="onNavClick"
@@ -174,6 +223,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             v-for="item in visibleDebugItems()"
             :key="item.href"
             :to="item.href"
+            @mouseenter="prefetchRoute(item.href)"
+            @focus="prefetchRoute(item.href)"
             :aria-current="isActive(item.href) ? 'page' : undefined"
             :class="itemClass(item.href)"
             @click="onNavClick"
@@ -195,6 +246,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
 
           <RouterLink
             to="/dashboard/profile"
+            @mouseenter="prefetchRoute('/dashboard/profile')"
+            @focus="prefetchRoute('/dashboard/profile')"
             :aria-current="isActive('/dashboard/profile') ? 'page' : undefined"
             :class="itemClass('/dashboard/profile')"
             @click="onNavClick"
