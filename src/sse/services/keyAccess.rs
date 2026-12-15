@@ -20,10 +20,12 @@
 //! Seam DB: JS memakai `getApiKeyByKey` / `getApiKeyPeriodUsage` / `getCombos`;
 //! di sini `&DbPool` ditambahkan ke signature (pola `chat.rs`/`auth.rs`).
 //!
-//! ponytail: `keyLimits.js` + konstanta `keyAccess.js` belum terport —
-//! `is_key_expired`/`key_limit_status`/`format_limit_amount` direplikasi 1:1
-//! lokal di bawah (dipindah saat modul asalnya terport). `formatLimitAmount`
-//! memakai format ringkas manual (compact USD/token), bukan Intl persis.
+//! Helper limit/expiry kini di modul upstream-nya
+//! (`stub_shared_utils_keyLimits`: `is_key_expired`/`key_limit_status`/
+//! `format_limit_amount`) dan konstanta di
+//! `stub_shared_constants_keyAccess`; fungsi di bawah adalah re-export tipis
+//! agar pemanggil lama tidak berubah. `check_key_limits` tetap di sini
+//! (asalnya memang di file ini pada master upstream).
 
 #![allow(dead_code)]
 
@@ -64,13 +66,11 @@ impl DeniedResponse {
     }
 }
 
-/// Konstanta `shared/constants/keyAccess.js` asal.
-pub const KEY_ACCESS_COMBO_OWNER: &str = "combo";
-pub const KEY_ACCESS_PROVIDER_AS_MODEL_KINDS: [&str; 2] = ["webSearch", "webFetch"];
-
-pub fn key_access_denied_message(requested: &str) -> String {
-    format!("This API key is not allowed to use model \"{requested}\"")
-}
+/// Re-export konstanta `shared/constants/keyAccess.js` asal — kini
+/// didefinisikan di `stub_shared_constants_keyAccess` (satu sumber).
+pub use crate::stub_shared_constants_keyAccess::{
+    key_access_denied_message, KEY_ACCESS_COMBO_OWNER, KEY_ACCESS_PROVIDER_AS_MODEL_KINDS,
+};
 
 fn lower(s: &str) -> String {
     s.to_lowercase()
@@ -102,9 +102,17 @@ pub fn extract_client_api_key(headers: &HeaderMap, query_key: Option<&str>) -> O
     query_key.filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-// --- keyLimits.js lokal (belum terport sebagai modul sendiri) ----------------
+// --- keyLimits.js (modul upstream `stub_shared_utils_keyLimits`) ----------
+//
+// `limit_period_end_ms`/`key_limit_status`(lokal)/format manual lama kini
+// digantikan pemanggilan modul upstream; `key_limit_response` dan
+// `check_key_limits` tetap di sini persis asal master
+// (`src/sse/services/keyAccess.js` menempatkannya di file ini).
 
 fn now_ms() -> i64 {
+    use chrono::TimeZone;
+    // Kompatibilitas internal: batas periode dihitung dari komponen
+    // kalender lokal (JS `new Date()` server-local), bukan UTC saja.
     chrono::Utc::now().timestamp_millis()
 }
 
@@ -112,52 +120,29 @@ fn parse_iso_ms(s: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp_millis())
 }
 
-/// `isKeyExpired(key)` asal.
-pub fn is_key_expired(key: &Value, now_ms: i64) -> bool {
-    key.get("expiresAt")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .and_then(parse_iso_ms)
-        .map(|t| t <= now_ms)
-        .unwrap_or(false)
-}
+/// `isKeyExpired(key, now)` asal — kini di `stub_shared_utils_keyLimits`.
+pub use crate::stub_shared_utils_keyLimits::{format_limit_amount, is_key_expired};
 
-/// `limitPeriodBounds(reset)` asal (per lokal server; di sini UTC — ponytail:
-/// perbedaan zona hanya menggeser batas periode daily/weekly/monthly).
+/// `limitPeriodBounds(reset, now)` asal — akhir periode dalam ms epoch.
+/// Komponen kalender diambil dari waktu lokal (persis JS server-local).
 fn limit_period_end_ms(reset: &str, now_ms: i64) -> Option<i64> {
-    use chrono::{Datelike, TimeZone};
+    use chrono::TimeZone;
     let dt = chrono::DateTime::from_timestamp_millis(now_ms)?;
-    let (y, m, d) = (dt.year(), dt.month(), dt.day());
-    let (ey, em, ed) = match reset {
-        "daily" => {
-            let n = chrono::NaiveDate::from_ymd_opt(y, m, d)? + chrono::Duration::days(1);
-            (n.year(), n.month(), n.day())
-        }
-        "weekly" => {
-            // Senin = awal minggu (getDay: 0=Minggu..6=Sabtu).
-            let dow = dt.with_timezone(&chrono::Utc).weekday().num_days_from_sunday() as i64;
-            let monday_offset = (dow + 6) % 7;
-            let n = chrono::NaiveDate::from_ymd_opt(y, m, d)? + chrono::Duration::days(7 - monday_offset);
-            (n.year(), n.month(), n.day())
-        }
-        "monthly" => {
-            if m == 12 { (y + 1, 1, 1) } else { (y, m + 1, 1) }
-        }
-        _ => return None,
-    };
-    chrono::NaiveDate::from_ymd_opt(ey, em, ed)
-        .and_then(|nd| chrono::Utc.from_local_datetime(&nd.and_hms_opt(0, 0, 0)?).single())
-        .map(|d| d.timestamp_millis())
+    let naive_now = dt.naive_local();
+    let (_, end) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, naive_now);
+    let end = end?;
+    chrono::Utc.from_local_datetime(&end).single().map(|d| d.timestamp_millis())
 }
 
-/// `keyLimitStatus(key, usage)` asal (subset yang dipakai gate ini).
+/// Status limit ringkas untuk gate `check_key_limits` (subset
+/// `keyLimitStatus` asal yang dipakai gate ini).
 pub struct KeyLimitStatus {
     pub blocked: bool,
     pub used: f64,
     pub resets_at: Option<String>,
 }
 
-fn key_limit_status(key: &Value, usage: &Value, now_ms: i64) -> Option<KeyLimitStatus> {
+fn key_limit_status_sse(key: &Value, usage: &Value, now_ms: i64) -> Option<KeyLimitStatus> {
     let limit = key.get("limit").filter(|v| !v.is_null())?;
     let value = limit.get("value").and_then(Value::as_f64)?;
     let used = if limit.get("type").and_then(Value::as_str) == Some("tokens") {
@@ -167,46 +152,16 @@ fn key_limit_status(key: &Value, usage: &Value, now_ms: i64) -> Option<KeyLimitS
     };
     let reset = limit.get("reset").and_then(Value::as_str).unwrap_or("");
     let resets_at = limit_period_end_ms(reset, now_ms)
-        .map(|t| chrono::DateTime::from_timestamp_millis(t).map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)).unwrap_or_default());
+        .map(|t| {
+            chrono::DateTime::from_timestamp_millis(t)
+                .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                .unwrap_or_default()
+        });
     Some(KeyLimitStatus {
         blocked: used >= value,
         used,
         resets_at,
     })
-}
-
-/// `formatLimitAmount(type, n)` asal — ponytail: Intl compact/currency
-/// ditiru manual ("1.2M tokens", "$3.20").
-pub fn format_limit_amount(typ: &str, n: f64) -> String {
-    if typ == "tokens" {
-        format!("{} tokens", compact_number(n))
-    } else {
-        format!("${}", format!("{:.2}", n))
-    }
-}
-
-fn compact_number(n: f64) -> String {
-    let abs = n.abs();
-    let (v, suffix) = if abs >= 1e9 {
-        (n / 1e9, "B")
-    } else if abs >= 1e6 {
-        (n / 1e6, "M")
-    } else if abs >= 1e3 {
-        (n / 1e3, "K")
-    } else {
-        return format_int(n);
-    };
-    let s = format!("{v:.1}");
-    let s = s.trim_end_matches(".0").to_string();
-    format!("{s}{suffix}")
-}
-
-fn format_int(n: f64) -> String {
-    if n.fract() == 0.0 {
-        format!("{}", n as i64)
-    } else {
-        format!("{n:.1}").trim_end_matches('0').trim_end_matches('.').to_string()
-    }
 }
 
 // --- Denied responses ---------------------------------------------------------
@@ -248,7 +203,7 @@ pub async fn check_key_limits(db: &DbPool, record: &Value, now_ms: i64) -> Optio
     let reset = limit.get("reset").and_then(Value::as_str).unwrap_or("");
     // ponytail: `getApiKeyPeriodUsage` asal menghitung usage per periode di DB.
     let usage = apiKeysRepo::get_api_key_period_usage(db, key_str, reset).await.ok().unwrap_or(Value::Null);
-    let status = key_limit_status(record, &usage, now_ms)?;
+    let status = key_limit_status_sse(record, &usage, now_ms)?;
     if !status.blocked {
         return None;
     }

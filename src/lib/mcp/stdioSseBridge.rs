@@ -10,16 +10,14 @@
 //! find_last_n_sibling_start`, `filterFrame -> filter_frame`,
 //! `getStore -> get_store`.
 //!
-//! ponytail SEAM: `LOCAL_STDIO_PLUGINS` asal
-//! (`src/shared/constants/coworkPlugins.js`, 5-baris stub belum terport)
-//! ditranskripsikan verbatim di bawah (satu-satunya entri: browsermcp,
-//! `npx -y @browsermcp/mcp@latest`). Spawn memakai `tokio::process::Command`;
-//! sesi SSE = callback `Fn(String)` (pemanggil membungkus Response stream).
-//! Stdout anak dibaca sebagai baris newline-delimited JSON-RPC persis asal;
-//! stderr diteruskan ke log `[mcp:<name>]` persis asal. Store global
-//! (`__9routerMcpBridges`) -> OnceLock<Mutex<HashMap<...>>> proses.
-//! Upgrade path: sumber plugin berpindah ke modul coworkPlugins saat
-//! terdaftar (perilaku identik).
+//! `LOCAL_STDIO_PLUGINS` asal (`src/shared/constants/coworkPlugins.js`)
+//! kini terport di `stub_shared_constants_coworkPlugins`; `local_stdio_plugins()`
+//! di bawah memetakannya ke struct lokal (perilaku identik). Spawn memakai
+//! `tokio::process::Command`; sesi SSE = callback `Fn(String)` (pemanggil
+//! membungkus Response stream). Stdout anak dibaca sebagai baris
+//! newline-delimited JSON-RPC persis asal; stderr diteruskan ke log
+//! `[mcp:<name>]` persis asal. Store global (`__9routerMcpBridges`) ->
+//! OnceLock<Mutex<HashMap<...>>> proses.
 
 #![allow(dead_code)]
 
@@ -45,25 +43,18 @@ pub struct LocalStdioPlugin {
     pub tool_names: Vec<String>,
 }
 
-/// Transkripsi `LOCAL_STDIO_PLUGINS` dari coworkPlugins.js asal (lihat header).
+/// `LOCAL_STDIO_PLUGINS` asal — kini dari modul kanonik
+/// `stub_shared_constants_coworkPlugins` (lihat header).
 pub fn local_stdio_plugins() -> Vec<LocalStdioPlugin> {
-    vec![LocalStdioPlugin {
-        name: "browsermcp".to_string(),
-        command: "npx".to_string(),
-        args: vec!["-y".to_string(), "@browsermcp/mcp@latest".to_string()],
-        tool_names: vec![
-            "browser_navigate".to_string(),
-            "browser_snapshot".to_string(),
-            "browser_click".to_string(),
-            "browser_type".to_string(),
-            "browser_screenshot".to_string(),
-            "browser_get_console_logs".to_string(),
-            "browser_wait".to_string(),
-            "browser_press_key".to_string(),
-            "browser_go_back".to_string(),
-            "browser_go_forward".to_string(),
-        ],
-    }]
+    crate::stub_shared_constants_coworkPlugins::LOCAL_STDIO_PLUGINS
+        .iter()
+        .map(|p| LocalStdioPlugin {
+            name: p.name.to_string(),
+            command: p.command.unwrap_or("").to_string(),
+            args: p.args.iter().map(|a| a.to_string()).collect(),
+            tool_names: p.tool_names.iter().map(|t| t.to_string()).collect(),
+        })
+        .collect()
 }
 
 // Drop noise nodes, collapse repeated siblings, hard-truncate. Preserve [ref=eXX].

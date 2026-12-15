@@ -1,12 +1,23 @@
-//! Port dari 9router `src/app/api/keys/[id]/route.js` (1:1).
+//! Port dari 9router `src/app/api/keys/route.js` (1:1).
+//!
+//! Helper limit/expiry kini di modul upstream-nya
+//! (`stub_shared_utils_keyLimits` + `stub_shared_constants_apiKeys`);
+//! fungsi di bawah adalah re-export tipis agar pemanggil lama tidak berubah.
 
+#![allow(dead_code)]
 
+pub use crate::stub_shared_constants_apiKeys::{
+    API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH, KEY_LIMIT_MAX_TOKENS, KEY_LIMIT_MAX_USD,
+};
+pub use crate::stub_shared_utils_keyLimits::{
+    format_limit_amount, is_key_expired, limit_period_bounds,
+    validate_key_limit_input,
+};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::Response;
 use axum::Json;
 use serde_json::{json, Value};
-
 use axum::http::header;
 use axum::http::HeaderValue;
 use axum::response::IntoResponse;
@@ -45,120 +56,10 @@ pub fn lang_display_name(code: &str) -> String {
     }
 }
 
-pub const API_KEY_NAME_MAX_LENGTH: usize = 100;
-pub const API_KEY_NOTE_MAX_LENGTH: usize = 500;
-pub const KEY_LIMIT_MAX_USD: f64 = 1_000_000.0;
-pub const KEY_LIMIT_MAX_TOKENS: f64 = 1_000_000_000_000.0;
-
-pub fn parse_limit(input: &Value) -> Result<Value, String> {
-    if input.is_null() { return Ok(Value::Null); }
-    let obj = match input.as_object() { Some(o) => o, None => return Err("limit must be an object or null".to_string()) };
-    let type_ = obj.get("type").and_then(Value::as_str).unwrap_or("");
-    if type_ != "usd" && type_ != "tokens" {
-        return Err("limit.type must be one of: usd, tokens".to_string());
-    }
-    let reset = obj.get("reset").and_then(Value::as_str).unwrap_or("");
-    if !["never", "daily", "weekly", "monthly"].contains(&reset) {
-        return Err("limit.reset must be one of: never, daily, weekly, monthly".to_string());
-    }
-    let n = obj.get("value").and_then(Value::as_f64).unwrap_or(f64::NAN);
-    let max = if type_ == "usd" { KEY_LIMIT_MAX_USD } else { KEY_LIMIT_MAX_TOKENS };
-    if !n.is_finite() || n <= 0.0 || n > max {
-        return Err(format!("Limit must be greater than 0 and at most {}", max as i64));
-    }
-    if type_ == "tokens" && n.fract() != 0.0 {
-        return Err("Token limit must be a whole number".to_string());
-    }
-    Ok(json!({ "type": type_, "value": n, "reset": reset }))
-}
-
-pub fn validate_key_limit_input(body: &Value) -> Result<Value, String> {
-    let mut value = serde_json::Map::new();
-    if let Some(limit) = body.get("limit") {
-        let parsed = parse_limit(limit)?;
-        value.insert("limit".into(), parsed);
-    }
-    if let Some(exp) = body.get("expiresAt").cloned() {
-        if exp.is_null() || exp == json!("") {
-            value.insert("expiresAt".into(), Value::Null);
-        } else {
-            let s = exp.as_str().ok_or_else(|| "expiresAt must be a valid date".to_string())?;
-            // ponytail: new Date(str) JS permissive; dipakai parse RFC3339 saja, string non-RFC3339 ditolak (fail-closed).
-            let parsed = chrono::DateTime::parse_from_rfc3339(s).map_err(|_| "expiresAt must be a valid date".to_string())?;
-            value.insert("expiresAt".into(), json!(parsed.to_rfc3339_opts(chrono::SecondsFormat::Millis, true).replace("+00:00", "Z")));
-        }
-    }
-    Ok(Value::Object(value))
-}
-
-pub fn limit_period_bounds(reset: &str) -> (Option<chrono::DateTime<chrono::Local>>, Option<chrono::DateTime<chrono::Local>>) {
-    use chrono::{Datelike, Duration, Local, NaiveDate, TimeZone};
-    let today = Local::now().date_naive();
-    let bounds = match reset {
-        "daily" => {
-            let start = today;
-            let end = start + Duration::days(1);
-            (Some(start), Some(end))
-        }
-        "weekly" => {
-            // JS: monday = d - ((getDay()+6)%7); getDay Sunday=0.
-            let weekday_mon0 = today.weekday().num_days_from_monday() as i64;
-            let start = today - Duration::days(weekday_mon0);
-            let end = start + Duration::days(7);
-            (Some(start), Some(end))
-        }
-        "monthly" => {
-            let start = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap_or(today);
-            let (ny, nm) = if today.month() == 12 { (today.year() + 1, 1) } else { (today.year(), today.month() + 1) };
-            let end = NaiveDate::from_ymd_opt(ny, nm, 1).unwrap_or(start + Duration::days(30));
-            (Some(start), Some(end))
-        }
-        _ => (None, None),
-    };
-    let to_dt = |d: Option<NaiveDate>| d.and_then(|date| Local.from_local_datetime(&date.and_hms_opt(0, 0, 0)?).earliest());
-    (to_dt(bounds.0), to_dt(bounds.1))
-}
-
-pub fn is_key_expired(key: &Value) -> bool {
-    match key.get("expiresAt").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        Some(s) => {
-            match chrono::DateTime::parse_from_rfc3339(s) {
-                Ok(d) => d <= chrono::Utc::now().fixed_offset(),
-                Err(_) => false,
-            }
-        }
-        None => false,
-    }
-}
-
+/// `key_limit_status(key, usage)` — wrapper kompatibilitas pemanggil lama
+/// (JS `keyLimitStatus(key, usage, now = new Date())`).
 pub fn key_limit_status(key: &Value, usage: Option<&Value>) -> Value {
-    let limit = key.get("limit").cloned().filter(|v| !v.is_null());
-    let has_expires = key.get("expiresAt").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false);
-    if limit.is_none() && !has_expires { return Value::Null; }
-    let expired = is_key_expired(key);
-    let expires_at = key.get("expiresAt").cloned().filter(|v| v.as_str().map(|s| !s.is_empty()).unwrap_or(false)).unwrap_or(Value::Null);
-    let limit = match limit {
-        None => return json!({ "expired": expired, "expiresAt": expires_at, "limit": Value::Null }),
-        Some(l) => l,
-    };
-    let used = {
-        let is_tokens = limit.get("type").and_then(Value::as_str) == Some("tokens");
-        let raw = usage.and_then(|u| u.get(if is_tokens { "tokens" } else { "cost" })).and_then(Value::as_f64).unwrap_or(0.0);
-        raw
-    };
-    let limit_value = limit.get("value").and_then(Value::as_f64).unwrap_or(0.0);
-    let reset = limit.get("reset").and_then(Value::as_str).unwrap_or("");
-    let (_, end) = limit_period_bounds(reset);
-    let ratio = if limit_value == 0.0 { 0.0 } else { used / limit_value };
-    json!({
-        "expired": expired,
-        "expiresAt": expires_at,
-        "limit": limit,
-        "used": used,
-        "ratio": ratio,
-        "blocked": used >= limit_value,
-        "resetsAt": end.map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)).unwrap_or_else(|| "null".to_string()).parse::<String>().ok().filter(|_| end.is_some()).map(|s| if s == "null" { Value::Null } else { json!(s) }).unwrap_or(Value::Null),
-    })
+    crate::stub_shared_utils_keyLimits::key_limit_status_now(key, usage)
 }
 
 pub async fn get(State(state): State<crate::AppState>, Path(id): Path<String>) -> Response {

@@ -235,18 +235,12 @@ pub async fn delete_api_key(db: &DbPool, id: &str) -> Result<bool> {
     Ok(res.rows_affected() > 0)
 }
 
-/// `isKeyExpired(key, now)` dari keyLimits.js — expiresAt <= now.
+/// `isKeyExpired(key, now)` dari keyLimits.js — kini di modul upstream-nya
+/// (`stub_shared_utils_keyLimits`); di sini hanya adaptor kolom DB.
 fn is_key_expired(expires_at: Option<&str>) -> bool {
     let Some(s) = expires_at else { return false };
-    parse_iso(s).map(|t| t <= Local::now().naive_utc()).unwrap_or(false)
-}
-
-fn parse_iso(s: &str) -> Option<NaiveDateTime> {
-    // Terima ISO JS (…Z / +00:00) maupun naive.
-    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
-        return Some(dt.naive_utc());
-    }
-    NaiveDateTime::parse_from_str(s, "%Y-%m-%dT%H:%M:%S%.f").ok()
+    let key = json!({ "expiresAt": s });
+    crate::stub_shared_utils_keyLimits::is_key_expired_now(&key)
 }
 
 /// `validateApiKey(key)`
@@ -265,24 +259,16 @@ pub async fn validate_api_key(db: &DbPool, key: &str) -> Result<bool> {
 
 /// `limitPeriodBounds(reset, now)` dari keyLimits.js → start (ISO) atau None
 /// untuk "never"/lainnya. Minggu dimulai Senin, waktu lokal server.
+/// Kini memakai `limit_period_bounds` modul upstream
+/// (`stub_shared_utils_keyLimits`) — start naive lokal diformat ISO UTC
+/// sama seperti `start.toISOString()` asal.
 fn limit_period_start_iso(reset: &str) -> Option<String> {
-    let now = Local::now();
-    let (y, m, d) = (now.year(), now.month(), now.day());
-    let start_date: NaiveDate = match reset {
-        "daily" => NaiveDate::from_ymd_opt(y, m, d)?,
-        "weekly" => {
-            let wd = now.weekday().num_days_from_monday() as i64;
-            NaiveDate::from_ymd_opt(y, m, d)?.checked_sub_days(chrono::Days::new(wd as u64))?
-        }
-        "monthly" => NaiveDate::from_ymd_opt(y, m, 1)?,
-        _ => return None,
-    };
-    let start_dt = Local.from_local_datetime(&start_date.and_hms_opt(0, 0, 0)?).earliest()?;
-    Some(start_dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true).replace("+00:00", "Z"))
+    let now = Local::now().naive_local();
+    let (start, _) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, now);
+    let start = start?;
+    let utc = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(start, chrono::Utc);
+    Some(utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
-
-// ponytail: JS `now` param pada limitPeriodBounds tidak di-port sebagai
-// argumen — cukup now lokal. Tambahkan param bila test butuh deterministik.
 
 /// `getApiKeyPeriodUsage(key, reset, now)` → { cost, tokens }.
 pub async fn get_api_key_period_usage(db: &DbPool, key: &str, reset: &str) -> Result<Value> {
