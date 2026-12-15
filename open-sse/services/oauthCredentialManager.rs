@@ -1,13 +1,13 @@
 //! ponytail: port dari 9router `open-sse/services/oauthCredentialManager.js`
 //!
-//! Dependensi di luar scope (jangan disentuh): `tokenRefresh.js`
-//! (`getRefreshLeadMs`, `isUnrecoverableRefreshError`,
-//! `refreshTokenByProvider`) belum terport penuh — diwakili seam trait
-//! [`TokenRefresher`] + helper murni yang direplikasi 1:1 dari asal tokenRefresh
-//! (`TOKEN_EXPIRY_BUFFER_MS=300000`, `REFRESH_LEAD_MS` dari
-//! `PROVIDER_OAUTH[id].refreshLeadMs` registry). Single source untuk
-//! `maxRefreshAgeMs`/`trackRefreshAt`/`refreshLeadMs` adalah
-//! `crate::registry` (field `oauth`), bukan hardcode baru.
+//! `refreshTokenByProvider` asal kini terport penuh di
+//! `crate::sse_services::token_refresh` (app side) dan
+//! `open_sse_services_token_refresh_providers` (engine side); file ini
+//! tetap menyediakan seam [`TokenRefresher`] untuk pemanggil engine-side
+//! plus helper murni 1:1 (`TOKEN_EXPIRY_BUFFER_MS=300000`,
+//! `REFRESH_LEAD_MS` dari `PROVIDER_OAUTH[id].refreshLeadMs` registry).
+//! Single source untuk `maxRefreshAgeMs`/`trackRefreshAt`/`refreshLeadMs`
+//! adalah `crate::registry` (field `oauth`), bukan hardcode baru.
 
 use crate::open_sse_config_providers::provider_oauth;
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
@@ -316,7 +316,8 @@ fn get_refresh_lock_key(provider: &str, credentials: Option<&Value>) -> String {
 type RefreshFuture = Pin<Box<dyn Future<Output = Option<Value>> + Send>>;
 
 /// Seam eksternal `refreshTokenByProvider(provider, credentials, log)` asal.
-/// Token-refresh penuh milik worker lain; implementor di luar scope ini.
+/// Implementasi nyata ada di `crate::sse_services::token_refresh`; trait
+/// ini dipertahankan untuk pemanggil engine-side yang butuh injeksi.
 pub trait TokenRefresher: Send + Sync + 'static {
     fn refresh_token_by_provider(&self, provider: &str, credentials: &Value) -> RefreshFuture;
 }

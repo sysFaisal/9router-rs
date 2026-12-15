@@ -11,13 +11,10 @@
 //! - `proxyAwareFetch` asal dipetakan ke
 //!   `crate::open_sse_utils_proxy_fetch::proxy_aware_fetch` (sudah terport
 //!   di repo ini) bila modul itu terdaftar; panggilan retry-refresh lewat
-//!   `refreshProviderCredentials` (oauthCredentialManager.js) BELUM terport
-//!   (stub di repo ini) sehingga selalu `None` — sama persis dengan stub
-//!   `kimchiModels.rs`/`tokenRefresh.rs` yang sudah ada (fail-closed,
-//!   pemanggil jatuh ke `{models: [], warning}`). Callback
-//!   `onCredentialsRefreshed` tidak dibawa (tidak pernah terpanggil karena
-//!   refresh selalu None). ponytail: sambungkan callback + refresh bila
-//!   `oauthCredentialManager.rs` terport.
+//!   refreshCredentials grok-cli nyata (merge manager) pada 401/403
+//!   bila `refreshToken` ada — persis asal. Callback
+//!   `onCredentialsRefreshed` tidak dibawa (tidak ada seam persist di
+//!   pemanggil Rust; upstream hanya best-effort warn).
 //! - `credentials`/`options` JS menjadi `serde_json::Value` + parameter
 //!   terpisah (`proxy_options`); hasil `{models, warning?}` persis object asal.
 
@@ -216,21 +213,23 @@ pub async fn resolve_grok_cli_models(
     }
     let psd = credentials.and_then(|c| c.get("providerSpecificData")).cloned();
     let url = models_url();
-    let mut opts = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
-        method: Some("GET".to_string()),
-        headers: build_headers(access_token, psd.as_ref()),
-        body: None,
-        ..Default::default()
-    };
     let resolved_proxy = proxy_options
         .map(|v| crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(v)));
-    let response = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
-        &url,
-        &opts,
-        resolved_proxy.as_ref(),
-    )
-    .await;
-    let response = match response {
+    // ponytail: timeout/signal JS tidak dibawa (batas proxy_aware_fetch).
+    let request = async |token: &str, rproxy: Option<&crate::open_sse_utils_proxy_fetch::ProxyOptions>| {
+        crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
+            &url,
+            &crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
+                method: Some("GET".to_string()),
+                headers: build_headers(token, psd.as_ref()),
+                body: None,
+                ..Default::default()
+            },
+            rproxy,
+        )
+        .await
+    };
+    let mut response = match request(access_token, resolved_proxy.as_ref()).await {
         Ok(r) => r,
         Err(e) => {
             return json!({
@@ -240,9 +239,33 @@ pub async fn resolve_grok_cli_models(
         }
     };
     let status = response.status().as_u16();
-    // ponytail: cabang refresh 401/403 asal memakai refreshProviderCredentials
-    // (oauthCredentialManager.js) yang belum terport — selalu dilewati di sini.
-    let _ = &mut opts;
+    // Asal: 401/403 + refreshToken -> refreshProviderCredentials("grok-cli"),
+    // retry sekali dengan accessToken baru; callback persist best-effort
+    // tidak ada seam di pemanggil Rust (warning saja di upstream).
+    let has_refresh = credentials
+        .and_then(|c| c.get("refreshToken"))
+        .and_then(JsonValue::as_str)
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+    if (status == 401 || status == 403) && has_refresh {
+        if let Some(creds) = credentials {
+            let ex = crate::open_sse_executors::grok_cli::GrokCliExecutor::new();
+            if let Some(refreshed) = ex.refresh_credentials(creds).await {
+                if let Some(tok) = refreshed.get("accessToken").and_then(JsonValue::as_str).filter(|s| !s.is_empty()) {
+                    match request(tok, resolved_proxy.as_ref()).await {
+                        Ok(r2) => response = r2,
+                        Err(e) => {
+                            return json!({
+                                "models": [],
+                                "warning": format!("Grok CLI model discovery failed: {e}"),
+                            })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let status = response.status().as_u16();
     if !(200..300).contains(&status) {
         let detail = response.text().await.unwrap_or_default();
         let detail = detail.chars().take(160).collect::<String>();
