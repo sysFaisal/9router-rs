@@ -1,6 +1,6 @@
 <!-- ponytail: port visual 1:1 dari 9router usage/page.js + orchestrator shared UsageStats dipakai langsung (props period/stats/providers/sortBy/sortOrder). Stats kini dari GET /api/usage/stats nyata (pola usage.rs Leptos, sequential per periode, gagal -> error apa adanya); tab logs dari GET /api/usage/request-details nyata via baris string RequestLogger (gagal -> error apa adanya, daftar kosong). Sort lokal tanpa URL router; tanpa polling/SSE palsu. SegmentedControl shared dipakai untuk tabs+period. -->
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import Loading from "@/shared/components/Loading.vue";
 import RequestDetailsTab from "./components/RequestDetailsTab.vue";
 import UsageStats from "@/shared/components/UsageStats.vue";
@@ -49,6 +49,15 @@ function groupRows(v, group) {
   const g = isPlainObj(v) ? v[group] : null;
   return isPlainObj(g) ? Object.entries(g) : null;
 }
+function applyRealtime(v) {
+  if (!isPlainObj(v)) return;
+  const next = { ...stats.value };
+  if (Array.isArray(v.activeRequests)) next.activeRequests = v.activeRequests.map((r) => ({ ...r }));
+  if (Array.isArray(v.recentRequests)) next.recentRequests = v.recentRequests.map((r) => ({ model: txtVal(r.model), provider: txtVal(r.provider), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), status: txtVal(r.status), timestamp: txtVal(r.timestamp) }));
+  if (typeof v.errorProvider === "string") next.errorProvider = v.errorProvider;
+  if (isPlainObj(v.pending)) next.pending = v.pending;
+  stats.value = next;
+}
 function applyStats(v) {
   if (!isPlainObj(v)) return;
   const next = { ...stats.value };
@@ -58,6 +67,9 @@ function applyStats(v) {
   if (groupRows(v, "byApiKey")) next.byApiKey = Object.fromEntries(groupRows(v, "byApiKey").map(([k, r]) => [k, { keyName: txtVal(r.keyName), apiKeyMasked: txtVal(r.apiKeyMasked), rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
   if (groupRows(v, "byEndpoint")) next.byEndpoint = Object.fromEntries(groupRows(v, "byEndpoint").map(([k, r]) => [k, { endpoint: txtVal(r.endpoint), rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
   if (Array.isArray(v.recentRequests)) next.recentRequests = v.recentRequests.map((r) => ({ model: txtVal(r.model), provider: txtVal(r.provider), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), status: txtVal(r.status), timestamp: txtVal(r.timestamp) }));
+  if (Array.isArray(v.activeRequests)) next.activeRequests = v.activeRequests.map((r) => ({ ...r }));
+  if (typeof v.errorProvider === "string") next.errorProvider = v.errorProvider;
+  if (isPlainObj(v.pending)) next.pending = v.pending;
   next.totalRequests = numVal(v.totalRequests);
   next.totalPromptTokens = numVal(v.totalPromptTokens);
   next.totalCachedTokens = numVal(v.totalCachedTokens);
@@ -149,10 +161,25 @@ async function loadLogs() {
     statsError.value = statsError.value || (e?.message || "Failed to load logs");
   }
 }
+// ponytail: SSE sama seperti asal UsageStats.js — hanya field real-time yang di-merge, total REST per periode tidak ditimpa. EventSource auto-reconnect bawaan browser.
+let usageStream = null;
+function connectUsageStream() {
+  try {
+    usageStream = new EventSource("/api/usage/stream");
+    usageStream.onmessage = (e) => {
+      try { applyRealtime(JSON.parse(e.data)); } catch {}
+    };
+    usageStream.onerror = () => {};
+  } catch {}
+}
 onMounted(() => {
   loadUsageStats();
   loadUsageProviders();
   loadLogs();
+  connectUsageStream();
+});
+onBeforeUnmount(() => {
+  if (usageStream) { usageStream.close(); usageStream = null; }
 });
 watch(period, () => {
   loadUsageStats();

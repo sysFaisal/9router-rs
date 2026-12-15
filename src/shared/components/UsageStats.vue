@@ -1,6 +1,6 @@
 <!-- ponytail: port visual 1:1 dari 9router src/shared/components/UsageStats.js sebagai orchestrator statistik reusable. Fetch/SSE asal dilarang — stats/providers hanya dari props; tanpa props kosong jujur. RecentRequests/TimeAgo dan chart sections tampil statis sesuai asal; sub-komponen menampilkan data props/fetch mereka sendiri. TimeAgo tanpa interval: teks dihitung sekali saat render, bukan live. Period/sort dipertahankan sebagai state lokal (tanpa router). -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import Badge from "@/shared/components/Badge.vue";
 import Card from "@/shared/components/Card.vue";
 import SegmentedControl from "@/shared/components/SegmentedControl.vue";
@@ -79,8 +79,13 @@ function timeAgo(timestamp) {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
-// ponytail: TimeAgo asal me-refresh tiap 1 detik via interval — di slice statis teks dihitung sekali saat render (tanpa interval/polling), tidak seolah live.
+// ponytail: TimeAgo asal refresh teks tiap 1 detik via komponen kecil terisolasi. Di Vue satu tick bersama memicu ulang timeAgo di render tabel Recent Requests; saat tidak ada recentRequests tidak ada cost. Upgrade path: komponen TimeAgo child bila tabel besar jadi lambat.
+const timeAgoTick = ref(0);
+let timeAgoTimer = null;
+onMounted(() => { timeAgoTimer = setInterval(() => { timeAgoTick.value++; }, 1000); });
+onBeforeUnmount(() => { if (timeAgoTimer) { clearInterval(timeAgoTimer); timeAgoTimer = null; } });
 function TimeAgoText(timestamp) {
+  void timeAgoTick.value;
   return timeAgo(timestamp);
 }
 
