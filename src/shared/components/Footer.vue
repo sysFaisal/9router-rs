@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/Footer.js. APP_CONFIG.name asal = "9Router Proxy" (package.json asal) — dipertahankan apa adanya. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/Footer.js. Nama diganti 9road atas permintaan user. -->
 <script setup>
-const APP_CONFIG = { name: "9Router Proxy" };
+const APP_CONFIG = { name: "9road" };
 
 const footerLinks = {
   product: [
