@@ -136,8 +136,19 @@ pub fn get_refresh_lead_ms(provider: &str) -> i64 {
 }
 
 fn oauth_client(provider: &str, key: &str) -> String {
-    crate::registry::by_id(provider)
-        .and_then(|d| d.oauth())
+    // Registry menaruh clientId/clientSecret provider Google (antigravity,
+    // gemini-cli) di `transport`, bukan `oauth` — baca transport dulu,
+    // fallback oauth. Tanpa fallback ini refresh mengirim keduanya kosong
+    // dan Google membalas 400 invalid_client.
+    let def = crate::registry::by_id(provider);
+    let transport_val = def
+        .and_then(|d| d.transport())
+        .and_then(|t| t.get(key))
+        .and_then(crate::registry::Value::as_str);
+    if let Some(v) = transport_val.filter(|s| !s.is_empty()) {
+        return v.to_string();
+    }
+    def.and_then(|d| d.oauth())
         .and_then(|o| o.get(key))
         .and_then(crate::registry::Value::as_str)
         .unwrap_or("")
@@ -425,9 +436,18 @@ pub async fn check_and_refresh_token(
             refresh_lead,
             creds.get("lastRefreshAt").and_then(serde_json::Value::as_str).unwrap_or("null"),
         );
-        if let Some(new_creds) = refresh_provider_credentials_local(provider, &creds).await {
+        let refreshed_creds = refresh_provider_credentials_local(provider, &creds).await;
+        if refreshed_creds.is_none() {
+            // Tanpa log ini kegagalan refresh diam: upstream membalas 401 dan
+            // UI hanya melihat invalid credentials tanpa sebab.
+            tracing::warn!(target: "TOKEN_REFRESH", "Token refresh failed, keeping stored credentials [provider={provider}]");
+        }
+        if let Some(new_creds) = refreshed_creds {
             let has_token = ["accessToken", "apiKey", "copilotToken"].iter()
                 .any(|k| new_creds.get(k).map(|v| !v.is_null()).unwrap_or(false));
+            if !has_token {
+                tracing::warn!(target: "TOKEN_REFRESH", "Token refresh returned no access token [provider={provider}]");
+            }
             if has_token {
                 let mut merged = new_creds.clone();
                 if let Some(obj) = merged.as_object_mut() {

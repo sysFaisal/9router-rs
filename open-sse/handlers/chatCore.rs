@@ -978,6 +978,9 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         // per chunk SSE juga di jalur ini (nonStreamingHandler) — hasil
         // digabung di sini secara minimal; usage/finishReason detail
         // mengikuti converter per-format yang sudah terport.
+        // Body JSON non-SSE (mis. Antigravity `response.candidates`) juga
+        // diterjemahkan utuh di sini — sebelumnya hanya baris `data:` yang
+        // diparsing sehingga respons JSON lolos tanpa `choices`.
         let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
         if !status.is_success() {
             let builder = Response::builder()
@@ -989,15 +992,19 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         let mut state = translator_init_state(source_format);
         state.tool_name_map = tool_name_map;
         let mut items: Vec<JsonValue> = Vec::new();
-        for line in text.lines() {
-            let Some(rest) = line.trim().strip_prefix("data:") else { continue };
-            let payload = rest.trim();
-            if payload == "[DONE]" {
-                continue;
+        if is_sse {
+            for line in text.lines() {
+                let Some(rest) = line.trim().strip_prefix("data:") else { continue };
+                let payload = rest.trim();
+                if payload == "[DONE]" {
+                    continue;
+                }
+                if let Ok(chunk) = serde_json::from_str::<JsonValue>(payload) {
+                    items.extend(translate_response(&target_format, source_format, &chunk, &mut state));
+                }
             }
-            if let Ok(chunk) = serde_json::from_str::<JsonValue>(payload) {
-                items.extend(translate_response(&target_format, source_format, &chunk, &mut state));
-            }
+        } else if let Ok(chunk) = serde_json::from_str::<JsonValue>(&text) {
+            items.extend(translate_response(&target_format, source_format, &chunk, &mut state));
         }
         if items.is_empty() {
             // Bukan SSE yang bisa diparse: teruskan body asli.

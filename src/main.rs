@@ -904,12 +904,44 @@ async fn shutdown_signal() {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // Console Log capture: output tracing diteruskan ke buffer
+    // /api/translator/console-logs/stream agar halaman Console Log live,
+    // setara tambalan console.* asal. Writer ad-hoc per panggilan agar
+    // tidak perlu tipe global baru; format tetap default fmt ke stderr.
+    struct ConsoleCaptureWriter;
+    impl std::io::Write for ConsoleCaptureWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            let _ = std::io::stderr().write_all(buf);
+            if let Ok(s) = std::str::from_utf8(buf) {
+                for line in s.split_inclusive('\n') {
+                    crate::stub_lib_consoleLogBuffer::capture_line(line);
+                }
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            std::io::stderr().flush()
+        }
+    }
+    impl<'w> tracing_subscriber::fmt::MakeWriter<'w> for ConsoleCaptureWriter {
+        type Writer = ConsoleCaptureWriter;
+        fn make_writer(&'w self) -> Self::Writer {
+            ConsoleCaptureWriter
+        }
+    }
+    // ponytail: tracing fmt menulis per-event sebagai satu buffer utuh;
+    // event tanpa newline tetap tertangkap karena split_inclusive('\n')
+    // mengembalikan sisa buffer sebagai satu item terakhir. Writer capture
+    // juga meneruskan buffer mentah ke stderr agar log file/systemd tidak
+    // kosong (feature registry tracing-subscriber tidak aktif di Cargo.toml).
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "info".into()),
         )
+        .with_writer(ConsoleCaptureWriter)
         .init();
+    crate::stub_lib_consoleLogBuffer::init_console_log_capture();
 
     let config = AppConfig {
         port: env_port(),

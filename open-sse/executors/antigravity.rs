@@ -74,6 +74,10 @@ const ANTIGRAVITY_REQUEST_BLACKLIST: &[&str] = &[
     "enable_thinking",
     "thinking_budget",
     "thinkingConfig",
+    // Field OpenAI bocor dari body klien: upstream v1internal menolak
+    // `stream` dengan 400 "Unknown name stream" (mode dipilih via URL
+    // streamGenerateContent/generateContent, bukan field body).
+    "stream",
 ];
 
 const TRANSIENT_STATUSES: &[u16] = &[500, 502, 503, 504];
