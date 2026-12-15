@@ -1,6 +1,6 @@
 /* source() sets scan base to src/ for both webpack + Turbopack; auto-detection still skips binaries + gitignore */
 @import "tailwindcss" source("../../");
-/* ponytail: font ikon di-slice dari material-symbols penuh (3,96MB, 6587 glyph) ke subset ikon yang dipakai src (107KB): aturan ligature lookup type-7 di-filter ke nama dipakai saja, glyph huruf a-z/0-9/_ + underscore dipertahankan agar ligature tetap jalan. Nama file lokal agar Vite men-hash-nya. Ikon yang belum masuk subset akan tampil sebagai teks sampai subsetting ulang dari font asli. */
+/* ponytail: font ikon di-slice dari material-symbols penuh (3,96MB, 6587 glyph) ke subset ikon yang dipakai src (110KB): aturan ligature lookup type-7 di-filter ke nama dipakai saja TANPA filter panjang nama (ikon pendek hub/api/dns/mic wajib ikut), glyph huruf a-z/0-9/_ + underscore dipertahankan agar ligature tetap jalan.Nama file lokal agar Vite men-hash-nya. Ikon yang belum masuk subset akan tampil sebagai teks sampai subsetting ulang dari font asli. */
 @font-face {
   font-family: "Material Symbols Outlined";
   font-style: normal;
