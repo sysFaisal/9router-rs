@@ -117,6 +117,24 @@ const layout = computed(() => {
       edge: edgeStyle(active, isLast, isError, config.color),
       // Bezier sederhana router->node (origin memakai getBezierPath ReactFlow).
       path: `M ${CX} ${CY} C ${CX + (cx - CX) * 0.35} ${CY}, ${CX + (cx - CX) * 0.35} ${cy}, ${cx} ${cy}`,
+      clippedPath: (() => {
+        // Potong path partikel di tepi node router/provider agar tidak melintasi kotak.
+        const dx = cx - CX;
+        const dy = cy - CY;
+        const dist = Math.hypot(dx, dy) || 1;
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const tRouter = Math.min(ROUTER_W / 2 / Math.abs(ux || 1e-9), ROUTER_H / 2 / Math.abs(uy || 1e-9)) - 6;
+        const tNode = Math.min(NODE_W / 2 / Math.abs(ux || 1e-9), NODE_H / 2 / Math.abs(uy || 1e-9)) - 6;
+        const sx = CX + ux * tRouter;
+        const sy = CY + uy * tRouter;
+        const ex = cx - ux * tNode;
+        const ey = cy - uy * tNode;
+        const c1x = CX + (cx - CX) * 0.35;
+        const c2x = c1x;
+        const c2y = cy;
+        return `M ${sx} ${sy} C ${c1x} ${CY}, ${c2x} ${c2y}, ${ex} ${ey}`;
+      })(),
     };
   });
 
@@ -245,7 +263,7 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
   <div class="w-full min-w-0">
     <div
       ref="viewportRef"
-      class="relative h-[320px] w-full min-w-0 overflow-hidden rounded-[14px] lg-surface lg-pane-flow sm:h-[480px]"
+      class="relative h-[320px] w-full min-w-0 overflow-hidden rounded-[14px] border border-border-subtle bg-bg shadow-[inset_0_1px_3px_rgba(0,0,0,0.25)] sm:h-[480px]"
       :class="isPanning ? 'cursor-grabbing' : 'cursor-grab'"
     >
       <div v-if="!effectiveProviders.length" class="flex h-full items-center justify-center text-text-muted text-sm">
@@ -285,32 +303,6 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
             <path :d="n.path" fill="none" :stroke="`url(#topology-gradient-${n.id})`" stroke-width="11" stroke-opacity="0.38" stroke-linecap="round" class="topology-edge-halo" />
             <path :d="n.path" fill="none" :stroke="`url(#topology-gradient-${n.id})`" stroke-width="5" stroke-opacity="0.9" stroke-linecap="round" class="topology-edge-plasma" />
             <path :d="n.path" fill="none" stroke="#f8fafc" stroke-width="2.4" class="topology-edge-kame" />
-            <circle
-              v-for="i in KAME_PARTICLE_COUNT"
-              :key="`${n.id}-p-${i}`"
-              :r="i % 2 === 0 ? 4 : 2.5"
-              :fill="(i - 1) % 3 === 0 ? '#fde047' : (i - 1) % 3 === 1 ? '#67e8f9' : '#fff'"
-              opacity="0.95"
-              style="filter: drop-shadow(0 0 4px #22d3ee)"
-            >
-              <animateMotion :dur="`${0.4 + (i - 1) * 0.08}s`" repeatCount="indefinite" :path="n.path" :begin="`${(i - 1) * 0.09}s`" />
-            </circle>
-            <circle
-              v-for="i in SPARK_COUNT"
-              :key="`${n.id}-s-${i}`"
-              r="1.8"
-              fill="#e0f2fe"
-              opacity="0"
-            >
-              <animate
-                attributeName="opacity"
-                values="0;1;0;0;1;0"
-                :dur="`${0.35 + ((i - 1) % 3) * 0.1}s`"
-                :begin="`${(i - 1) * 0.07}s`"
-                repeatCount="indefinite"
-              />
-              <animateMotion :dur="`${0.28 + (i - 1) * 0.05}s`" repeatCount="indefinite" :path="n.path" :begin="`${(i - 1) * 0.11}s`" />
-            </circle>
           </g>
           <path
             v-else
@@ -331,6 +323,7 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
                 ? 'topology-router-core border-primary bg-gradient-to-br from-primary/25 via-amber-400/20 to-cyan-400/25'
                 : 'border-border bg-surface',
             ]"
+            :style="{ boxShadow: '0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)' }"
           >
             <img src="/favicon.svg" alt="9Router" class="mr-2 h-6 w-6" :class="layout.powering ? 'topology-router-icon' : ''" loading="lazy" decoding="async" />
             <span
@@ -357,7 +350,9 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
             class="flex h-full items-center gap-2.5 rounded-[14px] border bg-surface px-3 transition-[border-color,box-shadow] duration-300"
             :style="{
               borderColor: n.active ? n.color : 'var(--color-border)',
-              boxShadow: n.active ? `0 0 0 3px ${n.color}18, 0 0 22px ${n.color}38` : 'none',
+              boxShadow: n.active
+                ? `0 0 0 3px ${n.color}18, 0 0 22px ${n.color}38, 0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)`
+                : '0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)',
             }"
           >
             <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md" :style="{ backgroundColor: `${n.color}15` }">
@@ -378,6 +373,39 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
             </span>
           </div>
         </foreignObject>
+
+        <!-- ponytail: partikel listrik di atas node agar tidak terpotong kotak transparan;
+             path dipotong manual di tepi node router/provider (120x45 / 170x44). Upgrade: clipPath bila path berubah. -->
+        <template v-for="n in layout.nodes" :key="`${n.id}-fx`">
+          <g v-if="n.active" class="topology-edge-electric" pointer-events="none">
+            <circle
+              v-for="i in KAME_PARTICLE_COUNT"
+              :key="`${n.id}-p-${i}`"
+              :r="i % 2 === 0 ? 4 : 2.5"
+              :fill="(i - 1) % 3 === 0 ? '#fde047' : (i - 1) % 3 === 1 ? '#67e8f9' : '#fff'"
+              opacity="0.95"
+              style="filter: drop-shadow(0 0 4px #22d3ee)"
+            >
+              <animateMotion :dur="`${0.4 + (i - 1) * 0.08}s`" repeatCount="indefinite" :path="n.clippedPath" :begin="`${(i - 1) * 0.09}s`" />
+            </circle>
+            <circle
+              v-for="i in SPARK_COUNT"
+              :key="`${n.id}-s-${i}`"
+              r="1.8"
+              fill="#e0f2fe"
+              opacity="0"
+            >
+              <animate
+                attributeName="opacity"
+                values="0;1;0;0;1;0"
+                :dur="`${0.35 + ((i - 1) % 3) * 0.1}s`"
+                :begin="`${(i - 1) * 0.07}s`"
+                repeatCount="indefinite"
+              />
+              <animateMotion :dur="`${0.28 + (i - 1) * 0.05}s`" repeatCount="indefinite" :path="n.clippedPath" :begin="`${(i - 1) * 0.11}s`" />
+            </circle>
+          </g>
+        </template>
         </g>
       </svg>
 
