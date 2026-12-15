@@ -27,6 +27,8 @@ function normalizeId(providerId) {
 function resolveProviderIconId(providerId) {
   const id = normalizeId(providerId);
   if (!id) return "";
+  // ponytail: node custom (openai-compatible-*/anthropic-compatible-*) tidak punya file ikon bundled; jangan minta ke server (asli 404 lalu fallback teks). Upgrade path: set ikon custom bila backend menyediakan endpoint ikon node.
+  if (id.startsWith("openai-compatible-") || id.startsWith("anthropic-compatible-")) return "";
   if (failedIds.has(id)) return "";
   const aliased = ICON_ALIASES[id] || id;
   if (failedIds.has(aliased)) return "";
