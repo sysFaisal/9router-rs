@@ -32,6 +32,15 @@ const EMPTY_STATS = {
 };
 const stats = computed(() => props.stats ?? EMPTY_STATS);
 const providers = computed(() => props.providers ?? []);
+// kunci byProvider bisa berupa id node (openai-compatible-*) — nama manusiawi
+// berasal dari /api/usage/providers nodeNames yang dimuat parent.
+const providerNames = computed(() => Object.fromEntries(providers.value.map((p) => [p.provider, p.name || p.provider])));
+const topologyProviders = computed(() =>
+  Array.from(new Set(Object.keys(stats.value.byProvider || {}))).map((id) => ({
+    provider: id,
+    name: providerNames.value[id] || id,
+  })),
+);
 
 
 const periodLocal = ref("today");
@@ -258,7 +267,7 @@ const activeTableConfig = computed(() => {
 
     <div class="grid min-w-0 grid-cols-1 items-stretch gap-2 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
       <ProviderTopology
-        :providers="providers"
+        :providers="topologyProviders"
         :active-requests="stats.activeRequests || []"
         :last-provider="stats.recentRequests?.[0]?.provider || ''"
         :error-provider="stats.errorProvider || ''"
@@ -299,7 +308,7 @@ const activeTableConfig = computed(() => {
     <UsageChart :period="period" />
 
     <div v-if="stats.byProvider || stats.byModel" class="grid min-w-0 grid-cols-1 gap-2 lg:grid-cols-2">
-      <ProviderBarChart :by-provider="stats.byProvider" />
+      <ProviderBarChart :by-provider="stats.byProvider" :provider-names="providerNames" />
       <TopModelsChart :by-model="stats.byModel" />
     </div>
 
