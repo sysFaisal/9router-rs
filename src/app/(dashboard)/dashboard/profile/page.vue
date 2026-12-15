@@ -688,7 +688,7 @@ function onLangClose(code) {
           <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between p-3 rounded-lg bg-bg border border-border gap-2">
             <div>
               <p class="font-medium text-sm sm:text-base">Database Location</p>
-              <p class="text-xs sm:text-sm text-text-muted font-mono break-all">~/.9router/db/data.sqlite</p>
+              <p class="text-xs sm:text-sm text-text-muted font-mono break-all">~/.9road/db/data.sqlite</p>
             </div>
           </div>
           <div class="flex flex-col sm:flex-row gap-2">

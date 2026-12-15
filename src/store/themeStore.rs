@@ -134,12 +134,12 @@ pub fn effective_theme(theme: &str, system_prefers_dark: bool) -> &'static str {
 }
 
 /// Path persist default: `<DATA_DIR>/theme` (storageKey asal), memakai
-/// env `DATA_DIR` / fallback `~/.9router` yang sama dengan
+/// env `DATA_DIR` / fallback `~/.9road` yang sama dengan
 /// `catalogOverride.rs`.
 pub fn default_persist_path() -> PathBuf {
     let dir = match std::env::var("DATA_DIR") {
         Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".9router"),
+        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".9road"),
     };
     dir.join(THEME_STORAGE_KEY)
 }

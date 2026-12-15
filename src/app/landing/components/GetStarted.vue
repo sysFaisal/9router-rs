@@ -81,7 +81,7 @@ function handleCopy(text) {
 
               <div class="text-white/60 text-xs">
                 <span class="text-purple-400">Data Location:</span><br />
-                <span class="text-white/50">&nbsp;&nbsp;macOS/Linux:</span> ~/.9router/db/data.sqlite<br />
+                <span class="text-white/50">&nbsp;&nbsp;macOS/Linux:</span> ~/.9road/db/data.sqlite<br />
                 <span class="text-white/50">&nbsp;&nbsp;Windows:</span> %APPDATA%/9router/db/data.sqlite
               </div>
             </div>
