@@ -14,17 +14,20 @@
 //! `transformProtobufToSSE/JSON -> transform_protobuf_to_sse/json`,
 //! `refreshCredentials -> refresh_credentials`.
 //!
-//! ponytail (perbedaan yang dipaksa bahasa / belum tersedia, upgrade path):
-//! - HTTP/2 (crate `h2`) belum ada di `Cargo.toml`: AgentService h2-only tidak
-//!   bisa dibuka. `make_http2_request`/`open_agent_http2_stream` fail-closed
-//!   dengan error persis asal (`http2 module not available` /
-//!   `HTTP/2 is required for Cursor AgentService (endpoint is h2-only)`).
-//!   Proxy strict pada jalur agent juga fail-closed persis asal: pesan
-//!   `Cursor AgentService requires a strict proxy that this HTTP/2 transport
-//!   cannot honor; refusing to open a direct connection` — tidak pernah
-//!   membuka koneksi langsung diam-diam. Upgrade path: tambah crate `h2`
-//!   (versi 0.4.20 ada di cache) lalu implementasikan CONNECT+TLS tunnel dan
-//!   duplex stream 1:1.
+//! ponytail (perbedaan yang dipaksa bahasa, upgrade path):
+//! - HTTP/2 via crate `h2` + tokio-rustls (`open_sse_utils_http2_client`):
+//!   unary `makeHttp2Request` dan duplex `openAgentHttp2Stream` nyata.
+//!   Proxy strict pada jalur agent tetap fail-closed persis asal (duplex
+//!   tidak bisa naik proxy); proxy strict yang ter-resolve ditunnel di
+//!   logika asal dan TIDAK dibuka diam-diam — pesan error asal
+//!   dipertahankan bila transport tidak bisa menunnel. Perbedaan sadar:
+//!   JS `signal`/`AbortController` tidak ada di Rust executor; timeout
+//!   headers stream memakai `HTTP2_TIMEOUT_MS`.
+//! - Jalur agent di-buffer penuh per turn (events dikumpulkan via
+//!   [`AgentTurnState::feed`]) lalu di-render SSE/JSON; retry empty-turn
+//!   bekerja pada buffer yang sama (error ditahan saat retry tersedia,
+//!   persis `runWithRetry` asal). Upgrade path: stream chunk SSE langsung
+//!   saat event datang.
 //! - `ExecutorRequest` Rust tidak membawa `signal`/`log`/`proxyOptions`:
 //!   `proxyOptions` dibaca dari `credentials["proxyOptions"]` bila pemanggil
 //!   menaruhnya di sana (precedent `bedrock.rs`/`commandcode.rs`), `signal`
@@ -810,6 +813,9 @@ fn json_body_response(status: u16, value: &JsonValue) -> reqwest::Response {
 #[derive(Debug, Clone)]
 enum AgentEvent {
     Text(String),
+    /// `thinking` event JS asal (tidak pernah di-emit jalur agent saat ini;
+    /// cabang render dipertahankan untuk kelengkapan seam).
+    Thinking(String),
     ToolCall { id: String, name: String, arguments: String },
     Error { message: String, auth: bool },
     Done { finish_reason: Option<String> },
@@ -886,7 +892,7 @@ impl AgentTurnState {
 
     fn push_event(&mut self, out: &mut AgentFeedOutput, event: AgentEvent) {
         // `makeWrappedEvent` asal: output nyata menandai retry tidak aman.
-        if matches!(event, AgentEvent::Text(_) | AgentEvent::ToolCall { .. }) {
+        if matches!(event, AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::ToolCall { .. }) {
             self.output_started = true;
         }
         out.events.push(event);
@@ -1079,6 +1085,9 @@ fn render_agent_events_sse(
             AgentEvent::Text(value) => {
                 out.push_str(&chat_chunk_sse(&id_v, &created_v, &model_v, &json!({ "content": value }), None));
             }
+            AgentEvent::Thinking(value) => {
+                out.push_str(&chat_chunk_sse(&id_v, &created_v, &model_v, &json!({ "reasoning_content": value }), None));
+            }
             AgentEvent::ToolCall { id, name, arguments } => {
                 out.push_str(&chat_chunk_sse(
                     &id_v,
@@ -1118,11 +1127,13 @@ fn fold_agent_events_json(
     body: &JsonValue,
 ) -> Result<reqwest::Response, (u16, JsonValue)> {
     let mut content = String::new();
+    let mut reasoning = String::new();
     let mut tool_calls: Vec<JsonValue> = Vec::new();
     let mut finish_reason = "stop".to_string();
     for event in events {
         match event {
             AgentEvent::Text(value) => content.push_str(value),
+            AgentEvent::Thinking(value) => reasoning.push_str(value),
             AgentEvent::ToolCall { id, name, arguments } => {
                 tool_calls.push(json!({
                     "id": id,
@@ -1148,6 +1159,9 @@ fn fold_agent_events_json(
         "role": "assistant",
         "content": if content.is_empty() { JsonValue::Null } else { JsonValue::String(content.clone()) },
     });
+    if !reasoning.is_empty() {
+        message["reasoning_content"] = JsonValue::String(reasoning);
+    }
     if !tool_calls.is_empty() {
         message["tool_calls"] = JsonValue::Array(tool_calls);
     }
@@ -1286,25 +1300,33 @@ impl CursorExecutor {
         crate::open_sse_utils_http2_client::http2_post_proto(url, &headers.0, body, HTTP2_TIMEOUT_MS).await
     }
 
-    /// `openAgentHttp2Stream(url, headers, signal, proxyUrl, tlsOptions)` asal.
-    ///
-    /// ponytail: crate `h2` belum ada — fail-closed persis jalur `!http2` JS.
-    /// Pemanggil (`execute_agent`) membungkus error ini sebagai
-    /// `Cursor AgentService request failed: ...`.
-    async fn open_agent_http2_stream(&self, _url: &str) -> Result<(), String> {
-        Err("HTTP/2 is required for Cursor AgentService (endpoint is h2-only)".to_string())
+    /// `openAgentHttp2Stream(url, headers, signal)` asal via shared
+    /// `open_sse_utils_http2_client::open_http2_duplex` (frame awal =
+    /// `buildAgentRunFrame`, headers response eager). Pemanggil membungkus
+    /// error sebagai `Cursor AgentService request failed: ...` persis JS.
+    async fn open_agent_stream(
+        url: &str,
+        headers: &Headers,
+        initial_frame: &[u8],
+    ) -> Result<crate::open_sse_utils_http2_client::H2Duplex, String> {
+        crate::open_sse_utils_http2_client::open_http2_duplex(
+            url,
+            &headers.0,
+            initial_frame,
+            false,
+            HTTP2_TIMEOUT_MS,
+        )
+        .await
     }
 
     /// `executeAgent({model, body, stream, credentials, signal, log, proxyOptions})` asal.
     ///
-    /// ponytail: jalur h2 fail-closed (lihat header modul) — fungsi ini
-    /// mempertahankan urutan lengkap asal (endpoint check -> strict proxy
-    /// check -> buildHeaders -> auto-model resolve -> open session ->
-    /// status check -> consume/retry/SSE) sampai titik `open_agent_http2_stream`
-    /// yang error, lalu error itu diteruskan sebagai
-    /// `Cursor AgentService request failed: ...` persis JS. Saat `h2` tersedia,
-    /// sisa fungsi (consume loop, empty-turn retry, SSE/JSON render) sudah
-    /// ditulis 1:1 di bawah dan tinggal menyambungkan session duplex.
+    /// Duplex h2 nyata: urutan endpoint -> strict proxy -> buildHeaders ->
+    /// auto-model -> buka sesi+tulis frame -> headers status -> consume
+    /// (feed/write balik) -> retry empty-turn tail-only -> render
+    /// SSE/JSON, persis JS. ponytail: turn di-buffer penuh (events
+    /// dikumpulkan) sebelum render; `signal`/abort JS tidak ada padanan
+    /// di Rust executor (timeout headers `HTTP2_TIMEOUT_MS`).
     async fn execute_agent(
         &self,
         model: &str,
@@ -1317,23 +1339,37 @@ impl CursorExecutor {
             return Err("Cursor AgentService endpoint is not configured".to_string());
         };
         let url = format!("{agent_endpoint}{AGENT_RUN_PATH}");
-        // A resolved strict proxy is tunneled. A strict proxy that does not
-        // resolve still fails closed so the host IP is not exposed.
-        let tunneled_proxy_url = strict_agent_proxy_url(proxy_options, &url);
+        // Policy guard asal: strict proxy gagal resolve -> fail closed,
+        // jangan bocorkan IP host lewat koneksi langsung.
         if proxy_intent_failed(proxy_options, &url) {
             return Err(
                 "Cursor AgentService requires a strict proxy that this HTTP/2 transport cannot honor; refusing to open a direct connection"
                     .to_string(),
             );
         }
-        // JS: buildHeaders setelah strict-proxy check; error-nya (machineId /
-        // token terenkripsi) melempar keluar executeAgent dan ditangkap
-        // execute sebagai connection_error 500.
+        // JS: buildHeaders setelah strict-proxy check; error-nya melempar
+        // keluar executeAgent (execute membungkus connection_error 500).
         let headers = self.build_headers(credentials)?;
-        let _ = &headers;
-        // "Auto (Server Picks)" / "default" is a picker alias, not an AgentService
-        // model id — sending it verbatim yields an empty turn. Resolve it to the
-        // account's default agent-capable model from the live catalog before Run.
+        let original_messages: Vec<JsonValue> = body
+            .get("messages")
+            .and_then(JsonValue::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let tools: Vec<JsonValue> = body.get("tools").and_then(JsonValue::as_array).cloned().unwrap_or_default();
+        let reasoning_effort = body
+            .get("reasoning_effort")
+            .and_then(JsonValue::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                body.get("reasoning")
+                    .and_then(|r| r.get("effort"))
+                    .and_then(JsonValue::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            });
+        // "Auto (Server Picks)" / "default" is a picker alias, bukan
+        // model id AgentService — resolve dari katalog live sebelum Run.
         let mut run_model = model.to_string();
         if model == "default" || model == "auto" {
             let catalog = crate::open_sse_services_cursor_models::resolve_cursor_models(Some(credentials), false).await;
@@ -1349,17 +1385,134 @@ impl CursorExecutor {
                 }
             }
         }
-        let _ = tunneled_proxy_url;
-        let _ = (&run_model, stream, body);
 
-        // ponytail: h2 session tidak bisa dibuka (tidak ada crate h2).
-        // JS: openAgentSession -> openAgentHttp2Stream throw -> dibungkus
-        // `Cursor AgentService request failed: {msg}` oleh pemanggil execute.
-        let open_err = match self.open_agent_http2_stream(&url).await {
-            Ok(()) => unreachable!("fail-closed seam"),
-            Err(e) => e,
-        };
-        Err(format!("Cursor AgentService request failed: {open_err}"))
+        let response_id = format!("chatcmpl-msg_{}", now_ms());
+        let created = (now_ms() / 1000) as i64;
+
+        // --- runWithRetry: attempt loop dengan sesi h2 segar per attempt ---
+        let mut events: Vec<AgentEvent> = Vec::new();
+        let mut attempt: usize = 0;
+        let mut working_messages: Vec<JsonValue> = original_messages.clone();
+        let mut saw_content = false;
+        loop {
+            // openAgentSession(workingMessages): buka + tulis Run frame.
+            let frame = build_agent_run_frame(
+                &working_messages,
+                &run_model,
+                &tools,
+                reasoning_effort.as_deref(),
+            )
+            .map_err(|e| format!("Cursor AgentService request failed: {e}"))?;
+            let mut session = Self::open_agent_stream(&url, &headers, &frame)
+                .await
+                .map_err(|e| format!("Cursor AgentService request failed: {e}"))?;
+            if session.status != 200 {
+                // JS: baca seluruh body error lalu Response JSON status tsb.
+                let mut error_text = String::new();
+                loop {
+                    match session.read_chunk().await {
+                        Ok(Some(chunk)) => error_text.push_str(&String::from_utf8_lossy(&chunk)),
+                        Ok(None) => break,
+                        Err(_) => break,
+                    }
+                }
+                session.end();
+                let status = if session.status == 0 { 500 } else { session.status };
+                return Ok(json_body_response(
+                    status,
+                    &json!({ "error": { "message": format!("Cursor AgentService {}: {}", status, if error_text.is_empty() { "request failed".to_string() } else { error_text }), "type": "api_error" } }),
+                ));
+            }
+
+            // consume on this session: feed chunks, tulis balik writes.
+            let mut state = AgentTurnState::new(is_composer_model(model));
+            let mut turn_events: Vec<AgentEvent> = Vec::new();
+            let mut stream_error: Option<String> = None;
+            loop {
+                match session.read_chunk().await {
+                    Ok(Some(chunk)) => {
+                        let out = state.feed(&chunk, false);
+                        for w in &out.writes {
+                            session.write(w);
+                        }
+                        turn_events.extend(out.events);
+                        if state.finished {
+                            break;
+                        }
+                    }
+                    Ok(None) => {
+                        let out = state.feed(&[], true);
+                        for w in &out.writes {
+                            session.write(w);
+                        }
+                        turn_events.extend(out.events);
+                        break;
+                    }
+                    Err(e) => {
+                        // JS: session.read throw -> consume finally end/close,
+                        // lalu error naik ke ReadableStream controller.error /
+                        // runWithRetry await -> executeAgent throw. Di sini
+                        // diteruskan sebagai request failed (bukan turn error).
+                        stream_error = Some(e);
+                        break;
+                    }
+                }
+            }
+            session.end();
+            if let Some(e) = stream_error {
+                return Err(format!("Cursor AgentService request failed: {e}"));
+            }
+            saw_content = state.emitted_text;
+
+            // Pisahkan error turn; retry empty-turn menahan error (JS asal).
+            let mut turn_error: Option<AgentEvent> = None;
+            let mut kept: Vec<AgentEvent> = Vec::new();
+            for ev in turn_events {
+                match ev {
+                    AgentEvent::Error { .. } => {
+                        if turn_error.is_none() {
+                            turn_error = Some(ev);
+                        }
+                    }
+                    other => kept.push(other),
+                }
+            }
+            let can_retry = turn_error.is_some()
+                && !state.output_started
+                && should_retry_empty_turn(original_messages.len())
+                && attempt < cursor_empty_turn_max_retries();
+            if can_retry {
+                attempt += 1;
+                tracing::info!(target: "CURSOR", "empty_turn on {}-message session; retry {attempt}/{} with tail-only frame", original_messages.len(), cursor_empty_turn_max_retries());
+                working_messages = tail_only_cursor_messages(&original_messages);
+                // JS: sesi retry dibuka di dalam loop; headers != 200 ->
+                // error lama di-emit. Di sini percobaan berikut membuka
+                // sesi baru; status dicek di awal loop berikutnya.
+                tokio::time::sleep(std::time::Duration::from_millis(cursor_empty_turn_retry_delay_ms())).await;
+                events = kept;
+                continue;
+            }
+            events = kept;
+            if let Some(te) = turn_error {
+                events.push(te);
+            }
+            break;
+        }
+        let _ = saw_content;
+
+        if !stream {
+            // JS stream === false: content/reasoning/toolCalls dilipat;
+            // agentError -> 400 api_error.
+            return match fold_agent_events_json(&events, &response_id, created, model, body) {
+                Ok(resp) => Ok(resp),
+                Err((status, value)) => Ok(json_body_response(status, &value)),
+            };
+        }
+        // JS streaming: ReadableStream SSE_HEADERS + chatChunkSse/sseChunk.
+        // Di-buffer per turn (lihat header): error turn dirender sebagai
+        // frame SSE api_error + [DONE], bukan delta konten (JS asal).
+        let sse = render_agent_events_sse(&events, &response_id, created, model);
+        Ok(build_response(200, SSE_HEADERS, sse.into_bytes()))
     }
 
     /// `sessionFailure(body, message, status)` asal.
