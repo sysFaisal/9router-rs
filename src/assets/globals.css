@@ -507,17 +507,15 @@ button:disabled,
   70% { opacity: 1; }
 }
 .topology-router-core {
-  animation: topology-router-pulse 0.75s ease-in-out infinite;
   border-color: #fde047 !important;
 }
-.topology-router-icon {
-  animation: topology-router-icon-shake 0.45s ease-in-out infinite;
-}
+/* ponytail: router node/icon/label/badge solid tanpa glow oranye; keyframes topology-router-* di atas kini tak terpakai, hapus bila cleanup CSS menyeluruh. */
+.topology-router-icon,
 .topology-router-label {
-  animation: topology-router-label-flicker 0.7s ease-in-out infinite;
+  animation: none;
 }
 .topology-router-badge {
-  box-shadow: 0 0 10px #fde047, 0 0 16px rgba(34, 211, 238, 0.6);
+  box-shadow: none;
 }
 .topology-edge-kame {
   stroke-dasharray: 8 6;
