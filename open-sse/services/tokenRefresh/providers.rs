@@ -151,7 +151,7 @@ fn form_encode_pairs(pairs: &[(String, String)]) -> String {
 async fn post_fetch(
     url: &str,
     headers: &Headers,
-    body: Option<String>,
+    body: Option<Vec<u8>>,
     timeout_ms: Option<u64>,
     proxy_options: Option<&ProxyOptions>,
 ) -> Result<reqwest::Response, String> {
@@ -182,7 +182,7 @@ async fn post_fetch(
 async fn post_fetch_json(
     url: &str,
     headers: &Headers,
-    body: Option<String>,
+    body: Option<Vec<u8>>,
     timeout_ms: Option<u64>,
     proxy_options: Option<&ProxyOptions>,
 ) -> Result<(u16, JsonValue), String> {
@@ -405,7 +405,7 @@ pub async fn refresh_access_token(
         let opts = ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers: headers.clone(),
-            body: Some(body),
+            body: Some(body.into_bytes()),
             ..Default::default()
         };
         let result = if proxy_options.is_some() {
@@ -475,7 +475,7 @@ pub async fn refresh_cline_token(refresh_token: &str) -> Option<JsonValue> {
             "clientType": "extension",
         }))
         .unwrap_or_default();
-        let response = match post_fetch(&url, &headers, Some(body), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, None).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing Cline token: {error}");
@@ -548,7 +548,7 @@ pub async fn refresh_google_token(
             ("client_id".into(), cid.clone()),
             ("client_secret".into(), secret.clone()),
         ]);
-        let (status, tokens) = match post_fetch_json(&url, &headers, Some(body), None, None).await {
+        let (status, tokens) = match post_fetch_json(&url, &headers, Some(body.into_bytes()), None, None).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Network error refreshing Google token: {error}");
@@ -648,7 +648,7 @@ pub async fn refresh_codex_token(refresh_token: &str) -> Option<JsonValue> {
             "refresh_token": token_owned,
         }))
         .unwrap_or_default();
-        let response = match post_fetch(&url, &headers, Some(body), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, None).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Network error refreshing Codex token: {error}");
@@ -783,7 +783,7 @@ pub async fn refresh_kiro_token(
             let (status, tokens) = match post_fetch_json(
                 &params.token_endpoint,
                 &headers,
-                Some(body),
+                Some(body.into_bytes()),
                 None,
                 resolved_proxy.as_ref(),
             )
@@ -832,7 +832,7 @@ pub async fn refresh_kiro_token(
             let (status, tokens) = match post_fetch_json(
                 &endpoint,
                 &headers,
-                Some(body),
+                Some(body.into_bytes()),
                 None,
                 resolved_proxy.as_ref(),
             )
@@ -891,7 +891,7 @@ pub async fn refresh_kiro_token(
         let (status, tokens) = match post_fetch_json(
             &url,
             &headers,
-            Some(body),
+            Some(body.into_bytes()),
             None,
             resolved_proxy.as_ref(),
         )
@@ -1072,7 +1072,7 @@ async fn refresh_codebuddy_common(
         headers.set("X-Refresh-Token", &token_owned);
         headers.set("X-Auth-Refresh-Source", "plugin");
         headers.set("X-Product", "SaaS");
-        let response = match post_fetch(&url, &headers, Some("{}".to_string()), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(b"{}".to_vec()), None, None).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing {fail_owned} token: {error}");
@@ -1145,7 +1145,7 @@ pub async fn refresh_trae_token(refresh_token: &str) -> Option<JsonValue> {
             "UserID": "",
         }))
         .unwrap_or_default();
-        let response = match post_fetch(&url, &headers, Some(body), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, None).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing Trae token: {error}");
@@ -1253,7 +1253,7 @@ pub async fn refresh_minimax_code_token(provider: &str, refresh_token: &str) -> 
             ("scope".into(), "agent.default".into()),
             ("audience".into(), "agent-backend".into()),
         ]);
-        let (status, data) = match post_fetch_json(token_url, &headers, Some(body), Some(30_000), None).await {
+        let (status, data) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing MiniMax token ({provider_owned}): {error}");
@@ -1311,7 +1311,7 @@ pub async fn refresh_opencode_token(refresh_token: &str) -> Option<JsonValue> {
             "client_id": reg_str("opencode-go", "oauth", "clientId"),
         }))
         .unwrap_or_default();
-        let (status, data) = match post_fetch_json(&token_url, &headers, Some(body), Some(30_000), None).await {
+        let (status, data) = match post_fetch_json(&token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing OpenCode Console token: {error}");
@@ -1366,7 +1366,7 @@ pub async fn refresh_nous_token(refresh_token: &str) -> Option<JsonValue> {
             ("client_id".into(), "hermes-cli".into()),
         ]);
         let token_url = "https://portal.nousresearch.com/api/oauth/token";
-        let (status, token_data) = match post_fetch_json(token_url, &headers, Some(body), Some(30_000), None).await {
+        let (status, token_data) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing Nous token: {error}");
@@ -1397,7 +1397,7 @@ pub async fn refresh_nous_token(refresh_token: &str) -> Option<JsonValue> {
             let agent_body = serde_json::to_string(&json!({ "min_ttl_seconds": 7200 }))
                 .unwrap_or_default();
             let agent_url = "https://portal.nousresearch.com/api/oauth/agent-key";
-            match post_fetch_json(agent_url, &h2, Some(agent_body), Some(15_000), None).await {
+            match post_fetch_json(agent_url, &h2, Some(agent_body.into_bytes()), Some(15_000), None).await {
                 Ok((s2, key_data)) if (200..300).contains(&s2) => {
                     agent_key = key_data.get("api_key").and_then(JsonValue::as_str).map(str::to_string);
                     agent_key_id = key_data.get("key_id").and_then(JsonValue::as_str).map(str::to_string);
@@ -1522,7 +1522,7 @@ pub async fn refresh_chatgpt_token(credentials: Option<&JsonValue>) -> Option<Js
         ("refresh_token".into(), refresh_token.clone()),
         ("resource".into(), resource.to_string()),
     ]);
-    let (status, tokens) = match post_fetch_json(token_url, &headers, Some(body), Some(30_000), None).await {
+    let (status, tokens) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
         Ok(v) => v,
         Err(error) => {
             tracing::warn!(target: "TOKEN_REFRESH", "ChatGPT refresh failed: {error}");

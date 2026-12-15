@@ -143,7 +143,7 @@ async fn proxy_fetch_json(
     let opts = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
         method: Some(method.to_string()),
         headers: headers.clone(),
-        body,
+        body: body.map(|b| b.into_bytes()),
         ..Default::default()
     };
     let resolved = proxy_options

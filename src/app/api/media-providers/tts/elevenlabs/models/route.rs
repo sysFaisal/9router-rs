@@ -44,16 +44,20 @@ pub fn lang_display_name(code: &str) -> String {
     }
 }
 
-// ponytail: TTS_MODELS_CONFIG.elevenlabs.models JS 6 model statis (open-sse/config/ttsModels.js) — Rust config belum memuat entri elevenlabs, transkripsi verbatim di sini.
+/// `TTS_MODELS_CONFIG.elevenlabs.models` asal — kini dari config nyata.
 pub fn static_elevenlabs_models() -> Vec<Value> {
-    vec![
-        json!({ "id": "eleven_v4", "name": "Eleven v4 (Best quality)", "type": "tts" }),
-        json!({ "id": "eleven_v4_turbo", "name": "Eleven v4 Turbo (Realtime)", "type": "tts" }),
-        json!({ "id": "eleven_flash_v2_5", "name": "Flash v2.5 (Fastest, cheap)", "type": "tts" }),
-        json!({ "id": "eleven_flash_v2", "name": "Flash v2 (English)", "type": "tts" }),
-        json!({ "id": "eleven_multilingual_v2", "name": "Multilingual v2 (Stable)", "type": "tts" }),
-        json!({ "id": "eleven_v3", "name": "Eleven v3 (Previous gen)", "type": "tts" }),
-    ]
+    use crate::open_sse_config_tts_models::TTS_MODELS_CONFIG;
+    TTS_MODELS_CONFIG
+        .entries
+        .iter()
+        .find(|(id, _)| *id == "elevenlabs")
+        .map(|(_, cfg)| {
+            cfg.models
+                .iter()
+                .map(|m| json!({ "id": m.id, "name": m.name, "type": m.type_ }))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 pub async fn get(State(state): State<crate::AppState>) -> Response {

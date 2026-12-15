@@ -337,7 +337,7 @@ pub async fn bootstrap_jwt(proxy_options: Option<&ProxyOptions>) -> Result<Strin
     let options = ProxyAwareFetchOptions {
         method: Some("POST".to_string()),
         headers: bootstrap_headers(),
-        body: Some(body),
+        body: Some(body.into_bytes()),
         ..Default::default()
     };
     let response = proxy_aware_fetch(BOOTSTRAP_URL, &options, proxy_options).await?;
@@ -463,7 +463,7 @@ impl MimoFreeExecutor {
         let options = ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers: headers.clone(),
-            body: Some(body_str.clone()),
+            body: Some(body_str.clone().into_bytes()),
             ..Default::default()
         };
         let response = proxy_aware_fetch(&url, &options, proxy_options).await?;
@@ -478,7 +478,7 @@ impl MimoFreeExecutor {
             let retry_options = ProxyAwareFetchOptions {
                 method: Some("POST".to_string()),
                 headers: retry_headers,
-                body: Some(body_str),
+                body: Some(body_str.into_bytes()),
                 ..Default::default()
             };
             return proxy_aware_fetch(&url, &retry_options, proxy_options).await;

@@ -609,7 +609,7 @@ pub async fn fetch_zed_llm_token(
     let fetch_options = ProxyAwareFetchOptions {
         method: Some("POST".to_string()),
         headers,
-        body: Some(json!({ "organization_id": organization_id }).to_string()),
+        body: Some(json!({ "organization_id": organization_id }).to_string().into_bytes()),
         ..Default::default()
     };
     let proxy = options.proxy();

@@ -44,8 +44,7 @@
 // `open_sse_utils_opencode_fingerprint`, `open_sse_services_opencode_tls_client`,
 // `open_sse_config_runtime_config`) saat koordinator menata; lalu ganti
 // path import di file ini.
-#[path = "../providers/thinkingLevels.rs"]
-pub mod thinking_levels;
+pub use crate::open_sse_providers_thinking_levels as thinking_levels;
 
 #[path = "../utils/reasoningContentInjector.rs"]
 pub mod reasoning_content_injector;

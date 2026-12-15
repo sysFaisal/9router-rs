@@ -7,8 +7,8 @@
 
 use serde_json::{json, Map, Value};
 
-/// `CLIENT_STORE_TTL_MS` dari `@/shared/constants/config` (60000).
-pub const CLIENT_STORE_TTL_MS: i64 = 60_000;
+/// `CLIENT_STORE_TTL_MS` dari `@/shared/constants/config` (60000) — dedup.
+pub use crate::stub_shared_constants_config::CLIENT_STORE_TTL_MS;
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()

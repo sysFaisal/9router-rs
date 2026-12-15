@@ -27,10 +27,13 @@
 //!   DB asli tidak pernah dibuka/di-lock. Copy gagal/torn/sqlite error ->
 //!   `None` (fail-closed, tanpa fallback karangan).
 //! - ponytail (redirect fase 2): `proxy_aware_fetch` final tidak punya
-//!   permukaan redirect manual, jadi fase 2 memakai fetch yang sama
-//!   (redirect otomatis reqwest) dan absorb Set-Cookie dari response yang
-//!   terlihat (termasuk final). Set-Cookie hop antara yang hilang sebelum
-//!   redirect otomatis adalah deviasi terpaksa yang tercatat di sini.
+//!   permukaan redirect manual (`redirect: "manual"` JS), jadi fase 2
+//!   memakai client reqwest lokal `redirect(Policy::none())` dengan proxy
+//!   dari `resolve_proxy_url` (resolusi sama seperti `proxy_aware_fetch`:
+//!   connection proxy lalu env) lalu mengikuti redirect manual ≤8 hop
+//!   sambil absorb Set-Cookie per hop — persis JS. Relay Vercel/TLS-fallback
+//!   `proxy_aware_fetch` tidak berlaku di fase 2 (client langsung, pola
+//!   sama seperti `login_fetch` di `mimoLoginSession.rs`).
 //! - SHA-1 diimplementasikan lokal (crate `sha1` tidak ada di Cargo.toml;
 //!   dependency baru dilarang).
 //!
@@ -53,7 +56,9 @@ use sqlx::Row;
 use tokio::sync::Notify;
 
 use crate::open_sse_executors::base::Headers;
-use crate::open_sse_utils_proxy_fetch::{proxy_aware_fetch, ProxyAwareFetchOptions, ProxyOptions};
+use crate::open_sse_utils_proxy_fetch::{
+    proxy_aware_fetch, resolve_proxy_url, ProxyAwareFetchOptions, ProxyOptions,
+};
 
 /// `API_BASE_BY_REGION` (mimoAccount.js) — host akun per cluster.
 pub const API_BASE_BY_REGION: &[(&str, &str)] = &[
@@ -517,6 +522,29 @@ fn nonce_string(value: &JsonValue) -> Option<String> {
     }
 }
 
+/// GET fase 2 dengan redirect manual (`redirect: "manual"` JS): client
+/// reqwest lokal `Policy::none()`, proxy dari [`resolve_proxy_url`]
+/// (connection proxy -> env, sama seperti `proxy_aware_fetch`), TANPA
+/// header Cookie apa pun (spek kritis Desktop). Client dibangun per hop
+/// (≤8, hanya jalur login) agar resolusi proxy per-host tetap benar.
+/// Kegagalan apa pun -> `None` (asal: throw lalu ditangkap caller).
+async fn fetch_manual_redirect_get(
+    url: &str,
+    proxy_options: Option<&ProxyOptions>,
+) -> Option<reqwest::Response> {
+    let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
+    match resolve_proxy_url(url, proxy_options) {
+        Some(proxy_url) => {
+            builder = builder.proxy(reqwest::Proxy::all(&proxy_url).ok()?);
+        }
+        None => {
+            builder = builder.no_proxy();
+        }
+    }
+    let client = builder.build().ok()?;
+    client.get(url).header("User-Agent", SSO_UA).send().await.ok()
+}
+
 /// `acquireViaDesktopPhases(passJar, proxyOptions, apiBase, sid)` —
 /// `api_base` tidak dipakai asal (hanya diteruskan); dipertahankan di
 /// signature untuk paritas. Mengembalikan cookie header sesi atau `None`.
@@ -635,17 +663,13 @@ async fn acquire_via_desktop_phases(
     );
 
     for _hop in 0..8 {
-        let mut headers = Headers::new();
-        headers.set("User-Agent", SSO_UA);
-        let options = ProxyAwareFetchOptions {
-            method: None,
-            headers,
-            body: None,
-            ..Default::default()
-        };
-        let res = match proxy_aware_fetch(&current, &options, proxy_options).await {
-            Ok(response) => response,
-            Err(_) => break,
+        // `redirect: "manual"` JS: jangan ikuti redirect otomatis — Set-Cookie
+        // hop antara (serviceToken) hilang bila redirect diikuti reqwest.
+        // Error fetch/URL invalid: asal throw -> caller menangkap -> None.
+        // URL tujuan (memuat clientSign) tidak pernah di-log.
+        let Some(res) = fetch_manual_redirect_get(&current, proxy_options).await else {
+            tracing::debug!(target: "mimoAccount", "desktopPhase fail: phase2 sid={sid} fetch-error");
+            return None;
         };
         absorb_set_cookie(&mut jar, res.headers());
         let status = res.status().as_u16();
@@ -661,8 +685,10 @@ async fn acquire_via_desktop_phases(
                         current = joined.to_string();
                         continue;
                     }
-                    // URL tujuan invalid: asal throw -> degrade gagal.
-                    Err(_) => break,
+                    Err(_) => {
+                        tracing::debug!(target: "mimoAccount", "desktopPhase fail: phase2 sid={sid} bad-redirect");
+                        return None;
+                    }
                 },
                 None => break,
             }
@@ -829,6 +855,60 @@ pub async fn get_mimo_account_cookie(
 ) -> Option<String> {
     let (cookie, _) = get_service_cookie(provider_specific_data, proxy_options).await;
     cookie
+}
+
+/// Bangun `providerSpecificData` untuk panggilan
+/// `getMimoAccountCookie({region, mimoPassToken, mimoUserId, mimoCUserId}, …)`
+/// persis `ensureServiceSession` JS (`src/lib/mimoLoginSession.js`):
+/// `region` hanya bila non-kosong; identitas hanya bila `Some` non-kosong
+/// (JS `null`/undefined diabaikan hilir). Nilai tidak pernah di-log.
+pub fn build_pass_token_psd(
+    region: &str,
+    pass_token: &str,
+    user_id: Option<&str>,
+    c_user_id: Option<&str>,
+) -> JsonValue {
+    let mut psd = Map::new();
+    if !region.is_empty() {
+        psd.insert("region".to_string(), JsonValue::String(region.to_string()));
+    }
+    psd.insert(
+        "mimoPassToken".to_string(),
+        JsonValue::String(pass_token.to_string()),
+    );
+    if let Some(v) = user_id.filter(|s| !s.is_empty()) {
+        psd.insert("mimoUserId".to_string(), JsonValue::String(v.to_string()));
+    }
+    if let Some(v) = c_user_id.filter(|s| !s.is_empty()) {
+        psd.insert("mimoCUserId".to_string(), JsonValue::String(v.to_string()));
+    }
+    JsonValue::Object(psd)
+}
+
+/// Tukar passToken yang ditangkap sesi login web dengan cookie sesi
+/// mimo-server — padanan panggilan dynamic-import di `ensureServiceSession`
+/// JS ke `getMimoAccountCookie(psd, proxyOptions)`:
+/// `proxyOptions = proxyUrl ? {enabled:true, url} : null` (di sini
+/// `ProxyOptions::default()`; CN tetap selalu direct di hilir).
+/// Mengembalikan `None` pada kegagalan apa pun (tidak pernah sukses palsu);
+/// passToken/cookie tidak pernah masuk log.
+pub async fn exchange_pass_token_for_service_cookie(
+    region: &str,
+    pass_token: &str,
+    user_id: Option<&str>,
+    c_user_id: Option<&str>,
+    proxy_url: Option<&str>,
+) -> Option<String> {
+    let psd = build_pass_token_psd(region, pass_token, user_id, c_user_id);
+    let proxy_options = match proxy_url.filter(|u| !u.trim().is_empty()) {
+        Some(u) => ProxyOptions {
+            enabled: true,
+            url: Some(u.to_string()),
+            ..Default::default()
+        },
+        None => ProxyOptions::default(),
+    };
+    get_mimo_account_cookie(Some(&psd), Some(&proxy_options)).await
 }
 
 /// `getMimoAccountUsage(providerSpecificData, proxyOptions)`:

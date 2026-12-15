@@ -383,7 +383,8 @@ impl GithubExecutor {
             headers.clone(),
             Some(
                 serde_json::to_string(&transformed_body)
-                    .map_err(|e| format!("serialize request body: {e}"))?,
+                    .map_err(|e| format!("serialize request body: {e}"))?
+                    .into_bytes(),
             ),
         );
         let response = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
@@ -545,7 +546,8 @@ impl GithubExecutor {
             headers.clone(),
             Some(
                 serde_json::to_string(&transformed_body)
-                    .map_err(|e| format!("serialize request body: {e}"))?,
+                    .map_err(|e| format!("serialize request body: {e}"))?
+                    .into_bytes(),
             ),
         );
         let response = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
@@ -842,7 +844,7 @@ impl GithubExecutor {
         let options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers,
-            body: Some(body),
+            body: Some(body.into_bytes()),
             ..Default::default()
         };
         match crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(url, &options, None).await {

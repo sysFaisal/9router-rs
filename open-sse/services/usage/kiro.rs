@@ -192,7 +192,7 @@ pub async fn get_kiro_usage(
                 ("Accept", "application/json"),
             ],
         );
-        let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body_obj.to_string()), ..Default::default() };
+        let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body_obj.to_string().into_bytes()), ..Default::default() };
         match proxy_aware_fetch(&cw_host, &options, proxy_options).await {
             Ok(resp) if resp.status().is_success() => {
                 if let Ok(data) = resp.json::<JsonValue>().await {

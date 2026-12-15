@@ -1,26 +1,23 @@
 //! port dari 9router `open-sse/utils/cursorSession.js` — 1:1.
 //!
-//! ponytail (jujur, jangan karang): AES-128-CBC + PBKDF2-SHA1 asal butuh
-//! crate yang TIDAK ada di Cargo.toml (`aes`/`cbc`/`pbkdf2`/`sha1` —
-//! dependency baru dilarang). Fungsi crypto asal dipertahankan sebagai
-//! perilaku teramati dengan error eksplisit yang sama seperti cabang error
-//! asal (bukan signature palsu):
-//! - `encryptCursorSafeStorage`/`decryptElectronSafeStorage`/
-//!   `decryptCursorSafeStorage`: error `"Cursor safe-storage crypto unavailable..."`;
-//!   pemanggil yang berasumsi plaintext tetap gagal keras seperti asal.
+//! Electron safeStorage nyata: PBKDF2-SHA1 (manual di bawah) -> kunci AES-128,
+//! lalu AES-128-CBC manual di atas trait blok `aes`/`cipher` (tanpa crate `cbc`),
+//! IV `[0x20; 16]`, padding PKCS7 (default Node), prefix `v10`/`v11`.
 //! - `refreshCursorSession`: jalur `signDpopProof` di `dpop.rs` sudah
 //!   fail-closed; fungsi ini memanggilnya dan meneruskan error-nya,
 //!   TIDAK pernah mengarang proof.
-//! SHA-1/PBKDF2 diimplementasikan manual di bawah (tanpa crate baru) hanya
-//! untuk kesetaraan derivasi kunci bila AES tersedia — saat ini hanya
-//! dipakai internal dan tetap tidak dipakai untuk dekripsi palsu.
 //! `zlib.gunzipSync` untuk trailer: gunzip manual di `cursorProtobuf.rs`
 //! tidak tersedia di sini; bila payload gzip dan tidak bisa di-inflate,
 //! asal mengembalikan `null` pada catch — perilaku sama (null).
 
 #![allow(dead_code)]
 
-use base64::{engine::general_purpose::URL_SAFE, Engine as _};
+use aes::Aes128;
+use base64::{
+    engine::general_purpose::{STANDARD, URL_SAFE},
+    Engine as _,
+};
+use cipher::{Block, BlockDecrypt, BlockEncrypt, KeyInit};
 use serde_json::Value;
 
 use crate::open_sse_utils_dpop::{is_dpop_private_jwk, random_jti, sign_dpop_proof};
@@ -37,8 +34,6 @@ const SAFE_STORAGE_SALT: &str = "saltysalt";
 const SAFE_STORAGE_ITERATIONS: u32 = 1003;
 /// `REFRESH_LEAD_MS` asal.
 const REFRESH_LEAD_MS: i64 = 60 * 1000;
-
-const CRYPTO_UNAVAILABLE: &str = "Cursor safe-storage crypto unavailable: no AES/PBKDF2 crate in Cargo.toml (dependency baru dilarang); lihat header modul open-sse/utils/cursorSession.rs";
 
 /// `isEncryptedCursorSecret(value)` asal.
 pub fn is_encrypted_cursor_secret(value: Option<&str>) -> bool {
@@ -140,20 +135,89 @@ fn sha1(data: &[u8]) -> [u8; 20] {
     out
 }
 
-/// `encryptCursorSafeStorage(plaintext, password)` asal — FAIL-CLOSED
-/// tanpa crate AES (lihat header modul).
-pub fn encrypt_cursor_safe_storage(_plaintext: &str, _password: &str) -> Result<String, String> {
-    Err(CRYPTO_UNAVAILABLE.to_string())
+fn aes128_cbc_encrypt(key: &[u8], iv: &[u8; 16], data: &[u8]) -> Result<Vec<u8>, String> {
+    let cipher = Aes128::new_from_slice(key).map_err(|_| "invalid key length".to_string())?;
+    let pad_len = 16 - (data.len() % 16);
+    let mut padded = Vec::with_capacity(data.len() + pad_len);
+    padded.extend_from_slice(data);
+    padded.extend(std::iter::repeat(pad_len as u8).take(pad_len));
+    let mut out = Vec::with_capacity(padded.len());
+    let mut prev = *iv;
+    for chunk in padded.chunks_exact(16) {
+        let mut block = Block::<Aes128>::default();
+        for i in 0..16 {
+            block[i] = chunk[i] ^ prev[i];
+        }
+        cipher.encrypt_block(&mut block);
+        prev.copy_from_slice(&block);
+        out.extend_from_slice(&block);
+    }
+    Ok(out)
 }
 
-/// `decryptElectronSafeStorage(blob, password)` asal — FAIL-CLOSED.
-pub fn decrypt_electron_safe_storage(_blob: &[u8], _password: &str) -> Result<String, String> {
-    Err(CRYPTO_UNAVAILABLE.to_string())
+fn aes128_cbc_decrypt(key: &[u8], iv: &[u8; 16], data: &[u8]) -> Result<Vec<u8>, String> {
+    if data.is_empty() || data.len() % 16 != 0 {
+        return Err("bad padding".to_string());
+    }
+    let cipher = Aes128::new_from_slice(key).map_err(|_| "invalid key length".to_string())?;
+    let mut out = Vec::with_capacity(data.len());
+    let mut prev = *iv;
+    for chunk in data.chunks_exact(16) {
+        let mut block = Block::<Aes128>::default();
+        block.copy_from_slice(chunk);
+        cipher.decrypt_block(&mut block);
+        for i in 0..16 {
+            out.push(block[i] ^ prev[i]);
+        }
+        prev.copy_from_slice(chunk);
+    }
+    let pad_len = *out.last().unwrap() as usize;
+    if pad_len == 0
+        || pad_len > 16
+        || pad_len > out.len()
+        || out[out.len() - pad_len..]
+            .iter()
+            .any(|&b| b as usize != pad_len)
+    {
+        return Err("bad padding".to_string());
+    }
+    out.truncate(out.len() - pad_len);
+    Ok(out)
 }
 
-/// `decryptCursorSafeStorage(wrapped, password)` asal — FAIL-CLOSED.
-pub fn decrypt_cursor_safe_storage(_wrapped: &str, _password: &str) -> Result<String, String> {
-    Err(CRYPTO_UNAVAILABLE.to_string())
+/// `encryptCursorSafeStorage(plaintext, password)` asal.
+pub fn encrypt_cursor_safe_storage(plaintext: &str, password: &str) -> Result<String, String> {
+    let key = safe_storage_key(password);
+    let ciphertext = aes128_cbc_encrypt(&key, &[0x20u8; 16], plaintext.as_bytes())?;
+    let mut blob = Vec::with_capacity(3 + ciphertext.len());
+    blob.extend_from_slice(b"v10");
+    blob.extend_from_slice(&ciphertext);
+    Ok(format!(
+        "{}{}",
+        CURSOR_SAFE_STORAGE_PREFIX,
+        STANDARD.encode(blob)
+    ))
+}
+
+/// `decryptElectronSafeStorage(blob, password)` asal.
+pub fn decrypt_electron_safe_storage(blob: &[u8], password: &str) -> Result<String, String> {
+    if blob.len() < 3 || (&blob[..3] != b"v10" && &blob[..3] != b"v11") {
+        return Err("Cursor safe-storage value is not an Electron secret".to_string());
+    }
+    let key = safe_storage_key(password);
+    let plaintext = aes128_cbc_decrypt(&key, &[0x20u8; 16], &blob[3..])?;
+    Ok(String::from_utf8_lossy(&plaintext).into_owned())
+}
+
+/// `decryptCursorSafeStorage(wrapped, password)` asal.
+pub fn decrypt_cursor_safe_storage(wrapped: &str, password: &str) -> Result<String, String> {
+    if !is_encrypted_cursor_secret(Some(wrapped)) {
+        return Err("Cursor secret is not a cursor-safe-storage value".to_string());
+    }
+    let blob = STANDARD
+        .decode(&wrapped[CURSOR_SAFE_STORAGE_PREFIX.len()..])
+        .map_err(|e| e.to_string())?;
+    decrypt_electron_safe_storage(&blob, password)
 }
 
 fn jwk_string<'a>(material: &'a Value, key: &str) -> Option<&'a str> {
@@ -192,7 +256,7 @@ pub fn cursor_dpop_jwk_from_material(material: &Value) -> Option<Value> {
 }
 
 /// `decodeStoredDpopKey(raw, password)` asal.
-pub fn decode_stored_dpop_key(raw: Option<&Value>, _password: Option<&str>) -> Result<Option<Value>, String> {
+pub fn decode_stored_dpop_key(raw: Option<&Value>, password: Option<&str>) -> Result<Option<Value>, String> {
     let Some(raw) = raw.filter(|v| !v.is_null()) else {
         return Ok(None);
     };
@@ -209,9 +273,16 @@ pub fn decode_stored_dpop_key(raw: Option<&Value>, _password: Option<&str>) -> R
     if value.get("type").and_then(Value::as_str) == Some("Buffer")
         && value.get("data").map(|d| d.is_array()).unwrap_or(false)
     {
-        // Asal mendekripsi dengan Electron safeStorage; tanpa crate AES
-        // gagal keras dengan pesan asal.
-        return Err("Cursor DPoP key is encrypted at rest".to_string());
+        let password = password
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| "Cursor DPoP key is encrypted at rest".to_string())?;
+        let bytes: Vec<u8> = value
+            .get("data")
+            .and_then(Value::as_array)
+            .map(|arr| arr.iter().map(|v| v.as_u64().unwrap_or(0) as u8).collect())
+            .unwrap_or_default();
+        let decrypted = decrypt_electron_safe_storage(&bytes, password)?;
+        value = serde_json::from_str::<Value>(&decrypted).map_err(|e| e.to_string())?;
     }
     Ok(cursor_dpop_jwk_from_material(&value))
 }
@@ -494,12 +565,43 @@ mod tests {
     use super::*;
 
     #[test]
-    fn encrypted_detection_and_crypto_fail_closed() {
+    fn encrypted_detection_and_safe_storage_round_trip() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+
         assert!(is_encrypted_cursor_secret(Some("cursor-safe-storage:v1:abc")));
         assert!(!is_encrypted_cursor_secret(Some("plain")));
-        assert!(encrypt_cursor_safe_storage("x", "pw").is_err());
-        assert!(decrypt_cursor_safe_storage("cursor-safe-storage:v1:abc", "pw").is_err());
-        let _ = safe_storage_key("pw");
+
+        let wrapped = encrypt_cursor_safe_storage("hello", "pw").unwrap();
+        assert!(wrapped.starts_with(CURSOR_SAFE_STORAGE_PREFIX));
+        assert_eq!(
+            decrypt_cursor_safe_storage(&wrapped, "pw").unwrap(),
+            "hello"
+        );
+
+        // v11 prefix (Electron safeStorage version byte) decrypts the same ciphertext.
+        let mut blob = STANDARD
+            .decode(&wrapped[CURSOR_SAFE_STORAGE_PREFIX.len()..])
+            .unwrap();
+        blob[..3].copy_from_slice(b"v11");
+        assert_eq!(
+            decrypt_electron_safe_storage(&blob, "pw").unwrap(),
+            "hello"
+        );
+
+        // Wrong password: padding error, or (rarely) valid padding != plaintext.
+        assert_ne!(
+            decrypt_cursor_safe_storage(&wrapped, "wrong"),
+            Ok("hello".to_string())
+        );
+
+        assert_eq!(
+            decrypt_cursor_safe_storage("plain", "pw"),
+            Err("Cursor secret is not a cursor-safe-storage value".to_string())
+        );
+        assert_eq!(
+            decrypt_electron_safe_storage(b"nope", "pw"),
+            Err("Cursor safe-storage value is not an Electron secret".to_string())
+        );
     }
 
     #[test]

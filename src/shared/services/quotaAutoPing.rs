@@ -204,7 +204,7 @@ async fn send_claude_ping(
     let options = ProxyAwareFetchOptions {
         method: Some("POST".to_string()),
         headers,
-        body: Some(body),
+        body: Some(body.into_bytes()),
         ..Default::default()
     };
     match proxy_aware_fetch(CLAUDE_PING_URL, &options, Some(proxy_options)).await {

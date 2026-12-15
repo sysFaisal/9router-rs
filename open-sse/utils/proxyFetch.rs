@@ -93,13 +93,13 @@ pub const TLS_CERT_ERRORS: &[&str] = &[
 pub struct ProxyAwareFetchOptions {
     pub method: Option<String>,
     pub headers: Headers,
-    pub body: Option<String>,
+    pub body: Option<Vec<u8>>,
     pub force_fresh_socket: bool,
     pub strict_tls: bool,
 }
 
 impl ProxyAwareFetchOptions {
-    pub fn new(headers: Headers, body: Option<String>) -> Self {
+    pub fn new(headers: Headers, body: Option<Vec<u8>>) -> Self {
         ProxyAwareFetchOptions {
             method: Some("POST".to_string()),
             headers,

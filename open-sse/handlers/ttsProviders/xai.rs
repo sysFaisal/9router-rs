@@ -145,7 +145,7 @@ pub async fn synthesize(args: &SynthesizeArgs<'_>) -> TtsResult<TtsOutcome> {
             ("Content-Type", "application/json"),
             ("Authorization", &format!("Bearer {api_key}")),
         ]),
-        body: Some(body.to_string()),
+        body: Some(body.to_string().into_bytes()),
         ..Default::default()
     };
     let upstream = proxy_aware_fetch(base_url, &fetch_opts, Some(&proxy_options))

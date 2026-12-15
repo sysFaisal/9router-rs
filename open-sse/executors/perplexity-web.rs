@@ -1859,7 +1859,7 @@ impl PerplexityWebExecutor {
             .map_err(|e| format!("serialize request body: {e}"))?;
         let options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions::new(
             headers,
-            Some(body_str),
+            Some(body_str.into_bytes()),
         );
         let response = match crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
             &endpoint,

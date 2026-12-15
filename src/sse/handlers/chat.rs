@@ -6,10 +6,14 @@
 //! ponytail: keyAccess + bypass naming/warmup + combo delegation
 //! (`handle_combo_chat`/`handle_fusion_chat` via `ComboModelHandler`
 //! adapter) + capacity-adapter augmentation + markAccountUnavailable/
-//! clearAccountError (model lock DB) sekarang terhubung persis urutan asal.
-//! SKIP tersisa eksplisit: projectId antigravity/gemini-cli, anthropic-beta
-//! header forwarding (cloaking), antigravity quota-reset live lookup —
-//! `mark_account_unavailable` memakai resetsAtMs dari body upstream bila ada.
+//! clearAccountError (model lock DB) + projectId antigravity/gemini-cli
+//! (getProjectIdForConnection + persist fire-and-forget) + live quota-reset
+//! antigravity (handleAntigravityQuotaError pada 409/429) sekarang terhubung
+//! persis urutan asal; `mark_account_unavailable` memakai resetsAtMs body
+//! upstream bila ada.
+//! anthropic-beta diteruskan via `rawHeaders` ke executor: merge untuk
+//! provider `anthropic`, `applyClaudeRequestHeaders` penuh (executor
+//! default) untuk `claude`/`anthropic-compatible-*` model claude.
 
 #![allow(dead_code)]
 
@@ -42,7 +46,7 @@ use crate::sse_services::auth::{
     mask_key,
 };
 use crate::sse_services::key_access::{enforce_key_access, filter_adapter_models, get_key_access_context, KeyAccessContext};
-use crate::sse_services::token_refresh::check_and_refresh_token;
+use crate::sse_services::token_refresh::{check_and_refresh_token, update_provider_credentials};
 use crate::sse_services::model::{get_combo_models, get_model_info};
 
 /// `errorResponse(status, message)` gaya asal: `{"error": message}`.
@@ -361,7 +365,8 @@ pub async fn handle_chat_with_db_and_raw_headers(
     };
 
     // Marker [1m]: hanya annotation sisi client; capability dibawa header
-    // anthropic-beta yang diteruskan apa adanya oleh jalur cloaking (belum MVP).
+    // anthropic-beta, diteruskan via credentials.rawHeaders ke executor
+    // (merge untuk `anthropic`; cloaking penuh di executor default).
     let (model_str, _context_marker) = match body.get("model").and_then(Value::as_str) {
         Some(m) => strip_model_context_marker(m),
         None => (String::new(), None),
@@ -700,8 +705,38 @@ async fn handle_single_model_chat_ctx(
         // refresh bila expiresAt sudah lewat lead time; gagal refresh tetap
         // memakai kredensial tersimpan, error upstream tampil apa adanya.
         let credentials = check_and_refresh_token(db, &provider, &credentials, false).await;
-        // Asal: `credentials.rawHeaders = clientRawRequest.headers` (chatCore.js:183).
         let mut credentials = credentials;
+        // Asal (chat.js:328-336): projectId asli untuk antigravity/gemini-cli
+        // dijamin sebelum dispatch (cold miss), lalu dipersist fire-and-forget
+        // (`.catch(() => {})` -> tokio::spawn, abaikan hasilnya).
+        if (provider == "antigravity" || provider == "gemini-cli")
+            && !credentials
+                .get("projectId")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty())
+        {
+            let access_token = credentials
+                .get("accessToken")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if let Some(pid) = crate::open_sse_services_project_id::get_project_id_for_connection_http(
+                Some(&conn_id),
+                access_token.as_deref(),
+                &provider,
+            )
+            .await
+            {
+                if let Some(obj) = credentials.as_object_mut() {
+                    obj.insert("projectId".to_string(), Value::String(pid.clone()));
+                }
+                let db_spawn = db.clone();
+                let conn_spawn = conn_id.clone();
+                tokio::spawn(async move {
+                    let _ = update_provider_credentials(&db_spawn, &conn_spawn, &json!({ "projectId": pid })).await;
+                });
+            }
+        }
+        // Asal: `credentials.rawHeaders = clientRawRequest.headers` (chatCore.js:183).
         if let Some(obj) = credentials.as_object_mut() {
             obj.insert(
                 "rawHeaders".to_string(),
@@ -742,7 +777,15 @@ async fn handle_single_model_chat_ctx(
                 // edge elektrik topology tidak pernah muncul. Asal membersihkan
                 // di flush akhir stream (open-sse/utils/stream).
                 let status = resp.status();
-                if status.is_success() || !is_retryable(status) || conn_id.is_empty() || conn_id == "noauth" {
+                // Antigravity 409 (di luar is_retryable) tetap masuk jalur gagal
+                // di bawah, persis asal yang memeriksa quota pada 409/429.
+                let antigravity_quota_status =
+                    provider == "antigravity" && (status.as_u16() == 409 || status.as_u16() == 429);
+                if status.is_success()
+                    || (!is_retryable(status) && !antigravity_quota_status)
+                    || conn_id.is_empty()
+                    || conn_id == "noauth"
+                {
                     if status.is_success() {
                         let db_usage = db.clone();
                         let provider_c = provider.clone();
@@ -792,21 +835,49 @@ async fn handle_single_model_chat_ctx(
                 }
                 let bytes = axum::body::to_bytes(resp_body, usize::MAX).await.unwrap_or_default();
                 let text = String::from_utf8_lossy(&bytes).to_string();
-                let resets_at_ms = serde_json::from_slice::<Value>(&bytes)
+                let mut resets_at_ms = serde_json::from_slice::<Value>(&bytes)
                     .ok()
                     .and_then(|v| extract_resets_at_ms(&v));
+                // Asal (chat.js:408-421): quota live antigravity pada 409/429
+                // menimpa resetsAtMs body; bila didapat, fallback TANPA
+                // markAccountUnavailable (model hanya diblokir di RAM cache).
+                let mut quota_reset_ms: Option<i64> = None;
+                if antigravity_quota_status {
+                    let ag_access_token = credentials_for_clear
+                        .get("accessToken")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let ag_psd = credentials_for_clear
+                        .get("providerSpecificData")
+                        .filter(|v| !v.is_null());
+                    quota_reset_ms = crate::sse_services::antigravity_quota::handle_antigravity_quota_error(
+                        &conn_id,
+                        status.as_u16(),
+                        &model,
+                        ag_access_token,
+                        ag_psd,
+                    )
+                    .await;
+                    if let Some(q) = quota_reset_ms {
+                        resets_at_ms = Some(q);
+                    }
+                }
                 crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
                 let rebuilt = Response::from_parts(parts, axum::body::Body::from(bytes));
-                let should_fallback = mark_account_unavailable(
-                    db,
-                    &conn_id,
-                    status.as_u16(),
-                    &text,
-                    Some(&provider),
-                    Some(&model),
-                    resets_at_ms,
-                )
-                .await;
+                let should_fallback = if antigravity_quota_status && quota_reset_ms.is_some() {
+                    true
+                } else {
+                    mark_account_unavailable(
+                        db,
+                        &conn_id,
+                        status.as_u16(),
+                        &text,
+                        Some(&provider),
+                        Some(&model),
+                        resets_at_ms,
+                    )
+                    .await
+                };
                 if !should_fallback {
                     return Ok(rebuilt);
                 }

@@ -1,10 +1,7 @@
 //! Port dari 9router `src/mitm/logger.js`.
 //!
-//! ponytail: decode gzip/br/deflate penuh butuh crate `flate2`/`brotli`
-//! (tidak ada di Cargo.toml saat ini) — `decode_body` mengembalikan raw
-//! buffer apa adanya untuk encoding yang belum didukung (perilaku fail-open
-//! asal: `catch { return raw }`). Upgrade: tambah `flate2`+`brotli` ke
-//! Cargo.toml lalu decode di sini tanpa ubah caller.
+//! Decode gzip/br/deflate nyata (`flate2` + `brotli`); kegagalan decode
+//! mengembalikan raw buffer persis cabang `catch { return raw }` asal.
 //! SECURITY: header `authorization`/`cookie` TIDAK pernah ditulis ke dump.
 
 use std::collections::HashMap;
@@ -116,9 +113,27 @@ fn redact_headers(headers: &HashMap<String, String>) -> HashMap<String, String> 
     out
 }
 
-/// ponytail: lihat header modul — gzip/br/deflate belum didecode (crate belum ada).
-pub fn decode_body(buf: &[u8], _encoding: &str) -> Vec<u8> {
-    buf.to_vec()
+/// `decodeBody(buf, enc)` asal: gzip → br → deflate (urutan `includes`
+/// asal); error apa pun mengembalikan buffer mentah.
+pub fn decode_body(buf: &[u8], encoding: &str) -> Vec<u8> {
+    use std::io::Read;
+    let enc = encoding.to_ascii_lowercase();
+    let decoded: Option<Vec<u8>> = if enc.contains("gzip") {
+        let mut d = flate2::read::GzDecoder::new(buf);
+        let mut out = Vec::new();
+        d.read_to_end(&mut out).ok().map(|_| out)
+    } else if enc.contains("br") {
+        let mut d = brotli::Decompressor::new(buf, 4096);
+        let mut out = Vec::new();
+        d.read_to_end(&mut out).ok().map(|_| out)
+    } else if enc.contains("deflate") {
+        let mut d = flate2::read::ZlibDecoder::new(buf);
+        let mut out = Vec::new();
+        d.read_to_end(&mut out).ok().map(|_| out)
+    } else {
+        None
+    };
+    decoded.unwrap_or_else(|| buf.to_vec())
 }
 
 /// Save raw request dump. Mengembalikan path file atau None bila blacklisted/gagal.

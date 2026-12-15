@@ -210,6 +210,20 @@ static GEMINI_TTS_CONFIG: TtsModelConfig = TtsModelConfig {
     all_voices: &GEMINI_VOICES,
 };
 
+static ELEVENLABS_TTS_CONFIG: TtsModelConfig = TtsModelConfig {
+    // GA models only (ids per elevenlabs docs); voices come from API.
+    models: &[
+        TtsModel { id: "eleven_v4", name: "Eleven v4 (Best quality)", type_: "tts" },
+        TtsModel { id: "eleven_v4_turbo", name: "Eleven v4 Turbo (Realtime)", type_: "tts" },
+        TtsModel { id: "eleven_flash_v2_5", name: "Flash v2.5 (Fastest, cheap)", type_: "tts" },
+        TtsModel { id: "eleven_flash_v2", name: "Flash v2 (English)", type_: "tts" },
+        TtsModel { id: "eleven_multilingual_v2", name: "Multilingual v2 (Stable)", type_: "tts" },
+        TtsModel { id: "eleven_v3", name: "Eleven v3 (Previous gen)", type_: "tts" },
+    ],
+    voices: &[],
+    all_voices: &[],
+};
+
 static XIAOMI_MIMO_TTS_CONFIG: TtsModelConfig = TtsModelConfig {
     models: &[TtsModel { id: "mimo-v2.5-tts", name: "MiMo V2.5 TTS", type_: "tts" }],
     voices: &MIMO_VOICES,
@@ -244,6 +258,7 @@ pub const TTS_MODELS_CONFIG: TtsModelsConfig = TtsModelsConfig {
         ("openai", OPENAI_TTS_CONFIG),
         ("openrouter", OPENROUTER_TTS_CONFIG),
         ("gemini", GEMINI_TTS_CONFIG),
+        ("elevenlabs", ELEVENLABS_TTS_CONFIG),
         ("xiaomi-mimo", XIAOMI_MIMO_TTS_CONFIG),
         ("ollama-local", PHONON_TTS_CONFIG),
     ],

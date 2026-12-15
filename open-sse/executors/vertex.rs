@@ -109,7 +109,7 @@ pub async fn resolve_project_id(api_key: &str) -> Option<String> {
                 h.set("Content-Type", "application/json");
                 h
             },
-            body: Some("{}".to_string()),
+            body: Some(b"{}".to_vec()),
             ..Default::default()
         },
         None,
@@ -398,7 +398,7 @@ impl VertexExecutor {
             .map_err(|e| format!("serialize request body: {e}"))?;
         let options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions::new(
             headers,
-            Some(body_str),
+            Some(body_str.into_bytes()),
         );
         let proxy_opts = proxy_options
             .map(|v| crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(v)));

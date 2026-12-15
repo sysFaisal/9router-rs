@@ -316,7 +316,7 @@ pub async fn consume_codex_rate_limit_reset_credit(
     headers.set("Accept", "application/json");
     headers.set("Content-Type", "application/json");
     let body = json!({ "redeem_request_id": redeem_request_id }).to_string();
-    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body), ..Default::default() };
+    let options = ProxyAwareFetchOptions { method: Some("POST".to_string()), headers, body: Some(body.into_bytes()), ..Default::default() };
     let response = proxy_aware_fetch(&consume_url, &options, proxy_options)
         .await
         .map_err(|e| format!("Failed to consume Codex reset credit: {e}"))?;
