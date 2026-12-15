@@ -421,6 +421,33 @@ async fn responses(
     .await
 }
 
+// Aset statis berhash (nama berisi -<hash>. milik Vite/Next) tidak berubah
+// isinya; cache immutable 1 tahun seperti asal Next. index.html (SPA fallback)
+// tidak berhash, jadi tetap revalidate. Tanpa header ini browser download
+// ulang ~1,9 MB JS+CSS tiap navigasi penuh.
+async fn static_cache_headers(req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let mut res = next.run(req).await;
+    // Nama file build Vite/Trunk punya segmen hash >= 6 char campuran
+    // (angka atau huruf besar); nama biasa (index, material, road9)
+    // tidak. Stem diekstrak dulu agar ekstensi tidak ikut teruji.
+    let hashed = path.rsplit('/').next().is_some_and(|file| {
+        let stem = file.split('.').next().unwrap_or(file);
+        stem.split('-').any(|seg| {
+            seg.len() >= 6
+                && seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                && (seg.bytes().any(|b| b.is_ascii_digit()) || seg.bytes().any(|b| b.is_ascii_uppercase()))
+        })
+    });
+    if hashed {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+    res
+}
+
 pub fn router(state: AppState) -> Router {
     // ponytail: static dir checked at startup; restart after `trunk build` (frontend Leptos, crates/frontend/dist) — jalur dist root dipertahankan.
     // ponytail: WASM frontend ~5 MB mentah; gzip di sub-router ini saja (API/streaming /v1 tidak ikut terbuffer).
@@ -657,5 +684,6 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn(dashboard_guard_gate))
         .layer(middleware::from_fn(stamp_peer_headers))
         .merge(frontend.layer(tower_http::compression::CompressionLayer::new()))
+        .layer(middleware::from_fn(static_cache_headers))
         .with_state(state)
 }
