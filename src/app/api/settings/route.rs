@@ -145,8 +145,8 @@ pub async fn patch(State(state): State<crate::AppState>, Json(body): Json<Value>
                 crate::open_sse_services_combo::reset_combo_rotation(None);
             }
             if obj.contains_key("claudeAutoPing") || obj.contains_key("codexAutoPing") {
-                // ponytail: configureQuotaAutoPing lazy-import JS — Rust stub_shared_services_quotaAutoPing hanya module_name(), seam no-op eksplisit.
-                tracing::warn!("[AutoPing] configure_quota_auto_ping unavailable (stub)");
+                // configureQuotaAutoPing(settings) asal — scheduler kini nyata.
+                crate::stub_shared_services_quotaAutoPing::configure_quota_auto_ping(&state.db, &settings);
             }
             (StatusCode::OK, settings_headers(), Json(safe_settings(&settings))).into_response()
         }

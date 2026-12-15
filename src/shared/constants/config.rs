@@ -126,6 +126,7 @@ pub const CONSOLE_LOG_CONFIG: ConsoleLogConfig = ConsoleLogConfig {
 pub const CLIENT_STORE_TTL_MS: i64 = 60_000;
 
 /// Provider auto-ping asal (`QUOTA_AUTOPING_CONFIG.providers.<id>`).
+#[derive(Debug, Clone)]
 pub struct QuotaAutopingProvider {
     pub settings_key: &'static str,
     pub quota_key: &'static str,
@@ -149,6 +150,13 @@ pub struct QuotaAutopingConfig {
     pub failure_cooldown_ms: u64,
     pub claude: QuotaAutopingProvider,
     pub codex: QuotaAutopingProvider,
+}
+
+impl QuotaAutopingProvider {
+    /// Salinan nilai (scheduler Rust meneruskan config per-provider).
+    pub fn clone_provider(&self) -> QuotaAutopingProvider {
+        self.clone()
+    }
 }
 
 pub const QUOTA_AUTOPING_CONFIG: QuotaAutopingConfig = QuotaAutopingConfig {
