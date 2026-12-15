@@ -6,16 +6,12 @@
 //! `successResult`/`configuredOrigin` -> snake_case sama.
 //!
 //! Perbedaan yang dipaksa port:
-//! - `fetchPublic` asal (`src/shared/utils/ssrfGuard.js`: validasi
-//!   resolusi DNS + redirect manual) belum terport penuh (stub
-//!   `stub_shared_utils_ssrfGuard`). Seam [`fetch_public`] di bawah
-//!   menerapkan layer 1 statis (`assert_public_url` dari
-//!   `callers.rs`, 1:1) untuk URL non-trusted dan meneruskan origin
-//!   admin-configured apa adanya — fail-closed untuk literal
-//!   host/IP internal, tanpa resolusi DNS/redirect guard.
-//!   ponytail: ganti dengan ssrfGuard penuh saat terport (DNS layer 2
-//!   + redirect layer 3); sampai saat itu redirect reqwest default
-//!   mengikuti — JANGAN dipakai streaming ke origin tak tepercaya.
+//! - `fetchPublic` asal kini memakai port penuh
+//!   `crate::stub_shared_utils_ssrfGuard` (DNS lapis 2 + redirect manual
+//!   lapis 3, maks 5 hop, Authorization dibuang cross-host). Seam
+//!   [`fetch_public`] di bawah meneruskan origin admin-configured
+//!   (trusted) apa adanya untuk URL awal saja — redirect tetap
+//!   divalidasi — persis asal JS.
 //! - `AbortController`+timeout JS -> `tokio::time::timeout`; error
 //!   timeout dibedakan (AbortError dikenal dari `is_timeout()`).
 //! - `provider`/`providerConfig` asal adalah object registry JS;
@@ -142,8 +138,9 @@ fn configured_origin(base_url: &str) -> Option<String> {
     Some(parsed.origin().ascii_serialization())
 }
 
-/// `fetchPublic(url, init, { trustedOrigins, maxRedirects })` seam —
-/// lihat doc modul (layer 1 saja, fail-closed untuk literal internal).
+/// `fetchPublic(url, init, { trustedOrigins, maxRedirects })` asal —
+/// delegasi ke port penuh ssrfGuard (lapis 2 DNS + lapis 3 redirect
+/// manual tervalidasi, maks 5 hop asal). Timeout keseluruhan semua hop.
 async fn fetch_public(
     url: &str,
     method: &str,
@@ -152,36 +149,13 @@ async fn fetch_public(
     timeout_ms: u64,
     trusted_origins: &[String],
 ) -> Result<reqwest::Response, String> {
-    let origin = url::Url::parse(url)
-        .ok()
-        .map(|u| u.origin().ascii_serialization());
-    let trusted = origin
-        .as_ref()
-        .map(|o| trusted_origins.contains(o))
-        .unwrap_or(false);
-    if !trusted {
-        crate::open_sse_handlers_search_callers::assert_public_url(url)?;
-    }
-    let client = reqwest::Client::new();
-    let mut req = match method {
-        "POST" => client.post(url),
-        "GET" => client.get(url),
-        other => client.request(
-            reqwest::Method::from_bytes(other.as_bytes()).unwrap_or(reqwest::Method::GET),
-            url,
-        ),
+    let init = crate::stub_shared_utils_ssrfGuard::FetchInit {
+        method: Some(method.to_string()),
+        headers: headers.to_vec(),
+        body: body.map(str::to_string),
     };
-    for (k, v) in headers {
-        req = req.header(k.as_str(), v.as_str());
-    }
-    if let Some(b) = body {
-        req = req.body(b.to_string());
-    }
-    match tokio::time::timeout(Duration::from_millis(timeout_ms), req.send()).await {
-        Err(_) => Err("Aborted: timeout".to_string()),
-        Ok(Ok(r)) => Ok(r),
-        Ok(Err(e)) => Err(e.to_string()),
-    }
+    let max_redirects = 5u32; // upstream fetchPublic default
+    crate::stub_shared_utils_ssrfGuard::fetch_public(url, &init, max_redirects, trusted_origins, Some(timeout_ms)).await
 }
 
 fn redact_token(text: &str, token: Option<&str>) -> String {

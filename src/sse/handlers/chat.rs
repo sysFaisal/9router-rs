@@ -3,16 +3,13 @@
 //! handle_single_model_chat, stripModelContextMarker ->
 //! strip_model_context_marker, errorResponse -> error_response.
 //!
-//! ponytail: SKIP eksplisit di MVP (belum diport, jangan setengah jalan):
-//! keyAccess (per-key ACL), bypass naming/warmup, session identity,
-//! combo strategies fusion/smart/sticky + capacity-adapter augmentation
-//! (combo MVP = fallback sekuensial sederhana antar member),
-//! checkAndRefreshToken/token refresh proaktif, projectId antigravity/
-//! gemini-cli, markAccountUnavailable/clearAccountError (model lock),
-//! request
-//! logging/usage detail, anthropic-beta header forwarding (cloaking).
-//! Fallback akun di MVP hanya mengulang kredensial berikutnya untuk
-//! status retryable (401/403/429/5xx) tanpa mengunci akun di DB.
+//! ponytail: keyAccess + bypass naming/warmup + combo delegation
+//! (`handle_combo_chat`/`handle_fusion_chat` via `ComboModelHandler`
+//! adapter) + capacity-adapter augmentation + markAccountUnavailable/
+//! clearAccountError (model lock DB) sekarang terhubung persis urutan asal.
+//! SKIP tersisa eksplisit: projectId antigravity/gemini-cli, anthropic-beta
+//! header forwarding (cloaking), antigravity quota-reset live lookup —
+//! `mark_account_unavailable` memakai resetsAtMs dari body upstream bila ada.
 
 #![allow(dead_code)]
 
@@ -25,15 +22,283 @@ use axum::{
 };
 use serde_json::{json, Value};
 
+use std::future::Future;
+use std::pin::Pin;
+
 use crate::db::driver::DbPool;
 use crate::open_sse_handlers::chat_core::{handle_chat_core, TokenSaverOptions};
-use crate::sse_services::auth::{extract_api_key, get_provider_credentials, is_valid_api_key, mask_key};
+use crate::open_sse_services_combo::{
+    detect_required_capabilities, handle_combo_chat, handle_fusion_chat, ComboModelHandler,
+    ComboResponse, FusionTuning, HandleComboOptions, SmartChoiceResolver,
+};
+use crate::open_sse_services_capacity_adapter::{
+    augment_models_with_capacity_adapter, get_active_adapter_strategy, with_capacity_adapter_stripping_body,
+};
+use crate::open_sse_services_lazy_runtime::ComboLog;
+use crate::open_sse_utils_bypass_handler::handle_bypass_request;
+use crate::open_sse_utils_session_manager::{resolve_session_identity, ResolveSessionIdentityOptions};
+use crate::sse_services::auth::{
+    clear_account_error, extract_api_key, get_provider_credentials, is_valid_api_key, mark_account_unavailable,
+    mask_key,
+};
+use crate::sse_services::key_access::{enforce_key_access, filter_adapter_models, get_key_access_context, KeyAccessContext};
 use crate::sse_services::token_refresh::check_and_refresh_token;
 use crate::sse_services::model::{get_combo_models, get_model_info};
 
 /// `errorResponse(status, message)` gaya asal: `{"error": message}`.
 fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
+}
+
+/// Konteks per-request `handleChat` asal: keyAccess + bypass + combo
+/// delegation di utas `handle_chat_with_db_and_raw_headers`. Dibagi ke
+/// nested-combo di `handle_single_model_chat` (dipanggil ulang dari sana
+/// hanya bila perlu, sesuai asal yang menghitung ulang ctx).
+#[derive(Clone)]
+struct ChatCtx {
+    db: DbPool,
+    endpoint: String,
+    saver: TokenSaverOptions,
+    raw_headers: Option<Value>,
+    // Clone per panggilan combo (ctx asli tetap untuk single-model path);
+    // `get_key_access_context` Rust sudah merge limit-denied ke dalam ctx.
+    key_ctx: Option<KeyAccessContext>,
+    /// `handleSingleModelChat(b, m, cleanRawReq, request, apiKey)` asal:
+    /// panel fusion meng-strip tools dari cleanRawReq.body — di Rust body
+    /// panel sudah di-strip di `handle_fusion_chat`, jadi flag ini cukup
+    /// dibawa untuk paritas signature.
+    #[allow(dead_code)]
+    panel_clean: bool,
+}
+
+struct ChatComboHandler {
+    ctx: ChatCtx,
+    adapter_models: Vec<String>,
+}
+
+impl ComboModelHandler for ChatComboHandler {
+    fn handle_single_model(
+        &self,
+        body: &Value,
+        model_str: &str,
+        force_non_streaming: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<ComboResponse, String>> + Send + 'static>> {
+        let ctx = self.ctx.clone();
+        let body = with_capacity_adapter_stripping_body(body, model_str, &self.adapter_models);
+        let model_str = model_str.to_string();
+        Box::pin(async move {
+            let resp = match handle_single_model_chat_ctx(&ctx, &body, &model_str, force_non_streaming).await {
+                Ok(r) => r,
+                Err(e) => return Err(e),
+            };
+            let status = resp.status().as_u16();
+            let headers: Vec<(String, String)> = resp
+                .headers()
+                .iter()
+                .filter_map(|(k, v)| v.to_str().ok().map(|s| (k.as_str().to_string(), s.to_string())))
+                .collect();
+            let ct = resp
+                .headers()
+                .get(axum::http::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            // ponytail: combo seam membedakan JSON (`body`) vs stream mentah
+            // (`sse_chunks`); handle_chat_core mengembalikan Response penuh
+            // (streaming tap usage di dalam) — buffering penuh di sini
+            // menahan seluruh stream, tapi tap usage tetap jalan di dalam
+            // handle_single_model_chat sebelum buffer ini dibaca. Upgrade:
+            // combo seam mendukung Response streaming langsung.
+            // Cap eksplisit: stream combo tak berbatas tidak boleh menghabiskan RAM.
+            let bytes = axum::body::to_bytes(resp.into_body(), 32 * 1024 * 1024)
+                .await
+                .map_err(|e| e.to_string())?;
+            if ct.contains("text/event-stream") {
+                Ok(ComboResponse {
+                    status,
+                    status_text: String::new(),
+                    headers,
+                    body: None,
+                    sse_chunks: Some(vec![bytes.to_vec()]),
+                })
+            } else {
+                let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+                Ok(ComboResponse {
+                    status,
+                    status_text: String::new(),
+                    headers,
+                    body: Some(parsed),
+                    sse_chunks: None,
+                })
+            }
+        })
+    }
+}
+
+struct ChatSmartResolver {
+    db: DbPool,
+    router_model: Option<String>,
+}
+
+impl SmartChoiceResolver for ChatSmartResolver {
+    fn resolve_smart_choice(
+        &self,
+        body: &Value,
+        models: &[String],
+    ) -> Pin<Box<dyn Future<Output = Result<Option<crate::open_sse_services_systemone_router::SystemOneRouteAnswer>, String>> + Send + 'static>> {
+        let db = self.db.clone();
+        let body = body.clone();
+        let models = models.to_vec();
+        let router_model = self.router_model.clone();
+        Box::pin(async move {
+            Ok(crate::sse_services::systemone_router::resolve_smart_choice(
+                &db,
+                &body,
+                &models,
+                router_model.as_deref(),
+                None,
+            )
+            .await)
+        })
+    }
+}
+
+fn combo_response_to_axum(result: ComboResponse) -> Response {
+    let status = StatusCode::from_u16(result.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    if let Some(b) = result.body {
+        let mut resp = (status, Json(b)).into_response();
+        for (k, v) in &result.headers {
+            if k.eq_ignore_ascii_case("content-type") {
+                continue;
+            }
+            if let (Ok(n), Ok(vv)) = (
+                axum::http::HeaderName::from_bytes(k.as_bytes()),
+                axum::http::HeaderValue::from_str(v),
+            ) {
+                resp.headers_mut().insert(n, vv);
+            }
+        }
+        return resp;
+    }
+    if let Some(chunks) = result.sse_chunks {
+        let bytes: Vec<u8> = chunks.into_iter().flatten().collect();
+        let mut resp = (status, bytes).into_response();
+        for (k, v) in &result.headers {
+            if let (Ok(n), Ok(vv)) = (
+                axum::http::HeaderName::from_bytes(k.as_bytes()),
+                axum::http::HeaderValue::from_str(v),
+            ) {
+                resp.headers_mut().insert(n, vv);
+            }
+        }
+        return resp;
+    }
+    error_response(
+        if result.status == 0 { StatusCode::BAD_GATEWAY } else { status },
+        "All models in combo failed",
+    )
+}
+
+fn fusion_tuning_from(cfg: &Value) -> Option<FusionTuning> {
+    let t = cfg.get("fusionTuning")?;
+    if !t.is_object() {
+        return None;
+    }
+    let mut out = FusionTuning::default();
+    if let Some(n) = t.get("minPanel").and_then(Value::as_u64) {
+        out.min_panel = n as usize;
+    }
+    if let Some(n) = t.get("stragglerGraceMs").and_then(Value::as_u64) {
+        out.straggler_grace_ms = n;
+    }
+    if let Some(n) = t.get("panelHardTimeoutMs").and_then(Value::as_u64) {
+        out.panel_hard_timeout_ms = n;
+    }
+    Some(out)
+}
+
+/// Delegasi combo asal (`handleComboChat`/`handleFusionChat`): strategi,
+/// sticky, smart resolver, capacity-adapter augmentation + key-access
+/// filter. `models` = member combo mentah; augmentation ditambah di sini.
+async fn dispatch_combo(
+    ctx: &ChatCtx,
+    body: &Value,
+    model_str: &str,
+    settings: &Value,
+    models: &[String],
+) -> Response {
+    let strategies = settings.get("comboStrategies").cloned().unwrap_or_else(|| json!({}));
+    let cfg = strategies.get(model_str).cloned().unwrap_or_else(|| json!({}));
+    let strategy = cfg
+        .get("fallbackStrategy")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .or_else(|| settings.get("comboStrategy").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_else(|| "fallback".to_string());
+    let required = detect_required_capabilities(body);
+    let augmented = augment_models_with_capacity_adapter(models, Some(&required.iter().cloned().collect::<Vec<_>>()), Some(settings));
+    let mut key_ctx = ctx.key_ctx.clone();
+    let augmented = match filter_adapter_models(&ctx.db, key_ctx.as_mut(), augmented, models).await {
+        Ok(v) => v,
+        Err(_) => models.to_vec(),
+    };
+    let adapter_added: Vec<String> = augmented.iter().filter(|m| !models.contains(m)).cloned().collect();
+
+    if strategy == "fusion" {
+        tracing::info!("[CHAT] Combo \"{model_str}\" with {} models (strategy: fusion)", models.len());
+        let handler = ChatComboHandler { ctx: ctx.clone(), adapter_models: vec![] };
+        let mut log = ComboLog::noop();
+        let result = handle_fusion_chat(
+            body,
+            models,
+            &handler,
+            &mut log,
+            Some(model_str),
+            cfg.get("judgeModel").and_then(Value::as_str),
+            fusion_tuning_from(&cfg).as_ref(),
+        )
+        .await;
+        return combo_response_to_axum(result);
+    }
+
+    let handler = ChatComboHandler { ctx: ctx.clone(), adapter_models: adapter_added };
+    let smart = ChatSmartResolver {
+        db: ctx.db.clone(),
+        router_model: cfg.get("routerModel").and_then(Value::as_str).map(str::to_string),
+    };
+    let smart_ref: Option<&dyn SmartChoiceResolver> = if strategy == "smart" { Some(&smart) } else { None };
+    let options = HandleComboOptions {
+        combo_name: Some(model_str.to_string()),
+        combo_strategy: Some(strategy.clone()),
+        combo_sticky_limit: settings.get("comboStickyRoundRobinLimit").cloned().unwrap_or_else(|| json!(1)),
+        auto_switch: true,
+        session_id: ctx_session_id(ctx, body),
+        smart_policy: cfg.get("smartPolicy").and_then(Value::as_str).unwrap_or("smart").to_string(),
+        session_sticky: cfg.get("sessionSticky").and_then(Value::as_bool) != Some(false),
+        confidence_threshold: cfg.get("confidenceThreshold").and_then(Value::as_f64).unwrap_or(0.8),
+    };
+    tracing::info!(
+        "[CHAT] Combo \"{model_str}\" with {} models (strategy: {strategy})",
+        augmented.len()
+    );
+    let mut log = ComboLog::noop();
+    let result = handle_combo_chat(body, &augmented, &handler, &mut log, &options, smart_ref).await;
+    combo_response_to_axum(result)
+}
+
+fn ctx_session_id(_ctx: &ChatCtx, body: &Value) -> Option<String> {
+    // ponytail: session identity asal dari headers+body; di Rust headers
+    // mentah klien tersedia via ctx.raw_headers. Bila tak ada, combo sticky
+    // jatuh ke per-model tanpa sesi (fail-open seperti asal tanpa sesi).
+    let opts = ResolveSessionIdentityOptions {
+        headers: _ctx.raw_headers.clone(),
+        body: Some(body.clone()),
+        connection_id: None,
+        workspace_id: None,
+        scope: String::new(),
+    };
+    let id = resolve_session_identity(&opts).session_id;
+    if id.trim().is_empty() { None } else { Some(id) }
 }
 
 /// `stripModelContextMarker(modelStr)` (modelMarkers.js): trim, potong suffix
@@ -183,31 +448,111 @@ pub async fn handle_chat_with_db_and_raw_headers(
         return error_response(StatusCode::BAD_REQUEST, "Missing model");
     }
 
-    // Combo MVP: fallback sekuensial sederhana (strategi fusion/smart/sticky
-    // dan capacity-adapter SKIP — lihat doc modul).
-    match get_combo_models(db, &model_str).await {
-        Ok(Some(models)) => {
-            tracing::info!("[CHAT] Combo \"{model_str}\" with {} models (strategy: fallback-sequential MVP)", models.len());
-            let mut last: Option<Response> = None;
-            for member in &models {
-                let resp = handle_single_model_chat(db, &body, member, endpoint, 0, &saver, raw_headers.as_ref()).await;
-                if resp.status().is_success() {
-                    return resp;
-                }
-                last = Some(resp);
-            }
-            return last.unwrap_or_else(|| {
-                error_response(StatusCode::BAD_REQUEST, "Invalid model format")
-            });
+    // Per-key access control asal: satu cek pada target diminta, sebelum
+    // bypass/combo expansion/credential lookup. Fail-closed: error DB saat
+    // konteks dibuat -> 500 (bukan bypass palsu ke combo).
+    let mut key_ctx = match get_key_access_context(db, headers, None).await {
+        Ok(c) => c,
+        Err(e) => {
+            tracing::error!("[AUTH] getKeyAccessContext failed: {e}");
+            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
         }
+    };
+    match enforce_key_access(db, key_ctx.as_mut(), &model_str).await {
+        Ok(Some(denied)) => return denied.to_axum(),
         Ok(None) => {}
         Err(e) => {
-            tracing::error!("[CHAT] getComboModels failed: {e}");
+            tracing::error!("[AUTH] enforceKeyAccess failed: {e}");
             return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
         }
     }
 
-    handle_single_model_chat(db, &body, &model_str, endpoint, 0, &saver, raw_headers.as_ref()).await
+    // Bypass naming/warmup asal (claude-cli UA saja; hasil 200 langsung).
+    let user_agent = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    if let Some(bypass) = handle_bypass_request(
+        &body,
+        &model_str,
+        user_agent,
+        settings.get("ccFilterNaming").and_then(Value::as_bool) == Some(true),
+    ) {
+        let mut resp = (
+            StatusCode::from_u16(bypass.response.status).unwrap_or(StatusCode::OK),
+            bypass.response.body,
+        )
+            .into_response();
+        for (k, v) in &bypass.response.headers {
+            if let (Ok(n), Ok(vv)) = (
+                axum::http::HeaderName::from_bytes(k.as_bytes()),
+                axum::http::HeaderValue::from_str(v),
+            ) {
+                resp.headers_mut().insert(n, vv);
+            }
+        }
+        return resp;
+    }
+
+    let ctx = ChatCtx {
+        db: db.clone(),
+        endpoint: endpoint.to_string(),
+        saver: saver.clone(),
+        raw_headers: raw_headers.clone(),
+        key_ctx,
+        panel_clean: false,
+    };
+
+    match get_combo_models(db, &model_str).await {
+        Ok(Some(models)) => dispatch_combo(&ctx, &body, &model_str, &settings, &models).await,
+        Ok(None) => {
+            // Single model: capacity-adapter augmentation asal (bila target
+            // tak mampu kapabilitas wajib, adapter ditambah di depan).
+            let required = detect_required_capabilities(&body);
+            let solo = [model_str.clone()];
+            let augmented = augment_models_with_capacity_adapter(
+                &solo,
+                Some(&required.iter().cloned().collect::<Vec<_>>()),
+                Some(&settings),
+            );
+            if augmented.len() > 1 {
+                let mut key_ctx2 = ctx.key_ctx.clone();
+                let augmented = match filter_adapter_models(db, key_ctx2.as_mut(), augmented, &solo).await {
+                    Ok(v) => v,
+                    Err(_) => solo.to_vec(),
+                };
+                if augmented.len() > 1 {
+                    let handler = ChatComboHandler {
+                        ctx: ctx.clone(),
+                        adapter_models: augmented.iter().filter(|m| *m != &model_str).cloned().collect(),
+                    };
+                    let options = HandleComboOptions {
+                        combo_name: Some(model_str.clone()),
+                        combo_strategy: Some(
+                            get_active_adapter_strategy(
+                                Some(&required.iter().cloned().collect::<Vec<_>>()),
+                                Some(&settings),
+                            )
+                            .to_string(),
+                        ),
+                        ..Default::default()
+                    };
+                    let mut log = ComboLog::noop();
+                    let result =
+                        handle_combo_chat(&body, &augmented, &handler, &mut log, &options, None).await;
+                    return combo_response_to_axum(result);
+                }
+            }
+            match handle_single_model_chat_ctx(&ctx, &body, &model_str, false).await {
+                Ok(r) => r,
+                Err(e) => error_response(StatusCode::BAD_GATEWAY, &e),
+            }
+        }
+        Err(e) => {
+            tracing::error!("[CHAT] getComboModels failed: {e}");
+            error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
+        }
+    }
 }
 
 /// `handleSingleModelChat()` MVP. `depth` adalah batas nesting combo.
@@ -220,42 +565,59 @@ pub async fn handle_single_model_chat(
     saver: &TokenSaverOptions,
     raw_headers: Option<&Value>,
 ) -> Response {
+    let ctx = ChatCtx {
+        db: db.clone(),
+        endpoint: endpoint.to_string(),
+        saver: saver.clone(),
+        raw_headers: raw_headers.cloned(),
+        key_ctx: None,
+        panel_clean: false,
+    };
+    let _ = depth;
+    match handle_single_model_chat_ctx(&ctx, body, model_str, false).await {
+        Ok(r) => r,
+        Err(e) => error_response(StatusCode::BAD_GATEWAY, &e),
+    }
+}
+
+/// Inti `handleSingleModelChat` asal dengan ctx per-request.
+async fn handle_single_model_chat_ctx(
+    ctx: &ChatCtx,
+    body: &Value,
+    model_str: &str,
+    force_non_streaming: bool,
+) -> Result<Response, String> {
+    let db = &ctx.db;
+    let _ = force_non_streaming; // cast ke combo seam: body tetap apa adanya (ponytail di ChatComboHandler)
     let info = match get_model_info(db, model_str).await {
         Ok(info) => info,
         Err(e) => {
             tracing::error!("[CHAT] getModelInfo failed: {e}");
-            return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+            return Ok(error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"));
         }
     };
 
     let (Some(provider), Some(model)) = (info.provider.clone(), info.model.clone()) else {
-        // Provider null: bisa jadi nested combo.
-        if depth < 3 {
-            if let Ok(Some(models)) = get_combo_models(db, model_str).await {
-                let mut last: Option<Response> = None;
-                for member in &models {
-                    // ponytail: boxing untuk nested-combo recursion (depth < 3).
-                    let resp = Box::pin(handle_single_model_chat(db, body, member, endpoint, depth + 1, saver, raw_headers)).await;
-                    if resp.status().is_success() {
-                        return resp;
-                    }
-                    last = Some(resp);
-                }
-                if let Some(resp) = last {
-                    return resp;
-                }
+        // Provider null: nested combo — delegasi persis asal (filter
+        // adapter models saja; keputusan akses sudah di target luar).
+        if let Ok(Some(models)) = get_combo_models(db, model_str).await {
+            if crate::db::repos::settingsRepo::get_settings(db).await.is_ok() {
+                let settings = crate::db::repos::settingsRepo::get_settings(db).await.unwrap_or_else(|_| json!({}));
+                return Ok(dispatch_combo(ctx, body, model_str, &settings, &models).await);
             }
         }
         tracing::warn!("[CHAT] Invalid model format: {model_str}");
-        return error_response(StatusCode::BAD_REQUEST, "Invalid model format");
+        return Ok(error_response(StatusCode::BAD_REQUEST, "Invalid model format"));
     };
 
-    // Account fallback loop MVP: coba kredensial berikutnya untuk status
-    // retryable. ponytail: markAccountUnavailable/clearAccountError (model
-    // lock di DB) belum diport — kegagalan tidak mengunci akun.
+    // Account fallback loop asal: markAccountUnavailable (model lock DB)
+    // menentukan shouldFallback; clearAccountError di onRequestSuccess.
     // Token direfresh proaktif sebelum dispatch (checkAndRefreshToken asal):
     // tanpa ini accessToken OAuth yang kedaluwarsa dikirim apa adanya dan
     // upstream membalas 401 invalid credentials.
+    let endpoint = ctx.endpoint.as_str();
+    let saver = &ctx.saver;
+    let raw_headers = &ctx.raw_headers;
     let mut exclude_ids: Vec<String> = Vec::new();
     let mut last_response: Option<Response> = None;
     let mut last_status: Option<StatusCode> = None;
@@ -266,24 +628,24 @@ pub async fn handle_single_model_chat(
             Ok(c) => c,
             Err(e) => {
                 tracing::error!("[AUTH] getProviderCredentials failed: {e}");
-                return error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error");
+                return Ok(error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"));
             }
         };
         let Some(credentials) = credentials else {
             if exclude_ids.is_empty() {
                 tracing::warn!("[AUTH] No active credentials for provider: {provider}");
-                return error_response(
+                return Ok(error_response(
                     StatusCode::NOT_FOUND,
                     &format!("No active credentials for provider: {provider}"),
-                );
+                ));
             }
             if let Some(resp) = last_response.take() {
-                return resp;
+                return Ok(resp);
             }
-            return error_response(
+            return Ok(error_response(
                 last_status.unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
                 last_error.as_deref().unwrap_or("All accounts unavailable"),
-            );
+            ));
         };
 
         let conn_id = credentials
@@ -307,7 +669,7 @@ pub async fn handle_single_model_chat(
         if let Some(obj) = credentials.as_object_mut() {
             obj.insert(
                 "rawHeaders".to_string(),
-                raw_headers.cloned().unwrap_or_else(|| Value::Object(Default::default())),
+                raw_headers.clone().unwrap_or_else(|| Value::Object(Default::default())),
             );
         }
         // ponytail: pending/usage tracking — jalur chat utama sebelumnya tidak
@@ -317,6 +679,7 @@ pub async fn handle_single_model_chat(
         // disimpan sesudah response sukses, persis chatCore.js asal.
         // Upgrade path: requestDetail (tab Details) bila jalur itu diprioritaskan.
         crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, true, false);
+        let credentials_for_clear = credentials.clone();
         let result = handle_chat_core(
             &executor,
             &provider,
@@ -330,6 +693,11 @@ pub async fn handle_single_model_chat(
 
         match result {
             Ok(resp) => {
+                // onRequestSuccess asal: clear lock/error akun ini.
+                if resp.status().is_success() {
+                    clear_account_error(db, &conn_id, &credentials_for_clear, Some(&model)).await;
+                    crate::sse_services::antigravity_quota::clear_antigravity_strikes(&conn_id, &model);
+                }
                 // ponytail: pending dibersihkan SESUDAH body selesai (callback
                 // record_response_usage / jalur non-sukses di bawah), bukan di
                 // sini. handle_chat_core mengembalikan Response sebelum body
@@ -351,7 +719,7 @@ pub async fn handle_single_model_chat(
                             connection_id: conn_id.clone(),
                             armed: true,
                         };
-                        return record_response_usage(
+                        return Ok(record_response_usage(
                             resp,
                             move |usage| async move {
                                 crate::db::repos::usageRepo::track_pending_request(&model_c, &provider_c, &conn_c, false, false);
@@ -368,27 +736,68 @@ pub async fn handle_single_model_chat(
                             },
                             Some(pending_guard),
                         )
-                        .await;
+                        .await);
                     }
                     crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
-                    return resp;
+                    return Ok(resp);
                 }
+                // Gagal retryable: lock akun USB (upstream body dibaca untuk
+                // error text + resetsAtMs bila ada). Buffer eksplisit —
+                // ponytail: respons upstream gagal dibaca penuh; jalur sukses
+                // tetap streaming tanpa buffer (record_response_usage).
+                let (parts, resp_body) = resp.into_parts();
+                let bytes = axum::body::to_bytes(resp_body, usize::MAX).await.unwrap_or_default();
+                let text = String::from_utf8_lossy(&bytes).to_string();
+                let resets_at_ms = serde_json::from_slice::<Value>(&bytes)
+                    .ok()
+                    .and_then(|v| extract_resets_at_ms(&v));
                 crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
+                let rebuilt = Response::from_parts(parts, axum::body::Body::from(bytes));
+                let should_fallback = mark_account_unavailable(
+                    db,
+                    &conn_id,
+                    status.as_u16(),
+                    &text,
+                    Some(&provider),
+                    Some(&model),
+                    resets_at_ms,
+                )
+                .await;
+                if !should_fallback {
+                    return Ok(rebuilt);
+                }
                 tracing::warn!(
                     "[FALLBACK] {provider}/{model} status {status} -> next account"
                 );
                 exclude_ids.push(conn_id);
                 last_status = Some(status);
-                last_error = Some(format!("{provider}/{model} failed with status {status}"));
-                last_response = Some(resp);
+                last_error = Some(text.chars().take(200).collect::<String>());
+                last_response = Some(rebuilt);
             }
             Err(e) => {
                 crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, true);
                 tracing::error!("[CHAT] handleChatCore failed for {provider}/{model}: {e}");
-                return error_response(StatusCode::BAD_GATEWAY, &format!("{e}"));
+                return Ok(error_response(StatusCode::BAD_GATEWAY, &format!("{e}")));
             }
         }
     }
+}
+
+fn extract_resets_at_ms(v: &Value) -> Option<i64> {
+    for key in ["resetsAtMs", "resetAtMs", "resets_at", "reset_at"] {
+        if let Some(n) = v.get(key).and_then(Value::as_i64) {
+            return Some(n);
+        }
+        if let Some(s) = v.get(key).and_then(Value::as_str) {
+            if let Ok(n) = s.parse::<i64>() {
+                return Some(n);
+            }
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(s) {
+                return Some(dt.timestamp_millis());
+            }
+        }
+    }
+    v.get("error").and_then(extract_resets_at_ms)
 }
 
 pub fn module_name() -> &'static str {

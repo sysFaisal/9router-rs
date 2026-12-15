@@ -14,17 +14,14 @@
 //! - `onCredentialsRefreshed`/`onRequestSuccess` async asal diganti
 //!   closure sinkron di [`HandleEmbeddingsParams`] (pemanggil membungkus
 //!   efek sampingnya sendiri; urutan panggil persis asal).
-//! - Refresh token: seam [`CredentialRefresher`] — tanpa itu, retry 401/403
-//!   memakai [`crate::open_sse_handlers_embedding_providers_index`] hanya
-//!   untuk adapter; refresh dilakukan lewat executor provider yang
-//!   dikembalikan `get_executor(provider)` (`refresh_credentials` per
-//!   varian; varian tanpa override mengembalikan `None` seperti base asal)
-//!   dibungkus [`refresh_with_retry`] (port durasi/attempt asal dari
-//!   `services/tokenRefresh.js`: 3 attempt, jeda `attempt*1000`ms).
-//!   ponytail: `noAuth` dibaca dari `BaseExecutor.no_auth` varian executor;
-//!   varian tanpa accessor `base`/`inner` diperlakukan `no_auth=false`
-//!   (sama seperti `executor.noAuth` undefined di JS untuk executor khusus
-//!   yang belum terport accessor-nya).
+//! - Refresh token: seam [`CredentialRefresher`]. Bila caller tidak
+//!   memasangnya (seperti `src/sse/handlers/embeddings.rs` saat ini,
+//!   yang hanya memasang callback DB), [`DefaultExecutorRefresher`]
+//!   dipakai: `get_executor(provider)` dispatch seragam
+//!   (`Executor::{no_auth, refresh_credentials}`; varian tanpa override
+//!   -> `None` seperti base asal) dibungkus [`refresh_with_retry`]
+//!   (port durasi/attempt asal dari `services/tokenRefresh.js`:
+//!   3 attempt, jeda `attempt*1000`ms).
 //! - `AbortSignal.timeout(FETCH_CONNECT_TIMEOUT_MS)` asal (60s, env) diganti
 //!   [`fetch_connect_timeout_ms`] lokal dengan nilai yang sama dari
 //!   `config/runtimeConfig.js` (modul itu belum terdaftar di crate root;
@@ -101,6 +98,31 @@ pub trait CredentialRefresher: Send + Sync {
         provider: &'a str,
         credentials: &'a JsonValue,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<JsonValue>> + Send + 'a>>;
+}
+
+/// Refresher default: dispatch `Executor` seragam per provider.
+/// Dipakai bila `HandleEmbeddingsParams.credential_refresher` = `None`
+/// (caller di `src/sse/handlers/embeddings.rs` belum memasang refresher —
+/// lihat laporan wiring; file caller di luar owner task ini).
+#[derive(Debug, Default)]
+pub struct DefaultExecutorRefresher;
+
+impl CredentialRefresher for DefaultExecutorRefresher {
+    fn no_auth(&self, provider: &str) -> bool {
+        crate::open_sse_executors::get_executor(provider).no_auth()
+    }
+
+    fn refresh_once<'a>(
+        &'a self,
+        provider: &'a str,
+        credentials: &'a JsonValue,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<JsonValue>> + Send + 'a>> {
+        Box::pin(async move {
+            crate::open_sse_executors::get_executor(provider)
+                .refresh_credentials(credentials)
+                .await
+        })
+    }
 }
 
 /// `refreshWithRetry(refreshFn, 3, log)` asal: jeda `attempt*1000`ms sebelum
@@ -417,7 +439,10 @@ pub async fn handle_embeddings_core(
         }
     };
 
-    // Handle 401/403 — try token refresh (skip for noAuth providers)
+    // Handle 401/403 — try token refresh (skip for noAuth providers).
+    // Tanpa refresher eksplisit dari caller, default Executor dispatch.
+    let default_refresher = DefaultExecutorRefresher;
+    let credential_refresher = credential_refresher.or(Some(&default_refresher as &dyn CredentialRefresher));
     let status = provider_response.status().as_u16();
     let no_auth = credential_refresher
         .map(|r| r.no_auth(&provider))
@@ -640,6 +665,16 @@ mod tests {
         );
         let err = handle_embeddings_core(params).await.unwrap_err();
         assert_eq!(err.error, "Provider 'anthropic' does not support embeddings.");
+    }
+
+    #[tokio::test]
+    async fn default_refresher_dispatches_executor() {
+        let r = DefaultExecutorRefresher;
+        assert!(r.no_auth("opencode"));
+        assert!(!r.no_auth("claude"));
+        // claude base variant: refresh None tanpa jaringan (fail-closed).
+        assert!(r.refresh_once("claude", &json!({ "accessToken": "a" })).await.is_none());
+        assert!(r.refresh_once("qoder", &json!({ "accessToken": "a" })).await.is_none());
     }
 
     #[test]

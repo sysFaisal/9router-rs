@@ -156,14 +156,43 @@ async function saveModels(models) {
   } catch { /* ponytail: gagal diam seperti asal (console.log saja) */ }
 }
 
-function onChipClick(model) {
-  // ponytail: clear active model asal mem-PATCH endpoint opencode-settings — dibuat state lokal di slice statis.
-  activeModel.value = model === activeModel.value ? "" : model;
+async function onChipClick(model) {
+  if (model === activeModel.value) {
+    try {
+      const res = await fetch("/api/cli-tools/opencode-settings", {
+        method: "PATCH",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clearActiveModel: true }),
+      });
+      if (res.ok) {
+        activeModel.value = "";
+        checkStatus();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        message.value = { type: "error", text: data?.error || "Failed to clear active model" };
+      }
+    } catch (e) {
+      message.value = { type: "error", text: e?.message || "Failed to clear active model" };
+    }
+  } else {
+    activeModel.value = model;
+  }
 }
-function removeModel(model) {
-  // ponytail: hapus model asal mem-DELETE endpoint opencode-settings — dibuat state lokal di slice statis.
-  selectedModels.value = selectedModels.value.filter((current) => current !== model);
-  if (activeModel.value === model) activeModel.value = "";
+async function removeModel(model) {
+  try {
+    const res = await fetch(`/api/cli-tools/opencode-settings?model=${encodeURIComponent(model)}`, { method: "DELETE", credentials: "same-origin" });
+    if (res.ok) {
+      selectedModels.value = selectedModels.value.filter((current) => current !== model);
+      if (activeModel.value === model) activeModel.value = "";
+      checkStatus();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      message.value = { type: "error", text: data?.error || "Failed to remove model" };
+    }
+  } catch (e) {
+    message.value = { type: "error", text: e?.message || "Failed to remove model" };
+  }
 }
 function pickkosongModel(model) {
   if (subagentModalOpen.value) {

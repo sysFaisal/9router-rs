@@ -480,6 +480,11 @@ pub fn register_chat_gpt_session(state: &str, code_verifier: &str, redirect_uri:
     true
 }
 pub fn get_chat_gpt_session_status(state: &str) -> Option<SessionStatus> { get_fn_body(&CHATGPT_SESSIONS, state) }
+/// Sesi mentah ChatGPT (termasuk nonce/verifier/redirect server-side) untuk
+/// jalur exchange route — nilai ini TIDAK PERNAH diekspos ke klien.
+pub fn get_chat_gpt_session_raw(state: &str) -> Option<PendingSession> {
+    get_session_raw(&CHATGPT_SESSIONS, state)
+}
 pub fn clear_chat_gpt_session(state: &str) { clear_fn_body(&CHATGPT_SESSIONS, state); }
 
 // ── Proxies (mode-A exchangeTokens+DB di JS → di sini hanya simpan callback ke sesi) ──

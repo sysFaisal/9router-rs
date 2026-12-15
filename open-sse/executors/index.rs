@@ -30,6 +30,8 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use serde_json::Value as JsonValue;
+
 #[path = "base.rs"]
 pub mod base;
 
@@ -609,6 +611,131 @@ impl Executor {
             Executor::Fallback(e) => e.provider.as_str(),
         }
     }
+
+    /// `executor.noAuth` asal (flag `noAuth` transport registry, dibaca
+    /// `BaseExecutor::new`). Varian tanpa `base`/`inner` publik memakai
+    /// flag registry providernya sendiri; Varian
+    /// `Fallback`/`Default` memakai `base.no_auth`.
+    pub fn no_auth(&self) -> bool {
+        match self {
+            Executor::Default(e) => e.base.no_auth,
+            Executor::OllamaLocal(e) => e.inner.base.no_auth,
+            Executor::Azure(e) => e.inner.base.no_auth,
+            Executor::Claude(e) => e.inner.base.no_auth,
+            Executor::Mistral(e) => e.inner.base.no_auth,
+            Executor::Kimi(e) => e.inner.base.no_auth,
+            Executor::XiaomiTokenplan(e) => e.inner.base.no_auth,
+            Executor::GeminiCli(e) => e.base.no_auth,
+            Executor::ChatGpt(e) => e.base.no_auth,
+            Executor::Iflow(e) => e.base.no_auth,
+            Executor::Kimchi(e) => e.inner.base.no_auth,
+            Executor::MinimaxCode(e) => e.inner.base.no_auth,
+            Executor::MinimaxCodeGlobal(e) => e.inner.base.no_auth,
+            Executor::Vertex(e) => e.base.no_auth,
+            Executor::VertexPartner(e) => e.base.no_auth,
+            Executor::CommandCode(e) => e.base.no_auth,
+            Executor::CodeBuddyCn(e) => e.inner.base.no_auth,
+            Executor::CodeBuddyIntl(e) => e.inner.base.no_auth,
+            Executor::MimoFree(e) => e.base.no_auth,
+            Executor::MimoFreeAlias(e) => e.base.no_auth,
+            Executor::XiaomiMimo(e) => e.inner.base.no_auth,
+            Executor::Github(e) => e.base.no_auth,
+            Executor::Zed(e) => e.base.no_auth,
+            Executor::Bedrock(e) => e.base.no_auth,
+            Executor::BedrockAlias(e) => e.base.no_auth,
+            Executor::BedrockXai(e) => e.base.no_auth,
+            Executor::BedrockXaiAlias(e) => e.base.no_auth,
+            Executor::Trae(e) => e.base.no_auth,
+            Executor::Windsurf(e) => e.base.no_auth,
+            Executor::OpenCodeGo(e) => e.inner.base.no_auth,
+            Executor::OpenCodeZen(e) => e.inner.base.no_auth,
+            Executor::OpenCode(e) => e.inner.base.no_auth,
+            Executor::UcWeb(e) => e.base.no_auth,
+            Executor::VeoAiFreeWeb(e) => e.base.no_auth,
+            Executor::PerplexityWeb(e) => e.base.no_auth,
+            Executor::GoogleAiPlan(e) => e.base.no_auth,
+            Executor::MuseWeb(e) => e.base.no_auth,
+            Executor::Antigravity(e) => e.base.no_auth,
+            Executor::GrokCli(e) => e.base.no_auth,
+            Executor::GrokCliAlias(e) => e.base.no_auth,
+            Executor::GrokCliGb(e) => e.base.no_auth,
+            Executor::GrokWeb(e) => e.base.no_auth,
+            Executor::DevinCli(e) => e.base.no_auth,
+            Executor::ChatgptWeb(e) => e.base.no_auth,
+            Executor::GeminiWeb(e) => e.base.no_auth,
+            Executor::DeepseekWeb(e) => e.base.no_auth,
+            Executor::CursorAlias(e) => e.base.no_auth,
+            Executor::Cursor(e) => e.base.no_auth,
+            Executor::Codex(e) => e.base.no_auth,
+            Executor::Kiro(e) => e.base.no_auth,
+            Executor::QoderCn(e) => e.base.no_auth,
+            Executor::Qoder(e) => e.base.no_auth,
+            Executor::Fallback(e) => e.base.no_auth,
+        }
+    }
+
+    /// `executor.refreshCredentials(credentials, log)` asal — dispatch
+    /// seragam: varian dengan override memanggil method-nya sendiri;
+    /// varian lain jatuh ke `BaseExecutor::refresh_credentials` (`None`,
+    /// persis base JS). `QoderExecutor::refresh_credentials` sync tanpa
+    /// argumen (selalu `None`) dipetakan apa adanya.
+    pub async fn refresh_credentials(&self, credentials: &JsonValue) -> Option<JsonValue> {
+        match self {
+            Executor::Default(e) => e.refresh_credentials(credentials).await,
+            Executor::GeminiCli(e) => e.refresh_credentials(credentials).await,
+            Executor::ChatGpt(e) => e.refresh_credentials(credentials).await,
+            Executor::MinimaxCode(e) => e.refresh_credentials(credentials).await,
+            Executor::MinimaxCodeGlobal(e) => e.refresh_credentials(credentials).await,
+            Executor::Vertex(e) => e.refresh_credentials(credentials).await,
+            Executor::VertexPartner(e) => e.refresh_credentials(credentials).await,
+            Executor::Github(e) => e.refresh_credentials(credentials).await,
+            Executor::Zed(e) => e.refresh_credentials(credentials).await,
+            Executor::Trae(e) => e.refresh_credentials(credentials).await,
+            Executor::Windsurf(e) => e.refresh_credentials(credentials).await,
+            Executor::GoogleAiPlan(e) => e.refresh_credentials(credentials).await,
+            Executor::Antigravity(e) => e.refresh_credentials(credentials).await,
+            Executor::GrokCli(e) => e.refresh_credentials(credentials).await,
+            Executor::GrokCliAlias(e) => e.refresh_credentials(credentials).await,
+            Executor::GrokCliGb(e) => e.refresh_credentials(credentials).await,
+            Executor::Qoder(e) => e.refresh_credentials(),
+            Executor::QoderCn(e) => e.refresh_credentials(),
+            Executor::Kiro(e) => e.refresh_credentials(credentials).await,
+            Executor::Codex(e) => e.refresh_credentials(credentials).await,
+            Executor::Cursor(e) => e.refresh_credentials(credentials).await,
+            Executor::CursorAlias(e) => e.refresh_credentials(credentials).await,
+            Executor::Fallback(e) => e.refresh_credentials(credentials).await,
+            Executor::OllamaLocal(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::Azure(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::Claude(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::Mistral(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::Kimi(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::XiaomiTokenplan(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::Iflow(e) => e.base.refresh_credentials(credentials).await,
+            Executor::Kimchi(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::CommandCode(e) => e.base.refresh_credentials(credentials).await,
+            Executor::CodeBuddyCn(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::CodeBuddyIntl(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::MimoFree(e) => e.base.refresh_credentials(credentials).await,
+            Executor::MimoFreeAlias(e) => e.base.refresh_credentials(credentials).await,
+            Executor::XiaomiMimo(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::Bedrock(e) => e.base.refresh_credentials(credentials).await,
+            Executor::BedrockAlias(e) => e.base.refresh_credentials(credentials).await,
+            Executor::BedrockXai(e) => e.base.refresh_credentials(credentials).await,
+            Executor::BedrockXaiAlias(e) => e.base.refresh_credentials(credentials).await,
+            Executor::OpenCodeGo(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::OpenCodeZen(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::OpenCode(e) => e.inner.base.refresh_credentials(credentials).await,
+            Executor::UcWeb(e) => e.base.refresh_credentials(credentials).await,
+            Executor::VeoAiFreeWeb(e) => e.base.refresh_credentials(credentials).await,
+            Executor::PerplexityWeb(e) => e.base.refresh_credentials(credentials).await,
+            Executor::MuseWeb(e) => e.base.refresh_credentials(credentials).await,
+            Executor::GrokWeb(e) => e.base.refresh_credentials(credentials).await,
+            Executor::DevinCli(e) => e.base.refresh_credentials(credentials).await,
+            Executor::ChatgptWeb(e) => e.base.refresh_credentials(credentials).await,
+            Executor::GeminiWeb(e) => e.base.refresh_credentials(credentials).await,
+            Executor::DeepseekWeb(e) => e.base.refresh_credentials(credentials).await,
+        }
+    }
 }
 
 impl crate::open_sse_handlers::chat_core::ChatExecutor for Executor {
@@ -820,4 +947,24 @@ pub fn get_default_executor(provider: &str) -> DefaultExecutor {
 
 pub fn module_name() -> &'static str {
     "open-sse/executors/index.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn uniform_dispatch_no_auth_and_refresh_none_for_base_variants() {
+        // opencode transport carries noAuth:true in registry.
+        assert!(get_executor("opencode").no_auth());
+        assert!(!get_executor("claude").no_auth());
+        // Base variants: refresh is None (fail-closed, no network).
+        let creds = json!({ "refreshToken": "r", "accessToken": "a" });
+        assert!(get_executor("claude").refresh_credentials(&creds).await.is_none());
+        assert!(get_executor("qoder").refresh_credentials(&creds).await.is_none());
+        assert!(get_executor("tidak-ada-provider-xyz").refresh_credentials(&creds).await.is_none());
+        // Minimax OAuth tanpa refreshToken -> None persis asal.
+        assert!(get_executor("minimax-code").refresh_credentials(&json!({ "accessToken": "a" })).await.is_none());
+    }
 }

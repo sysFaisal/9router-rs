@@ -499,6 +499,145 @@ async fn resolve_opencode_live() -> Option<Vec<LiveModel>> {
     }
 }
 
+/// `LIVE_MODEL_RESOLVERS[providerId](conn)` asal — kredensial dari baris
+/// koneksi DB apa adanya (kolom datar), sama seperti `conn` JS.
+async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Option<Vec<LiveModel>> {
+    let creds = conn.clone();
+    let models_of = |v: &Value| -> Vec<LiveModel> {
+        let arr = v.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
+        arr.iter()
+            .filter_map(|m| {
+                let id = m.get("id").and_then(Value::as_str).or_else(|| m.get("name").and_then(Value::as_str))?;
+                Some(LiveModel {
+                    id: id.to_string(),
+                    kind: m.get("kind").and_then(Value::as_str).or_else(|| m.get("type").and_then(Value::as_str)).map(|_| LLM_KIND),
+                    capabilities: m.get("capabilities").cloned().filter(|c| !c.is_null()),
+                })
+            })
+            .collect()
+    };
+    match provider_id {
+        "kiro" => {
+            let r = crate::open_sse_services_kiro_models::resolve_kiro_models(Some(&creds), false, None).await?;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "qoder" | "qoder-cn" => {
+            // Creds bawa provider id agar region benar (asal resolveQoderLiveModels).
+            let mut c = creds.clone();
+            if let Some(o) = c.as_object_mut() {
+                o.insert("provider".to_string(), json!(provider_id));
+            }
+            let r = crate::open_sse_services_qoder_models::resolve_qoder_models(Some(&c), None, None, false).await?;
+            let routable = crate::open_sse_services_qoder_models::routable_qoder_models(Some(&r));
+            if routable.is_empty() {
+                return None;
+            }
+            Some(
+                routable
+                    .iter()
+                    .filter_map(|m| {
+                        let id = m.get("id").and_then(Value::as_str)?;
+                        Some(LiveModel {
+                            id: id.to_string(),
+                            kind: None,
+                            capabilities: m.get("capabilities").cloned().filter(|x| !x.is_null()),
+                        })
+                    })
+                    .collect(),
+            )
+        }
+        "kimchi" => {
+            let opts = crate::open_sse_services_kimchi_models::KimchiResolveOptions::default();
+            let cat = crate::open_sse_services_kimchi_models::resolve_kimchi_models(Some(&creds), &opts).await?;
+            let v: Vec<LiveModel> = cat
+                .models
+                .iter()
+                .filter_map(|m| {
+                    let id = m.get("id").and_then(Value::as_str).or_else(|| m.get("name").and_then(Value::as_str))?;
+                    Some(LiveModel { id: id.to_string(), kind: None, capabilities: m.get("capabilities").cloned().filter(|x| !x.is_null()) })
+                })
+                .collect();
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "github" => {
+            let r = crate::open_sse_services_copilot_models::resolve_copilot_models(Some(&creds), false, None).await?;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "clinepass" => {
+            let r = crate::open_sse_services_clinepass_models::resolve_clinepass_models(Some(&creds)).await?;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "cline" => {
+            let r = crate::open_sse_services_clinepass_models::resolve_cline_models(Some(&creds)).await?;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "grok-cli" => {
+            let psd = creds.get("providerSpecificData").cloned().unwrap_or_else(|| json!({}));
+            let proxy = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+            let proxy_json = json!({
+                "connectionProxyEnabled": proxy.get("connectionProxyEnabled").cloned().unwrap_or(Value::Bool(false)),
+                "connectionProxyUrl": proxy.get("connectionProxyUrl").cloned().unwrap_or(Value::String(String::new())),
+                "connectionNoProxy": proxy.get("connectionNoProxy").cloned().unwrap_or(Value::String(String::new())),
+                "vercelRelayUrl": proxy.get("vercelRelayUrl").cloned().unwrap_or(Value::String(String::new())),
+                "strictProxy": proxy.get("strictProxy").cloned().unwrap_or(Value::Bool(false)),
+            });
+            let mut c = creds.clone();
+            if let Some(o) = c.as_object_mut() {
+                o.insert("connectionId".to_string(), conn.get("id").cloned().unwrap_or(Value::Null));
+            }
+            let r = crate::open_sse_services_grok_cli_models::resolve_grok_cli_models(Some(&c), Some(&proxy_json)).await;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "cursor" => {
+            let r = crate::open_sse_services_cursor_models::resolve_cursor_models(Some(&creds), false).await?;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "zed" => {
+            let opts = crate::open_sse_shared_zed_auth::ZedFetchOptions {
+                config: None,
+                proxy_options: None,
+                force_refresh: false,
+                organization_id: None,
+            };
+            let cat = crate::open_sse_shared_zed_auth::resolve_zed_models(&creds, &opts).await.ok()??;
+            // Asal: filter isDisabled + capabilities tools dari supportsTools.
+            let v: Vec<LiveModel> = cat
+                .models
+                .iter()
+                .filter(|m| m.get("isDisabled").and_then(Value::as_bool) != Some(true))
+                .filter_map(|m| {
+                    let id = m.get("id").and_then(Value::as_str)?;
+                    let caps = if m.get("supportsTools").and_then(Value::as_bool) == Some(true) {
+                        Some(json!({ "tools": true }))
+                    } else {
+                        m.get("capabilities").cloned().filter(|x| !x.is_null())
+                    };
+                    Some(LiveModel { id: id.to_string(), kind: None, capabilities: caps })
+                })
+                .collect();
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "commandcode" => {
+            // Account-independent: koneksi hanya perlu ada (sudah di sini).
+            let r = crate::open_sse_services_commandcode_models::resolve_command_code_models().await?;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        "minimax" => {
+            let r = crate::open_sse_services_minimax_models::resolve_minimax_models(Some(&creds)).await?;
+            let v = models_of(&r);
+            if v.is_empty() { None } else { Some(v) }
+        }
+        _ => None,
+    }
+}
+
 fn parse_openai_style_models(data: &Value) -> Vec<Value> {
     if let Some(arr) = data.as_array() {
         return arr.clone();
@@ -1003,8 +1142,29 @@ pub async fn build_models_list(
                 raw_ids = fetch_compatible_model_ids(conn).await;
             }
 
-            // Live catalog override — hanya opencode yang file-contained di asal
-            // (resolver servis lain masih stub; fallback katalog statis seperti asal).
+            // Live resolvers per-provider (LIVE_MODEL_RESOLVERS asal): hanya
+            // bila tak ada enabledModels eksplisit; gagal -> fallback statis.
+            // ponytail: copilot onCredentialsRefreshed persist + grok proxy
+            // resolution dilewati di sini (resolvers tetap live read-only);
+            // minimax tidak ada di peta upstream route ini (cek route.js asal).
+            if !has_explicit {
+                if let Some(live) = resolve_live_models(db, provider_id, conn).await {
+                    if !live.is_empty() {
+                        raw_ids = live.iter().map(|m| m.id.clone()).collect();
+                        for lm in &live {
+                            if let Some(k) = lm.kind {
+                                live_kind_by_id.insert(lm.id.clone(), k);
+                            }
+                            if let Some(c) = &lm.capabilities {
+                                live_caps_by_id.insert(lm.id.clone(), c.clone());
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live catalog override — opencode file-contained di asal (fetch
+            // zen katalog + filter free; resolver servis lain di atas).
             if provider_id == "opencode" && !has_explicit {
                 match resolve_opencode_live().await {
                     Some(live) => {

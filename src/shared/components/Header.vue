@@ -160,7 +160,6 @@ async function handleLogout() {
 }
 
 const donateOpen = ref(false);
-const changelogOpen = ref(false);
 
 function onMenu() {
   if (props.onMenuClick) props.onMenuClick();
@@ -280,20 +279,11 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
         <ThemeToggle />
         <HeaderLanguage />
 
-        <HeaderMenu :on-logout="handleLogout">
-          <template #changelog="{ close }">
-            <button type="button" role="menuitem" class="flex items-center gap-3 w-full px-3.5 py-1.5 text-[13px] rounded-[10px] transition-colors text-text-main hover:bg-white/50 dark:hover:bg-white/8" @click="close(); changelogOpen = true">
-              <span aria-hidden="true" class="material-symbols-outlined text-[18px] text-text-muted">history</span>
-              <span class="flex-1 text-left">Change Log</span>
-            </button>
-          </template>
-        </HeaderMenu>
+        <HeaderMenu :on-logout="handleLogout" />
       </div>
     </div>
 
     <DonateModal :is-open="donateOpen" @close="donateOpen = false" @update:is-open="donateOpen = $event" />
-
-    <ChangelogModal :is-open="changelogOpen" @close="changelogOpen = false" @update:is-open="changelogOpen = $event" />
 
   </header>
 </template>

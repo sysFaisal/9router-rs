@@ -502,8 +502,17 @@ pub fn read_session_identity(sess: &MimoSession) -> Option<(String, Option<Strin
 // ── Seam exchange (di luar owner: open-sse/shared/mimoAccount) ──────────────
 /// Hook exchange yang di-wire koordinator ke `getMimoAccountCookie` asli:
 /// (region, passToken, userId, cUserId, proxyUrl) -> Option<serviceCookie>.
-pub type ServiceExchangeHook =
-    fn(&str, &str, Option<&str>, Option<&str>, Option<&str>) -> Option<String>;
+/// Async karena fungsi aslinya melakukan handshake SSO jaringan; pemanggil
+/// `ensure_service_session` sendiri async dan meng-await hook ini.
+pub type ServiceExchangeHook = fn(
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Option<String>> + Send>,
+>;
 
 static SERVICE_EXCHANGE_HOOK: OnceLock<Mutex<Option<ServiceExchangeHook>>> = OnceLock::new();
 
@@ -582,13 +591,16 @@ pub async fn ensure_service_session(sess: &mut MimoSession) -> bool {
     }
     let hook = service_exchange_hook();
     let service_cookie: Option<String> = match hook {
-        Some(h) => h(
-            &sess.region,
-            &pass_token,
-            user_id.as_deref(),
-            c_user_id.as_deref(),
-            sess.proxy_url.as_deref(),
-        ),
+        Some(h) => {
+            h(
+                sess.region.clone(),
+                pass_token.clone(),
+                user_id.clone(),
+                c_user_id.clone(),
+                sess.proxy_url.clone(),
+            )
+            .await
+        }
         None => None,
     };
     let service_cookie = match service_cookie {

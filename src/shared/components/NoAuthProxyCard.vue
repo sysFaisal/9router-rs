@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/NoAuthProxyCard.js. Data pool/strategi dari props pemanggil (providerId dipertahankan utk parity API asal); save asal fetch /api/settings -> no-op lokal berponytail. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/NoAuthProxyCard.js. Load GET /api/proxy-pools?isActive=true + GET /api/settings saat mount; Save PATCH /api/settings (providerStrategies). Prop proxyPools pemanggil (providers/[id]) tetap dihormati bila diberikan. -->
 <script setup>
-import { computed, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Badge from "@/shared/components/Badge.vue";
 import Select from "@/shared/components/Select.vue";
@@ -21,7 +21,9 @@ const props = defineProps({
 
 const emit = defineEmits(["update:proxyPoolId", "update:rotateStrategy", "change"]);
 
+const fetchedPools = ref([]);
 const saving = ref(false);
+const saveError = ref("");
 const savedFlash = ref(false);
 const localProxyPoolId = ref(props.proxyPoolId);
 const localRotateStrategy = ref(props.rotateStrategy);
@@ -40,16 +42,54 @@ watch(
   },
 );
 
-// ponytail: pool hanya dari props.proxyPools (parent fetch GET /api/proxy-pools nyata); tanpa props kosong.
+onMounted(async () => {
+  try {
+    const [poolRes, settingsRes] = await Promise.all([
+      fetch("/api/proxy-pools?isActive=true", { cache: "no-store", credentials: "same-origin" }),
+      fetch("/api/settings", { cache: "no-store", credentials: "same-origin" }),
+    ]);
+    const poolData = poolRes.ok ? await poolRes.json().catch(() => ({})) : { proxyPools: [] };
+    fetchedPools.value = Array.isArray(poolData.proxyPools) ? poolData.proxyPools : [];
+    const settingsData = settingsRes.ok ? await settingsRes.json().catch(() => ({})) : {};
+    const override = (settingsData.providerStrategies || {})[props.providerId] || {};
+    localProxyPoolId.value = override.proxyPoolId || props.proxyPoolId || NONE_PROXY_POOL_VALUE;
+    localRotateStrategy.value = override.rotateStrategy || props.rotateStrategy || "none";
+  } catch { /* biarkan state props tampil; error save akan muncul saat disimpan */ }
+});
 
-// ponytail: save asal fetch /api/settings -> no-op lokal; tanpa jaringan, tanpa toast sukses palsu. Perubahan hanya emit ke pemanggil (update:proxyPoolId/update:rotateStrategy/change) dan flash lokal.
-function save(poolId, strategy) {
-  emit("update:proxyPoolId", poolId);
-  emit("update:rotateStrategy", strategy);
-  emit("change", { providerId: props.providerId, proxyPoolId: poolId, rotateStrategy: strategy });
-  // ponytail: tanpa save jaringan, flash "Saved" asal tidak ditampilkan (tanpa sukses palsu).
-  savedFlash.value = false;
-  if (savedTimer) clearTimeout(savedTimer);
+async function save(poolId, strategy) {
+  saving.value = true;
+  saveError.value = "";
+  try {
+    const res = await fetch("/api/settings", { cache: "no-store", credentials: "same-origin" });
+    const data = res.ok ? await res.json().catch(() => ({})) : {};
+    const current = data.providerStrategies || {};
+    const override = { ...(current[props.providerId] || {}) };
+    if (poolId === NONE_PROXY_POOL_VALUE) delete override.proxyPoolId;
+    else override.proxyPoolId = poolId;
+    if (strategy === "none") delete override.rotateStrategy;
+    else override.rotateStrategy = strategy;
+    const updated = { ...current };
+    if (Object.keys(override).length === 0) delete updated[props.providerId];
+    else updated[props.providerId] = override;
+    const patchRes = await fetch("/api/settings", { method: "PATCH", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ providerStrategies: updated }) });
+    if (!patchRes.ok) {
+      const errData = await patchRes.json().catch(() => ({}));
+      throw new Error(errData?.error || `HTTP ${patchRes.status}`);
+    }
+    emit("update:proxyPoolId", poolId);
+    emit("update:rotateStrategy", strategy);
+    emit("change", { providerId: props.providerId, proxyPoolId: poolId, rotateStrategy: strategy });
+    savedFlash.value = true;
+    if (savedTimer) clearTimeout(savedTimer);
+    savedTimer = setTimeout(() => { savedFlash.value = false; }, 1500);
+  } catch (e) {
+    saveError.value = e?.message || "Failed to save proxy config";
+    localProxyPoolId.value = props.proxyPoolId || NONE_PROXY_POOL_VALUE;
+    localRotateStrategy.value = props.rotateStrategy || "none";
+  } finally {
+    saving.value = false;
+  }
 }
 
 function handlePoolChange(newPoolId) {
@@ -62,11 +102,12 @@ function handleStrategyChange(newStrategy) {
   save(localProxyPoolId.value, newStrategy);
 }
 
-const canRotate = computed(() => (props.proxyPools?.length || 0) >= 2 );
+const effectivePools = computed(() => (props.proxyPools && props.proxyPools.length ? props.proxyPools : fetchedPools.value));
+const canRotate = computed(() => (effectivePools.value?.length || 0) >= 2 );
 const isRotation = computed(() => localRotateStrategy.value !== "none");
 
 const poolOptions = computed(() => {
-  const pools = (props.proxyPools && props.proxyPools.length ? props.proxyPools : []) || [];
+  const pools = (effectivePools.value && effectivePools.value.length ? effectivePools.value : []) || [];
   return [
     { value: NONE_PROXY_POOL_VALUE, label: "None (direct)" },
     ...pools.map((pool) => ({ value: pool.id, label: pool.name })),
@@ -111,13 +152,14 @@ const poolOptions = computed(() => {
       <p class="text-xs text-text-muted">
         <template v-if="!canRotate">Need at least 2 active proxy pools for rotation.</template>
         <template v-else-if="isRotation && localRotateStrategy === 'round-robin'">
-          Rotating through all {{ (props.proxyPools?.length || 0) }} active pools in order. State is in-memory (resets on restart).
+          Rotating through all {{ (effectivePools?.length || 0) }} active pools in order. State is in-memory (resets on restart).
         </template>
         <template v-else-if="isRotation">
-          Picking a random pool from {{ (props.proxyPools?.length || 0) }} active pools each request.
+          Picking a random pool from {{ (effectivePools?.length || 0) }} active pools each request.
         </template>
         <template v-else>Uses the selected pool above. Set to Round-robin or Random to rotate across all active pools.</template>
       </p>
+      <p v-if="saveError" class="text-xs text-red-500">{{ saveError }}</p>
     </div>
   </Card>
 </template>
