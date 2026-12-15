@@ -1,17 +1,18 @@
 //! Port dari 9router `src/mitm/manager.js` (lifecycle MITM server).
 //!
-//! ponytail: spawn proses server terpisah (`server.js` via sudo/node)
-//! tidak ada padanannya di binary Rust tunggal — `start_server`
-//! fail-closed dengan pesan eksplisit setelah langkah cert/port yang
-//! bisa dijalankan, TIDAK palsu sukses. Password sudo dienkripsi
-//! AES-256-GCM di asal; crate `aes-gcm` tidak ada di `Cargo.toml`
-//! sehingga `encrypt_password`/`decrypt_password` adalah seam
-//! fail-closed (mengembalikan None / string kosong ditandai) —
-//! `save_mitm_settings` tidak pernah menyimpan plaintext.
+//! ponytail: child proses `server.js` (via sudo/node) diganti spawn
+//! in-process `tokio::spawn(server::run_server)`; handle disimpan di
+//! `MitmState.server_handle` dan di-abort saat stop. Bind :443 gagal
+//! atau health timeout → Err eksplisit, TIDAK palsu sukses —
+//! `server_pid` hanya ditulis setelah `/_mitm_health` OK. Password
+//! sudo dienkripsi AES-256-GCM di asal (format `iv:tag:data` hex,
+//! kunci = SHA-256(machineId + `ENCRYPT_SALT`) seperti derive asal)
+//! memakai crate `aes-gcm` 0.10 nyata (sudah ada di `Cargo.toml`
+//! root); `save_mitm_settings` menulis hanya hasil enkripsi itu.
 //! SECURITY: password tidak pernah di-log; stderr child difilter
-//! dari prompt sudo persis asal; password hanya via stdin.
-//! Upgrade path: proses MITM in-process via `server::run_server`
-//! begitu crate TLS tersedia; AES-GCM via crate `aes-gcm`.
+//! dari prompt sudo persis asal; password hanya via stdin, dan
+//! hanya untuk jalur cert/DNS — tidak diteruskan ke `run_server`
+//! (tanpa parameter; apiKey route juga tidak diteruskan ke transport).
 //!
 //! Settings hooks: asal memakai `initDbHooks(getSettings, updateSettings)`
 //! (closure). Di Rust diteruskan sebagai parameter `SettingsHooks`
@@ -81,6 +82,9 @@ struct MitmState {
     last_start_ms: u64,
     is_restarting: bool,
     cached_password: Option<String>,
+    // Handle task in-process `server::run_server` milik kita sendiri;
+    // None = server eksternal (pid_file) atau tidak jalan.
+    server_handle: Option<tokio::task::AbortHandle>,
 }
 
 static STATE: Mutex<Option<MitmState>> = Mutex::new(None);
@@ -93,8 +97,20 @@ fn with_state<R>(f: impl FnOnce(&mut MitmState) -> R) -> R {
         last_start_ms: 0,
         is_restarting: false,
         cached_password: None,
+        server_handle: None,
     });
     f(st)
+}
+
+/// Ambil handle in-process lalu kosongkan state-nya (server_pid=None).
+/// Dipakai stop/health-fail/restart agar abort tidak meninggalkan state
+/// kotor yang terlihat "masih jalan" oleh `start_server` berikutnya.
+fn take_server_handle() -> Option<tokio::task::AbortHandle> {
+    let h = with_state(|s| s.server_handle.take());
+    if h.is_some() {
+        with_state(|s| s.server_pid = None);
+    }
+    h
 }
 
 pub fn get_cached_password() -> Option<String> {
@@ -197,23 +213,100 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
     rt.block_on(f)
 }
 
-// ── enkripsi password (seam) ────────────────────────────────────
+// ── enkripsi password (AES-256-GCM) ─────────────────────────────
 
 const ENCRYPT_ALGO: &str = "aes-256-gcm";
 const ENCRYPT_SALT: &str = "9router-mitm-pwd";
 
-/// ponytail seam: SHA-256(machineId + salt) persis asal untuk derive,
-/// tetapi AES-256-GCM butuh crate `aes-gcm` (belum ada). Fail-closed:
-/// mengembalikan None — caller TIDAK menyimpan plaintext.
-pub fn encrypt_password(_plaintext: &str) -> Option<String> {
-    let _ = ENCRYPT_ALGO;
-    let _ = ENCRYPT_SALT;
-    None
+fn to_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
-/// ponytail seam: lihat `encrypt_password`. Format asal `iv:tag:data` hex.
-pub fn decrypt_password(_stored: &str) -> Option<String> {
-    None
+fn from_hex(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    if b.len() % 2 != 0 {
+        return None;
+    }
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(b.len() / 2);
+    for i in (0..b.len()).step_by(2) {
+        out.push((val(b[i])? << 4) | val(b[i + 1])?);
+    }
+    Some(out)
+}
+
+/// Kunci asal: SHA-256(getRawMachineId() + `ENCRYPT_SALT`) — sumbernya
+/// modul machineId yang sudah ada (`stub_shared_utils_machineId`),
+/// BUKAN sumber kunci baru. Bila machine id kosong (tidak tersedia),
+/// fail-closed: None dan caller TIDAK menyimpan plaintext.
+fn encryption_key() -> Option<[u8; 32]> {
+    use sha2::Digest as _;
+    let machine_id = crate::stub_shared_utils_machineId::get_raw_machine_id();
+    if machine_id.is_empty() {
+        return None;
+    }
+    let _ = ENCRYPT_ALGO;
+    let digest = sha2::Sha256::digest(format!("{machine_id}{ENCRYPT_SALT}").as_bytes());
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&digest);
+    Some(key)
+}
+
+/// AES-256-GCM, format tersimpan `ivHex:tagHex:dataHex` (asal).
+/// Crate `aes_gcm::Aead::encrypt` mengembalikan ciphertext+tag
+/// tergabung (tag 16 byte khas crate di akhir); kami pisahkan tag
+/// agar format persis asal. Nonce 12 byte acak via `getrandom` root.
+pub fn encrypt_password(plaintext: &str) -> Option<String> {
+    use aes_gcm::aead::{Aead as _, KeyInit as _};
+    let key = encryption_key()?;
+    let cipher = aes_gcm::Aes256Gcm::new(&key.into());
+    let mut nonce_bytes = [0u8; 12];
+    getrandom::fill(&mut nonce_bytes).ok()?;
+    let nonce = aes_gcm::Nonce::from_slice(&nonce_bytes);
+    let ct = cipher.encrypt(nonce, plaintext.as_bytes()).ok()?;
+    if ct.len() < 16 {
+        return None;
+    }
+    let (data, tag) = ct.split_at(ct.len() - 16);
+    Some(format!(
+        "{}:{}:{}",
+        to_hex(&nonce_bytes),
+        to_hex(tag),
+        to_hex(data)
+    ))
+}
+
+/// Pasangan `encrypt_password`. Format rusak/key salah → None (fail-closed).
+pub fn decrypt_password(stored: &str) -> Option<String> {
+    use aes_gcm::aead::{Aead as _, KeyInit as _};
+    let mut parts = stored.split(':');
+    let iv = from_hex(parts.next()?)?;
+    let tag = from_hex(parts.next()?)?;
+    let data = from_hex(parts.next()?)?;
+    if parts.next().is_some() || iv.len() != 12 || tag.len() != 16 {
+        return None;
+    }
+    let key = encryption_key()?;
+    let cipher = aes_gcm::Aes256Gcm::new(&key.into());
+    let mut ct = data;
+    ct.extend_from_slice(&tag);
+    let pt = cipher
+        .decrypt(aes_gcm::Nonce::from_slice(&iv), ct.as_ref())
+        .ok()?;
+    String::from_utf8(pt).ok()
 }
 
 // ── settings hooks ──────────────────────────────────────────────
@@ -228,8 +321,9 @@ pub async fn save_mitm_settings(hooks: Option<&SettingsHooks>, enabled: bool, pa
     let mut updates = serde_json::Map::new();
     updates.insert("mitmEnabled".to_string(), Value::Bool(enabled));
     if let Some(p) = password {
-        // ponytail: encrypt seam → jangan simpan plaintext; tandai kosong
-        // hanya bila encrypt tersedia (saat ini selalu None → field tak ditulis).
+        // Hanya ciphertext AES-256-GCM yang boleh ditulis; bila kunci
+        // tidak tersedia (None), field tidak ditulis sama sekali —
+        // plaintext tidak pernah masuk settings.
         if let Some(enc) = encrypt_password(p) {
             updates.insert("mitmSudoEncrypted".to_string(), Value::String(enc));
         }
@@ -386,15 +480,23 @@ async fn kill_port443_owner(owner: &PortOwner, sudo_password: Option<&str>) {
 }
 
 async fn kill_leftover_mitm(sudo_password: Option<&str>, server_path: Option<&str>) {
+    // Sisa in-process dari spawn kita: abort saja, jangan kill pid
+    // sendiri (server_pid in-process = PID proses ini).
+    if let Some(h) = take_server_handle() {
+        h.abort();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    }
     if let Some(pid) = with_state(|s| s.server_pid) {
-        let _ = Command::new("sh").args(["-c", &format!("kill -9 {pid} 2>/dev/null")])
-            .stdout(Stdio::null()).stderr(Stdio::null()).status();
+        if pid != std::process::id() {
+            let _ = Command::new("sh").args(["-c", &format!("kill -9 {pid} 2>/dev/null")])
+                .stdout(Stdio::null()).stderr(Stdio::null()).status();
+        }
         with_state(|s| s.server_pid = None);
     }
     if pid_file().exists() {
         if let Ok(txt) = std::fs::read_to_string(pid_file()) {
             if let Ok(saved) = txt.trim().parse::<u32>() {
-                if saved > 0 && is_process_alive_pid(saved) {
+                if saved > 0 && saved != std::process::id() && is_process_alive_pid(saved) {
                     kill_process(saved, true, sudo_password);
                     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                 }
@@ -524,9 +626,9 @@ fn release_lock() {
 
 /// Start MITM server (cert + server, tanpa DNS di fungsi ini — DNS via enableToolDNS).
 ///
-/// ponytail seam: spawn child proses `server.js` tidak ada di binary
-/// Rust; fungsi ini menjalankan langkah cert/trust/port yang bisa
-/// dijalankan lalu fail-closed eksplisit. Jangan palsukan `{running:true}`.
+/// Server jalan in-process (`tokio::spawn(server::run_server)`);
+/// sukses hanya bila `/_mitm_health` membalas ok. Bind :443 gagal /
+/// health timeout → Err eksplisit, jangan palsukan `{running:true}`.
 pub async fn start_server(
     hooks: Option<&SettingsHooks>,
     _api_key: Option<&str>,
@@ -640,28 +742,87 @@ async fn start_server_locked(
         log_msg("🔐 Cert: already trusted ✅");
     }
 
-    // ponytail seam: spawn server child proses — lihat header modul.
-    // Health poll tetap dijalankan persis asal untuk diagnosis bila
-    // server eksternal sudah jalan; bila tidak ada, fail-closed.
-    if let Some((pid, _ok)) = poll_mitm_health(2000, MITM_PORT).await {
-        with_state(|s| {
-            s.server_pid = Some(pid);
-            s.last_start_ms = now_ms();
-        });
-        log_msg(&format!("✅ Server healthy (PID: {pid})"));
-        save_mitm_settings(hooks, true, sudo_password).await;
-        if sudo_password.is_some() {
-            set_cached_password(sudo_password.map(|s| s.to_string()));
+    // Spawn in-process: child proses `server.js` diganti task ini.
+    // `run_server()` tanpa parameter (apiKey route tidak diteruskan —
+    // sudah diterima & divalidasi di route; transport tidak memakainya).
+    // Urutan: spawn → deteksi Err dini (bind :443 / cert) via channel
+    // → poll health → sukses atau abort + Err eksplisit. server_pid
+    // TIDAK ditulis sebelum health OK (tidak palsu sukses).
+    let (tx, mut rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+    let handle = tokio::spawn(async move {
+        let r = crate::stub_mitm_server::run_server().await;
+        let _ = tx.send(r.clone());
+        r
+    });
+    let abort_handle = handle.abort_handle();
+    // Beda Err dini vs task masih jalan: `tokio::select!` pada channel
+    // selesai + health poll — Err bind/cert dari `run_server` sampai
+    // dalam ms berisi pesan bind eksplisit, dikembalikan apa adanya.
+    // ponytail: siklus poll 250ms x 8 (=2s, sama dengan timeout lama):
+    // cukup untuk bind langsung + health, tanpa API baru.
+    let mut early_err: Option<String> = None;
+    for _ in 0..8 {
+        tokio::select! {
+            res = &mut rx => {
+                match res {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => early_err = Some(e),
+                    Err(_) => early_err = Some("MITM server task exited before health check".to_string()),
+                }
+                break;
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
         }
-        release_lock();
-        return Ok((true, Some(pid)));
+        if handle.is_finished() {
+            // Task selesai tanpa Err lewat channel berarti panic/abort.
+            early_err = Some("MITM server task exited unexpectedly".to_string());
+            break;
+        }
+    }
+    if let Some(e) = early_err {
+        // Bind :443 gagal / cert gagal: pesan `run_server` apa adanya.
+        // Handle tidak disimpan, server_pid tidak ditulis.
+        if !handle.is_finished() {
+            abort_handle.abort();
+        }
+        return Err(e);
     }
 
-    Err(
-        "MITM server failed to start: standalone server process spawn unavailable in Rust binary \
-         (seam fail-closed; see manager.rs header). Check sudo password or port 443 access."
-            .to_string(),
-    )
+    match poll_mitm_health(2000, MITM_PORT).await {
+        Some((pid, _ok)) => {
+            // PID in-process = PID proses sendiri persis seperti health
+            // body server.rs (`"pid": std::process::id()`); pid dari
+            // health dipakai apa adanya (untuk server eksternal via
+            // pola lama pun sama). Jalur sukses lama tidak menulis
+            // pid_file — tiru persis, jangan tulis pid sendiri ke
+            // file (dibaca appUpdater sebagai target kill!).
+            with_state(|s| {
+                s.server_pid = Some(pid);
+                s.last_start_ms = now_ms();
+                s.server_handle = Some(abort_handle);
+            });
+            log_msg(&format!("✅ Server healthy (PID: {pid})"));
+            save_mitm_settings(hooks, true, sudo_password).await;
+            if sudo_password.is_some() {
+                // SECURITY: hanya cache memori + ciphertext via settings;
+                // password tidak di-log, tidak ke `run_server`.
+                set_cached_password(sudo_password.map(|s| s.to_string()));
+            }
+            release_lock();
+            Ok((true, Some(pid)))
+        }
+        None => {
+            // Health gagal setelah spawn: abort, jangan tinggalkan
+            // listener menggantung tanpa state.
+            abort_handle.abort();
+            let _ = handle.await;
+            Err(
+                "MITM server failed to start: spawned in-process but /_mitm_health did not respond \
+                 within 2000ms. Check port 443 access."
+                    .to_string(),
+            )
+        }
+    }
 }
 
 /// Jadwalkan restart otomatis (maks 5x, back-off), guard sinkron anti-concurrent.
@@ -740,13 +901,20 @@ pub async fn stop_server(hooks: Option<&SettingsHooks>, sudo_password: Option<&s
     });
     log_msg("⏹ Stopping server...");
 
-    let pid_to_kill = with_state(|s| s.server_pid).or_else(|| {
+    // In-process (spawn kita): abort task-nya — JANGAN kill
+    // `server_pid` karena itu PID proses ini sendiri.
+    // Eksternal (pid_file dari luar): perilaku kill lama dipertahankan.
+    let in_process = take_server_handle();
+    if let Some(h) = in_process {
+        h.abort();
+        // Beri waktu task mati agar port 443 bebas sebelum restart.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    } else if let Some(pid) = with_state(|s| s.server_pid).or_else(|| {
         std::fs::read_to_string(pid_file())
             .ok()
             .and_then(|t| t.trim().parse::<u32>().ok())
-    });
-    if let Some(pid) = pid_to_kill {
-        if is_process_alive_pid(pid) {
+    }) {
+        if pid != std::process::id() && is_process_alive_pid(pid) {
             log_msg(&format!("Killing server (PID: {pid})..."));
             kill_process(pid, false, sudo_password);
             tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
@@ -860,9 +1028,49 @@ mod tests {
     }
 
     #[test]
-    fn encrypt_seam_fail_closed() {
-        // ponytail seam: tidak pernah plaintext, tidak berpura sukses.
-        assert!(encrypt_password("secret").is_none());
+    fn encrypt_password_roundtrip() {
+        // Round-trip nyata: kunci tersedia dari machineId modul yang
+        // sudah ada (get_raw_machine_id tidak pernah kosong di jalur
+        // produksi/test: OS id atau UUID persisten). Bila kunci suatu
+        // saat tidak tersedia, encrypt mengembalikan None (fail-closed)
+        // — cabang itu diverifikasi oleh save_mitm_settings_never_stores_plaintext.
+        let enc = encrypt_password("s3cr3t-value").expect("kunci machineId tersedia");
+        let parts: Vec<&str> = enc.split(':').collect();
+        assert_eq!(parts.len(), 3, "format harus iv:tag:data, dapat: {enc}");
+        assert_eq!(parts[0].len(), 24, "iv 12 byte hex");
+        assert_eq!(parts[1].len(), 32, "tag 16 byte hex");
+        assert_eq!(parts[2].len(), 24, "data 12 byte hex untuk plaintext 12 byte");
+        assert_ne!(enc, "s3cr3t-value");
+        assert_eq!(decrypt_password(&enc).as_deref(), Some("s3cr3t-value"));
+        // Format rusak tetap fail-closed None (bukan panic).
         assert!(decrypt_password("00:11:22").is_none());
+        assert!(decrypt_password("zz:11:22").is_none());
+        // Nonce acak: dua enkripsi plaintext sama berbeda ciphertext.
+        let enc2 = encrypt_password("s3cr3t-value").expect("enkripsi kedua");
+        assert_ne!(enc, enc2);
+    }
+
+    #[tokio::test]
+    async fn save_mitm_settings_never_stores_plaintext() {
+        // Kontrak keamanan: password tak boleh muncul sebagai plaintext
+        // di update settings; nilai yang ditulis (bila kunci tersedia)
+        // harus ciphertext yang bisa di-decrypt balik.
+        use std::sync::{Arc, Mutex as StdMutex};
+        let captured: Arc<StdMutex<Value>> = Arc::new(StdMutex::new(Value::Null));
+        let cap = captured.clone();
+        let hooks = SettingsHooks {
+            get: Box::new(|| serde_json::json!({})),
+            update: Box::new(move |v: Value| {
+                *cap.lock().unwrap() = v;
+            }),
+        };
+        save_mitm_settings(Some(&hooks), true, Some("s3cr3t-value")).await;
+        let v = captured.lock().unwrap().clone();
+        let text = v.to_string();
+        assert!(!text.contains("s3cr3t-value"), "plaintext leaked into settings update: {text}");
+        if let Some(enc) = v.get("mitmSudoEncrypted").and_then(|x| x.as_str()) {
+            assert_ne!(enc, "s3cr3t-value");
+            assert_eq!(decrypt_password(enc).as_deref(), Some("s3cr3t-value"));
+        }
     }
 }

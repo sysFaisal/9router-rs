@@ -1,8 +1,8 @@
 //! Port dari 9router `src/mitm/cert/generate.js`.
 //!
-//! ponytail: `get_cert_for_domain` gagal (None) bila leaf generation
-//! seam di `rootCA.rs` belum tersedia — perilaku asal pada error
-//! (`console.error` + return null), bukan sukses palsu.
+//! Delegasi ke `rootCA.rs` (rcgen): Root CA dibuat bila hilang/kedaluwarsa,
+//! leaf dibuat per domain. Perilaku error sama seperti asal
+//! (`console.error` + return None), bukan sukses palsu.
 
 /// Generate Root CA (one-time setup). Delegasi ke `rootCA::generate_root_ca`.
 pub fn generate_cert() -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
@@ -10,7 +10,7 @@ pub fn generate_cert() -> Result<(std::path::PathBuf, std::path::PathBuf), Strin
 }
 
 /// Cert untuk domain spesifik (dipakai SNI callback di server.js).
-/// Mengembalikan None bila Root CA hilang / leaf belum bisa dibuat.
+/// Mengembalikan None bila Root CA hilang / leaf tidak bisa dibuat.
 pub fn get_cert_for_domain(domain: &str) -> Option<(String, String)> {
     let root_ca = match crate::stub_mitm_cert_rootCA::load_root_ca() {
         Ok(r) => r,

@@ -1,7 +1,7 @@
 //! Port dari 9router `src/app/api/cli-tools/antigravity-mitm/route.js` (1:1).
 //! GET status penuh, POST start, DELETE stop, PATCH enable/disable DNS + trust-cert.
-//! ponytail: start server tetap fail-closed dari `manager::start_server` (transport TLS
-//! in-process belum ada di binary) — route meneruskan error apa adanya, tidak sukses palsu.
+//! Server jalan in-process dari `manager::start_server` (`tokio::spawn(server::run_server)`);
+//! route meneruskan error apa adanya (bind :443/health gagal), tidak sukses palsu.
 //! SECURITY: sudoPassword tidak pernah di-log/dikembalikan; apiKey tidak di-log.
 use axum::{extract::State, response::{IntoResponse, Response}, Json};
 use serde_json::{json, Value};
