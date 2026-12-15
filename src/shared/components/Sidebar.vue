@@ -121,7 +121,7 @@ const itemClass = (href) =>
   );
 const iconClass = (href) =>
   cn(
-    "material-symbols-outlined text-[18px]",
+    "material-symbols-outlined text-[18px] shrink-0",
     isActive(href) ? "fill-1" : "group-hover:text-primary transition-colors"
   );
 
@@ -131,8 +131,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
 </script>
 
 <template>
-  <div>
-    <aside aria-label="Sidebar" class="flex w-72 flex-col border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-colors duration-300 min-h-full">
+  <div class="h-full min-h-0">
+    <aside aria-label="Sidebar" class="flex h-full min-h-0 w-72 max-w-[85vw] flex-col overflow-x-hidden border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-colors duration-300">
       <div class="flex items-center gap-2 px-6 pt-5 pb-2">
         <div class="w-3 h-3 rounded-full bg-[#FF5F56]" />
         <div class="w-3 h-3 rounded-full bg-[#FFBD2E]" />
@@ -151,7 +151,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
         </RouterLink>
       </div>
 
-      <nav aria-label="Main navigation" class="flex-1 px-4 py-2 space-y-0.5 overflow-y-auto custom-scrollbar">
+      <nav aria-label="Main navigation" class="flex-1 min-h-0 px-4 py-2 space-y-0.5 overflow-y-auto overflow-x-hidden custom-scrollbar">
         <RouterLink
           v-for="item in navItems"
           :key="item.href"
@@ -163,7 +163,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
           @click="onNavClick"
         >
           <span :class="iconClass(item.href)">{{ item.icon }}</span>
-          <span class="text-[13px] font-medium">{{ item.label }}</span>
+          <span class="text-[13px] font-medium min-w-0 flex-1 truncate">{{ item.label }}</span>
         </RouterLink>
 
         <div class="pt-3 mt-2 space-y-0.5">
@@ -176,9 +176,9 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             :class="cn('w-full flex items-center gap-3 px-3 py-1 rounded-lg transition-all group', route.path.startsWith('/dashboard/media-providers') ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
             @click="mediaOpen = !mediaOpen"
           >
-            <span class="material-symbols-outlined text-[18px]">perm_media</span>
-            <span class="text-[13px] font-medium flex-1 text-left">Media Providers</span>
-            <span class="material-symbols-outlined text-[14px] transition-transform" :style="{ transform: mediaOpen ? 'rotate(180deg)' : 'rotate(0deg)' }">expand_more</span>
+            <span class="material-symbols-outlined text-[18px] shrink-0">perm_media</span>
+            <span class="text-[13px] font-medium flex-1 min-w-0 truncate text-left">Media Providers</span>
+            <span class="material-symbols-outlined text-[14px] shrink-0 transition-transform" :style="{ transform: mediaOpen ? 'rotate(180deg)' : 'rotate(0deg)' }">expand_more</span>
           </button>
           <div v-if="mediaOpen" id="media-providers-subnav" class="pl-4">
             <RouterLink
@@ -190,8 +190,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
               :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(`/dashboard/media-providers/${kind.id}`) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
-              <span class="material-symbols-outlined text-[16px]">{{ kind.icon }}</span>
-              <span class="text-sm">{{ kind.label }}</span>
+              <span class="material-symbols-outlined text-[16px] shrink-0">{{ kind.icon }}</span>
+              <span class="text-sm min-w-0 flex-1 truncate">{{ kind.label }}</span>
             </RouterLink>
             <RouterLink
               :to="COMBINED_WEB_ITEM.href"
@@ -200,8 +200,8 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
               :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(COMBINED_WEB_ITEM.href) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
-              <span class="material-symbols-outlined text-[16px]">{{ COMBINED_WEB_ITEM.icon }}</span>
-              <span class="text-sm">{{ COMBINED_WEB_ITEM.label }}</span>
+              <span class="material-symbols-outlined text-[16px] shrink-0">{{ COMBINED_WEB_ITEM.icon }}</span>
+              <span class="text-sm min-w-0 flex-1 truncate">{{ COMBINED_WEB_ITEM.label }}</span>
             </RouterLink>
           </div>
 
@@ -216,7 +216,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             @click="onNavClick"
           >
             <span :class="iconClass(item.href)">{{ item.icon }}</span>
-            <span class="text-[13px] font-medium">{{ item.label }}</span>
+            <span class="text-[13px] font-medium min-w-0 flex-1 truncate">{{ item.label }}</span>
           </RouterLink>
 
           <RouterLink
@@ -230,18 +230,18 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             @click="onNavClick"
           >
             <span :class="iconClass(item.href)">{{ item.icon }}</span>
-            <span class="text-[13px] font-medium">{{ item.label }}</span>
+            <span class="text-[13px] font-medium min-w-0 flex-1 truncate">{{ item.label }}</span>
           </RouterLink>
 
           <a href="https://9remote.cc" target="_blank" rel="noreferrer" class="flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-text-muted hover:bg-surface-2 hover:text-text-main" @click="onNavClick">
-            <span class="material-symbols-outlined text-[18px] group-hover:text-primary transition-colors">computer</span>
-            <span class="text-[13px] font-medium">9Remote</span>
-            <span class="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-[3px] bg-orange-500/15 text-orange-400">HOT</span>
+            <span class="material-symbols-outlined text-[18px] shrink-0 group-hover:text-primary transition-colors">computer</span>
+            <span class="text-[13px] font-medium min-w-0 flex-1 truncate">9Remote</span>
+            <span class="ml-auto shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-[3px] bg-orange-500/15 text-orange-400">HOT</span>
           </a>
 
           <a href="https://9english.net/" target="_blank" rel="noreferrer" class="flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-text-muted hover:bg-surface-2 hover:text-text-main" @click="onNavClick">
-            <span class="material-symbols-outlined text-[18px] group-hover:text-primary transition-colors">translate</span>
-            <span class="text-[13px] font-medium">9English</span>
+            <span class="material-symbols-outlined text-[18px] shrink-0 group-hover:text-primary transition-colors">translate</span>
+            <span class="text-[13px] font-medium min-w-0 flex-1 truncate">9English</span>
           </a>
 
           <RouterLink
@@ -253,7 +253,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             @click="onNavClick"
           >
             <span :class="iconClass('/dashboard/profile')">settings</span>
-            <span class="text-[13px] font-medium">Settings</span>
+            <span class="text-[13px] font-medium min-w-0 flex-1 truncate">Settings</span>
           </RouterLink>
         </div>
       </nav>

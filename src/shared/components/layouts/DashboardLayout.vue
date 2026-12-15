@@ -70,12 +70,12 @@ onBeforeUnmount(() => document.documentElement.classList.remove("lg-sidebar-open
 
     <div v-if="sidebarOpen" aria-hidden="true" class="fixed inset-0 z-40 bg-black/20 lg:hidden" @click="sidebarOpen = false" />
 
-    <div class="hidden lg:flex">
+    <div class="hidden lg:flex h-full min-h-0">
       <Sidebar />
     </div>
 
     <div
-      :class="`fixed inset-y-0 left-0 z-50 transform lg:hidden transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`"
+      :class="`fixed inset-y-0 left-0 z-50 h-full max-w-[85vw] transform lg:hidden transition-transform duration-300 ease-in-out ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`"
     >
       <Sidebar :on-close="() => { sidebarOpen = false; }" />
     </div>
