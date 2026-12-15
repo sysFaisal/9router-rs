@@ -14,6 +14,7 @@ import AddCompatibleModal from "./components/AddCompatibleModal.vue";
 import { STATUS_FILTER_OPTIONS, matchesStatusFilter } from "./utils.vue";
 import { useHeaderFilterStore } from "@/store/headerFilterStore.js";
 import { useHeaderSearchStore } from "@/store/headerSearchStore.js";
+import { cachedGet, purgeGetCache } from "@/shared/utils/api.js";
 
 const catalogProviders = ref([]);
 const catalogLoading = ref(false);
@@ -29,12 +30,11 @@ const CATALOG_FREE_TIER = computed(() => byCategory("freeTier"));
 const CATALOG_APIKEY = computed(() => byCategory("apikey"));
 const CATALOG_WEB_COOKIE = computed(() => byCategory("webCookie"));
 async function fetchProviderCatalog() {
+  // ponytail: catalog ~213KB, cache 30s agar pindah halaman tidak unduh ulang; katalog tidak berubah dari aksi UI.
   catalogLoading.value = true;
   catalogError.value = "";
   try {
-    const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    const data = await cachedGet("/api/providers/catalog", 30000);
     if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
     catalogProviders.value = data.providers.filter((r) => r && String(r.id || "").trim());
   } catch (error) {
@@ -95,12 +95,11 @@ function responseError(data, status) {
   return data?.error ? String(data.error) : `HTTP ${status}`;
 }
 async function fetchConnectionsList() {
+  // ponytail: recycle 30s cache saat onMounted; sesudah mutasi (toggle/tambah/hapus) pemanggil purge cache connections agar state segar.
   providersLoading.value = true;
   providersError.value = "";
   try {
-    const res = await fetch("/api/connections", { credentials: "same-origin" });
-    const data = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(responseError(data, res.status));
+    const data = await cachedGet("/api/connections", 30000);
     if (!Array.isArray(data)) throw new Error("Invalid connections response");
     connections.value = data.map(connFromApiList).filter(Boolean);
   } catch (error) {
@@ -264,6 +263,7 @@ async function handleToggleProvider(providerId, authType, newActive) {
       return;
     }
   }
+  purgeGetCache("/api/connections");
   fetchConnectionsList();
 }
 
