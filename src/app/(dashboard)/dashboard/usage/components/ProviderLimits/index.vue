@@ -49,122 +49,10 @@ const USAGE_CREDENTIALS = {
   },
 };
 
-function inHours(h) {
-  return new Date(Date.now() + h * 3600 * 1000).toISOString();
-}
-
-const previewConnections = [
-  {
-    id: "preview-claude-1",
-    provider: "claude",
-    name: "claude-preview@example.com",
-    email: "claude-preview@example.com",
-    authType: "oauth",
-    isActive: true,
-    testStatus: "active",
-  },
-  {
-    id: "preview-codex-1",
-    provider: "codex",
-    name: "Codex Preview",
-    authType: "oauth",
-    isActive: true,
-    testStatus: "active",
-  },
-  {
-    id: "preview-kiro-1",
-    provider: "kiro",
-    name: "Kiro Preview",
-    authType: "oauth",
-    isActive: true,
-    testStatus: "active",
-    providerSpecificData: {
-      authMethod: "builder-id",
-      region: "us-east-1",
-      profileArn: "arn:aws:codewhisperer:us-east-1:000000000000:profile/preview",
-    },
-  },
-  {
-    id: "preview-gemini-1",
-    provider: "gemini",
-    name: "Gemini Preview",
-    authType: "oauth",
-    isActive: false,
-    testStatus: "active",
-  },
-  {
-    id: "preview-opendesign-1",
-    provider: "opendesign-go",
-    name: "OpenDesign Go Preview",
-    authType: "apikey",
-    isActive: true,
-    testStatus: "active",
-  },
-];
-
-const previewQuotaData = {
-  "preview-claude-1": {
-    plan: "pro",
-    quotas: [
-      { name: "session (5h)", used: 141, total: 200, remainingPercentage: 30, resetAt: inHours(3) },
-      { name: "weekly (7d)", used: 612, total: 1500, remainingPercentage: 59, resetAt: inHours(72) },
-      { name: "weekly opus (7d)", used: 88, total: 400, remainingPercentage: 78, resetAt: inHours(72) },
-    ],
-    raw: {
-      resetCredits: {
-        availableCount: 2,
-        expiresAt: inHours(24 * 13),
-        clears: ["five_hour", "seven_day"],
-        weeklyResetsAt: inHours(72),
-        grants: [
-          { id: "preview-grant-1", label: "Weekly reset", resetsLeft: 1, resetsTotal: 1, clears: ["five_hour", "seven_day"], endsAt: inHours(24 * 13), usableNow: true, startsAt: null, paused: false, useRequiresLimit: false },
-          { id: "preview-grant-2", label: "Session reset", resetsLeft: 1, resetsTotal: 1, clears: ["five_hour"], endsAt: inHours(24 * 6), usableNow: false, startsAt: inHours(2), paused: false, useRequiresLimit: true },
-        ],
-      },
-    },
-  },
-  "preview-codex-1": {
-    plan: "plus",
-    quotas: [
-      { name: "5h", quotaType: "session", used: 34, total: 80, remaining: 58, resetAt: inHours(2) },
-      { name: "Weekly", quotaType: "weekly", used: 470, total: 500, remaining: 6, resetAt: inHours(96) },
-      { name: "Review (Weekly)", quotaType: "review_weekly", used: 12, total: 100, remaining: 88, resetAt: inHours(96) },
-    ],
-    raw: {
-      resetCredits: {
-        availableCount: 1,
-        credits: [
-          { status: "available", grantedAt: inHours(-24 * 20), expiresAt: inHours(24 * 10) },
-          { status: "used", grantedAt: inHours(-24 * 40), expiresAt: inHours(-24 * 5) },
-        ],
-      },
-    },
-  },
-  "preview-kiro-1": {
-    plan: null,
-    quotas: [
-      { name: "Requests", used: 820, total: 2000, resetAt: inHours(120) },
-      { name: "Credits", used: 41.5, total: 100, unit: "credits", resetAt: inHours(120) },
-    ],
-    raw: {},
-  },
-  "preview-gemini-1": {
-    plan: null,
-    quotas: [
-      { name: "gemini_session", used: 120, total: 1000, remainingPercentage: 88, resetAt: inHours(4) },
-      { name: "gemini_weekly", used: 3000, total: 10000, remainingPercentage: 70, resetAt: inHours(90) },
-    ],
-    raw: {},
-  },
-  "preview-opendesign-1": {
-    plan: null,
-    quotas: [],
-    raw: {},
-  },
-};
-
-const connections = ref(previewConnections);
-const quotaData = ref(previewQuotaData);
+const connections = ref([]);
+const quotaData = ref({});
+const connectionsError = ref("");
+const connectionsLoading = ref(false);
 function connFromApiQuota(v) {
   if (!v || typeof v !== "object" || typeof v.id !== "string") return null;
   return {
@@ -180,22 +68,24 @@ function connFromApiQuota(v) {
     quotas: [],
   };
 }
+function connectionsResponseError(data, status) {
+  return data?.error ? String(data.error) : `HTTP ${status}`;
+}
 async function fetchQuotaConnections() {
-  let items = null;
+  connectionsLoading.value = true;
+  connectionsError.value = "";
   try {
     const res = await fetch("/api/connections", { credentials: "same-origin" });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data)) items = data;
-    }
-  } catch {
-    // ponytail: gagal fetch pertahankan preview lokal.
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(connectionsResponseError(data, res.status));
+    if (!Array.isArray(data)) throw new Error("Invalid connections response");
+    connections.value = data.map(connFromApiQuota).filter(Boolean);
+    quotaData.value = {};
+  } catch (error) {
+    connectionsError.value = error?.message || "Failed to load providers";
+  } finally {
+    connectionsLoading.value = false;
   }
-  if (!items) return;
-  const next = items.map(connFromApiQuota).filter(Boolean);
-  // ponytail: quotas per-connection nyata tidak tersedia di endpoint ini; pertahankan hanya baris preview untuk id preview.
-  connections.value = next;
-  quotaData.value = Object.fromEntries(Object.entries(quotaData.value).filter(([id]) => next.some((c) => c.id === id)));
 }
 async function fetchQuotaVisibility() {
   try {
@@ -218,7 +108,7 @@ onMounted(() => {
 const autoRefresh = ref(true);
 const countdown = ref(60);
 const autoPingConfigs = ref({
-  claude: { connections: { "preview-claude-1": true }, schedules: {} },
+  claude: { connections: {}, schedules: {} },
   codex: { connections: {}, schedules: {} },
 });
 const quotaVisibility = ref({ codex: { hidden: ["Weekly"] } });
@@ -586,7 +476,11 @@ function onCustomPageSizeCommit() {
 </script>
 
 <template>
-  <div v-if="!hasEligibleConnections" class="space-y-6">
+  <div v-if="connectionsLoading" class="py-8 text-center text-sm text-text-muted">Loading providers...</div>
+  <div v-else-if="connectionsError" role="alert" class="rounded-lg border border-red-300 dark:border-red-800 px-3 py-2 text-center text-sm text-red-700 dark:text-red-400">
+    {{ connectionsError }}
+  </div>
+  <div v-else-if="!hasEligibleConnections" class="space-y-6">
     <Card padding="lg">
       <div class="py-12 text-center">
         <span class="material-symbols-outlined text-[64px] text-text-muted opacity-20">cloud_off</span>
