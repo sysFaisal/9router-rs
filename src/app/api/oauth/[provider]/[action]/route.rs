@@ -519,8 +519,10 @@ pub async fn post(
                 }
                 let result = session.unwrap().result.unwrap_or(json!({}));
                 let uid = result.get("uid").and_then(Value::as_str).map(str::to_string);
-                // ponytail: readDesktopPassToken (mimoAccount) belum terdaftar —
-                // passToken session diisi null persis jalur gagal-baca asal.
+                // passToken sesi akun dari cookie store MiMo Desktop (model
+                // Preview eksklusif Desktop hanya hidup di sana) — persis asal:
+                // gagal baca = null, login tetap lanjut.
+                let desktop_pt = crate::open_sse_executors::mimo_account::read_desktop_pass_token().await;
                 let data = json!({
                     "provider": "xiaomi-mimo", "authType": "oauth",
                     "accessToken": result.get("accessToken").cloned().unwrap_or(Value::Null),
@@ -530,7 +532,10 @@ pub async fn post(
                     "displayName": uid.as_ref().map(|u| format!("Xiaomi {u}")).unwrap_or_else(|| "Xiaomi MiMo".into()),
                     "providerSpecificData": {
                         "uid": uid, "baseUrl": result.get("baseUrl").cloned().unwrap_or(json!("https://api.xiaomimimo.com/v1")),
-                        "authMethod": "oauth", "mimoPassToken": Value::Null, "mimoUserId": Value::Null, "mimoCUserId": Value::Null,
+                        "authMethod": "oauth",
+                        "mimoPassToken": desktop_pt.as_ref().map(|p| json!(p.pass_token)).unwrap_or(Value::Null),
+                        "mimoUserId": desktop_pt.as_ref().and_then(|p| p.user_id.as_deref()).map(|v| json!(v)).unwrap_or(Value::Null),
+                        "mimoCUserId": desktop_pt.as_ref().and_then(|p| p.c_user_id.as_deref()).map(|v| json!(v)).unwrap_or(Value::Null),
                     },
                     "testStatus": "active",
                 });

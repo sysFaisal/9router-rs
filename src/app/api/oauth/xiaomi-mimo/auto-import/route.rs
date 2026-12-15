@@ -51,11 +51,18 @@ pub async fn get() -> Response {
     let uid = metadata.get("uid").cloned().unwrap_or(Value::Null);
     if uid.is_null() {} // simpan null persis asal (metadata.uid || null)
     let base_url = metadata.get("base_url").cloned().unwrap_or(json!("https://api.xiaomimimo.com/v1"));
-    // ponytail: `open-sse/shared/mimoAccount.rs` (readDesktopPassToken) belum
-    // terdaftar sebagai modul crate — passToken session diisi null (sama seperti
-    // kegagalan baca asal yang non-fatal). Upgrade: daftarkan modul lalu panggil
-    // `read_desktop_pass_token()`.
-    let (pass, uid2, cuid): (Value, Value, Value) = (Value::Null, Value::Null, Value::Null);
+    // Account-session passToken dari cookie store Desktop — persisten per
+    // koneksi agar banyak akun Xiaomi bisa rotasi independen (null bila
+    // Desktop jalan: cookie DB-nya terlock eksklusif, persis asal).
+    let (pass, uid2, cuid): (Value, Value, Value) =
+        match crate::open_sse_executors::mimo_account::read_desktop_pass_token().await {
+            Some(pt) => (
+                json!(pt.pass_token),
+                pt.user_id.map(Value::String).unwrap_or(Value::Null),
+                pt.c_user_id.map(Value::String).unwrap_or(Value::Null),
+            ),
+            None => (Value::Null, Value::Null, Value::Null),
+        };
     Json(json!({
         "found": true, "apiKey": key, "uid": uid, "baseUrl": base_url,
         "source": auth_path.display().to_string(),
