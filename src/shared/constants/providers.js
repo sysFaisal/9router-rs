@@ -95,7 +95,7 @@ export const CUSTOM_EMBEDDING_PREFIX = "custom-embedding-";
 // Muat katalog provider nyata dari backend. Kembalikan array provider mentah
 // (bentuk AI_PROVIDERS asal) dan isi ekspor modul di bawah.
 export async function loadProviderCatalog() {
-  const res = await fetch("/api/providers/catalog", { credentials: "same-origin" });
+  const res = await fetch("/api/providers/catalog?lite=1", { credentials: "same-origin" });
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
   if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
