@@ -1028,6 +1028,16 @@ async fn main() -> anyhow::Result<()> {
     // Batch 5: isi seam pool customCapsOverride + hook dashboardGuard.
     open_sse_providers_custom_caps_override::set_custom_caps_db_pool(db.clone());
     proxy::init_dashboard_guard(db.clone());
+    // Quota auto-ping scheduler (configureQuotaAutoPing asal): mulai hanya
+    // bila ada opt-in tersimpan; perubahan settings mengonfigurasi ulang.
+    match crate::db::repos::settingsRepo::get_settings(&db).await {
+        Ok(saved_settings) => {
+            crate::stub_shared_services_quotaAutoPing::configure_quota_auto_ping(&db, &saved_settings);
+        }
+        Err(e) => {
+            tracing::warn!("[AutoPing] initial configure failed: {e}");
+        }
+    }
 
     let state = AppState {
         db,
