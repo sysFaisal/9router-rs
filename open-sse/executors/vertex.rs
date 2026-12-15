@@ -283,8 +283,10 @@ impl VertexExecutor {
     /// asal bila result null.
     pub async fn refresh_credentials(&self, credentials: &JsonValue) -> Option<JsonValue> {
         let sa_json = parse_vertex_sa_json_of(credentials)?;
+        let proxy_options =
+            crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(credentials));
         let (access_token, expires_at) =
-            crate::open_sse_services_token_refresh::refresh_vertex_token(&sa_json).await?;
+            crate::open_sse_services_token_refresh::refresh_vertex_token(&sa_json, proxy_options.as_ref()).await?;
         Some(serde_json::json!({
             "accessToken": access_token,
             "expiresAt": expires_at,
@@ -306,12 +308,14 @@ impl VertexExecutor {
         let adc_json = credential_str(&credentials, "apiKey")
             .map(str::to_string)
             .and_then(|k| parse_vertex_adc_json(&k));
+        let refresh_proxy = proxy_options
+            .map(|v| crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(v)));
 
         // SA JSON flow: mint Bearer token via JWT assertion (cached).
         // Persis asal: token selalu di-mint ulang di sini; gagal -> throw
         // error asal (bukan memakai accessToken lama diam-diam).
         if let Some(sa) = &sa_json {
-            match crate::open_sse_services_token_refresh::refresh_vertex_token(sa).await {
+            match crate::open_sse_services_token_refresh::refresh_vertex_token(sa, refresh_proxy.as_ref()).await {
                 Some((token, _expires_at)) if !token.is_empty() => {
                     if let Some(obj) = credentials.as_object_mut() {
                         obj.insert("accessToken".to_string(), JsonValue::String(token));
@@ -340,6 +344,7 @@ impl VertexExecutor {
                 refresh_token,
                 client_id,
                 client_secret,
+                refresh_proxy.as_ref(),
             )
             .await
             {

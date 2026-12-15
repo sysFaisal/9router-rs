@@ -34,14 +34,24 @@
 //! `_connection.providerSpecificData` bila psd atas absen) dibawa ke
 //! refresh, dan bila refresh benar-benar jalan, pool di-resolve ulang dari
 //! DB (`resolve_connection_proxy_config`) lalu field hasil resolve ditulis
-//! ke psd in-memory sebelum downstream dipanggil. Hanya downstream yang
-//! menerima proxy yang bisa meneruskannya dari sini:
-//! `refresh_access_token` generik (termasuk claude/iflow/github lewat
-//! generic), `refresh_kimi_token`, `refresh_kiro_token`, dan
-//! `refresh_copilot_token`. Provider lain (google/codex/xai/codebuddy/
-//! trae/cline/nous/chatgpt/dll.) tidak punya parameter proxy di
-//! `open-sse/services/tokenRefresh/providers.rs`, jadi refresh-nya tetap
-//! direct — meneruskan proxy ke sana butuh perubahan signature di open-sse.
+//! ke psd in-memory sebelum downstream dipanggil.
+//! ponytail: kini SEMUA fn jaringan di
+//! `open-sse/services/tokenRefresh/providers.rs` menerima
+//! `proxy_options: Option<&ProxyOptions>` eksplisit, jadi dispatcher di
+//! bawah meneruskan proxy hasil resolve psd ke semua cabang jaringan:
+//! google (gemini-cli/antigravity/gemini), claude/iflow/github/kimi via
+//! generic, codex, xai/grok-cli/gcli, codebuddy(-intl), trae, cline/
+//! clinepass, nous, chatgpt, minimax-code(-global), opencode-go/zen, dan
+//! vertex/vertex-partner (`refresh_vertex_token` di open-sse slice).
+//! Pool-only + strict gagal tertutup di `proxy_aware_fetch` (tidak
+//! downgrade ke direct). Pengecualian tanpa jaringan/proxy: `zed` +
+//! `windsurf` (selalu null; windsurf menerima param tapi tidak memakainya),
+//! dan `google-ai-plan` (handler executor di luar cakupan file ini, belum
+//! menerima proxyOptions — tetap direct, lihat laporan). Convenience
+//! wrapper publik di file ini (`refresh_google_token` dst.) sengaja tetap
+//! tanpa param proxy (pemanggil lama tanpa credentials, mis. testUtils):
+//! mereka memanggil providers dengan `None`; jalur ber-proxy selalu lewat
+//! dispatcher yang memanggil `providers::*` langsung.
 
 #![allow(dead_code)]
 
@@ -317,7 +327,7 @@ pub async fn refresh_access_token(
 }
 
 pub async fn refresh_claude_oauth_token(refresh_token: &str) -> Option<Value> {
-    providers::refresh_claude_oauth_token(refresh_token).await
+    providers::refresh_claude_oauth_token(refresh_token, None).await
 }
 
 pub async fn refresh_google_token(
@@ -325,19 +335,19 @@ pub async fn refresh_google_token(
     client_id: &str,
     client_secret: &str,
 ) -> Option<Value> {
-    providers::refresh_google_token(refresh_token, client_id, client_secret).await
+    providers::refresh_google_token(refresh_token, client_id, client_secret, None).await
 }
 
 pub async fn refresh_codex_token(refresh_token: &str) -> Option<Value> {
-    providers::refresh_codex_token(refresh_token).await
+    providers::refresh_codex_token(refresh_token, None).await
 }
 
 pub async fn refresh_iflow_token(refresh_token: &str) -> Option<Value> {
-    providers::refresh_iflow_token(refresh_token).await
+    providers::refresh_iflow_token(refresh_token, None).await
 }
 
 pub async fn refresh_github_token(refresh_token: &str) -> Option<Value> {
-    providers::refresh_github_token(refresh_token).await
+    providers::refresh_github_token(refresh_token, None).await
 }
 
 pub async fn refresh_copilot_token(github_access_token: &str) -> Option<Value> {
@@ -350,7 +360,7 @@ pub async fn refresh_kiro_token(refresh_token: &str, psd: Option<&Value>) -> Opt
 }
 
 pub async fn refresh_nous_token(refresh_token: &str) -> Option<Value> {
-    providers::refresh_nous_token(refresh_token).await
+    providers::refresh_nous_token(refresh_token, None).await
 }
 
 pub fn should_refresh_credentials(provider: &str, credentials: Option<&Value>) -> bool {
@@ -385,50 +395,57 @@ fn oauth_client(provider: &str, key: &str) -> String {
 /// `refreshTokenByProvider(provider, credentials)` asal, tanpa log.
 pub async fn refresh_token_by_provider(provider: &str, credentials: &Value) -> Option<Value> {
     let refresh_token = str_field(credentials, "refreshToken")?;
-    // Proxy dari psd credentials (hasil resolve auth); hanya diteruskan ke
-    // downstream yang menerima proxy (lihat header modul).
+    // Proxy dari psd credentials (hasil resolve `ensure_resolved_proxy_psd`
+    // di pemanggil, atau tulisan auth selection): diteruskan ke semua
+    // cabang jaringan di match bawah (lihat header modul). Signature
+    // dispatcher ini sengaja tetap `(provider, credentials)` — pemanggil
+    // luar (videoCore/chatgpt/grok-cli executors) tidak berubah; proxy
+    // dibaca dari psd di sini, bukan param baru.
     let proxy_options = proxy_options_from_credentials(Some(credentials));
     let psd = psd_of(credentials);
     let proxy_json = proxy_json_from_psd(psd);
     match provider {
-        "gemini-cli" | "antigravity" => {
-            refresh_google_token(
-                refresh_token,
-                &oauth_client(provider, "clientId"),
-                &oauth_client(provider, "clientSecret"),
-            )
-            .await
-        }
+        "gemini-cli" | "antigravity" => providers::refresh_google_token(
+            refresh_token,
+            &oauth_client(provider, "clientId"),
+            &oauth_client(provider, "clientSecret"),
+            proxy_options.as_ref(),
+        )
+        .await,
         // claude/iflow/github asal mendelegasi ke refreshAccessToken generik;
         // dipanggil langsung di sini supaya proxy dari psd ikut terkirim
         // (convenience wrapper-nya tidak menerima proxy/credentials).
         "claude" => providers::refresh_access_token("claude", refresh_token, Some(credentials), proxy_options.as_ref()).await,
-        "codex" => refresh_codex_token(refresh_token).await,
+        "codex" => providers::refresh_codex_token(refresh_token, proxy_options.as_ref()).await,
         "iflow" => providers::refresh_access_token("iflow", refresh_token, Some(credentials), proxy_options.as_ref()).await,
         "github" => providers::refresh_access_token("github", refresh_token, Some(credentials), proxy_options.as_ref()).await,
         "kiro" => providers::refresh_kiro_token(refresh_token, psd, proxy_json.as_ref()).await,
-        "xai" | "grok-cli" | "gcli" => providers::refresh_xai_token(refresh_token).await,
-        "codebuddy-cn" => providers::refresh_codebuddy_token(refresh_token).await,
-        "codebuddy-intl" => providers::refresh_codebuddy_intl_token(refresh_token).await,
-        "trae" => providers::refresh_trae_token(refresh_token).await,
-        "cline" | "clinepass" => providers::refresh_cline_token(refresh_token).await,
+        "xai" | "grok-cli" | "gcli" => providers::refresh_xai_token(refresh_token, proxy_options.as_ref()).await,
+        "codebuddy-cn" => providers::refresh_codebuddy_token(refresh_token, proxy_options.as_ref()).await,
+        "codebuddy-intl" => providers::refresh_codebuddy_intl_token(refresh_token, proxy_options.as_ref()).await,
+        "trae" => providers::refresh_trae_token(refresh_token, proxy_options.as_ref()).await,
+        "cline" | "clinepass" => providers::refresh_cline_token(refresh_token, proxy_options.as_ref()).await,
         "kimi" | "kimi-coding" => providers::refresh_kimi_token(refresh_token, Some(credentials), proxy_options.as_ref()).await,
-        "nous" => refresh_nous_token(refresh_token).await,
-        "chatgpt" => providers::refresh_chatgpt_token(Some(credentials)).await,
+        "nous" => providers::refresh_nous_token(refresh_token, proxy_options.as_ref()).await,
+        "chatgpt" => providers::refresh_chatgpt_token(Some(credentials), proxy_options.as_ref()).await,
         // DPoP-bound grant: proof key di psd.dpopJwk; handler menerima credentials penuh.
+        // ponytail: handler executor ini di luar cakupan — belum menerima
+        // proxyOptions, jadi cabang ini tetap direct sampai executornya
+        // ditambah param proxy (upgrade path: tambah param di sana, teruskan
+        // `proxy_options.as_ref()` dari sini).
         "google-ai-plan" => crate::open_sse_executors::open_sse_services_google_ai_plan_auth::refresh_google_ai_plan_token(credentials).await.ok().flatten(),
         // Service-account JSON di apiKey (handler asal); bentuk hasil {accessToken, expiresAt(ms)}.
         "vertex" | "vertex-partner" => async {
             match str_field(credentials, "apiKey").and_then(crate::open_sse_services_token_refresh::parse_vertex_sa_json) {
-                Some(sa) => crate::open_sse_services_token_refresh::refresh_vertex_token(&sa).await.map(|(token, expires_at)| json!({"accessToken": token, "expiresAt": expires_at})),
+                Some(sa) => crate::open_sse_services_token_refresh::refresh_vertex_token(&sa, proxy_options.as_ref()).await.map(|(token, expires_at)| json!({"accessToken": token, "expiresAt": expires_at})),
                 None => None,
             }
         }
         .await,
-        "minimax-code" | "minimax-code-global" => providers::refresh_minimax_code_token(provider, refresh_token).await,
-        "opencode-go" | "opencode-zen" => providers::refresh_opencode_token(refresh_token).await,
+        "minimax-code" | "minimax-code-global" => providers::refresh_minimax_code_token(provider, refresh_token, proxy_options.as_ref()).await,
+        "opencode-go" | "opencode-zen" => providers::refresh_opencode_token(refresh_token, proxy_options.as_ref()).await,
         "zed" => providers::refresh_zed_token(),
-        "windsurf" => providers::refresh_windsurf_token().await,
+        "windsurf" => providers::refresh_windsurf_token(proxy_options.as_ref()).await,
         _ => refresh_access_token(provider, refresh_token, Some(credentials)).await,
     }
 }
@@ -438,7 +455,8 @@ pub async fn refresh_token_by_provider(provider: &str, credentials: &Value) -> O
 async fn get_access_token_internal(provider: &str, credentials: &Value) -> Option<Value> {
     if provider == "gemini" {
         let rt = str_field(credentials, "refreshToken")?;
-        return refresh_google_token(rt, &oauth_client("gemini", "clientId"), &oauth_client("gemini", "clientSecret")).await;
+        let proxy_options = proxy_options_from_credentials(Some(credentials));
+        return providers::refresh_google_token(rt, &oauth_client("gemini", "clientId"), &oauth_client("gemini", "clientSecret"), proxy_options.as_ref()).await;
     }
     match provider {
         "gemini-cli" | "antigravity" | "claude" | "codex" | "iflow" | "github" | "kiro"

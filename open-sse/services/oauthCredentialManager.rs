@@ -8,8 +8,20 @@
 //! `REFRESH_LEAD_MS` dari `PROVIDER_OAUTH[id].refreshLeadMs` registry).
 //! Single source untuk `maxRefreshAgeMs`/`trackRefreshAt`/`refreshLeadMs`
 //! adalah `crate::registry` (field `oauth`), bukan hardcode baru.
+//!
+//! ponytail: proxy kini eksplisit — [`TokenRefresher::refresh_token_by_provider`]
+//! dan [`refresh_provider_credentials`] menerima
+//! `proxy_options: Option<&ProxyOptions>` (pola `refresh_access_token`).
+//! Bila pemanggil memberi `None`, `refresh_provider_credentials` menurunkan
+//! dari psd credentials via
+//! `crate::open_sse_services_token_refresh::proxy_options_from_credentials`
+//! (alias `connectionProxyPoolId` ikut; pool-only + strict tetap fail-closed
+//! di `proxy_aware_fetch` downstream, tidak didowngrade ke direct di sini).
+//! Upstream JS mencapai hal yang sama lewat global patchedFetch; di Rust
+//! tidak ada global itu, jadi diteruskan eksplisit.
 
 use crate::open_sse_config_providers::provider_oauth;
+use crate::open_sse_utils_proxy_fetch::ProxyOptions;
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -319,7 +331,7 @@ type RefreshFuture = Pin<Box<dyn Future<Output = Option<Value>> + Send>>;
 /// Implementasi nyata ada di `crate::sse_services::token_refresh`; trait
 /// ini dipertahankan untuk pemanggil engine-side yang butuh injeksi.
 pub trait TokenRefresher: Send + Sync + 'static {
-    fn refresh_token_by_provider(&self, provider: &str, credentials: &Value) -> RefreshFuture;
+    fn refresh_token_by_provider(&self, provider: &str, credentials: &Value, proxy_options: Option<&ProxyOptions>) -> RefreshFuture;
 }
 
 /// `withCredentialRefreshLock(provider, credentials, refreshFn)` — dedup
@@ -355,15 +367,22 @@ pub async fn refresh_provider_credentials(
     provider: &str,
     credentials: Option<&Value>,
     refresher: &'static dyn TokenRefresher,
+    proxy_options: Option<&ProxyOptions>,
 ) -> Option<Value> {
     let credentials = credentials?;
     let provider_owned = provider.to_string();
     let credentials_owned = credentials.clone();
+    // Teruskan proxy eksplisit pemanggil; bila None turunkan dari psd
+    // credentials (semantik sama dengan src wrapper) supaya pemanggil
+    // engine-side yang hanya membawa credentials tetap proxy-aware.
+    let proxy_owned = proxy_options
+        .cloned()
+        .or_else(|| crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(credentials)));
     with_credential_refresh_lock(provider, Some(credentials), || {
         let refresher_ref: &'static dyn TokenRefresher = refresher;
         Box::pin(async move {
             let refreshed = refresher_ref
-                .refresh_token_by_provider(&provider_owned, &credentials_owned)
+                .refresh_token_by_provider(&provider_owned, &credentials_owned, proxy_owned.as_ref())
                 .await;
             merge_refreshed_credentials(&provider_owned, Some(&credentials_owned), refreshed.as_ref(), None)
         })

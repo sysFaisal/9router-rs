@@ -777,7 +777,13 @@ impl CodexExecutor {
         // JS: refreshProviderCredentials("codex", credentials, log) — manager
         // Rust meniru gate `should_refresh_credentials` + provider fn.
         let _ = crate::open_sse_services_oauth_credential_manager::get_refresh_lead_ms("codex");
-        crate::open_sse_services_token_refresh_providers::refresh_codex_token(refresh_token).await
+        let proxy_options =
+            crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(credentials));
+        crate::open_sse_services_token_refresh_providers::refresh_codex_token(
+            refresh_token,
+            proxy_options.as_ref(),
+        )
+        .await
     }
 
     /// `needsRefresh(credentials)`.

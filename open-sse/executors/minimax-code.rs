@@ -303,9 +303,12 @@ impl MinimaxCodeExecutor {
         if refresh_token.is_empty() {
             return None;
         }
+        let proxy_options =
+            crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(credentials));
         crate::open_sse_services_token_refresh_providers::refresh_minimax_code_token(
             &self.inner.provider,
             refresh_token,
+            proxy_options.as_ref(),
         )
         .await
     }

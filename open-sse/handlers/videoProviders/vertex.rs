@@ -118,7 +118,9 @@ async fn resolve_auth(credentials: &JsonValue) -> Result<ResolvedAuth, String> {
         // ponytail: refreshVertexToken fail-closed di port tokenRefresh
         // (butuh RS256 signing) — mint selalu gagal di build ini, dan
         // cabang errornya persis asal.
-        let minted = crate::open_sse_services_token_refresh::refresh_vertex_token(sa).await;
+        let proxy_options =
+            crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(&credentials));
+        let minted = crate::open_sse_services_token_refresh::refresh_vertex_token(sa, proxy_options.as_ref()).await;
         let Some((minted_token, _expires)) = minted else {
             return Err("Vertex video: failed to mint access token from service account JSON".to_string());
         };

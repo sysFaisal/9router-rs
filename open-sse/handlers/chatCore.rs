@@ -42,6 +42,10 @@ use crate::open_sse_translator::{
     init_state as translator_init_state, init_translators, translate_request, translate_response,
     TranslateRequestParams, TranslatorState,
 };
+use crate::open_sse_handlers_chat_core_sse_to_json_handler::{
+    handle_forced_sse_to_json, SseToJsonContext, SseToJsonOutcome,
+};
+use crate::open_sse_handlers_chat_core_streaming_handler::CoreUpstreamResponse;
 
 // clientDetector terdaftar sekali di crate root (`open_sse_utils_client_detector`).
 
@@ -663,6 +667,38 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, axum::Json(json!({ "error": message }))).into_response()
 }
 
+/// Gate `handleForcedSSEToJson` asal (chatCore.js:530): client non-streaming
+/// + (provider `forceStream` ATAU format respons provider = openai-responses).
+/// `status_success`: cabang error upstream `!providerResponse.ok` asal sudah
+/// return sebelum gate, jadi gate hanya tercapai pada respons sukses.
+fn forced_sse_to_json_gate(
+    client_requested_streaming: bool,
+    provider_requires_streaming: bool,
+    provider_response_format: &str,
+    status_success: bool,
+) -> bool {
+    status_success
+        && !client_requested_streaming
+        && (provider_requires_streaming || provider_response_format == FORMATS::OPENAI_RESPONSES)
+}
+
+/// Petakan `SseToJsonOutcome` -> axum `Response` persis hasil
+/// `handleForcedSSEToJson` asal: sukses `new Response(JSON, {Content-Type:
+/// application/json, Access-Control-Allow-Origin: *})`; gagal
+/// `createErrorResult` (status + body error JSON, header sama).
+/// `usage`/`finish_reason`/`content` tidak masuk Response — di asal hanya
+/// untuk logging/usage DB di dalam JS handler (lihat ponytail di gate).
+fn sse_to_json_outcome_response(outcome: SseToJsonOutcome) -> Response {
+    let status = StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::BAD_GATEWAY);
+    let bytes = serde_json::to_vec(&outcome.body).unwrap_or_default();
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(Body::from(bytes))
+        .expect("valid response builder")
+}
+
 /// Render satu hasil `translate_response` sebagai frame SSE client
 /// (satu `data: {...}\n\n` per item, mengikuti konvensi streaming asal).
 fn sse_frame(value: &JsonValue) -> String {
@@ -787,14 +823,13 @@ fn translate_sse_stream(
 /// Token savers terwiring (urutan persis asal: RTK pre-translate khusus
 /// `cursor`, lalu post-translate RTK/headroom/REA/caveman/ponytail/custom/
 /// pxpipe, semua fail-open). Token refresh+retry 401/403, forced-SSE untuk
-/// provider `forceStream`, dan fallback family OpenCode terwiring (lihat
-/// blok masing-masing). ponytail: SKIP eksplisit yang tersisa — bypass
-/// naming (`handleBypassRequest`), request logging/detail in-core,
-/// pemakaian penuh modul `chatCore/sseToJsonHandler.rs` (belum terdaftar
-/// di crate tree — jalur client Responses sudah dikonversi inline via
-/// `convert_responses_stream_to_json` di cabang forced; pemetaan client
-/// chat/claude/gemini di belakang upstream Responses masih jalur generik
-/// bawah), serta cabang stream
+/// provider `forceStream` (via `handle_forced_sse_to_json` modul
+/// `chatCore/sseToJsonHandler.rs`), dan fallback family OpenCode terwiring
+/// (lihat blok masing-masing). ponytail: SKIP eksplisit yang tersisa —
+/// bypass naming (`handleBypassRequest`), request logging/detail in-core
+/// (termasuk efek samping `usage`/`content` dari `sseToJsonHandler`:
+/// `saveUsageStats`/`saveRequestDetail`/`trackDone`/`onRequestSuccess`
+/// belum punya hook di signature Rust), serta cabang stream
 /// imageGen/deepseek-tui/Accept-header dan default `body.stream` absent
 /// (chatCore.js:149-169). Pair translator
 /// yang belum ada di registry -> 400 `unsupported_format` sebelum dispatch
@@ -912,6 +947,7 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     // (concerns/thinkingUnified.rs) belum diport. Upgrade path: port
     // apply_thinking lalu terapkan reasoning_effort di sini.
     let mut tool_name_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut custom_tool_names: Option<std::collections::HashSet<String>> = None;
     let mut translated;
     if passthrough {
         let mut b = body.clone();
@@ -935,7 +971,10 @@ pub async fn handle_chat_core<E: ChatExecutor>(
                     }
                 }
             }
-            obj.remove("_customToolNames");
+            if let Some(names) = obj.remove("_customToolNames").and_then(|v| v.as_array().cloned()) {
+                custom_tool_names =
+                    Some(names.iter().filter_map(|v| v.as_str().map(str::to_string)).collect());
+            }
             obj.insert("model".to_string(), JsonValue::String(model.to_string()));
             obj.insert("stream".to_string(), JsonValue::Bool(stream));
         }
@@ -1134,49 +1173,56 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     let is_sse = upstream_type.contains("text/event-stream")
         || (ct_missing && target_format == FORMATS::OPENAI_RESPONSES);
 
-    // Jalur Responses `handleForcedSSEToJson` asal (chatCore.js:530-535):
-    // client non-streaming + upstream Responses SSE -> SATU objek JSON
-    // Responses via converter streamToJson, bukan gabungan chunk
-    // translateResponse di jalur generik bawah. ponytail: client non-
-    // Responses di belakang upstream Responses tetap lewat jalur generik
-    // (pemetaan chat/claude/gemini ada di modul `sseToJsonHandler.rs`
-    // yang belum terdaftar di crate tree — lihat SKIP di doc handler).
-    if !client_requested_streaming
-        && target_format == FORMATS::OPENAI_RESPONSES
-        && source_format == FORMATS::OPENAI_RESPONSES
-        && status.is_success()
-        && is_sse
-    {
-        let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
-        let chunks = vec![Ok::<Vec<u8>, String>(bytes.to_vec())];
-        let converted =
-            crate::open_sse_transformer_stream_to_json::convert_responses_stream_to_json(chunks.into_iter());
-        return match converted {
-            Ok(json_response) => {
-                let restored = if tool_name_map.is_empty() {
-                    json_response
-                } else {
-                    crate::open_sse_utils_opencode_fingerprint::restore_tool_names(
-                        &json_response,
-                        &tool_name_map,
-                    )
-                };
-                let body_bytes = serde_json::to_vec(&restored).unwrap_or_default();
-                let builder =
-                    Response::builder().status(status).header(header::CONTENT_TYPE, "application/json");
-                Ok(builder.body(Body::from(body_bytes)).expect("valid response builder"))
-            }
-            Err(e) => {
-                // `instanceof ResponsesJsonIdleTimeoutError` asal -> 504 (sseToJsonHandler.rs port); sisanya 502.
-                let lower = e.to_lowercase();
-                let code = if lower.contains("idle") || lower.contains("timeout") {
-                    StatusCode::GATEWAY_TIMEOUT
-                } else {
-                    StatusCode::BAD_GATEWAY
-                };
-                Ok(error_response(code, "Failed to convert streaming response to JSON"))
-            }
+    // Jalur forced-SSE-to-JSON asal (chatCore.js:530-535): client
+    // non-streaming + provider `forceStream` / upstream Responses -> buffer
+    // body upstream sekali, serahkan ke `handle_forced_sse_to_json`;
+    // `handled=false` (body bukan SSE) jatuh ke jalur generik bawah dengan
+    // body ter-buffer yang sama. `providerResponseFormat` asal =
+    // `result.responseFormat || targetFormat` (chatCore.js:418); seam
+    // `ChatExecutor` Rust hanya mengembalikan `reqwest::Response`, jadi
+    // fallback `targetFormat` dipakai. ponytail: efek samping
+    // `usage`/`content` asal (`saveUsageStats`/`saveRequestDetail`/
+    // `trackDone`/`onRequestSuccess`) belum punya hook di signature Rust —
+    // outcome hanya dipetakan ke Response.
+    let provider_response_format = target_format.clone();
+    let mut forced_buffered_body: Option<axum::body::Bytes> = None;
+    if forced_sse_to_json_gate(
+        client_requested_streaming,
+        provider_requires_streaming(provider),
+        &provider_response_format,
+        status.is_success(),
+    ) {
+        let mut buffered: Vec<u8> = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| anyhow!("read upstream body: {e}"))?
+        {
+            buffered.extend_from_slice(&chunk);
+        }
+        let upstream = CoreUpstreamResponse {
+            status: status.as_u16(),
+            headers: Vec::new(),
+            content_type: if ct_missing { String::new() } else { upstream_type.clone() },
+            body: buffered.clone(),
         };
+        let ctx = SseToJsonContext {
+            provider: provider.to_string(),
+            model: model.to_string(),
+            source_format: source_format.to_string(),
+            target_format: provider_response_format.clone(),
+            request_start_ms: 0,
+            endpoint: Some(endpoint.to_string()),
+            track_done: true,
+            on_request_success: false,
+            custom_tool_names: custom_tool_names.clone(),
+            tool_name_map: (!tool_name_map.is_empty()).then(|| tool_name_map.clone()),
+        };
+        let outcome = handle_forced_sse_to_json(&upstream, &ctx);
+        if outcome.handled {
+            return Ok(sse_to_json_outcome_response(outcome));
+        }
+        forced_buffered_body = Some(axum::body::Bytes::from(buffered));
     }
 
     // Cabang respons mengikuti permintaan *client*, bukan flag upstream:
@@ -1208,7 +1254,11 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         // Body JSON non-SSE (mis. Antigravity `response.candidates`) juga
         // diterjemahkan utuh di sini — sebelumnya hanya baris `data:` yang
         // diparsing sehingga respons JSON lolos tanpa `choices`.
-        let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
+        // Body dari cabang forced-SSE (`handled=false`) sudah ter-buffer.
+        let bytes = match &forced_buffered_body {
+            Some(buffered) => buffered.clone(),
+            None => resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?,
+        };
         if !status.is_success() {
             let builder = Response::builder()
                 .status(status)
@@ -1308,7 +1358,10 @@ pub async fn handle_chat_core<E: ChatExecutor>(
         let builder = Response::builder().status(status).header(header::CONTENT_TYPE, "application/json");
         return Ok(builder.body(Body::from(body_bytes)).expect("valid response builder"));
     }
-    let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
+    let bytes = match &forced_buffered_body {
+        Some(buffered) => buffered.clone(),
+        None => resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?,
+    };
     let builder = Response::builder().status(status).header(header::CONTENT_TYPE, upstream_type.as_str());
     Ok(builder.body(Body::from(bytes)).expect("valid response builder"))
 }
@@ -1371,5 +1424,51 @@ mod format_checks {
             Some(vec![FORMATS::OPENAI])
         );
         assert_eq!(model_supported_formats("openai", "gpt-5.5"), None);
+    }
+
+    // Gate forced-SSE-to-JSON (chatCore.js:530) + pemetaan outcome -> Response
+    // persis hasil JS (`new Response` sukses / `createErrorResult` gagal).
+    #[test]
+    fn forced_sse_gate_and_outcome_mapping() {
+        // Client minta streaming -> gate selalu tutup (jalur streaming).
+        assert!(!forced_sse_to_json_gate(true, true, FORMATS::OPENAI_RESPONSES, true));
+        // Client JSON + provider forceStream -> buka, format apa pun.
+        assert!(forced_sse_to_json_gate(false, true, FORMATS::OPENAI, true));
+        // Client JSON + upstream Responses tanpa forceStream -> buka.
+        assert!(forced_sse_to_json_gate(false, false, FORMATS::OPENAI_RESPONSES, true));
+        // Client JSON, bukan keduanya -> tutup (jalur generik).
+        assert!(!forced_sse_to_json_gate(false, false, FORMATS::OPENAI, true));
+        // Upstream error (!ok) tidak pernah sampai gate di asal.
+        assert!(!forced_sse_to_json_gate(false, true, FORMATS::OPENAI_RESPONSES, false));
+
+        let ok = sse_to_json_outcome_response(SseToJsonOutcome {
+            handled: true,
+            success: true,
+            status: 200,
+            body: json!({ "id": "resp_1" }),
+            usage: None,
+            finish_reason: None,
+            content: None,
+        });
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(
+            ok.headers().get(header::CONTENT_TYPE).unwrap().to_str().unwrap(),
+            "application/json"
+        );
+        assert_eq!(
+            ok.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).unwrap().to_str().unwrap(),
+            "*"
+        );
+
+        let err = sse_to_json_outcome_response(SseToJsonOutcome {
+            handled: true,
+            success: false,
+            status: 504,
+            body: json!({ "error": { "message": "idle timeout" } }),
+            usage: None,
+            finish_reason: None,
+            content: None,
+        });
+        assert_eq!(err.status(), StatusCode::GATEWAY_TIMEOUT);
     }
 }
