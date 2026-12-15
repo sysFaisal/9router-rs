@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/components/ProviderBarChart.js. Asal memakai recharts — di slice statis diganti SVG/CSS setara (tanpa library chart baru); toggle Tokens/Requests lokal dipertahankan. -->
+<!-- ponytail: port visual dari 9router usage/components/ProviderBarChart.js. Asal memakai recharts BarChart — di sini diganti div/grid CSS setara (tanpa library chart baru) agar bar mengisi kolom responsif; toggle Tokens/Requests lokal dipertahankan. Nama provider dari prop `providerNames` (id -> nama), fallback id apa adanya. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -9,17 +9,21 @@ const COLORS = ["#6366f1", "#14b8a6", "#f59e0b", "#ef4444", "#8b5cf6", "#06b6d4"
 // ponytail: data hanya dari props (parent fetch /api/usage/stats); tanpa props kosong jujur.
 const props = defineProps({
   byProvider: { type: Object, default: null },
+  providerNames: { type: Object, default: null },
 });
 
 const viewMode = ref("tokens");
-const hoverIndex = ref(-1);
 
 const chartData = computed(() => {
   const src = props.byProvider;
   if (!src) return [];
+  const names = props.providerNames || {};
   return Object.entries(src)
     .map(([id, data]) => ({
-      name: id,
+      id,
+      name: names[id] || id,
+      promptTokens: data.promptTokens || 0,
+      completionTokens: data.completionTokens || 0,
       tokens: (data.promptTokens || 0) + (data.completionTokens || 0),
       requests: data.requests || 0,
     }))
@@ -31,34 +35,10 @@ const fmt = computed(() => (viewMode.value === "tokens" ? fmtCompactTokens : Str
 const label = computed(() => (viewMode.value === "tokens" ? "Tokens" : "Requests"));
 const maxValue = computed(() => Math.max(1, ...chartData.value.map((d) => d[viewMode.value])));
 
-const W = 720;
-const H = 180;
-const PAD_L = 52;
-const PAD_R = 8;
-const PAD_T = 8;
-const PAD_B = 26;
+// gridline 0/50/100% seperti recharts CartesianGrid horizontal + YAxis.
+const ticks = [0, 0.5, 1];
 
-function barX(i) {
-  const n = chartData.value.length;
-  const slot = (W - PAD_L - PAD_R) / Math.max(1, n);
-  const w = Math.min(48, slot * 0.62);
-  return PAD_L + i * slot + (slot - w) / 2;
-}
-function barWidth() {
-  const n = chartData.value.length;
-  const slot = (W - PAD_L - PAD_R) / Math.max(1, n);
-  return Math.min(48, slot * 0.62);
-}
-function barH(v) {
-  return ((v || 0) / maxValue.value) * (H - PAD_T - PAD_B);
-}
-
-const yTicks = computed(() => [0, 0.5, 1].map((f) => ({
-  y: PAD_T + (1 - f) * (H - PAD_T - PAD_B),
-  label: fmt.value(maxValue.value * f),
-})));
-
-const trunc = (v) => (v.length > 10 ? v.slice(0, 10) + "…" : v);
+const trunc = (v, max = 14) => (v && v.length > max ? v.slice(0, max) + "…" : v || "");
 </script>
 
 <template>
@@ -84,49 +64,53 @@ const trunc = (v) => (v.length > 10 ? v.slice(0, 10) + "…" : v);
     </div>
 
     <div v-if="!chartData.length" class="h-44 flex items-center justify-center text-text-muted text-sm">No provider usage yet</div>
-    <div v-else class="relative">
-      <svg
-        :viewBox="`0 0 ${W} ${H}`"
-        class="block h-[180px] w-full text-text-muted"
-        role="img"
-        aria-label="Usage by provider chart"
-        @mouseleave="hoverIndex = -1"
-      >
-        <g v-for="(t, ti) in yTicks" :key="ti">
-          <line :x1="PAD_L" :x2="W - PAD_R" :y1="t.y" :y2="t.y" stroke="var(--color-border)" stroke-dasharray="3 3" stroke-opacity="0.6" />
-          <text :x="PAD_L - 8" :y="t.y + 3" text-anchor="end" font-size="10" fill="currentColor" fill-opacity="0.5">{{ t.label }}</text>
-        </g>
-        <template v-for="(d, i) in chartData" :key="d.name">
-          <rect
-            :x="barX(i)"
-            :y="H - PAD_B - barH(d[viewMode])"
-            :width="barWidth()"
-            :height="barH(d[viewMode])"
-            rx="4"
-            :fill="COLORS[i % COLORS.length]"
-            fill-opacity="0.85"
-            @mouseenter="hoverIndex = i"
+    <div v-else class="flex min-w-0 gap-2">
+      <div class="relative h-44 w-10 shrink-0" aria-hidden="true">
+        <span
+          v-for="f in ticks"
+          :key="f"
+          class="absolute right-0 -translate-y-1/2 text-[10px] tabular-nums text-text-muted/60"
+          :style="{ top: `${(1 - f) * 100}%` }"
+        >{{ fmt(maxValue * f) }}</span>
+      </div>
+      <div class="relative min-w-0 flex-1">
+        <div class="absolute inset-0" aria-hidden="true">
+          <div
+            v-for="f in ticks"
+            :key="f"
+            class="absolute inset-x-0 border-t border-dashed border-border/60"
+            :style="{ top: `${(1 - f) * 100}%`, opacity: 0.6 }"
+          />
+        </div>
+        <div class="relative flex h-44 items-end gap-2 px-1">
+          <div
+            v-for="(d, i) in chartData"
+            :key="d.id"
+            class="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-1"
+            :title="`${d.name}: ${fmt(d[viewMode])} ${label}`"
           >
-            <title>{{ d.name }}: {{ fmt(d[viewMode]) }} {{ label }}</title>
-          </rect>
-          <text
-            :x="barX(i) + barWidth() / 2"
-            :y="H - PAD_B + 14"
-            text-anchor="middle"
-            font-size="10"
-            fill="currentColor"
-            fill-opacity="0.6"
-          >{{ trunc(d.name) }}</text>
-        </template>
-      </svg>
-      <div
-        v-if="hoverIndex >= 0 && chartData[hoverIndex]"
-        class="pointer-events-none absolute top-1 right-2 z-10 rounded-xl border px-2.5 py-1.5 text-xs shadow-lg"
-        :style="{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-text-main)' }"
-      >
-        <span class="font-medium">{{ chartData[hoverIndex].name }}</span>
-        <span class="text-text-muted"> · {{ label }}: </span>
-        <span class="tabular-nums font-semibold">{{ fmt(chartData[hoverIndex][viewMode]) }}</span>
+            <span class="text-[11px] font-medium tabular-nums text-text-muted">{{ fmt(d[viewMode]) }}</span>
+            <!-- ponytail: wrapper flex-1 + bar absolut agar % tinggi punya referensi pasti (kolom flex tanpa tinggi membuat bar colaps) -->
+            <div class="relative w-full flex-1">
+              <div
+                class="absolute bottom-0 left-1/2 w-full max-w-16 -translate-x-1/2 rounded-t-[4px]"
+                :style="{
+                  height: `${Math.max(2, (d[viewMode] / maxValue) * 100)}%`,
+                  backgroundColor: COLORS[i % COLORS.length],
+                  opacity: 0.85,
+                }"
+              />
+            </div>
+          </div>
+        </div>
+        <div class="relative mt-1 flex gap-2 px-1">
+          <span
+            v-for="d in chartData"
+            :key="`${d.id}-label`"
+            class="min-w-0 flex-1 truncate text-center text-[10px] text-text-muted/70"
+            :title="d.name"
+          >{{ trunc(d.name) }}</span>
+        </div>
       </div>
     </div>
   </Card>

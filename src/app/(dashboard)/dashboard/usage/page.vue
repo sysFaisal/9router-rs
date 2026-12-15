@@ -87,12 +87,20 @@ async function loadUsageProviders() {
     const v = await res.json().catch(() => null);
     if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
     const list = Array.isArray(v) ? v : v && Array.isArray(v.providers) ? v.providers : null;
+    const nodes = v && Array.isArray(v.nodeNames) ? v.nodeNames : [];
     if (!list) throw new Error("Invalid usage providers response");
-    providers.value = list.map((item) => {
+    const fromList = list.map((item) => {
       if (typeof item === "string") return { provider: item, name: item };
       if (item && typeof item === "object") return { provider: String(item.id || item.provider || ""), name: String(item.name || item.id || item.provider || "") };
       return null;
     }).filter((x) => x && x.provider);
+    // nodeNames memberi nama manusiawi untuk kunci byProvider berupa id node
+    // (openai-compatible-*); providers[] hanya berisi provider dari requestDetails.
+    const seen = new Set(fromList.map((x) => x.provider));
+    const fromNodes = nodes
+      .map((n) => (n && typeof n === "object" ? { provider: String(n.id || ""), name: String(n.name || n.id || "") } : null))
+      .filter((x) => x && x.provider && !seen.has(x.provider));
+    providers.value = [...fromList, ...fromNodes];
   } catch (e) {
     providers.value = [];
     statsError.value = statsError.value || (e?.message || "Failed to load usage providers");

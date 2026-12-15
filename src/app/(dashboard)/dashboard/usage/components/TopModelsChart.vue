@@ -1,4 +1,4 @@
-<!-- ponytail: port visual 1:1 dari 9router usage/components/TopModelsChart.js. Asal memakai recharts layout vertical — di slice statis diganti SVG/CSS setara (tanpa library chart baru); toggle Tokens/Requests lokal dipertahankan. -->
+<!-- ponytail: port visual dari 9router usage/components/TopModelsChart.js. Asal memakai recharts layout vertical — di sini diganti div/CSS setara (tanpa library chart baru); label nilai dibaca di luar ujung bar seperti asal, toggle Tokens/Requests lokal dipertahankan. -->
 <script setup>
 import { computed, ref } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -13,14 +13,13 @@ const props = defineProps({
 });
 
 const viewMode = ref("tokens");
-const hoverIndex = ref(-1);
 
 const chartData = computed(() => {
   const src = props.byModel;
   if (!src) return [];
   return Object.values(src)
     .map((data) => ({
-      name: truncate(data.rawModel || "Unknown"),
+      name: data.rawModel || "Unknown",
       tokens: (data.promptTokens || 0) + (data.completionTokens || 0),
       requests: data.requests || 0,
     }))
@@ -57,32 +56,21 @@ const maxValue = computed(() => Math.max(1, ...chartData.value.map((d) => d[view
     </div>
 
     <div v-if="!chartData.length" class="h-44 flex items-center justify-center text-text-muted text-sm">No model usage yet</div>
-    <div v-else class="relative flex flex-col gap-2 py-1" @mouseleave="hoverIndex = -1">
+    <div v-else class="flex flex-col gap-2.5 py-1">
       <div
         v-for="(d, i) in chartData"
         :key="d.name"
         class="flex items-center gap-2"
-        @mouseenter="hoverIndex = i"
+        :title="`${d.name}: ${fmt(d[viewMode])} ${label}`"
       >
-        <span class="w-[110px] shrink-0 truncate text-[10px] text-text-muted" :title="d.name">{{ d.name }}</span>
-        <div class="h-7 min-w-0 flex-1">
+        <span class="w-[110px] shrink-0 truncate text-[11px] text-text-muted" :title="d.name">{{ truncate(d.name) }}</span>
+        <div class="h-6 min-w-0 flex-1">
           <div
-            class="flex h-full items-center rounded-r-[4px] px-1.5 text-[10px] font-medium tabular-nums text-white"
-            :style="{ width: `${Math.max(4, (d[viewMode] / maxValue) * 100)}%`, backgroundColor: COLORS[i % COLORS.length], opacity: 0.85 }"
-            :title="`${d.name}: ${fmt(d[viewMode])} ${label}`"
-          >
-            {{ fmt(d[viewMode]) }}
-          </div>
+            class="h-full rounded-r-[4px]"
+            :style="{ width: `${Math.max(1.5, (d[viewMode] / maxValue) * 72)}%`, backgroundColor: COLORS[i % COLORS.length], opacity: 0.85 }"
+          />
         </div>
-      </div>
-      <div
-        v-if="hoverIndex >= 0 && chartData[hoverIndex]"
-        class="pointer-events-none absolute top-0 right-2 z-10 rounded-xl border px-2.5 py-1.5 text-xs shadow-lg"
-        :style="{ backgroundColor: 'var(--color-surface)', borderColor: 'var(--color-border)', color: 'var(--color-text-main)' }"
-      >
-        <span class="font-medium">{{ chartData[hoverIndex].name }}</span>
-        <span class="text-text-muted"> · {{ label }}: </span>
-        <span class="tabular-nums font-semibold">{{ fmt(chartData[hoverIndex][viewMode]) }}</span>
+        <span class="w-14 shrink-0 text-[11px] font-medium tabular-nums text-text-muted">{{ fmt(d[viewMode]) }}</span>
       </div>
     </div>
   </Card>
