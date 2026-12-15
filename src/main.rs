@@ -1038,6 +1038,9 @@ async fn main() -> anyhow::Result<()> {
             tracing::warn!("[AutoPing] initial configure failed: {e}");
         }
     }
+    // bootstrap.js asal: initializeApp sekali (signal handler segera,
+    // heavy startup ditunda 3s — lihat initializeApp.rs).
+    crate::stub_shared_services_bootstrap::bootstrap(&db);
 
     let state = AppState {
         db,

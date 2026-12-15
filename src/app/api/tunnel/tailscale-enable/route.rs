@@ -48,7 +48,14 @@ pub fn lang_display_name(code: &str) -> String {
 pub async fn post(State(state): State<crate::AppState>) -> Response {
     match crate::stub_lib_tunnel_tailscale_manager::enable_tailscale(state.config.port).await {
         Ok(result) => {
-            // ponytail: configureTunnelMonitoring JS (initializeApp) — Rust stub module_name() saja; seam no-op, jangan pura-pura monitoring jalan.
+            // configureTunnelMonitoring(getSettings()) asal — `.then()`
+            // fire-and-forget: gagal hanya dicatat, respons tetap result.
+            match crate::db::repos::settingsRepo::get_settings(&state.db).await {
+                Ok(s) => crate::stub_shared_services_initializeApp::configure_tunnel_monitoring(
+                    &state.db, &s,
+                ),
+                Err(e) => tracing::warn!("Tailscale monitor start failed: {e}"),
+            }
             Json(result).into_response()
         }
         Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response(),

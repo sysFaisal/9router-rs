@@ -55,7 +55,15 @@ pub async fn post(State(state): State<crate::AppState>) -> Response {
     let call = match call { Some(r) => r, None => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "tunnel enable task failed" }))).into_response() };
     match call {
         Ok(result) => {
-            // ponytail: configureTunnelMonitoring JS (initializeApp) — Rust stub module_name() saja; seam no-op, jangan pura-pura monitoring jalan.
+            // configureTunnelMonitoring(getSettings()) asal — `.then()`
+            // fire-and-forget: gagal hanya dicatat, respons tetap result.
+            match crate::db::repos::settingsRepo::get_settings(&state.db).await {
+                Ok(s) => crate::stub_shared_services_initializeApp::configure_tunnel_monitoring(
+                    &state.db, &s,
+                ),
+                Err(e) => tracing::warn!("Tunnel monitor start failed: {e}"),
+            }
+    // DNS_WARMUP_DELAY_MS asal: tunggu propagasi DNS di edge Cloudflare.
     tokio::time::sleep(std::time::Duration::from_millis(8000)).await;
             Json(result).into_response()
         }
