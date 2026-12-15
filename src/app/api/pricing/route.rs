@@ -1,7 +1,9 @@
 //! Port dari 9router `src/app/api/pricing/route.js` (1:1).
 
 
-//! ponytail: GET_DEFAULTS JS memanggil getDefaultPricing() dari open-sse/providers/pricing.js — katalog PROVIDER_PRICING Rust belum terport (hanya match_pattern di open-sse/providers/pricing.rs; tidak ada sumber datanya di repo ini). get_defaults di sini fail-closed 501 eksplisit, bukan katalog karangan — harga TIDAK dikarang. Upgrade: port PROVIDER_PRICING dari pricing.js asal lalu hubungkan get_defaults ke sana. GET/PATCH/DELETE memakai pricingRepo dengan base {} persis index.rs Rust saat ini.
+//! GET/DELETE memakai pricingRepo dengan base = katalog PROVIDER_PRICING
+//! (`getDefaultPricing()` 1:1) persis asal; GET_DEFAULTS mengembalikan
+//! katalog yang sama (bukan method HTTP Next.js — fungsi saja, seperti asal).
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -50,7 +52,7 @@ pub fn lang_display_name(code: &str) -> String {
 pub struct PricingQuery { pub provider: Option<String>, pub model: Option<String> }
 
 pub async fn get(State(state): State<crate::AppState>) -> Response {
-    match crate::db::repos::pricingRepo::get_pricing(&state.db, &json!({})).await {
+    match crate::db::repos::pricingRepo::get_pricing(&state.db, default_base_pricing()).await {
         Ok(pricing) => Json(pricing).into_response(),
         Err(e) => { tracing::error!("Error fetching pricing: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to fetch pricing" }))).into_response() }
     }
@@ -95,7 +97,7 @@ pub async fn delete(State(state): State<crate::AppState>, Query(q): Query<Pricin
         _ => crate::db::repos::pricingRepo::reset_all_pricing(&state.db).await,
     };
     match result {
-        Ok(_) => match crate::db::repos::pricingRepo::get_pricing(&state.db, &json!({})).await {
+        Ok(_) => match crate::db::repos::pricingRepo::get_pricing(&state.db, default_base_pricing()).await {
             Ok(pricing) => Json(pricing).into_response(),
             Err(e) => { tracing::error!("Error resetting pricing: {e}"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to reset pricing" }))).into_response() }
         },
@@ -103,9 +105,34 @@ pub async fn delete(State(state): State<crate::AppState>, Query(q): Query<Pricin
     }
 }
 
-/// ponytail seam: lihat header modul. JS mengekspor GET_DEFAULTS (bukan method Next.js yang dikenali) — handler ini TIDAK di-wire sebagai route HTTP; tersedia sebagai fungsi fail-closed untuk koordinator.
+/// Basis `PROVIDER_PRICING` sebagai JSON (`getDefaultPricing()` asal).
+/// OnceLock, dibangun dari katalog `crate::providers_pricing`.
+fn default_base_pricing() -> &'static Value {
+    static CACHE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| {
+        let mut root = serde_json::Map::new();
+        for (provider, models) in crate::providers_pricing::get_default_pricing() {
+            let mut pmap = serde_json::Map::new();
+            for (model, p) in *models {
+                let mut entry = serde_json::Map::new();
+                if let Some(v) = p.input { entry.insert("input".into(), json!(v)); }
+                if let Some(v) = p.output { entry.insert("output".into(), json!(v)); }
+                if let Some(v) = p.cached { entry.insert("cached".into(), json!(v)); }
+                if let Some(v) = p.reasoning { entry.insert("reasoning".into(), json!(v)); }
+                if let Some(v) = p.cache_creation { entry.insert("cache_creation".into(), json!(v)); }
+                pmap.insert(model.to_string(), Value::Object(entry));
+            }
+            root.insert(provider.to_string(), Value::Object(pmap));
+        }
+        Value::Object(root)
+    })
+}
+
+/// `GET_DEFAULTS()` asal (bukan method HTTP Next.js yang dikenali —
+/// fungsi saja seperti asal, tidak di-wire sebagai route). JS:
+/// `getDefaultPricing()` = katalog statis PROVIDER_PRICING.
 pub async fn get_defaults() -> Response {
-    (StatusCode::NOT_IMPLEMENTED, Json(json!({ "error": "Default pricing catalog not ported yet" }))).into_response()
+    Json(default_base_pricing().clone()).into_response()
 }
 
 #[cfg(test)]
