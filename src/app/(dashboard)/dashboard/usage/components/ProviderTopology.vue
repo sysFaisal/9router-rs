@@ -21,40 +21,11 @@ const activeSet = computed(() => new Set((effectiveActive.value || []).map((r) =
 const lastSet = computed(() => new Set(effectiveLast.value ? [effectiveLast.value.toLowerCase()] : []));
 const errorSet = computed(() => new Set(props.errorProvider ? [props.errorProvider.toLowerCase()] : []));
 
-// ponytail: asal menandai provider yang baru aktif <60 detik sebagai "powering"
-// (edge elektrik + glow node); sesudah 60 detik idle. Tick 1 detik hanya jalan
-// saat ada request aktif.
-const firstActiveAt = ref(new Map());
-const nowTick = ref(Date.now());
-watch(
-  activeSet,
-  (set) => {
-    const m = new Map(firstActiveAt.value);
-    const t = Date.now();
-    for (const pid of set) if (!m.has(pid)) m.set(pid, t);
-    for (const pid of [...m.keys()]) if (!set.has(pid)) m.delete(pid);
-    firstActiveAt.value = m;
-  },
-  { immediate: true },
-);
-let tickTimer = null;
-watch(
-  activeSet,
-  (set) => {
-    if (tickTimer) { clearInterval(tickTimer); tickTimer = null; }
-    if (set.size) tickTimer = setInterval(() => { nowTick.value = Date.now(); }, 1000);
-  },
-  { immediate: true },
-);
-onBeforeUnmount(() => { if (tickTimer) { clearInterval(tickTimer); tickTimer = null; } });
-const poweredSet = computed(() => {
-  void nowTick.value;
-  const now = Date.now();
-  return new Set([...activeSet.value].filter((pid) => {
-    const t = firstActiveAt.value.get(pid);
-    return !t || now - t < 60000;
-  }));
-});
+// ponytail: glow mengikuti activeRequests nyata dari SSE, bukan jendela 60 detik
+// dari bundle asal. Jendela asal membuat request panjang >60d terlihat idle dan
+// lastProvider (recentRequests[0]) amber permanen. Backend juga harus membersihkan
+// pending saat client disconnect/error; frontend tidak mengarang timeout sendiri.
+const poweredSet = computed(() => new Set(activeSet.value));
 
 // ponytail: warna/name/textIcon per provider datang dari props parent (katalog
 // backend /api/providers/catalog). Tanpa data katalog, fallback netral.
@@ -70,8 +41,10 @@ function getProviderConfig(providerId, row) {
 // sudut mulai atas -π/2 searah jarum jam. Kanvas SVG = luasan ellipse + node.
 const NODE_W = 170;
 const NODE_H = 44;
-const ROUTER_W = 120;
-const ROUTER_H = 45;
+// ponytail: asal min-w-[130px] px-5 py-3; 148x46 memberi jarak vertikal konten
+// yang seimbang dengan padding horizontal dan memberi ruang glow tengah solid.
+const ROUTER_W = 148;
+const ROUTER_H = 46;
 
 const layout = computed(() => {
   const providers = effectiveProviders.value || [];
@@ -317,26 +290,25 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
         <!-- Router center node -->
         <foreignObject :x="layout.CX - ROUTER_W / 2" :y="layout.CY - ROUTER_H / 2" :width="ROUTER_W" :height="ROUTER_H">
           <div
-            class="flex h-full items-center justify-center rounded-[16px] border border-border bg-surface px-2"
-            style="
-              background-color: var(--color-surface);
-              background-image: none;
-              opacity: 1;
-              box-shadow:
-                0 0 0 1px rgba(0, 0, 0, 0.35),
-                0 0 0 3px rgba(0, 0, 0, 0.25),
-                0 6px 18px rgba(0, 0, 0, 0.35),
-                0 1px 3px rgba(0, 0, 0, 0.4);
-            "
+            class="flex h-full items-center justify-center rounded-[16px] border bg-surface px-5 py-3"
+            :style="{
+              backgroundColor: 'var(--color-surface)',
+              backgroundImage: 'none',
+              opacity: '1',
+              borderColor: layout.powering ? '#fde047' : 'var(--color-border)',
+              boxShadow: layout.powering
+                ? '0 0 10px #fde047, 0 0 22px rgba(34,211,238,0.45), 0 0 0 1px rgba(0,0,0,0.35), 0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)'
+                : '0 0 0 1px rgba(0,0,0,0.35), 0 0 0 3px rgba(0,0,0,0.25), 0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)',
+            }"
           >
-            <img src="/favicon.svg" alt="9Router" class="mr-2 h-6 w-6" loading="lazy" decoding="async" />
+            <img src="/favicon.svg" alt="9Router" class="mr-2 h-6 w-6 shrink-0" loading="lazy" decoding="async" />
             <span
-              class="text-sm font-bold"
-              :class="layout.powering ? 'text-primary' : 'text-text-main'"
+              class="whitespace-nowrap text-sm font-bold"
+              :class="layout.powering ? 'text-yellow-300' : 'text-text-main'"
             >9Router</span>
             <span
               v-if="layout.activeCount > 0"
-              class="topology-router-badge ml-2 rounded-full bg-brand-600 px-1.5 py-0.5 text-xs font-bold tabular-nums text-white"
+              class="ml-2 shrink-0 rounded-full bg-yellow-400 px-1.5 py-0.5 text-xs font-bold tabular-nums text-black"
             >{{ layout.activeCount }}</span>
           </div>
         </foreignObject>
@@ -353,10 +325,14 @@ watch(() => layout.value.nodes.length, () => { lastFitKey = ""; nextTick(fitView
           <div
             class="flex h-full items-center gap-2.5 rounded-[14px] border bg-surface px-3 transition-[border-color,box-shadow] duration-300"
             :style="{
-              borderColor: n.active ? n.color : 'var(--color-border)',
+              borderColor: n.active ? '#fde047' : n.isLast ? '#f59e0b' : n.isError ? '#ef4444' : 'var(--color-border)',
               boxShadow: n.active
-                ? `0 0 0 3px ${n.color}18, 0 0 22px ${n.color}38, 0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)`
-                : '0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)',
+                ? `0 0 0 3px ${n.color}30, 0 0 14px #fde047, 0 0 28px ${n.color}66, 0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)`
+                : n.isLast
+                  ? '0 0 12px rgba(245,158,11,0.45), 0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)'
+                  : n.isError
+                    ? '0 0 12px rgba(239,68,68,0.5), 0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)'
+                    : '0 6px 18px rgba(0,0,0,0.35), 0 1px 3px rgba(0,0,0,0.4)',
             }"
           >
             <div class="flex h-8 w-8 shrink-0 items-center justify-center rounded-md" :style="{ backgroundColor: `${n.color}15` }">
