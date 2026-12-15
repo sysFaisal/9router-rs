@@ -95,7 +95,7 @@ const proxyTestLoading = ref(false);
 
 const isRemoteHost = ref(typeof window !== "undefined" ? !["localhost", "127.0.0.1", "::1"].includes(window.location.hostname) : false);
 const observabilityEnabled = computed(() => settings.value.enableObservability === true);
-const APP_NAME = "9Router Proxy";
+const APP_NAME = "9road";
 const APP_VERSION = "0.1.0";
 
 async function saveOidcSettings(authMode = oidcForm.value.authMode || "password") {

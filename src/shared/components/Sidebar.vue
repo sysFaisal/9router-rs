@@ -1,17 +1,11 @@
-<!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (.next-cli-build chunk 5497, komponen Sidebar). Kelas lg-* glass lama diganti kelas asal: bg-vibrancy backdrop-blur-xl, item rounded-lg bg-primary/10. Fetch settings/version/shutdown nyata mengikuti asal. -->
+<!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (.next-cli-build chunk 5497, komponen Sidebar). Kelas lg-* glass lama diganti kelas asal: bg-vibrancy backdrop-blur-xl, item rounded-lg bg-primary/10. Fetch settings nyata mengikuti asal; fetch version/update dihapus atas permintaan user (nama diganti 9road). -->
 <script setup>
 import { ref, onMounted } from "vue";
 import { useRoute } from "vue-router";
 import { cn } from "@/shared/utils/cn.js";
-import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import Button from "./Button.vue";
-import ConfirmModal from "./ConfirmModal.vue";
 
-const APP_CONFIG = { name: "9Router Proxy", version: "0.5.123" };
-const UPDATER_CONFIG = {
-  installCmdLatest: "npm i -g 9router@latest --prefer-online",
-  shutdownCountdownSec: 3,
-};
+const APP_CONFIG = { name: "9road", version: "0.5.123" };
 
 const MEDIA_PROVIDER_KINDS = [
   { id: "embedding", label: "Embedding", icon: "data_array" },
@@ -62,14 +56,7 @@ function onNavClick() {
 const route = useRoute();
 const mediaOpen = ref(false);
 const isDisconnected = ref(false);
-const updateInfo = ref(null);
-const showUpdateModal = ref(false);
-const isUpdating = ref(false);
-const shutdownCountdown = ref(0);
 const enableTranslator = ref(false);
-const { copied, copy } = useCopyToClipboard(2000);
-
-const INSTALL_CMD = UPDATER_CONFIG.installCmdLatest;
 
 function isActive(href) {
   const pathname = route.path;
@@ -84,40 +71,7 @@ onMounted(() => {
     .then((res) => res.json())
     .then((data) => { if (data?.enableTranslator) enableTranslator.value = true; })
     .catch(() => {});
-  const timer = setTimeout(() => {
-    fetch("/api/version")
-      .then((res) => res.json())
-      .then((data) => { if (data.hasUpdate) updateInfo.value = data; })
-      .catch(() => {});
-  }, 2500);
-  return () => clearTimeout(timer);
 });
-
-function handleUpdate() {
-  showUpdateModal.value = false;
-  isUpdating.value = true;
-}
-
-async function handleCopyAndShutdown() {
-  try { await navigator.clipboard.writeText(INSTALL_CMD); } catch {}
-  copy(INSTALL_CMD);
-  let remaining = UPDATER_CONFIG.shutdownCountdownSec;
-  shutdownCountdown.value = remaining;
-  const timer = setInterval(() => {
-    remaining -= 1;
-    shutdownCountdown.value = remaining;
-    if (remaining <= 0) {
-      clearInterval(timer);
-      fetch("/api/version/shutdown", { method: "POST" }).catch(() => {});
-      isDisconnected.value = true;
-    }
-  }, 1000);
-}
-
-function handleCancelUpdate() {
-  isUpdating.value = false;
-  shutdownCountdown.value = 0;
-}
 
 const itemClass = (href) =>
   cn(
@@ -154,15 +108,6 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
             <span class="text-xs text-text-muted">v{{ APP_CONFIG.version }}</span>
           </div>
         </RouterLink>
-        <div v-if="updateInfo" class="flex flex-col gap-1.5 rounded p-1 -m-1">
-          <span class="text-xs font-semibold text-green-600 dark:text-amber-500">↑ New version available: v{{ updateInfo.latestVersion }}</span>
-          <div class="flex items-center gap-2">
-            <button type="button" class="px-2 py-1 rounded bg-green-600 hover:bg-green-700 dark:bg-amber-500 dark:hover:bg-amber-600 text-white text-[11px] font-semibold transition-colors cursor-pointer" @click="showUpdateModal = true">Update now</button>
-            <button type="button" class="flex-1 text-left hover:opacity-80 transition-opacity cursor-pointer min-w-0" title="Copy install command" @click="copy(INSTALL_CMD)">
-              <code class="block text-[10px] text-green-600/80 dark:text-amber-400/70 font-mono truncate">{{ copied ? "✓ copied!" : INSTALL_CMD }}</code>
-            </button>
-          </div>
-        </div>
       </div>
 
       <nav aria-label="Main navigation" class="flex-1 px-4 py-2 space-y-0.5 overflow-y-auto custom-scrollbar">
@@ -261,49 +206,9 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
       </nav>
     </aside>
 
-    <ConfirmModal
-      :is-open="showUpdateModal"
-      title="Update 9Router"
-      :message="`Show install command for v${updateInfo?.latestVersion || ''}? You can copy it and shutdown to install manually.`"
-      confirm-text="Show Command"
-      cancel-text="Cancel"
-      variant="primary"
-      @close="showUpdateModal = false"
-      @confirm="handleUpdate"
-    />
-
     <Teleport to="body">
-      <div v-if="isDisconnected || isUpdating" role="alertdialog" aria-modal="true" aria-label="Server status" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6">
-        <div v-if="isUpdating" class="w-full max-w-lg rounded-xl bg-neutral-900/95 border border-white/10 p-6 text-white">
-          <div class="flex items-center gap-3 mb-4">
-            <div class="flex items-center justify-center size-11 rounded-full bg-amber-500/20 text-amber-400">
-              <span aria-hidden="true" class="material-symbols-outlined text-[24px]">content_copy</span>
-            </div>
-            <div>
-              <h2 class="text-lg font-semibold">Update 9Router{{ updateInfo?.latestVersion ? ` to v${updateInfo.latestVersion}` : "" }}</h2>
-              <p class="text-xs text-white/60">
-                {{ isDisconnected ? "Server stopped. Paste the command into a terminal to install." : shutdownCountdown > 0 ? `Command copied. Server will stop in ${shutdownCountdown}s...` : "Click the button below to copy the install command and shutdown." }}
-              </p>
-            </div>
-          </div>
-          <p class="text-sm text-white/80 mb-2">Install command:</p>
-          <div class="w-full px-3 py-2 rounded bg-white/5 mb-4">
-            <code class="text-xs font-mono text-amber-400 break-all">{{ INSTALL_CMD }}</code>
-          </div>
-          <ol class="text-xs text-white/70 space-y-1 list-decimal list-inside mb-4">
-            <li>Click <strong>Copy &amp; Shutdown</strong> below.</li>
-            <li>Paste the command into your terminal and press Enter.</li>
-            <li>Run <code class="px-1 rounded bg-white/10 text-green-400">9router</code> again after install.</li>
-          </ol>
-          <Button v-if="isDisconnected" variant="secondary" full-width @click="globalThis.location.reload()">Reload Page</Button>
-          <div v-else class="flex gap-2">
-            <Button variant="secondary" :disabled="shutdownCountdown > 0" @click="handleCancelUpdate">Cancel</Button>
-            <Button variant="primary" full-width :disabled="shutdownCountdown > 0" @click="handleCopyAndShutdown">
-              {{ copied ? "✓ Copied — shutting down..." : shutdownCountdown > 0 ? `Shutting down in ${shutdownCountdown}s` : "Copy & Shutdown" }}
-            </Button>
-          </div>
-        </div>
-        <div v-else class="text-center p-8">
+      <div v-if="isDisconnected" role="alertdialog" aria-modal="true" aria-label="Server status" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-6">
+        <div class="text-center p-8">
           <div class="flex items-center justify-center size-16 rounded-full bg-red-500/20 text-red-500 mx-auto mb-4">
             <span aria-hidden="true" class="material-symbols-outlined text-[32px]">power_off</span>
           </div>
