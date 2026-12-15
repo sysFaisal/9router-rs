@@ -7,11 +7,11 @@
 //! ke `crate::open_sse_utils_proxy_fetch` (tree-root executors, koordinator hoist ke `crate::` di main.rs) (lihat header modul proxyFetch).
 //!
 //! Keputusan tokenRefresh (lihat `open-sse/services/tokenRefresh.rs`):
-//! - (a) `parseVertexSaJson` dip port penuh (parsings JSON murni).
-//! - (b) `refreshVertexToken` (JWT RS256) belum terport -> fail-closed:
-//!   SA JSON ditolak dengan error jelas persis asal, kecuali credentials
-//!   sudah membawa `accessToken` (token yang sudah di-mint di luar slice ini).
-//! - `refreshGoogleToken` (ADC `authorized_user`) terport penuh: form POST.
+//! - `parseVertexSaJson` port penuh (parsing JSON murni).
+//! - `refreshVertexToken` (JWT RS256 + cache) port penuh di
+//!   `open_sse_services_token_refresh`; executor memanggilnya 1:1 (error
+//!   "failed to mint" hanya bila mint benar-benar gagal).
+//! - `refreshGoogleToken` (ADC `authorized_user`) port penuh: form POST.
 //! - `getModelMeta` (`config/providerModels.js` masih stub): lookup `defaultLocation`
 //!   dibaca langsung dari `crate::registry` (meta statis yang sama); bila tidak
 //!   tersedia, fallback asal `"us-central1"` dipakai dan dilaporkan.
@@ -279,8 +279,8 @@ impl VertexExecutor {
     }
 
     /// `refreshCredentials(credentials, log)` asal: hanya jalur SA JSON.
-    /// `refreshVertexToken` belum terport (ponytail (b)) -> selalu None;
-    /// pemanggil memakai kredensial lama persis asal bila result null.
+    /// Kegagalan mint -> None; pemanggil memakai kredensial lama persis
+    /// asal bila result null.
     pub async fn refresh_credentials(&self, credentials: &JsonValue) -> Option<JsonValue> {
         let sa_json = parse_vertex_sa_json_of(credentials)?;
         let (access_token, expires_at) =
@@ -307,13 +307,22 @@ impl VertexExecutor {
             .map(str::to_string)
             .and_then(|k| parse_vertex_adc_json(&k));
 
-        // SA JSON flow: mint Bearer token via JWT assertion (cached di asal).
-        // ponytail (b): refreshVertexToken belum terport — bila credentials
-        // belum punya accessToken, executor menolak dengan error asal persis.
-        if sa_json.is_some() && credential_str(&credentials, "accessToken").is_none() {
-            return Err(
-                "Vertex: failed to mint access token from Service Account JSON".to_string(),
-            );
+        // SA JSON flow: mint Bearer token via JWT assertion (cached).
+        // Persis asal: token selalu di-mint ulang di sini; gagal -> throw
+        // error asal (bukan memakai accessToken lama diam-diam).
+        if let Some(sa) = &sa_json {
+            match crate::open_sse_services_token_refresh::refresh_vertex_token(sa).await {
+                Some((token, _expires_at)) if !token.is_empty() => {
+                    if let Some(obj) = credentials.as_object_mut() {
+                        obj.insert("accessToken".to_string(), JsonValue::String(token));
+                    }
+                }
+                _ => {
+                    return Err(
+                        "Vertex: failed to mint access token from Service Account JSON".to_string(),
+                    );
+                }
+            }
         }
 
         // ADC user credential flow: refresh Bearer via Google OAuth2 endpoint.

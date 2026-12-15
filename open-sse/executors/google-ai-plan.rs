@@ -39,7 +39,8 @@
 //! - `refreshCredentials` asal memanggil `refreshGoogleAiPlanToken` lalu
 //!   menyatukan `providerSpecificData` lama di atas hasil; diport di
 //!   [`refresh_credentials`](GoogleAiPlanExecutor::refresh_credentials).
-//!   Karena proof DPoP fail-closed saat ini, refresh selalu gagal lunak.
+//!   Proof DPoP ES256 nyata dari `open_sse_utils_dpop`; refresh bekerja
+//!   1:1 (kegagalan jaringan/token tetap lunak sesuai asal).
 //! - `readSseEvents`/`toGeminiSseResponse` head-buffer deadline 15 detik
 //!   dipertahankan: event `error` sebelum output pertama menjadi HTTP error
 //!   ([`error_response`]); setelah output pertama mulai, stream error
@@ -2390,8 +2391,8 @@ impl GoogleAiPlanExecutor {
     /// DPoP key tetap di credentials in-memory sesudah Object.assign.
     /// Kegagalan lunak (`None`/error result) dikembalikan apa adanya.
     ///
-    /// ponytail Batas DPoP: saat ini refresh selalu mengembalikan `None`
-    /// (proof fail-closed) sehingga method ini selalu `None`.
+    /// Refresh memakai proof ES256 nyata; `None` hanya bila asal `null`
+    /// (tanpa refresh token / kegagalan jaringan non-dead-grant).
     pub async fn refresh_credentials(
         &self,
         credentials: &JsonValue,
