@@ -142,8 +142,10 @@ pub async fn ping_model_by_kind(
     let start = Instant::now();
     let client = reqwest::Client::new();
 
+    // ponytail: gateway Rust hanya mendaftarkan /v1/* (asal Next rewrite /v1/* -> /api/v1/*); base_url dinormalisasi di sini.
+    let base_url = base_url.trim_end_matches('/');
     if kind == "embedding" {
-        let url = format!("{base_url}/api/v1/embeddings");
+        let url = format!("{base_url}/v1/embeddings");
         let (status, raw_text) = match post_json(&client, &url, &headers, &json!({ "model": model, "input": "test" })).await {
             Ok(v) => v,
             Err(e) => return fail(start.elapsed().as_millis() as u64, 0, e),
@@ -169,7 +171,7 @@ pub async fn ping_model_by_kind(
     }
 
     if kind == "image" {
-        let url = format!("{base_url}/api/v1/images/generations");
+        let url = format!("{base_url}/v1/images/generations");
         let (status, raw_text) = match post_json(&client, &url, &headers, &json!({ "model": model, "prompt": "test" })).await {
             Ok(v) => v,
             Err(e) => return fail(start.elapsed().as_millis() as u64, 0, e),
@@ -192,7 +194,7 @@ pub async fn ping_model_by_kind(
     }
 
     if kind == "stt" {
-        let url = format!("{base_url}/api/v1/audio/transcriptions");
+        let url = format!("{base_url}/v1/audio/transcriptions");
         let wav = create_silent_wav_file();
         let boundary = format!("----9routerBoundary{}", uuid::Uuid::new_v4().simple());
         let mut body: Vec<u8> = Vec::new();
@@ -262,7 +264,7 @@ pub async fn ping_model_by_kind(
                 "questions": { "probe": { "type": "noul", "instructions": "Is the customer reporting a billing problem?" } }
             })
         };
-        let url = format!("{base_url}/api/v1/systemone");
+        let url = format!("{base_url}/v1/systemone");
         let (status, raw_text) = match post_json(&client, &url, &headers, &probe).await {
             Ok(v) => v,
             Err(e) => return fail(start.elapsed().as_millis() as u64, 0, e),
@@ -296,7 +298,7 @@ pub async fn ping_model_by_kind(
     }
 
     // Default: chat completions probe (1024 tokens — reasoning models, #3010).
-    let url = format!("{base_url}/api/v1/chat/completions");
+    let url = format!("{base_url}/v1/chat/completions");
     let probe = json!({
         "model": model,
         "max_tokens": 1024,
