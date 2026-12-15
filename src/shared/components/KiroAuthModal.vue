@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/KiroAuthModal.js dalam bentuk Vue statis. Auto-detect token, import token/API key/CLIProxyJSON, dan social login asal memanggil API/OAuth — dibuat non-operasional di slice statis: tidak ada jaringan, tidak ada buka browser OAuth, tidak ada token/kredensial disimpan/dikirim, tidak ada sukses palsu; pilihan method dan form hanya state lokal inert kecuali emit seleksi method asal yang bukan jaringan. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/KiroAuthModal.js — auto-detect GET /api/oauth/kiro/auto-import, POST import|import-cli-proxy|api-key. Tokens/API keys only sent to backend endpoints, never logged. Social buttons route via onMethodSelect("social") to parent (KiroOAuthWrapper → KiroSocialOAuthModal). -->
 <script setup>
-import { ref } from "vue";
+import { ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -26,6 +26,42 @@ const autoDetecting = ref(false);
 const autoDetected = ref(false);
 const idcCredentials = ref(null);
 
+// Auto-detect token when import method is selected
+watch(
+  [selectedMethod, () => props.isOpen],
+  async ([method, open]) => {
+    if (method !== "import" || !open) return;
+    autoDetecting.value = true;
+    error.value = null;
+    autoDetected.value = false;
+    idcCredentials.value = null;
+    try {
+      const res = await fetch("/api/oauth/kiro/auto-import", { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (selectedMethod.value !== "import" || !props.isOpen) return;
+      if (data.found) {
+        refreshToken.value = data.refreshToken;
+        autoDetected.value = true;
+        if (data.clientId && data.clientSecret) {
+          idcCredentials.value = {
+            clientId: data.clientId,
+            clientSecret: data.clientSecret,
+            region: data.region,
+            authMethod: data.authMethod,
+            profileArn: data.profileArn,
+          };
+        }
+      } else {
+        error.value = data.error || "Could not auto-detect token";
+      }
+    } catch {
+      if (selectedMethod.value === "import" && props.isOpen) error.value = "Failed to auto-detect token";
+    } finally {
+      autoDetecting.value = false;
+    }
+  },
+);
+
 function handleClose() {
   props.onClose?.();
   emit("update:isOpen", false);
@@ -42,22 +78,61 @@ function handleBack() {
   error.value = null;
 }
 
-// ponytail: handleImportToken asal mengirim refresh token ke API asal — dibuat disabled no-op di slice statis; token hanya state lokal dan tidak disimpan/dikirim.
-function handleImportToken() {
+async function handleImportToken() {
   if (!refreshToken.value.trim()) {
     error.value = "Please enter a refresh token";
     return;
   }
+  importing.value = true;
   error.value = null;
+  try {
+    const res = await fetch("/api/oauth/kiro/import", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        refreshToken: refreshToken.value.trim(),
+        ...(idcCredentials.value || {}),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || "Import failed");
+    }
+    props.onMethodSelect?.("import");
+    emit("method-select", "import");
+  } catch (err) {
+    error.value = err.message || "Import failed";
+  } finally {
+    importing.value = false;
+  }
 }
 
-// ponytail: handleImportCliProxyJson asal mengirim JSON ke API asal — dibuat disabled no-op di slice statis; JSON hanya state lokal dan tidak disimpan/dikirim.
-function handleImportCliProxyJson() {
+async function handleImportCliProxyJson() {
   if (!cliProxyJson.value.trim()) {
     error.value = "Please paste CLIProxyAPI auth JSON";
     return;
   }
+  importing.value = true;
   error.value = null;
+  try {
+    const res = await fetch("/api/oauth/kiro/import-cli-proxy", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ json: cliProxyJson.value.trim() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || "CLIProxyAPI import failed");
+    }
+    props.onMethodSelect?.("import-cli-proxy");
+    emit("method-select", "import-cli-proxy");
+  } catch (err) {
+    error.value = err.message || "CLIProxyAPI import failed";
+  } finally {
+    importing.value = false;
+  }
 }
 
 function handleIdcContinue() {
@@ -69,16 +144,36 @@ function handleIdcContinue() {
   emit("method-select", "idc", { startUrl: idcStartUrl.value.trim(), region: idcRegion.value });
 }
 
-// ponytail: handleApiKeyImport asal mengirim API key ke API asal — dibuat disabled no-op di slice statis; API key hanya state lokal dan tidak disimpan/dikirim.
-function handleApiKeyImport() {
+async function handleApiKeyImport() {
   if (!apiKey.value.trim()) {
     error.value = "Please enter an API key";
     return;
   }
+  importing.value = true;
   error.value = null;
+  try {
+    const res = await fetch("/api/oauth/kiro/api-key", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        apiKey: apiKey.value.trim(),
+        region: apiKeyRegion.value.trim() || "us-east-1",
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || "Import failed");
+    }
+    props.onMethodSelect?.("api-key");
+    emit("method-select", "api-key");
+  } catch (err) {
+    error.value = err.message || "Import failed";
+  } finally {
+    importing.value = false;
+  }
 }
 
-// ponytail: social login asal meneruskan provider ke OAuthModal asal untuk membuka browser OAuth — dibuat no-op di slice statis; tidak membuka browser dan tidak ada sukses palsu.
 function handleSocialLogin(provider) {
   props.onMethodSelect?.("social", { provider });
   emit("method-select", "social", { provider });
@@ -303,8 +398,7 @@ function selectBuilderId() {
         </div>
 
         <div class="flex gap-2">
-          <!-- ponytail: Add API Key asal mengirim API key ke API asal — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width disabled @click="handleApiKeyImport">
+          <Button full-width :disabled="importing || !apiKey.trim()" @click="handleApiKeyImport">
             {{ importing ? "Validating..." : "Add API Key" }}
           </Button>
           <Button variant="ghost" full-width @click="handleBack">
@@ -330,8 +424,7 @@ function selectBuilderId() {
         </div>
 
         <div class="flex gap-2">
-          <!-- ponytail: Continue with Google asal membuka OAuth sosial asal — dibuat disabled no-op di slice statis; tidak membuka browser. -->
-          <Button full-width disabled @click="handleSocialLogin('google')">
+          <Button full-width @click="handleSocialLogin('google')">
             Continue with Google
           </Button>
           <Button variant="ghost" full-width @click="handleBack">
@@ -357,8 +450,7 @@ function selectBuilderId() {
         </div>
 
         <div class="flex gap-2">
-          <!-- ponytail: Continue with GitHub asal membuka OAuth sosial asal — dibuat disabled no-op di slice statis; tidak membuka browser. -->
-          <Button full-width disabled @click="handleSocialLogin('github')">
+          <Button full-width @click="handleSocialLogin('github')">
             Continue with GitHub
           </Button>
           <Button variant="ghost" full-width @click="handleBack">
@@ -370,7 +462,6 @@ function selectBuilderId() {
       <!-- Import Token -->
       <div v-else-if="selectedMethod === 'import'" class="space-y-4">
         <!-- Auto-detecting state -->
-        <!-- ponytail: auto-detect asal membaca AWS SSO cache via API — dibuat non-operasional di slice statis; tidak ada jaringan dan tidak ada token terdeteksi palsu. -->
         <div v-if="autoDetecting" class="text-center py-6">
           <div class="size-16 mx-auto mb-4 rounded-full bg-brand-500/10 flex items-center justify-center">
             <span class="material-symbols-outlined text-3xl text-primary animate-spin">
@@ -421,8 +512,7 @@ function selectBuilderId() {
           </div>
 
           <div class="flex gap-2">
-            <!-- ponytail: Import Token asal mengirim refresh token ke API asal — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-            <Button full-width disabled @click="handleImportToken">
+            <Button full-width :disabled="importing || !refreshToken.trim()" @click="handleImportToken">
               {{ importing ? "Importing..." : "Import Token" }}
             </Button>
             <Button variant="ghost" full-width @click="handleBack">
@@ -459,8 +549,7 @@ function selectBuilderId() {
         </div>
 
         <div class="flex gap-2">
-          <!-- ponytail: Import CLIProxyAPI JSON asal mengirim JSON ke API asal — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width disabled @click="handleImportCliProxyJson">
+          <Button full-width :disabled="importing || !cliProxyJson.trim()" @click="handleImportCliProxyJson">
             {{ importing ? "Importing..." : "Import CLIProxyAPI JSON" }}
           </Button>
           <Button variant="ghost" full-width @click="handleBack">

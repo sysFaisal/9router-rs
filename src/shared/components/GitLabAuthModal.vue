@@ -1,9 +1,10 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/GitLabAuthModal.js. PAT Connect POST /api/oauth/gitlab/pat (route terdaftar di proxy.rs.rs). OAuth PKCE tetap disabled: tidak ada transport authorize/callback GitLab generik yang aman terdaftar di proxy.rs.rs, jadi tidak ada browser eksternal atau sesi palsu dibuka dari sini. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/GitLabAuthModal.js — PKCE dikirim ke OAuthModal (provider="gitlab", oauthMeta {baseUrl, clientId, clientSecret}); PAT POST /api/oauth/gitlab/pat. Client secret hanya dikirim ke backend OAuth endpoints, tidak pernah di-log. -->
 <script setup>
 import { ref } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
+import OAuthModal from "@/shared/components/OAuthModal.vue";
 
 const GITLAB_COM = "https://gitlab.com";
 
@@ -50,13 +51,14 @@ function handleClose() {
   emit("close");
 }
 
-// ponytail: Authorize tetap disabled (lihat komentar header); handler hanya validasi lokal dan tidak membuka browser OAuth.
 function handleOAuthStart() {
   if (!clientId.value.trim()) {
     error.value = "Client ID is required";
     return;
   }
   error.value = null;
+  oauthMeta.value = { baseUrl: baseUrl.value.trim() || GITLAB_COM, clientId: clientId.value.trim(), clientSecret: clientSecret.value.trim() };
+  showOAuth.value = true;
 }
 
 async function handlePATSubmit() {
@@ -88,11 +90,32 @@ async function handlePATSubmit() {
     loading.value = false;
   }
 }
+
+function handleOAuthSuccess() {
+  props.onSuccess?.();
+  emit("success");
+  handleClose();
+}
+
+function handleOAuthClose() {
+  showOAuth.value = false;
+  oauthMeta.value = null;
+}
 </script>
 
 <template>
-  <!-- ponytail: Authorize disabled karena tidak ada route authorize/callback GitLab yang terdaftar di proxy.rs.rs; PAT adalah satu-satunya jalur yang di-wire di modal ini. -->
-  <Modal :is-open="isOpen" title="Connect GitLab Duo" size="lg" @close="handleClose">
+  <OAuthModal
+    v-if="showOAuth && oauthMeta"
+    :is-open="true"
+    provider="gitlab"
+    :provider-info="providerInfo"
+    :oauth-meta="oauthMeta"
+    :on-success="handleOAuthSuccess"
+    :on-close="handleOAuthClose"
+    @update:is-open="(v) => { if (!v) handleOAuthClose(); }"
+    @close="handleOAuthClose"
+  />
+  <Modal v-else :is-open="isOpen" title="Connect GitLab Duo" size="lg" @close="handleClose">
     <div class="flex flex-col gap-4">
       <template v-if="!mode">
         <p class="text-sm text-text-muted">
@@ -138,8 +161,7 @@ async function handlePATSubmit() {
         <Input v-model="clientSecret" label="Client Secret (optional for PKCE)" placeholder="Leave empty for public PKCE app" />
         <p v-if="error" class="text-sm text-red-500">{{ error }}</p>
         <div class="flex gap-2">
-          <!-- ponytail: disabled — tidak ada endpoint authorize/callback GitLab terdaftar di proxy.rs.rs; jangan membuka browser eksternal dari sini. -->
-          <Button full-width disabled @click="handleOAuthStart">
+          <Button full-width :disabled="!clientId.trim()" @click="handleOAuthStart">
             Authorize
           </Button>
           <Button variant="ghost" full-width @click="mode = null; error = null">
@@ -162,7 +184,7 @@ async function handlePATSubmit() {
         <Input v-model="pat" label="Personal Access Token" placeholder="glpat-xxxxxxxxxxxxxxxxxxxx" type="password" autocomplete="off" />
         <p v-if="error" class="text-sm text-red-500">{{ error }}</p>
         <div class="flex gap-2">
-          <Button full-width :loading="loading" :disabled="loading" @click="handlePATSubmit">
+          <Button full-width :loading="loading" :disabled="loading || !pat.trim()" @click="handlePATSubmit">
             Connect
           </Button>
           <Button variant="ghost" full-width @click="mode = null; error = null">

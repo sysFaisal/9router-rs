@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/OAuthModal.js dalam bentuk Vue statis. Semua flow OAuth asal — proxy callback, device code, polling, exchange token, paste-token, manual callback, stop-proxy, dan penyimpanan sesi — dibuat non-operasional di slice statis: tidak ada jaringan, tidak ada polling, tidak ada buka browser OAuth, tidak ada token/cookie/kredensial disimpan, tidak ada sukses palsu; status hanya state lokal inert sesuai keadaan awal asal dan data hanya dari props. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/OAuthModal.js — GET {provider}/authorize|device-code|start-proxy, popup/manual callback, POST exchange|poll|manual-code|register-session, GET poll-status|ide-status, stop-proxy on close. Tokens/codes only sent to backend endpoints, never rendered/logged. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -30,6 +30,24 @@ const PASTE_TOKEN_PROVIDERS = {
     ideOptional: false,
   },
 };
+
+const DEVICE_CODE_PROVIDERS = [
+  "github",
+  "kiro",
+  "kimi",
+  "kimi-coding",
+  "kilocode",
+  "codebuddy-cn",
+  "codebuddy-intl",
+  "qoder",
+  "qoder-cn",
+  "grok-cli",
+  "muse",
+  "glm",
+  "minimax-code",
+  "minimax-code-global",
+  "nous",
+];
 
 const props = defineProps({
   isOpen: { type: Boolean, default: false },
@@ -61,11 +79,22 @@ const polling = ref(false);
 const authMode = ref("browser"); // "browser" | "paste-token"
 const pasteToken = ref("");
 const ideStatus = ref(null);
-// ponytail: isLocalhost/placeholderUrl asal membaca window.location.origin untuk callback — di slice statis hanya string contoh lokal, tanpa membuka OAuth.
 const isLocalhost = ref(false);
 const placeholderUrl = ref("/callback?code=...");
 
 const { copied, copy } = useCopyToClipboard();
+
+let popupRef = null;
+let pollingAborted = false;
+let opened = false;
+let callbackProcessed = false;
+const flowRef = { proxyStarted: false, proxyProvider: null, stopSent: false };
+
+if (typeof window !== "undefined") {
+  isLocalhost.value =
+    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+  placeholderUrl.value = `${window.location.origin}/callback?code=...`;
+}
 
 const isXaiProvider = computed(() => props.provider === "xai");
 const isKimchiProvider = computed(() => props.provider === "kimchi");
@@ -85,38 +114,648 @@ const manualPlaceholder = computed(() =>
       : placeholderUrl.value,
 );
 
-// ponytail: startOAuthFlow asal menjalankan authorize/proxy/device-code/polling dan membuka popup OAuth — dibuat no-op di slice statis; tidak ada jaringan, tidak ada buka browser, tidak ada sukses palsu.
-function startOAuthFlow() {
-  error.value = null;
+function notifySuccess() {
+  props.onSuccess?.();
+  emit("success");
 }
 
-// ponytail: handleManualSubmit asal menukar callback URL/paste-token/code ke API asal — dibuat disabled no-op di slice statis; handler tidak mengirim kredensial dan tidak menampilkan sukses palsu.
-function handleManualSubmit() {
-  if (authMode.value === "paste-token" ? !pasteToken.value.trim() : !callbackUrl.value.trim()) return;
-  error.value = null;
+// Exchange tokens
+async function exchangeTokens(code, state) {
+  if (!authData.value) return;
+  try {
+    const res = await fetch(`/api/oauth/${props.provider}/exchange`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        code,
+        redirectUri: authData.value.redirectUri,
+        codeVerifier: authData.value.codeVerifier,
+        state,
+        // Zed: thread the login attempt's system_id so the stored
+        // connection keeps the id sent to zed.dev (see register-session).
+        ...(authData.value.systemId ? { systemId: authData.value.systemId } : {}),
+        ...(props.oauthMeta ? { meta: props.oauthMeta } : {}),
+        ...(props.reconnectConnectionId ? { reconnectConnectionId: props.reconnectConnectionId } : {}),
+      }),
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Exchange failed (${res.status})`);
+
+    step.value = "success";
+    notifySuccess();
+  } catch (err) {
+    error.value = err.message;
+    step.value = "error";
+  }
 }
 
-// ponytail: stop-proxy asal memanggil API saat modal ditutup — dibuat no-op di slice statis; proxy sesi asal tidak pernah dijalankan.
-function stopOwnedProxy() {}
+async function completeXaiManualCode(code) {
+  if (!authData.value?.state) return;
+  try {
+    const res = await fetch("/api/oauth/xai/manual-code", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, state: authData.value.state }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Manual code exchange failed (${res.status})`);
+
+    step.value = "success";
+    notifySuccess();
+  } catch (err) {
+    error.value = err.message;
+    step.value = "error";
+  }
+}
+
+// Poll for device code token
+async function startPolling(deviceCode, codeVerifier, interval, extraData, deadlineMs) {
+  pollingAborted = false;
+  polling.value = true;
+  const deadline = Date.now() + (Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : 120_000);
+
+  while (Date.now() < deadline) {
+    if (pollingAborted) {
+      polling.value = false;
+      return;
+    }
+
+    await new Promise((r) => setTimeout(r, interval * 1000));
+
+    if (pollingAborted) {
+      polling.value = false;
+      return;
+    }
+
+    try {
+      const res = await fetch(`/api/oauth/${props.provider}/poll`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deviceCode,
+          codeVerifier,
+          extraData,
+          ...(props.reconnectConnectionId ? { reconnectConnectionId: props.reconnectConnectionId } : {}),
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && data.error && data.error !== "authorization_pending" && data.error !== "slow_down") {
+        throw new Error(data.errorDescription || data.error);
+      }
+
+      if (data.success) {
+        pollingAborted = true;
+        step.value = "success";
+        polling.value = false;
+        notifySuccess();
+        return;
+      }
+
+      if (data.error === "expired_token" || data.error === "access_denied" || data.fatal) {
+        throw new Error(data.errorDescription || data.error);
+      }
+
+      if (data.error === "slow_down") {
+        interval = Math.min(interval + 5, 30);
+      }
+    } catch (err) {
+      error.value = err.message;
+      step.value = "error";
+      polling.value = false;
+      return;
+    }
+  }
+
+  error.value = "Authorization timeout";
+  step.value = "error";
+  polling.value = false;
+}
+
+// Stop the proxy owned by THIS modal session, at most once.
+function stopOwnedProxy() {
+  if (flowRef.proxyStarted && !flowRef.stopSent && flowRef.proxyProvider) {
+    flowRef.stopSent = true;
+    fetch(`/api/oauth/${flowRef.proxyProvider}/stop-proxy`, { credentials: "same-origin" }).catch(() => {});
+  }
+}
+
+// Trae/Windsurf/Zed proxy OAuth flow: dynamic-port local callback → auto exchange.
+async function startProxyFlow(providerId) {
+  const startRes = await fetch(`/api/oauth/${providerId}/start-proxy`, { credentials: "same-origin" });
+  const startData = await startRes.json().catch(() => ({}));
+  if (!startRes.ok || !startData.success || !startData.callbackUrl) {
+    throw new Error(startData.reason || startData.error || `Failed to start ${providerId} callback server`);
+  }
+  flowRef.proxyStarted = true;
+  flowRef.proxyProvider = providerId;
+  flowRef.stopSent = false;
+  if (!props.isOpen) {
+    stopOwnedProxy();
+    return;
+  }
+  const authorizeUrl = new URL(`/api/oauth/${providerId}/authorize`, window.location.origin);
+  authorizeUrl.searchParams.set("redirect_uri", startData.callbackUrl);
+  const authRes = await fetch(authorizeUrl, { credentials: "same-origin" });
+  const nextAuthData = await authRes.json().catch(() => ({}));
+  if (!authRes.ok) {
+    stopOwnedProxy();
+    throw new Error(nextAuthData.error || `Authorize failed (${authRes.status})`);
+  }
+  if (!props.isOpen) {
+    stopOwnedProxy();
+    return;
+  }
+  // Zed also passes code_verifier (encodes the RSA private key for decrypt)
+  // + systemId; sent via POST body so secrets never land in URL/query logs.
+  const regBody = { state: nextAuthData.state };
+  if (nextAuthData.codeVerifier) regBody.codeVerifier = nextAuthData.codeVerifier;
+  if (nextAuthData.systemId) regBody.systemId = nextAuthData.systemId;
+  if (providerId === "google-ai-plan") regBody.redirectUri = startData.callbackUrl;
+  const regRes = await fetch(`/api/oauth/${providerId}/register-session`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(regBody),
+  });
+  let regData = null;
+  try {
+    regData = await regRes.json();
+  } catch {
+    regData = null;
+  }
+  if (!regRes.ok || regData?.success === false) {
+    stopOwnedProxy();
+    throw new Error(regData?.error || "Failed to register login session; please retry");
+  }
+  if (!props.isOpen) return;
+  authData.value = { ...nextAuthData, proxyProvider: providerId };
+  step.value = "waiting";
+  popupRef = window.open(nextAuthData.authUrl, "oauth_popup", "width=600,height=700");
+  if (!popupRef) step.value = "input"; // popup blocked → fall back to manual paste
+}
+
+async function startOAuthFlow() {
+  if (!props.provider) return;
+  callbackProcessed = false;
+  pollingAborted = false;
+  try {
+    error.value = null;
+
+    if (PROXY_OAUTH_PROVIDERS.has(props.provider) && authMode.value === "browser") {
+      await startProxyFlow(props.provider);
+      return;
+    }
+
+    if (DEVICE_CODE_PROVIDERS.includes(props.provider)) {
+      isDeviceCode.value = true;
+      step.value = "waiting";
+
+      const deviceCodeUrl = new URL(`/api/oauth/${props.provider}/device-code`, window.location.origin);
+      if (props.provider === "kiro" && props.idcConfig?.startUrl) {
+        deviceCodeUrl.searchParams.set("start_url", props.idcConfig.startUrl);
+        if (props.idcConfig.region) {
+          deviceCodeUrl.searchParams.set("region", props.idcConfig.region);
+        }
+        deviceCodeUrl.searchParams.set("auth_method", "idc");
+      }
+      const res = await fetch(deviceCodeUrl.toString(), { credentials: "same-origin" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Device code request failed (${res.status})`);
+
+      deviceData.value = data;
+
+      const verifyUrl = data.verification_uri_complete || data.verification_uri;
+      if (verifyUrl) window.open(verifyUrl, "_blank", "noopener,noreferrer");
+
+      const extraData =
+        props.provider === "kiro"
+          ? {
+              _clientId: data._clientId,
+              _clientSecret: data._clientSecret,
+              _region: data._region,
+              _authMethod: data._authMethod,
+              _startUrl: data._startUrl,
+            }
+          : props.provider === "qoder" || props.provider === "qoder-cn"
+            ? {
+                _qoderNonce: data._qoderNonce,
+                _qoderMachineId: data._qoderMachineId,
+                _qoderVerifier: data.codeVerifier,
+              }
+            : props.provider === "kimi" || props.provider === "kimi-coding"
+              ? { _kimiDeviceId: data._kimiDeviceId }
+              : props.provider === "glm"
+                ? { _zcodePollToken: data._zcodePollToken }
+                : props.provider === "minimax-code" || props.provider === "minimax-code-global"
+                  ? { _minimaxPollByUser: data._minimaxPollByUser }
+                  : null;
+      startPolling(
+        data.device_code || data.user_code,
+        data.codeVerifier,
+        data.interval || 5,
+        extraData,
+        Number.isFinite(data.expires_in) && data.expires_in > 0 ? data.expires_in * 1000 : undefined,
+      );
+      return;
+    }
+
+    const appPort = window.location.port || (window.location.protocol === "https:" ? "443" : "80");
+    let redirectUri;
+    if (props.provider === "codex") {
+      redirectUri = "http://localhost:1455/auth/callback";
+    } else if (props.provider === "xai") {
+      redirectUri = "http://127.0.0.1:56121/callback";
+    } else {
+      redirectUri = `http://localhost:${appPort}/callback`;
+    }
+
+    const authorizeUrl = new URL(`/api/oauth/${props.provider}/authorize`, window.location.origin);
+    authorizeUrl.searchParams.set("redirect_uri", redirectUri);
+    if (props.oauthMeta) {
+      Object.entries(props.oauthMeta).forEach(([k, v]) => {
+        if (v) authorizeUrl.searchParams.set(k, v);
+      });
+    }
+    const res = await fetch(authorizeUrl.toString(), { credentials: "same-origin" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `Authorize failed (${res.status})`);
+
+    let codexProxyActive = false;
+    let codexServerSide = false;
+    if (props.provider === "codex") {
+      try {
+        const proxyUrl = new URL(`/api/oauth/codex/start-proxy`, window.location.origin);
+        proxyUrl.searchParams.set("app_port", appPort);
+        proxyUrl.searchParams.set("state", data.state);
+        proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
+        proxyUrl.searchParams.set("redirect_uri", redirectUri);
+        const proxyRes = await fetch(proxyUrl.toString(), { credentials: "same-origin" });
+        const proxyData = await proxyRes.json().catch(() => ({}));
+        codexProxyActive = proxyData.success;
+        codexServerSide = !!proxyData.serverSide;
+      } catch {
+        codexProxyActive = false;
+      }
+    }
+
+    let xaiProxyActive = false;
+    let xaiServerSide = false;
+    if (props.provider === "xai") {
+      try {
+        const proxyUrl = new URL(`/api/oauth/xai/start-proxy`, window.location.origin);
+        proxyUrl.searchParams.set("app_port", appPort);
+        proxyUrl.searchParams.set("state", data.state);
+        proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
+        proxyUrl.searchParams.set("redirect_uri", redirectUri);
+        const proxyRes = await fetch(proxyUrl.toString(), { credentials: "same-origin" });
+        const proxyData = await proxyRes.json().catch(() => ({}));
+        xaiProxyActive = proxyData.success;
+        xaiServerSide = !!proxyData.serverSide;
+        if (!xaiProxyActive && proxyData.reason === "port_busy") {
+          throw new Error("Port 56121 in use; close the conflicting process and retry");
+        }
+      } catch (e) {
+        if (e?.message) throw e;
+        xaiProxyActive = false;
+      }
+    }
+
+    authData.value = { ...data, redirectUri, codexServerSide, xaiServerSide };
+
+    if ((props.provider === "codex" && codexProxyActive) || (props.provider === "xai" && xaiProxyActive)) {
+      flowRef.proxyStarted = true;
+      flowRef.proxyProvider = props.provider;
+      flowRef.stopSent = false;
+    }
+
+    if (!data.authUrl) {
+      if (data.flowType === "device_code") {
+        throw new Error(
+          `Provider ${props.provider} uses device-code login but is not wired in the OAuth modal device-code list`,
+        );
+      }
+      throw new Error("No authorization URL returned from OAuth provider");
+    }
+
+    if (props.provider === "codex" && codexProxyActive) {
+      step.value = "waiting";
+      popupRef = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
+      if (!popupRef) {
+        step.value = "input";
+      }
+    } else if (props.provider === "xai" && xaiProxyActive) {
+      step.value = "waiting";
+      popupRef = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
+      if (!popupRef) {
+        step.value = "input";
+      }
+    } else if (!isLocalhost.value || props.provider === "codex" || props.provider === "xai") {
+      step.value = "input";
+      window.open(data.authUrl, "_blank");
+    } else {
+      step.value = "waiting";
+      popupRef = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
+      if (!popupRef) {
+        step.value = "input";
+      }
+    }
+  } catch (err) {
+    error.value = err.message;
+    step.value = "error";
+  }
+}
+
+// Reset state and start OAuth when modal opens — exactly once per open.
+watch(
+  () => [props.isOpen, props.provider],
+  ([open, provider]) => {
+    if (!open || !provider) return;
+    if (opened) return;
+    opened = true;
+    authData.value = null;
+    callbackUrl.value = "";
+    error.value = null;
+    isDeviceCode.value = false;
+    deviceData.value = null;
+    polling.value = false;
+    authMode.value = "browser";
+    pasteToken.value = "";
+    ideStatus.value = null;
+    pollingAborted = false;
+    flowRef.proxyStarted = false;
+    flowRef.proxyProvider = null;
+    flowRef.stopSent = false;
+    if (PASTE_TOKEN_PROVIDERS[provider]) {
+      fetch(`/api/oauth/${provider}/ide-status`, { credentials: "same-origin" })
+        .then((r) => r.json())
+        .then((data) => {
+          ideStatus.value = data;
+        })
+        .catch(() => {
+          ideStatus.value = { installed: false, path: null };
+        });
+    }
+    startOAuthFlow();
+  },
+  { immediate: true },
+);
+
+// Cleanup when the modal closes: abort polling and stop the owned proxy exactly once.
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (open) return;
+    pollingAborted = true;
+    opened = false;
+    stopOwnedProxy();
+    flowRef.proxyStarted = false;
+    flowRef.proxyProvider = null;
+    flowRef.stopSent = false;
+  },
+);
+
+// Server-side proxy mode (codex/xai fixed-port + trae/windsurf/zed/google-ai-plan dynamic-port):
+// poll status until the proxy auto-exchanges and saves the connection.
+watch(authData, (data, _prev, onCleanup) => {
+  const pollProvider = data?.codexServerSide
+    ? "codex"
+    : data?.xaiServerSide
+      ? "xai"
+      : data?.proxyProvider
+        ? data.proxyProvider
+        : null;
+  if (!pollProvider || !data?.state) return;
+  if (callbackProcessed) return;
+  let cancelled = false;
+  let attempts = 0;
+  const MAX_ATTEMPTS = 200;
+
+  const tick = async () => {
+    if (cancelled || callbackProcessed) return;
+    attempts += 1;
+    try {
+      const res = await fetch(`/api/oauth/${pollProvider}/poll-status?state=${encodeURIComponent(data.state)}`, {
+        credentials: "same-origin",
+      });
+      const pollData = await res.json().catch(() => ({}));
+      if (cancelled || callbackProcessed) return;
+      if (pollData.status === "done") {
+        callbackProcessed = true;
+        step.value = "success";
+        notifySuccess();
+        return;
+      }
+      if (pollData.status === "error") {
+        callbackProcessed = true;
+        error.value = pollData.error || "Authentication failed";
+        step.value = "error";
+        return;
+      }
+    } catch {
+      // Network error, keep polling
+    }
+    if (attempts >= MAX_ATTEMPTS) {
+      callbackProcessed = true;
+      error.value = "Authentication timeout";
+      step.value = "error";
+      return;
+    }
+    setTimeout(tick, 1500);
+  };
+  const timer = setTimeout(tick, 1500);
+  onCleanup(() => {
+    cancelled = true;
+    clearTimeout(timer);
+  });
+});
+
+// Listen for OAuth callback via postMessage / BroadcastChannel / localStorage.
+watch(authData, (data, _prev, onCleanup) => {
+  if (!data) return;
+  callbackProcessed = false;
+
+  const handleCallback = async (cb) => {
+    if (callbackProcessed) return;
+
+    const { code, token, state, error: callbackError, errorDescription } = cb || {};
+
+    if (callbackError) {
+      callbackProcessed = true;
+      error.value = errorDescription || callbackError;
+      step.value = "error";
+      return;
+    }
+
+    if (token || code) {
+      callbackProcessed = true;
+      await exchangeTokens(token || code, state);
+    }
+  };
+
+  const handleMessage = (event) => {
+    const cbLocalhost = event.origin.includes("localhost") || event.origin.includes("127.0.0.1");
+    const isSameOrigin = event.origin === window.location.origin;
+    if (!cbLocalhost && !isSameOrigin) return;
+
+    if (event.data?.type === "oauth_callback") {
+      handleCallback(event.data.data);
+    }
+  };
+  window.addEventListener("message", handleMessage);
+
+  let channel;
+  try {
+    channel = new BroadcastChannel("oauth_callback");
+    channel.onmessage = (event) => handleCallback(event.data);
+  } catch {
+    channel = null;
+  }
+
+  const handleStorage = (event) => {
+    if (event.key === "oauth_callback" && event.newValue) {
+      try {
+        const parsed = JSON.parse(event.newValue);
+        handleCallback(parsed);
+        localStorage.removeItem("oauth_callback");
+      } catch {
+        // Failed to parse localStorage data — ignore
+      }
+    }
+  };
+  window.addEventListener("storage", handleStorage);
+
+  try {
+    const stored = localStorage.getItem("oauth_callback");
+    if (stored) {
+      const parsed = JSON.parse(stored);
+      if (parsed.timestamp && Date.now() - parsed.timestamp < 30000) {
+        handleCallback(parsed);
+      }
+      localStorage.removeItem("oauth_callback");
+    }
+  } catch {
+    // localStorage may be unavailable — ignore silently
+  }
+
+  onCleanup(() => {
+    window.removeEventListener("message", handleMessage);
+    window.removeEventListener("storage", handleStorage);
+    if (channel) channel.close();
+  });
+});
+
+async function handleManualSubmit() {
+  try {
+    error.value = null;
+
+    if (authMode.value === "paste-token" && PASTE_TOKEN_PROVIDERS[props.provider]) {
+      const token = pasteToken.value.trim();
+      if (!token) throw new Error("Missing token");
+      const res = await fetch(`/api/oauth/${props.provider}/exchange`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: token }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Exchange failed (${res.status})`);
+      step.value = "success";
+      notifySuccess();
+      return;
+    }
+
+    const input = callbackUrl.value.trim();
+
+    if (PROXY_OAUTH_PROVIDERS.has(props.provider) && input) {
+      const res = await fetch(`/api/oauth/${props.provider}/exchange`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          code: input,
+          state: authData.value?.state,
+          ...(authData.value?.redirectUri ? { redirectUri: authData.value.redirectUri } : {}),
+          ...(authData.value?.codeVerifier ? { codeVerifier: authData.value.codeVerifier } : {}),
+          ...(authData.value?.systemId ? { systemId: authData.value.systemId } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Exchange failed (${res.status})`);
+      step.value = "success";
+      notifySuccess();
+      return;
+    }
+
+    if (input.startsWith("eyJ") && input.includes(".")) {
+      await exchangeTokens(input, null);
+      return;
+    }
+
+    if (props.provider === "xai" && input && !input.includes("://") && !input.includes("?") && !input.includes("code=")) {
+      await completeXaiManualCode(input);
+      return;
+    }
+
+    if (props.provider === "kimchi" && input && !input.includes("://") && !input.includes("?")) {
+      await exchangeTokens(input, null);
+      return;
+    }
+
+    const url = new URL(input);
+    const code = url.searchParams.get("code");
+    const token = url.searchParams.get("token");
+    const state = url.searchParams.get("state");
+    const errorParam = url.searchParams.get("error");
+
+    if (errorParam) {
+      throw new Error(url.searchParams.get("error_description") || errorParam);
+    }
+
+    if (!code && !token) {
+      throw new Error(
+        props.provider === "xai"
+          ? "Paste the callback URL or copied xAI code"
+          : props.provider === "kimchi"
+            ? "No Kimchi token found in URL"
+            : "No authorization code found in URL",
+      );
+    }
+
+    await exchangeTokens(token || code, state);
+  } catch (err) {
+    error.value = err.message;
+    step.value = "error";
+  }
+}
 
 function handleClose() {
+  pollingAborted = true;
   stopOwnedProxy();
   props.onClose?.();
   emit("update:isOpen", false);
   emit("close");
 }
 
-// ponytail: tombol mode browser asal memulai ulang proxy flow asal — dibuat no-op di slice statis; hanya mengganti state lokal inert.
 function setBrowserMode() {
   authMode.value = "browser";
   error.value = null;
   step.value = "waiting";
+  startOAuthFlow();
 }
 
 function setPasteTokenMode() {
   authMode.value = "paste-token";
   error.value = null;
   step.value = "input";
+}
+
+function openDeviceLoginUrl() {
+  if (deviceLoginUrl.value) window.open(deviceLoginUrl.value, "_blank", "noopener,noreferrer");
 }
 </script>
 
@@ -127,7 +766,6 @@ function setPasteTokenMode() {
       <template v-if="PROXY_OAUTH_PROVIDERS.has(provider) && (step === 'waiting' || step === 'input' || step === 'error')">
         <template v-if="PASTE_TOKEN_PROVIDERS[provider]">
           <div class="flex gap-2">
-            <!-- ponytail: tombol Sign in with browser asal memulai proxy OAuth asal — dibuat no-op di slice statis; hanya mengganti state lokal. -->
             <button
               type="button"
               :class="`flex-1 rounded-lg border px-3 py-2 text-sm transition-colors ${authMode === 'browser' ? 'border-primary bg-primary/10 text-primary' : 'border-border text-text-muted hover:text-primary'}`"
@@ -163,8 +801,7 @@ function setPasteTokenMode() {
                 class-name="font-mono text-xs"
               />
               <div class="flex gap-2">
-                <!-- ponytail: Connect asal menukar callback URL ke API asal — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-                <Button full-width disabled @click="handleManualSubmit">Connect</Button>
+                <Button full-width :disabled="!callbackUrl" @click="handleManualSubmit">Connect</Button>
                 <Button variant="ghost" full-width @click="handleClose">Cancel</Button>
               </div>
             </div>
@@ -192,8 +829,7 @@ function setPasteTokenMode() {
               class-name="font-mono text-xs"
             />
             <div class="flex gap-2">
-              <!-- ponytail: Connect paste-token asal mengirim token ke API asal — dibuat disabled no-op di slice statis; tidak ada sukses palsu dan token tidak disimpan. -->
-              <Button full-width disabled @click="handleManualSubmit">Connect</Button>
+              <Button full-width :disabled="!pasteToken" @click="handleManualSubmit">Connect</Button>
               <Button variant="ghost" full-width @click="handleClose">Cancel</Button>
             </div>
           </div>
@@ -227,7 +863,6 @@ function setPasteTokenMode() {
             </p>
             <div class="flex gap-2">
               <Input :model-value="authData?.authUrl || ''" readonly class-name="flex-1 font-mono text-xs" />
-              <!-- ponytail: Copy authUrl asal memakai useCopyToClipboard — di slice statis authUrl kosong (tanpa authorize asal) sehingga tombol disabled. -->
               <Button variant="secondary" :icon="copied === 'auth_url' ? 'check' : 'content_copy'" :disabled="!authData?.authUrl" @click="copy(authData?.authUrl, 'auth_url')">
                 Copy
               </Button>
@@ -258,8 +893,7 @@ function setPasteTokenMode() {
         </div>
 
         <div class="flex gap-2">
-          <!-- ponytail: Connect asal menukar callback URL/code ke API asal — dibuat disabled no-op di slice statis; tidak ada sukses palsu. -->
-          <Button full-width disabled @click="handleManualSubmit">
+          <Button full-width :disabled="!callbackUrl" @click="handleManualSubmit">
             Connect
           </Button>
           <Button variant="ghost" full-width @click="handleClose">
@@ -285,13 +919,12 @@ function setPasteTokenMode() {
                 :disabled="!deviceLoginUrl"
                 @click="copy(deviceLoginUrl, 'login_url')"
               />
-              <!-- ponytail: Open asal membuka device verification URL asal di browser — dibuat disabled no-op di slice statis; deviceData kosong sehingga URL tidak tersedia. -->
               <Button
                 size="sm"
                 variant="ghost"
                 icon="open_in_new"
                 :disabled="!deviceLoginUrl"
-                @click="() => {}"
+                @click="openDeviceLoginUrl"
               >
                 Open
               </Button>
@@ -338,7 +971,6 @@ function setPasteTokenMode() {
         <h3 class="text-lg font-semibold mb-2">Connection Failed</h3>
         <p class="text-sm text-red-600 mb-4">{{ error }}</p>
         <div class="flex gap-2">
-          <!-- ponytail: Try Again asal memulai ulang flow OAuth asal — dibuat no-op di slice statis; tidak menjalankan authorize/polling. -->
           <Button variant="secondary" full-width @click="startOAuthFlow">
             Try Again
           </Button>
