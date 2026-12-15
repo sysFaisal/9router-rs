@@ -1,12 +1,10 @@
 //! Port dari 9router `src/app/api/usage/stream/route.js`
 //! (`GET /api/usage/stream` — SSE stats, force-dynamic).
 //!
-//! ponytail: `statsEmitter` Rust = `usageRepo::stats_emitter()` (broadcast
-//! `std::sync::mpsc` per subscriber, tanpa nama event "update"/"pending"
-//! terpisah). Emit JS asli membedakan "update" (full recalc) vs "pending"
-//! (lightweight). Di sini semua event dianggap "update" (quick push lalu full
-//! recalc) — perilaku UI informasional sama; upgrade path: tambah channel
-//! event terpisah di `StatsEmitter` bila diperlukan. Keepalive `: ping` 25s.
+//! `statsEmitter` Rust = `usageRepo::stats_emitter()` (broadcast
+//! `std::sync::mpsc` per subscriber). Event "update" = quick push lalu full
+//! recalc; event "pending" = hanya merge field realtime ke cache, tanpa
+//! full recalc — persis asal. Keepalive `: ping` 25s.
 //! Bridging: `std::sync::mpsc` di-spawn blocking → diteruskan ke tokio mpsc.
 
 use axum::{
@@ -47,6 +45,26 @@ async fn send_full(db: &crate::db::driver::DbPool, cached: &mut Option<Value>, t
     }
 }
 
+// ponytail: jalur pending asal hanya mengirim merge realtime dari cache; bila cache kosong, tidak ada yang dikirim (event update berikutnya akan mengisi). Tidak ada full recalc di jalur ini.
+async fn send_pending(db: &crate::db::driver::DbPool, cached: &mut Option<Value>, tx: &mpsc::Sender<String>) -> bool {
+    let Some(c) = cached.clone() else { return true };
+    let quick = crate::db::repos::usageRepo::get_active_requests(db).await.unwrap_or(Value::Null);
+    if quick.is_object() {
+        if let (Some(obj), Some(q)) = (c.as_object(), quick.as_object()) {
+            let mut merged = obj.clone();
+            for k in ["activeRequests", "recentRequests", "errorProvider"] {
+                if let Some(v) = q.get(k) {
+                    merged.insert(k.into(), v.clone());
+                }
+            }
+            if tx.send(format!("data: {}\n\n", Value::Object(merged))).await.is_err() {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// `GET /api/usage/stream`
 pub async fn get(State(state): State<crate::AppState>) -> Response {
     let (tx, rx) = mpsc::channel::<String>(64);
@@ -78,7 +96,12 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
             tokio::select! {
                 ev = bridge_rx.recv() => {
                     match ev {
-                        Some(_msg) => {
+                        Some(msg) if msg == "pending" => {
+                            if !send_pending(&db, &mut cached, &tx).await {
+                                return;
+                            }
+                        }
+                        Some(_) => {
                             if !send_full(&db, &mut cached, &tx).await {
                                 return;
                             }
