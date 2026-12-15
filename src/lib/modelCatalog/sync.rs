@@ -9,19 +9,18 @@
 //! Konstanta: `SYNC_INTERVAL_MS` sama; `CATALOG_URL`, `FETCH_TIMEOUT_MS`,
 //! `PROVIDER_ALIASES`, `MODALITY_BY_INPUT`, `LIMIT_TOLERANCE` sama persis.
 //!
-//! ponytail SEAM: `CATALOG_FILE`/`CATALOG_RAW_FILE`/`CATALOG_VERSION`/
+//! `CATALOG_FILE`/`CATALOG_RAW_FILE`/`CATALOG_VERSION`/
 //! `invalidateCatalog`/`installCatalogSource` asal dari
-//! `open-sse/providers/catalogOverride.js` — file Rust-nya 5-baris stub
-//! belum terport. Seam lokal di bawah: path mengikuti file asal
-//! (`<DATA_DIR>/model-catalog.json`, `<DATA_DIR>/model-catalog-raw.json`,
-//! versi 3); `invalidate`/`install` adalah no-op terdokumentasi karena
-//! `capabilities.rs` existing memang men-skip lapisan katalog (lihat
-//! `set_catalog_source` di sana: selalu false). `collect_entries` membaca
+//! `open-sse/providers/catalogOverride.js` — kini terport penuh
+//! (`crate::open_sse_providers_catalog_override`): path mengikuti file
+//! asal (`<DATA_DIR>/model-catalog.json` via kontrak 9road), versi 3
+//! (sama seperti katalog yang telah ditulis port ini), invalidate/
+//! install nyata (slot di capabilities). `collect_entries` membaca
 //! registry crate-root + `get_capabilities_for_model` crate-root (sumber
-//! yang sama seperti impor dinamis asal). Fetch memakai reqwest (timeout
-//! 60s, header `accept` + `if-none-match` persis asal).
-//! Upgrade path: wiring koordinator mendaftarkan catalogOverride.rs penuh,
-//! lalu invalidate/install dipindah ke sana (perilaku file identik).
+//! yang sama seperti impor dinamis asal), dengan katalog dicabut dulu
+//! persis asal agar delta tidak relatif terhadap katalog lama. Fetch
+//! memakai reqwest (timeout 60s, header `accept` + `if-none-match`
+//! persis asal).
 
 #![allow(dead_code)]
 
@@ -69,18 +68,14 @@ fn provider_alias(provider: &str) -> Option<&'static str> {
     PROVIDER_ALIASES.iter().find(|(k, _)| *k == provider).map(|(_, v)| *v)
 }
 
-pub const CATALOG_VERSION: i64 = 3;
+pub const CATALOG_VERSION: i64 = crate::open_sse_providers_catalog_override::CATALOG_VERSION;
 
 pub fn catalog_file() -> PathBuf {
-    data_dir().join("model-catalog.json")
+    crate::open_sse_providers_catalog_override::catalog_file()
 }
 
 pub fn catalog_raw_file() -> PathBuf {
-    data_dir().join("model-catalog-raw.json")
-}
-
-fn data_dir() -> PathBuf {
-    crate::stub_lib_dataDir::get_data_dir()
+    crate::open_sse_providers_catalog_override::catalog_raw_file()
 }
 
 #[derive(Default, Clone)]
@@ -449,8 +444,8 @@ pub fn build(catalog: &Value, entries: &[CatalogEntry]) -> Value {
 // resolve on their own, so build() can tell which upstream values are a change.
 // The previous catalog MUST be detached first...
 fn collect_entries() -> Vec<CatalogEntry> {
-    // setCatalogSource(null) asal — no-op di Rust (capabilities skip katalog).
-    let _ = crate::providers_capabilities::set_catalog_source(None);
+    // setCatalogSource(null) asal: cabut reader katalog dulu.
+    crate::open_sse_providers_catalog_override::uninstall_catalog_source();
     let mut entries = Vec::new();
     for provider in crate::registry::all() {
         let Some(models) = provider.models() else { continue };
@@ -472,13 +467,11 @@ fn collect_entries() -> Vec<CatalogEntry> {
 }
 
 fn invalidate_catalog() {
-    // Seam (lihat header): catalogOverride.rs belum terport; capabilities.rs
-    // men-skip lapisan katalog sehingga tidak ada cache yang perlu dibuang.
+    crate::open_sse_providers_catalog_override::invalidate_catalog();
 }
 
 async fn install_catalog_source() {
-    // Seam (lihat header): setCatalogSource no-op di capabilities Rust.
-    let _ = crate::providers_capabilities::set_catalog_source(None);
+    crate::open_sse_providers_catalog_override::install_catalog_source();
 }
 
 fn now_ms() -> i64 {

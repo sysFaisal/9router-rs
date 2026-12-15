@@ -11,10 +11,14 @@
 //!   • caps deklarasi user untuk model custom — di DB, diinstal via setCustomCapsSource
 //!   • visionPatterns.js — deteksi vision berbasis nama, jalan terakhir
 //!
-//! ponytail: dua lapisan pertama SENGAJA di-skip di slice ini (lihat
-//! `set_catalog_source`/`set_custom_caps_source` di bawah) — refine() hanya
-//! memakai looks_like_vision_model. Jangan buat file-global mutable sendiri;
-//! pasang sumbernya saat konsumen server-nya landing, bukan sekarang.
+//! Lapisan katalog models.dev ter-wire nyata: `refine()` membaca
+//! `crate::open_sse_providers_catalog_override` bila slot terpasang
+//! (`set_catalog_source` — dipasang `installCatalogSource` dari
+//! `instrumentation.rs`, dicabut `setCatalogSource(null)` saat sync
+//! mengumpulkan entri agar delta tidak relatif terhadap katalog lama).
+//! Lapisan custom-caps (`customCapsOverride.rs`, tanpa padanan JS
+//! upstream) tetap tidak dikonsumsi `refine()` — sama seperti JS asal.
+//! Slot-nya `OnceLock<Mutex<bool>>` mengikuti pola repo (globalThis JS).
 
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -571,27 +575,48 @@ fn aggregate_combo_capabilities_depth(
 
 // ── Catalog / custom-caps sources (globalThis slot di JS) ─────────────────
 
-/// ponytail: SKIP — slot global/catalog di JS adalah pembaca file & DB yang
-/// diinstal server via `setCatalogSource()`/`setCustomCapsSource()`. Slice ini
-/// tidak membuat file-global mutable sendiri. Fungsi no-op terdokumentasi yang
-/// selalu mengembalikan `false` (tidak ada sumber terpasang), sehingga
-/// `refine()` di bawah hanya memakai `looks_like_vision_model`. Pasang sumber
-/// sungguhan saat konsumen server-nya landing.
-pub fn set_catalog_source(_source: Option<&str>) -> bool {
-    false
+fn catalog_source_slot() -> &'static std::sync::Mutex<bool> {
+    static SLOT: OnceLock<std::sync::Mutex<bool>> = OnceLock::new();
+    SLOT.get_or_init(|| std::sync::Mutex::new(false))
 }
 
-/// ponytail: SKIP — pasangan `set_catalog_source`; lihat doc di sana.
-pub fn set_custom_caps_source(_source: Option<&str>) -> bool {
-    false
+/// `setCatalogSource(source)` asal (globalThis `__9rCatalogSource`).
+/// Argumen `Option<&str>` dipertahankan sebagai seam tanda tangan lama:
+/// `Some(_)` = pasang reader katalog, `None` = cabut. Mengembalikan
+/// apakah slot kini terpasang. Pembaca sungguhan ada di
+/// `crate::open_sse_providers_catalog_override` (satu binary, tanpa
+/// globalThis terpisah seperti bundle JS).
+pub fn set_catalog_source(source: Option<&str>) -> bool {
+    let installed = source.is_some();
+    *catalog_source_slot().lock().unwrap_or_else(|e| e.into_inner()) = installed;
+    installed
+}
+
+/// `getCatalogSource()` asal: true bila reader katalog terpasang.
+pub fn catalog_source_installed() -> bool {
+    *catalog_source_slot().lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `setCustomCapsSource(source)` asal — pasangan slot katalog. JS asal
+/// tidak punya padanan modul (tidak dikonsumsi `refine()`); slot ini hanya
+/// mencatat niat instalasi agar pemanggil lama tetap jujur.
+pub fn set_custom_caps_source(source: Option<&str>) -> bool {
+    let installed = source.is_some();
+    static SLOT: OnceLock<std::sync::Mutex<bool>> = OnceLock::new();
+    let slot = SLOT.get_or_init(|| std::sync::Mutex::new(false));
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = installed;
+    installed
 }
 
 // ── Refine + resolusi ─────────────────────────────────────────────────────
 
-/// Mirror fungsi `refine` JS, dipangkas ke slice ini: katalog & declared caps
-/// di-skip (ponytail di atas), hanya name-heuristic vision yang tersisa.
-/// Hasil tetap di-merge di atas DEFAULT_CAPABILITIES, strictly additive.
-fn refine(base: Option<Capabilities>, _catalog_provider: Option<&str>, model: &str, _provider: Option<&str>) -> Capabilities {
+/// Mirror fungsi `refine` JS persis: katalog tersinkron (modalities +
+/// limits) bila slot terpasang, lalu name-heuristic vision. Hasil tetap
+/// di-merge di atas DEFAULT_CAPABILITIES, strictly additive. Urutan
+/// argumen mengikuti JS `refine(base, provider, model)` — `_catalog_provider`
+/// param dipertahankan hanya sebagai seam tanda tangan lama (diabaikan;
+/// JS memakai provider yang sama untuk modalities dan limits).
+fn refine(base: Option<Capabilities>, _catalog_provider: Option<&str>, model: &str, provider: Option<&str>) -> Capabilities {
     let mut result = match base {
         Some(b) => {
             let mut d = default_capabilities();
@@ -620,10 +645,42 @@ fn refine(base: Option<Capabilities>, _catalog_provider: Option<&str>, model: &s
         }
         None => default_capabilities(),
     };
+    if catalog_source_installed() {
+        let catalog = crate::open_sse_providers_catalog_override::loaded_catalog_fn();
+        if let Some(modalities) = catalog
+            .models
+            .get(&format!("{}:{}", provider.unwrap_or(""), base_id(model)))
+        {
+            let getb = |k: &str| modalities.get(k).and_then(|v| v.as_bool()) == Some(true);
+            if getb("vision") { result.vision = true; }
+            if getb("pdf") { result.pdf = true; }
+            if getb("audioInput") { result.audio_input = true; }
+            if getb("videoInput") { result.video_input = true; }
+        }
+        let limits = catalog.providers.get(provider.unwrap_or("")).and_then(|by_provider| {
+            by_provider
+                .get(model)
+                .cloned()
+                .or_else(|| by_provider.get(&base_id(model)).cloned())
+        });
+        if let Some(limits) = limits {
+            if let Some(ctx) = limits.get("contextWindow").and_then(|v| v.as_i64()).filter(|n| *n > 0) {
+                result.context_window = ctx;
+            }
+            if let Some(out) = limits.get("maxOutput").and_then(|v| v.as_i64()).filter(|n| *n > 0) {
+                result.max_output = out;
+            }
+        }
+    }
     if !result.vision && providers_vision_patterns::looks_like_vision_model(model) {
         result.vision = true;
     }
     result
+}
+
+/// `baseId(model)` catalogOverride asal: buang vendor + suffix `:`, lowercase.
+fn base_id(model: &str) -> String {
+    crate::open_sse_providers_catalog_override::base_id_pub(model)
 }
 
 /// `baseModel`: buang prefix vendor — `"anthropic/claude-opus-4.7"` -> `"claude-opus-4.7"`.
