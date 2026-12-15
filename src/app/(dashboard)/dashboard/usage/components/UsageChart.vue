@@ -98,8 +98,9 @@ const option = computed(() => {
       axisLabel: {
         color: tc.value.textMuted,
         fontSize: 10,
-        // ponytail: recharts interval="preserveStartEnd" meniru dengan sampling manual tiap ceil(n/12).
-        interval: (i) => i === 0 || i === labels.length - 1 || i % Math.ceil(labels.length / 12) === 0,
+        // ECharts auto-hide label yang tumpang tindih (12 label manual tetap dempet di mobile).
+        interval: "auto",
+        hideOverlap: true,
       },
     },
     yAxis: {
