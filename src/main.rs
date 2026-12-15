@@ -35,6 +35,8 @@ pub mod providers_pricing;
 pub mod providers_vision_patterns;
 #[path = "../open-sse/providers/capabilities.rs"]
 pub mod providers_capabilities;
+#[path = "../open-sse/providers/thinkingLevels.rs"]
+pub mod open_sse_providers_thinking_levels;
 
 #[path = "../open-sse/providers/registry/index.rs"]
 pub mod registry;
