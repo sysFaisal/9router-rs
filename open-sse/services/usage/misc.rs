@@ -349,10 +349,9 @@ pub async fn get_vercel_ai_gateway_usage(
 }
 
 /// `getQoderUsage(accessToken, proxyOptions, providerId = "qoder")` asal.
-/// ponytail: pemanggil `usage.js` asal (`getQoderUsageFor`) me-resolve kredensial
-/// via `resolveQoderCredentials` (`services/qoderModels.js`, di luar scope file
-/// ini dan masih stub di tree Rust) — resolve itu belum terport; jalur token
-/// langsung di sini persis asal `getQoderUsage`-nya.
+/// Pemanggil `usage.js` asal (`getQoderUsageFor`) me-resolve kredensial via
+/// `resolveQoderCredentials` — sudah terport dan di-wire di `usage.rs`
+/// (`get_qoder_usage_for`); jalur token langsung di sini persis asal.
 pub async fn get_qoder_usage(
     access_token: Option<&str>,
     proxy_options: Option<&ProxyOptions>,

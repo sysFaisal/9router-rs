@@ -921,6 +921,10 @@ async fn main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("__mitm-server") {
         return run_mitm_server_helper().await;
     }
+    if std::env::args().nth(1).as_deref() == Some("__updater") {
+        crate::stub_lib_updater_updater::run_updater().await;
+        return Ok(());
+    }
     // Console Log capture: output tracing diteruskan ke buffer
     // /api/translator/console-logs/stream agar halaman Console Log live,
     // setara tambalan console.* asal. Writer ad-hoc per panggilan agar

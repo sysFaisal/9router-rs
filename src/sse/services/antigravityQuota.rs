@@ -7,8 +7,8 @@
 //! refreshAntigravityQuota -> refresh_antigravity_quota,
 //! handleAntigravityQuotaError -> handle_antigravity_quota_error.
 //!
-//! ponytail: `resolveConnectionProxyConfig` belum terport — proxy options
-//! dibaca dari field legacy `providerSpecificData` apa adanya (pool menyusul).
+//! Proxy: `resolveConnectionProxyConfig` nyata me-resolve pool + legacy field;
+//! pemanggil membaca hasilnya apa adanya persis asal.
 //! Cache `Map` JS menjadi `Mutex<HashMap>`; `get_antigravity_quota_cache`
 //! mengembalikan snapshot clone (bukan reference hidup JS) — pemanggil
 //! pre-filter membaca snapshot per request, perilaku sama untuk pembaca.
