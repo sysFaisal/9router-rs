@@ -902,8 +902,21 @@ async fn shutdown_signal() {
     info!("shutdown signal received, exiting gracefully");
 }
 
+/// Helper MITM port 443: dipanggil parent via `sudo <exe> __mitm-server`
+/// bila proses dashboard bukan root dan bind :443 gagal izin. Hanya
+/// menjalankan transport MITM lalu keluar dengan error apa adanya;
+/// tidak membuka dashboard/API dan tidak menerima secret lewat argv/env.
+async fn run_mitm_server_helper() -> anyhow::Result<()> {
+    crate::stub_mitm_server::run_server()
+        .await
+        .map_err(|e| anyhow::anyhow!(e))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("__mitm-server") {
+        return run_mitm_server_helper().await;
+    }
     // Console Log capture: output tracing diteruskan ke buffer
     // /api/translator/console-logs/stream agar halaman Console Log live,
     // setara tambalan console.* asal. Writer ad-hoc per panggilan agar

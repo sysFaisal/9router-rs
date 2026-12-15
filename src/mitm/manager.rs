@@ -2,9 +2,12 @@
 //!
 //! ponytail: child proses `server.js` (via sudo/node) diganti spawn
 //! in-process `tokio::spawn(server::run_server)`; handle disimpan di
-//! `MitmState.server_handle` dan di-abort saat stop. Bind :443 gagal
-//! atau health timeout → Err eksplisit, TIDAK palsu sukses —
-//! `server_pid` hanya ditulis setelah `/_mitm_health` OK. Password
+//! `MitmState.server_handle` dan di-abort saat stop. Bila bind :443
+//! gagal izin karena proses bukan root, dicoba helper
+//! `sudo <exe> __mitm-server` sekali (password hanya via stdin, tidak
+//! di-log/ditaruh di argv/env) lalu tetap wajib lolos
+//! `/_mitm_health`. Bind lain/health gagal → Err eksplisit, TIDAK
+//! palsu sukses — `server_pid` hanya ditulis setelah health OK. Password
 //! sudo dienkripsi AES-256-GCM di asal (format `iv:tag:data` hex,
 //! kunci = SHA-256(machineId + `ENCRYPT_SALT`) seperti derive asal)
 //! memakai crate `aes-gcm` 0.10 nyata (sudah ada di `Cargo.toml`
@@ -519,6 +522,16 @@ async fn kill_leftover_mitm(sudo_password: Option<&str>, server_path: Option<&st
             }
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         }
+        // ponytail: helper __mitm-server yatim dari spawn yang gagal
+        // health (Child sudah di-forget pada jalur sukses): matikan
+        // berdasarkan pola argv agar port 443 tidak menggantung.
+        // Password hanya via exec_with_password, tidak di-log.
+        if sudo_password.is_some() || dns::is_sudo_available() {
+            let _ = dns::exec_with_password(
+                "pkill -SIGKILL -f __mitm-server 2>/dev/null || true",
+                sudo_password.unwrap_or(""),
+            ).await;
+        }
     }
 }
 
@@ -622,6 +635,67 @@ fn claim_lock() -> Result<(), String> {
 
 fn release_lock() {
     let _ = std::fs::remove_file(lock_file());
+}
+
+fn is_root_process() -> bool {
+    #[cfg(unix)]
+    {
+        unsafe {
+            extern "C" {
+                fn geteuid() -> u32;
+            }
+            geteuid() == 0
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+fn is_permission_bind_error(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("permission denied") || m.contains("os error 13")
+}
+
+/// Spawn helper MITM sebagai child root via sudo (sekali, hanya setelah
+/// bind in-process gagal izin). Password sudo hanya ditulis ke stdin
+/// child — tidak pernah di-log, di-argv, atau di-env. `DATA_DIR`/`HOME`
+/// parent diteruskan eksplisit supaya helper membaca Root CA yang sama;
+/// tidak ada secret lain di env child.
+async fn spawn_mitm_helper(sudo_password: Option<&str>) -> Result<tokio::process::Child, String> {
+    if cfg!(windows) || cfg!(target_os = "macos") || !dns::is_sudo_available() {
+        return Err("sudo helper tidak tersedia di platform ini".to_string());
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = tokio::process::Command::new("sudo");
+    cmd.args(["-S", "-p", "", "--"]);
+    cmd.arg(&exe).arg("__mitm-server");
+    if let Ok(data_dir) = std::env::var("DATA_DIR") {
+        if !data_dir.trim().is_empty() {
+            cmd.env("DATA_DIR", data_dir);
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.trim().is_empty() {
+            cmd.env("HOME", home);
+        }
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
+    cmd.kill_on_drop(true);
+    let mut child = cmd.spawn().map_err(|e| format!("spawn sudo MITM helper gagal: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let password = sudo_password.unwrap_or("");
+        use tokio::io::AsyncWriteExt as _;
+        let _ = stdin.write_all(format!("{password}\n").as_bytes()).await;
+    }
+    Ok(child)
+}
+
+/// Ambil pesan spawn dengan membuang Child agar helper ikut mati
+/// (kill_on_drop): dipakai saat health gagal setelah spawn.
+fn discard_mitm_helper(child: tokio::process::Child) {
+    drop(child);
 }
 
 /// Start MITM server (cert + server, tanpa DNS di fungsi ini — DNS via enableToolDNS).
@@ -780,6 +854,72 @@ async fn start_server_locked(
         }
     }
     if let Some(e) = early_err {
+        // Bind :443 gagal izin karena proses bukan root: coba helper
+        // sudo sekali. Kegagalan lain dikembalikan apa adanya.
+        if is_permission_bind_error(&e) && !is_root_process() {
+            log_msg("🔐 Bind :443 ditolak izin — mencoba helper sudo __mitm-server...");
+            match spawn_mitm_helper(sudo_password).await {
+                Ok(mut child) => {
+                    // Poll child selesai vs health: exit awal = error
+                    // bind/cert helper apa adanya, bukan sukses palsu.
+                    let mut helper_err: Option<String> = None;
+                    for _ in 0..12 {
+                        tokio::select! {
+                            status = child.wait() => {
+                                helper_err = Some(match status {
+                                    Ok(s) => format!(
+                                        "MITM helper __mitm-server keluar dengan status {s}"
+                                    ),
+                                    Err(io) => format!("MITM helper __mitm-server gagal ditunggu: {io}"),
+                                });
+                                break;
+                            }
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+                        }
+                        if poll_mitm_health(200, MITM_PORT).await.is_some() {
+                            break;
+                        }
+                    }
+                    if let Some(helper_e) = helper_err {
+                        discard_mitm_helper(child);
+                        return Err(helper_e);
+                    }
+                    match poll_mitm_health(2000, MITM_PORT).await {
+                        Some((pid, _ok)) => {
+                            with_state(|s| {
+                                s.server_pid = Some(pid);
+                                s.last_start_ms = now_ms();
+                                s.server_handle = None;
+                            });
+                            log_msg(&format!("✅ Server healthy via sudo helper (PID: {pid})"));
+                            save_mitm_settings(hooks, true, sudo_password).await;
+                            if sudo_password.is_some() {
+                                set_cached_password(sudo_password.map(|s| s.to_string()));
+                            }
+                            // Child harus tetap hidup: simpan lewat
+                            // pid_file agar stop_server bisa membunuhnya;
+                            // jangan drop Child di sini.
+                            let _ = std::fs::write(pid_file(), format!("{pid}\n"));
+                            std::mem::forget(child);
+                            release_lock();
+                            return Ok((true, Some(pid)));
+                        }
+                        None => {
+                            discard_mitm_helper(child);
+                            return Err(
+                                "MITM server failed to start: sudo helper spawned but /_mitm_health did not respond within 2000ms. Check port 443 access."
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+                Err(spawn_e) => {
+                    log_msg(&format!(
+                        "sudo helper tidak bisa spawn ({spawn_e}); bind asli: {e}"
+                    ));
+                }
+            }
+        }
         // Bind :443 gagal / cert gagal: pesan `run_server` apa adanya.
         // Handle tidak disimpan, server_pid tidak ditulis.
         if !handle.is_finished() {
@@ -920,6 +1060,15 @@ pub async fn stop_server(hooks: Option<&SettingsHooks>, sudo_password: Option<&s
             tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
             if is_process_alive_pid(pid) {
                 kill_process(pid, true, sudo_password);
+            }
+            // Helper root (sudo __mitm-server) tidak bisa dibunuh
+            // tanpa sudo: SIGKILL langsung via exec_with_password.
+            if is_process_alive_pid(pid) && dns::is_sudo_available() {
+                let _ = dns::exec_with_password(
+                    &format!("kill -9 {pid} 2>/dev/null || true"),
+                    sudo_password.unwrap_or(""),
+                ).await;
+                tokio::time::sleep(std::time::Duration::from_millis(500)).await;
             }
         }
     }

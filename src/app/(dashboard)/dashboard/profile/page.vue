@@ -902,7 +902,7 @@ function onLangClose(code) {
               <div class="flex flex-col gap-2">
                 <div class="flex items-center justify-between">
                   <label class="font-medium text-sm sm:text-base">IdP X.509 Certificate (samlCert)</label>
-                  <Button type="button" variant="outline" size="sm" icon="file_upload" @click="certFileRef?.click()">Upload Certificate</Button>
+                  <Button type="button" variant="outline" size="sm" icon="upload_file" @click="certFileRef?.click()">Upload Certificate</Button>
                   <input ref="certFileRef" type="file" accept=".crt,.pem,.cer,text/plain" class="hidden" @change="handleCertFileUpload" />
                 </div>
                 <textarea

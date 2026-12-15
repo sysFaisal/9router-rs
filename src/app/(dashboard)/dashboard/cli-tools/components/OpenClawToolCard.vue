@@ -222,7 +222,7 @@ return [{
         <span>{{ message.text }}</span>
       </div>
                 <Button variant="primary" size="md" :disabled="applying" @click="handleApply"><span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply</Button>
-                <Button variant="secondary" size="md" :disabled="restoring" @click="handleReset"><span class="material-symbols-outlined text-[14px] mr-1">restore</span>Reset</Button>
+                <Button variant="secondary" size="md" :disabled="restoring" @click="handleReset"><span class="material-symbols-outlined text-[14px] mr-1">settings_backup_restore</span>Reset</Button>
                 
                 <Button variant="ghost" size="md" @click="showManual = true"><span class="material-symbols-outlined text-[14px] mr-1">content_copy</span>Manual Config</Button>
               </div>
