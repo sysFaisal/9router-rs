@@ -379,8 +379,8 @@ function iconBg(provider) {
         <span>No custom providers</span>
       </div>
       <div v-else class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-        <div v-for="info in [...compatibleProviders, ...anthropicCompatibleProviders]" :key="info.id" class="group relative min-w-0">
-          <RouterLink :to="`/dashboard/providers/${info.id}`" class="block">
+        <div v-for="info in [...compatibleProviders, ...anthropicCompatibleProviders]" :key="info.id" class="group relative min-w-0 h-full">
+          <RouterLink :to="`/dashboard/providers/${info.id}`" class="block h-full">
             <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(info.id, 'apikey').allDisabled ? 'opacity-50' : ''}`">
               <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                 <div class="flex min-w-0 items-center gap-3">
@@ -422,8 +422,8 @@ function iconBg(provider) {
         </Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-        <div v-for="[key, info] in oauthEntries" :key="key" class="group relative min-w-0">
-          <RouterLink :to="`/dashboard/providers/${key}`" class="block">
+        <div v-for="[key, info] in oauthEntries" :key="key" class="group relative min-w-0 h-full">
+          <RouterLink :to="`/dashboard/providers/${key}`" class="block h-full">
             <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(key, dualAuthTypes(info, key)).allDisabled ? 'opacity-50' : ''}`">
               <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                 <div class="flex min-w-0 items-center gap-3">
@@ -465,8 +465,8 @@ function iconBg(provider) {
         </Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-        <div v-for="[key, info] in freeEntries" :key="key" class="group relative min-w-0">
-          <RouterLink :to="`/dashboard/providers/${key}`" class="block">
+        <div v-for="[key, info] in freeEntries" :key="key" class="group relative min-w-0 h-full">
+          <RouterLink :to="`/dashboard/providers/${key}`" class="block h-full">
             <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(key, dualAuthTypes(info, key)).allDisabled ? 'opacity-50' : ''}`">
               <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                 <div class="flex min-w-0 items-center gap-3">
@@ -496,8 +496,8 @@ function iconBg(provider) {
             <Toggle size="sm" :checked="!statsFor(key, dualAuthTypes(info, key)).allDisabled" :title="statsFor(key, dualAuthTypes(info, key)).allDisabled ? 'Enable provider' : 'Disable provider'" @change="(next) => handleToggleProvider(key, dualAuthTypes(info, key), next)" />
           </div>
         </div>
-        <div v-for="[key, info] in freeTierEntries" :key="key" class="group relative min-w-0">
-          <RouterLink :to="`/dashboard/providers/${key}`" class="block">
+        <div v-for="[key, info] in freeTierEntries" :key="key" class="group relative min-w-0 h-full">
+          <RouterLink :to="`/dashboard/providers/${key}`" class="block h-full">
             <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(key, dualAuthTypes(info, key)).allDisabled ? 'opacity-50' : ''}`">
               <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                 <div class="flex min-w-0 items-center gap-3">
@@ -538,8 +538,8 @@ function iconBg(provider) {
         </Button>
       </div>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-        <div v-for="[key, info] in visibleApikeyEntries" :key="key" class="group relative min-w-0">
-          <RouterLink :to="`/dashboard/providers/${key}`" class="block">
+        <div v-for="[key, info] in visibleApikeyEntries" :key="key" class="group relative min-w-0 h-full">
+          <RouterLink :to="`/dashboard/providers/${key}`" class="block h-full">
             <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(key, 'apikey').allDisabled ? 'opacity-50' : ''}`">
               <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                 <div class="flex min-w-0 items-center gap-3">
@@ -568,8 +568,8 @@ function iconBg(provider) {
             <Toggle size="sm" :checked="!statsFor(key, 'apikey').allDisabled" :title="statsFor(key, 'apikey').allDisabled ? 'Enable provider' : 'Disable provider'" @change="(next) => handleToggleProvider(key, 'apikey', next)" />
           </div>
         </div>
-        <div v-for="[key, info] in webCookieEntries" :key="key" class="group relative min-w-0">
-          <RouterLink :to="`/dashboard/providers/${key}`" class="block">
+        <div v-for="[key, info] in webCookieEntries" :key="key" class="group relative min-w-0 h-full">
+          <RouterLink :to="`/dashboard/providers/${key}`" class="block h-full">
             <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(key, 'cookie').allDisabled ? 'opacity-50' : ''}`">
               <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                 <div class="flex min-w-0 items-center gap-3">
