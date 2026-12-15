@@ -1,7 +1,7 @@
 //! Handler Axum port dari 9router `src/app/api/auth/saml/acs/route.js`.
-//! POST /api/auth/saml/acs — TODO: validasi respons SAML belum terporting
-//! (`crate::auth::saml::validate_saml_response` mengembalikan error);
-//! handler meneruskannya ke redirect error + recordFail seperti path catch JS.
+//! POST /api/auth/saml/acs — validasi XMLDSig nyata
+//! (`crate::auth::saml::validate_saml_response`), sukses pasang cookie
+//! sesi dashboard dengan klaim saml persis asal.
 //!
 //! Coordinator wiring: daftarkan `post(...)` di `src/proxy.rs`. Body form
 //! `SAMLResponse` dibaca dari `Form` extractor Axum.
@@ -104,13 +104,48 @@ pub async fn post<S: SettingsStore>(
     match saml::validate_saml_response(&headers, "", &saml_response, &stored_request_id, &settings)
         .await
     {
-        Ok(_profile) => {
-            // TODO (follow-up): pasang cookie sesi dengan klaim saml dari
-            // profile tervalidasi (pickSamlEmail/pickSamlDisplayName sudah
-            // terporting di crate::auth::saml). Sampai validasi terisi,
-            // cabang ini tidak terjangkau karena validate selalu Err.
+        Ok(profile) => {
+            // Asal: pickSamlEmail/pickSamlDisplayName ->
+            // setDashboardAuthCookie({saml:true, samlEmail, samlName}).
+            let saml_email = saml::pick_saml_email(&profile, &settings);
+            let saml_name = saml::pick_saml_display_name(&profile, &settings);
             loginLimiter::record_success(&ip);
-            redirect_with_clear(&origin, "/dashboard").into_response()
+            let mut claims = serde_json::Map::new();
+            claims.insert("saml".to_string(), serde_json::Value::Bool(true));
+            claims.insert(
+                "samlEmail".to_string(),
+                if saml_email.is_empty() {
+                    serde_json::Value::Null
+                } else {
+                    serde_json::Value::String(saml_email)
+                },
+            );
+            claims.insert(
+                "samlName".to_string(),
+                serde_json::Value::String(if saml_name.is_empty() {
+                    "SAML user".to_string()
+                } else {
+                    saml_name
+                }),
+            );
+            let token = crate::auth::dashboardSession::create_dashboard_auth_token(&claims);
+            let cookie =
+                crate::auth::dashboardSession::auth_cookie_header_value(&token, &headers);
+            let mut hdrs = HeaderMap::new();
+            let clear =
+                crate::auth::dashboardSession::clear_cookie_header_value("saml_state");
+            if let Ok(hv) = axum::http::HeaderValue::from_str(&clear) {
+                hdrs.append(axum::http::header::SET_COOKIE, hv);
+            }
+            if let Ok(hv) = axum::http::HeaderValue::from_str(&cookie) {
+                hdrs.append(axum::http::header::SET_COOKIE, hv);
+            }
+            (
+                StatusCode::FOUND,
+                hdrs,
+                Redirect::to(&format!("{origin}/dashboard")),
+            )
+                .into_response()
         }
         Err(e) => {
             loginLimiter::record_fail(&ip);
