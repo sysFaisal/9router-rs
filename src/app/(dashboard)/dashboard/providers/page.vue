@@ -138,17 +138,10 @@ const { value: statusFilter } = storeToRefs(headerFilterStore);
 const headerSearchStore = useHeaderSearchStore();
 const { query: searchQuery } = storeToRefs(headerSearchStore);
 
-// ponytail: static preview; ganti dengan respons API asal saat endpoint area ini terport.
-const connections = ref([
-  { id: "conn-claude-1", provider: "claude", authType: "oauth", testStatus: "active", isActive: true },
-  { id: "conn-codex-1", provider: "codex", authType: "oauth", testStatus: "active", isActive: true },
-  { id: "conn-openai-1", provider: "openai", authType: "apikey", testStatus: "active", isActive: true },
-  { id: "conn-gemini-1", provider: "gemini", authType: "apikey", testStatus: "error", isActive: true, lastError: "401 Unauthorized", lastErrorAt: Date.now() - 1000 * 60 * 60 * 3 },
-]);
-const providerNodes = ref([
-  { id: "openai-compatible-prod", name: "OpenAI Compatible (Prod)", type: "openai-compatible", apiType: "chat", prefix: "oc-prod" },
-  { id: "anthropic-compatible-prod", name: "Anthropic Compatible (Prod)", type: "anthropic-compatible", prefix: "ac-prod" },
-]);
+const connections = ref([]);
+const providerNodes = ref([]);
+const providersError = ref("");
+const providersLoading = ref(false);
 
 const showAllApikey = ref(false);
 const showAddCompatibleModal = ref(false);
@@ -178,29 +171,37 @@ function connFromApiList(v) {
     isActive: v.isActive === undefined || v.isActive === null ? true : v.isActive,
   };
 }
+function responseError(data, status) {
+  return data?.error ? String(data.error) : `HTTP ${status}`;
+}
 async function fetchConnectionsList() {
+  providersLoading.value = true;
+  providersError.value = "";
   try {
     const res = await fetch("/api/connections", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (Array.isArray(data)) connections.value = data.map(connFromApiList).filter(Boolean);
-  } catch {
-    // ponytail: gagal fetch pertahankan preview lokal (pola Leptos).
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(responseError(data, res.status));
+    if (!Array.isArray(data)) throw new Error("Invalid connections response");
+    connections.value = data.map(connFromApiList).filter(Boolean);
+  } catch (error) {
+    providersError.value = error?.message || "Failed to load providers";
+  } finally {
+    providersLoading.value = false;
   }
 }
 async function fetchProviderNodes() {
   try {
     const res = await fetch("/api/provider-nodes", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(responseError(data, res.status));
     const items = data && Array.isArray(data.nodes) ? data.nodes : null;
-    if (!items) return;
-    const nodes = items
+    if (!items) throw new Error("Invalid provider nodes response");
+    providerNodes.value = items
       .filter((n) => n && (n.type === "openai-compatible" || n.type === "anthropic-compatible") && String(n.id || "").trim())
       .map((n) => ({ id: String(n.id), name: String(n.name || n.id), type: n.type, apiType: n.apiType, prefix: n.prefix }));
-    if (nodes.length) providerNodes.value = nodes;
-  } catch {
-    // ponytail: gagal fetch pertahankan preview lokal.
+  } catch (error) {
+    providerNodes.value = [];
+    providersError.value = error?.message || "Failed to load providers";
   }
 }
 onMounted(() => {
@@ -427,7 +428,11 @@ function iconBg(provider) {
 
 <template>
   <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-    <div v-if="!hasAnyResult" class="text-center py-8 border border-dashed border-border rounded-xl">
+    <div v-if="providersLoading" class="text-center py-8 text-text-muted text-sm">Loading providers...</div>
+    <div v-else-if="providersError" role="alert" class="py-8 border border-dashed border-red-300 dark:border-red-800 rounded-xl text-center text-sm text-red-700 dark:text-red-400">
+      {{ providersError }}
+    </div>
+    <div v-else-if="!hasAnyResult" class="text-center py-8 border border-dashed border-border rounded-xl">
       <span class="material-symbols-outlined text-[32px] text-text-muted mb-2">search_off</span>
       <p class="text-text-muted text-sm">No providers match your search or filters</p>
     </div>
