@@ -144,7 +144,28 @@ const routes = [
   },
 ];
 
-export default createRouter({
+const router = createRouter({
   history: createWebHistory(),
   routes,
 });
+
+// ponytail: guard login 1:1 perilaku asal (307 ke /login): route dashboard
+// wajib terautentikasi bila requireLogin=true. Status dibaca dari
+// GET /api/auth/status (cookie same-origin); gagal jaringan dibiarkan
+// lanjut agar halaman menampilkan error server apa adanya.
+router.beforeEach(async (to) => {
+  if (!to.path.startsWith('/dashboard')) return true;
+  try {
+    const res = await fetch('/api/auth/status');
+    if (!res.ok) return true;
+    const data = await res.json();
+    if (data.requireLogin === true && data.authenticated !== true) {
+      return { path: '/login' };
+    }
+  } catch {
+    return true;
+  }
+  return true;
+});
+
+export default router;
