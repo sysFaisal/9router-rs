@@ -12,13 +12,69 @@
 //! Fungsi lain di file asal (refreshXaiToken, refreshClaudeOAuthToken, dst.)
 //! BELUM terport — milik worker Fase 5 token-refresh. Jangan pakai file ini
 //! sebagai asal kebenaran untuk provider lain.
+//!
+//! ponytail: file ini TIDAK punya `refreshTokenByProvider` — dispatcher nyata
+//! ada di `crate::sse_services::token_refresh` (open-sse/index.rs). File ini
+//! hanya menyediakan jalur vertex/google slice ini PLUS helper
+//! [`proxy_from_psd`]/[`proxy_options_from_credentials`] (cermin helper src:
+//! intended-check + alias `connectionProxyPoolId` -> `proxy_pool_id`) supaya
+//! pemanggil engine-side bisa menurunkan `ProxyOptions` dari psd credentials
+//! dengan semantik pool-only/strict yang sama. `refresh_vertex_token` dan
+//! `refresh_google_token` kini menerima `proxy_options: Option<&ProxyOptions>`
+//! eksplisit: `Some` -> `proxy_aware_fetch` (strict gagal tertutup, tidak
+//! downgrade ke direct), `None` -> reqwest direct seperti sebelumnya.
 
 #![allow(dead_code)]
 
 use serde_json::Value as JsonValue;
 
+use crate::open_sse_executors::base::Headers;
+use crate::open_sse_utils_proxy_fetch::{proxy_aware_fetch, ProxyAwareFetchOptions, ProxyOptions};
+
 /// `OAUTH_ENDPOINTS.google.token` (config/appConstants.js, nilai statis asal).
 pub const GOOGLE_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
+
+fn psd_str<'a>(psd: &'a JsonValue, key: &str) -> Option<&'a str> {
+    psd.get(key).and_then(JsonValue::as_str).filter(|s| !s.trim().is_empty())
+}
+
+/// `ProxyOptions` dari psd mentah/resolve (cermin `proxy_json_from_psd`/
+/// `proxy_options_from_credentials` di src wrapper): intended-check dua nama
+/// key (pool/enabled/url) + `vercelRelayUrl`, lalu `ProxyOptions::from_json`
+/// dengan alias `connectionProxyPoolId` -> `proxy_pool_id` (karena
+/// `from_json` hanya membaca `proxyPoolId`). None bila proxy tidak
+/// dimaksudkan (jalur direct dipertahankan pemanggil). Pool-only + strict
+/// tetap `Some` di sini — kegagalan resolve ditangani fail-closed oleh
+/// `proxy_aware_fetch`, bukan didowngrade di sini.
+pub fn proxy_from_psd(psd: Option<&JsonValue>) -> Option<ProxyOptions> {
+    let psd = psd.filter(|v| v.is_object())?;
+    let intended = psd_str(psd, "proxyPoolId").is_some()
+        || psd_str(psd, "connectionProxyPoolId").is_some()
+        || psd.get("enabled").and_then(JsonValue::as_bool) == Some(true)
+        || psd.get("connectionProxyEnabled").and_then(JsonValue::as_bool) == Some(true)
+        || psd_str(psd, "url").is_some()
+        || psd_str(psd, "connectionProxyUrl").is_some()
+        || psd_str(psd, "vercelRelayUrl").is_some();
+    if !intended {
+        return None;
+    }
+    let mut opts = ProxyOptions::from_json(Some(psd));
+    if opts.proxy_pool_id.is_none() {
+        opts.proxy_pool_id = psd_str(psd, "connectionProxyPoolId").map(str::to_string);
+    }
+    Some(opts)
+}
+
+/// `ProxyOptions` dari credentials: psd atas bila object, else
+/// `_connection.providerSpecificData` (bentuk auth-selection mentah).
+pub fn proxy_options_from_credentials(credentials: Option<&JsonValue>) -> Option<ProxyOptions> {
+    let psd = credentials.and_then(|c| {
+        c.get("providerSpecificData")
+            .filter(|v| v.is_object())
+            .or_else(|| c.get("_connection").and_then(|x| x.get("providerSpecificData")).filter(|v| v.is_object()))
+    });
+    proxy_from_psd(psd)
+}
 
 /// `parseVertexSaJson(apiKey)` asal — port 1:1 (murni, tanpa jaringan/JOSE):
 /// JSON valid bertipe `service_account` dengan `client_email`, `private_key`,
@@ -65,7 +121,7 @@ fn now_ms_rt() -> u64 {
 /// -> None (asal `return null` setelah log error tanpa key material;
 /// body error token endpoint tidak di-log di sini demi keamanan —
 /// deviasi sadar dari asal yang me-log body, dicatat di laporan).
-pub async fn refresh_vertex_token(sa_json: &JsonValue) -> Option<(String, u64)> {
+pub async fn refresh_vertex_token(sa_json: &JsonValue, proxy_options: Option<&ProxyOptions>) -> Option<(String, u64)> {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     let client_email = sa_json.get("client_email").and_then(JsonValue::as_str)?;
     let private_key_pem = sa_json.get("private_key").and_then(JsonValue::as_str)?;
@@ -121,13 +177,29 @@ pub async fn refresh_vertex_token(sa_json: &JsonValue) -> Option<(String, u64)> 
         form_encode_rt("urn:ietf:params:oauth:grant-type:jwt-bearer"),
         form_encode_rt(&jwt),
     );
-    let response = match reqwest::Client::new()
-        .post(GOOGLE_TOKEN_URL)
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .body(body)
-        .send()
-        .await
-    {
+    let response = match proxy_options {
+        Some(po) => {
+            let mut headers = Headers::new();
+            headers.set("Content-Type", "application/x-www-form-urlencoded");
+            let opts = ProxyAwareFetchOptions {
+                method: Some("POST".to_string()),
+                headers,
+                body: Some(body.into_bytes()),
+                ..Default::default()
+            };
+            proxy_aware_fetch(GOOGLE_TOKEN_URL, &opts, Some(po)).await
+        }
+        None => {
+            reqwest::Client::new()
+                .post(GOOGLE_TOKEN_URL)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .body(body)
+                .send()
+                .await
+                .map_err(|e| e.to_string())
+        }
+    };
+    let response = match response {
         Ok(r) => r,
         Err(e) => {
             tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
@@ -172,6 +244,7 @@ pub async fn refresh_google_token(
     refresh_token: &str,
     client_id: &str,
     client_secret: &str,
+    proxy_options: Option<&ProxyOptions>,
 ) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
@@ -196,14 +269,31 @@ pub async fn refresh_google_token(
         form_encode(client_id),
         form_encode(client_secret),
     );
-    let response = reqwest::Client::new()
-        .post(GOOGLE_TOKEN_URL)
-        .header("Content-Type", "application/x-www-form-urlencoded")
-        .header("Accept", "application/json")
-        .body(body)
-        .send()
-        .await
-        .ok()?;
+    let response = match proxy_options {
+        Some(po) => {
+            let mut headers = Headers::new();
+            headers.set("Content-Type", "application/x-www-form-urlencoded");
+            headers.set("Accept", "application/json");
+            let opts = ProxyAwareFetchOptions {
+                method: Some("POST".to_string()),
+                headers,
+                body: Some(body.into_bytes()),
+                ..Default::default()
+            };
+            match proxy_aware_fetch(GOOGLE_TOKEN_URL, &opts, Some(po)).await {
+                Ok(r) => r,
+                Err(_) => return None,
+            }
+        }
+        None => reqwest::Client::new()
+            .post(GOOGLE_TOKEN_URL)
+            .header("Content-Type", "application/x-www-form-urlencoded")
+            .header("Accept", "application/json")
+            .body(body)
+            .send()
+            .await
+            .ok()?,
+    };
     if !response.status().is_success() {
         // Jangan log body error (bisa memuat detail token endpoint; asal hanya log status).
         tracing::warn!(target: "TOKEN_REFRESH", "Google token refresh failed with status {}", response.status());

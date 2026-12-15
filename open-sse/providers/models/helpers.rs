@@ -159,7 +159,7 @@ const OPENCODE_FAMILIES: &[OpencodeFamilyFormats] = &[
         supported_formats: &[OPENAI_FORMAT, CLAUDE_FORMAT, OPENAI_RESPONSES_FORMAT],
         target_format: None,
     },
-    // { match: /^(minimax|qwen)/i, ... }
+    // { match: /^(minimax|qwen)/, ... } (case-sensitive persis asal)
     OpencodeFamilyFormats {
         supported_formats: &[OPENAI_FORMAT, CLAUDE_FORMAT],
         target_format: None,
@@ -184,10 +184,7 @@ fn family_matches(index: usize, base: &str) -> bool {
         1 => {
             base.starts_with("deepseek-v4-pro") || base.starts_with("deepseek-v4-flash")
         }
-        2 => {
-            let lower = base.to_lowercase();
-            lower.starts_with("minimax") || lower.starts_with("qwen")
-        }
+        2 => base.starts_with("minimax") || base.starts_with("qwen"),
         3 => base.len() >= 7 && base[..7].eq_ignore_ascii_case("claude-"),
         _ => false,
     }

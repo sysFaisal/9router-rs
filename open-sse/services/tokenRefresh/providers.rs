@@ -43,7 +43,16 @@
 //!   bila pemanggil memberi `proxy_options`, selain itu reqwest langsung
 //!   dengan `http1_only()` (Cargo.lock repo ini tidak berisi crate `h2`
 //!   sebagai dependensi langsung reqwest default-features=false tanpa
-//!   fitur http2; tanpa `http1_only` builder gagal build). Impor dinamis
+//!   fitur http2; tanpa `http1_only` builder gagal build). Semua fn
+//!   refresh jaringan kini menerima `proxy_options: Option<&ProxyOptions>`
+//!   eksplisit (pola `refresh_access_token`): `Some` -> `post_fetch`/
+//!   `post_fetch_json`/`proxy_aware_fetch` (semantik strictProxy utuh:
+//!   pool-only + strict gagal tertutup di `proxy_aware_fetch`, tidak
+//!   didowngrade ke direct), `None` -> direct seperti sebelumnya.
+//!   Pengecualian: `refresh_windsurf_token` tanpa jaringan (selalu null);
+//!   `refresh_xai_token` bila `Some` melewati `XaiService` (tidak punya
+//!   param proxy; discovery+POST form direplikasi di sini via proxy),
+//!   bila `None` tetap lewat `XaiService`. Impor dinamis
 //!   `src/lib/oauth/services/xai.js` -> `crate::oauth::services::xai::XaiService`
 //!   (sudah terport, path crate-root sesuai deklarasi `src/main.rs`).
 //! - `buildKimiHeaders` -> `crate::open_sse_executors::default_executor::build_kimi_headers`
@@ -225,16 +234,26 @@ where
 // --- xAI ---
 
 /// `refreshXaiToken(refreshToken, log)` asal.
-pub async fn refresh_xai_token(refresh_token: &str) -> Option<JsonValue> {
+/// ponytail: `XaiService::refresh_access_token` tidak menerima proxyOptions
+/// (file di luar cakupan), jadi jalur `Some(po)` mereplikasi discovery GET +
+/// POST form-nya di sini via `proxy_aware_fetch`/`post_fetch` persis header/
+/// body yang sama (`post_form`: Content-Type form-urlencoded + Accept json);
+/// jalur `None` tetap lewat `XaiService` apa adanya.
+pub async fn refresh_xai_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
     }
     let token_owned = refresh_token.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null("xai", refresh_token, || async move {
-        match crate::oauth::services::xai::XaiService::new()
-            .refresh_access_token(&token_owned)
-            .await
-        {
+        let tokens_result: Result<JsonValue, String> = match proxy_owned.as_ref() {
+            None => crate::oauth::services::xai::XaiService::new()
+                .refresh_access_token(&token_owned)
+                .await
+                .map_err(|e| e.to_string()),
+            Some(po) => refresh_xai_token_proxied(&token_owned, po).await,
+        };
+        match tokens_result {
             Ok(tokens) => Ok(Some(json!({
                 "accessToken": tokens.get("access_token").cloned().unwrap_or(JsonValue::Null),
                 "refreshToken": tokens.get("refresh_token").cloned().filter(|v| !v.is_null()).unwrap_or_else(|| JsonValue::String(token_owned.clone())),
@@ -243,8 +262,7 @@ pub async fn refresh_xai_token(refresh_token: &str) -> Option<JsonValue> {
             }))),
             Err(e) => {
                 tracing::warn!(target: "TOKEN_REFRESH", "xai refresh failed: {e}");
-                let msg = e.to_string();
-                if msg.contains("invalid_grant") || msg.contains("invalid_request") {
+                if e.contains("invalid_grant") || e.contains("invalid_request") {
                     Ok(Some(json!({ "error": "invalid_grant" })))
                 } else {
                     Ok(None)
@@ -253,6 +271,45 @@ pub async fn refresh_xai_token(refresh_token: &str) -> Option<JsonValue> {
         }
     })
     .await
+}
+
+/// Jalur proxy `refresh_xai_token`: discovery (GET, Accept json) divalidasi
+/// host x.ai seperti `XaiService::discover_endpoints`, fallback statis
+/// `xai_config().tokenUrl`; discovery gagal tidak pernah direct — POST tetap
+/// lewat proxy yang sama (strictProxy gagal tertutup di `proxy_aware_fetch`).
+async fn refresh_xai_token_proxied(refresh_token: &str, po: &ProxyOptions) -> Result<JsonValue, String> {
+    let cfg = crate::oauth::constants::xai::xai_config();
+    let mut token_url = cfg.tokenUrl.clone();
+    let mut headers = Headers::new();
+    headers.set("Accept", "application/json");
+    let disc_opts = ProxyAwareFetchOptions {
+        method: Some("GET".to_string()),
+        headers: headers.clone(),
+        body: None,
+        ..Default::default()
+    };
+    if let Ok(resp) = proxy_aware_fetch(&cfg.discoveryUrl, &disc_opts, Some(po)).await {
+        if resp.status().is_success() {
+            if let Ok(data) = resp.json::<JsonValue>().await {
+                if let Some(tok) = data.get("token_endpoint").and_then(JsonValue::as_str) {
+                    if let Ok(validated) = crate::oauth::services::xai::validate_oauth_endpoint(tok, "token_endpoint") {
+                        token_url = validated;
+                    }
+                }
+            }
+        }
+    }
+    headers.set("Content-Type", "application/x-www-form-urlencoded");
+    let body = form_encode_pairs(&[
+        ("grant_type".into(), "refresh_token".into()),
+        ("client_id".into(), cfg.clientId.clone()),
+        ("refresh_token".into(), refresh_token.to_string()),
+    ]);
+    let resp = post_fetch(&token_url, &headers, Some(body.into_bytes()), None, Some(po)).await?;
+    if !resp.status().is_success() {
+        return Err(resp.text().await.unwrap_or_default());
+    }
+    resp.json().await.map_err(|e| e.to_string())
 }
 
 // --- generic refreshAccessToken + REFRESH_PROFILES ---
@@ -457,7 +514,7 @@ pub async fn refresh_kimi_token(
 }
 
 /// `refreshClineToken(refreshToken, log)` asal.
-pub async fn refresh_cline_token(refresh_token: &str) -> Option<JsonValue> {
+pub async fn refresh_cline_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
     }
@@ -465,6 +522,7 @@ pub async fn refresh_cline_token(refresh_token: &str) -> Option<JsonValue> {
         .or_else(|| provider_refresh_url("cline"))
         .unwrap_or_default();
     let token_owned = refresh_token.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null("cline", refresh_token, || async move {
         let mut headers = Headers::new();
         headers.set("Content-Type", "application/json");
@@ -475,7 +533,7 @@ pub async fn refresh_cline_token(refresh_token: &str) -> Option<JsonValue> {
             "clientType": "extension",
         }))
         .unwrap_or_default();
-        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, proxy_owned.as_ref()).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing Cline token: {error}");
@@ -520,8 +578,8 @@ pub async fn refresh_cline_token(refresh_token: &str) -> Option<JsonValue> {
 }
 
 /// `refreshClaudeOAuthToken(refreshToken, log)` asal.
-pub async fn refresh_claude_oauth_token(refresh_token: &str) -> Option<JsonValue> {
-    refresh_access_token("claude", refresh_token, None, None).await
+pub async fn refresh_claude_oauth_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
+    refresh_access_token("claude", refresh_token, None, proxy_options).await
 }
 
 /// `refreshGoogleToken(refreshToken, clientId, clientSecret, log)` asal.
@@ -529,6 +587,7 @@ pub async fn refresh_google_token(
     refresh_token: &str,
     client_id: &str,
     client_secret: &str,
+    proxy_options: Option<&ProxyOptions>,
 ) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
@@ -537,6 +596,7 @@ pub async fn refresh_google_token(
     let token_owned = refresh_token.to_string();
     let cid = client_id.to_string();
     let secret = client_secret.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null(&dedup_key, refresh_token, || async move {
         let url = oauth_endpoint_token("google").unwrap_or_default();
         let mut headers = Headers::new();
@@ -548,7 +608,7 @@ pub async fn refresh_google_token(
             ("client_id".into(), cid.clone()),
             ("client_secret".into(), secret.clone()),
         ]);
-        let (status, tokens) = match post_fetch_json(&url, &headers, Some(body.into_bytes()), None, None).await {
+        let (status, tokens) = match post_fetch_json(&url, &headers, Some(body.into_bytes()), None, proxy_owned.as_ref()).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Network error refreshing Google token: {error}");
@@ -631,11 +691,12 @@ pub fn classify_oauth_refresh_error(error_text: &str, status: u16) -> JsonValue 
 }
 
 /// `refreshCodexToken(refreshToken, log)` asal.
-pub async fn refresh_codex_token(refresh_token: &str) -> Option<JsonValue> {
+pub async fn refresh_codex_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
     }
     let token_owned = refresh_token.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null("codex", refresh_token, || async move {
         let url = oauth_endpoint_token("openai").unwrap_or_default();
         let client_id = provider_client_id("codex").unwrap_or_default();
@@ -648,7 +709,7 @@ pub async fn refresh_codex_token(refresh_token: &str) -> Option<JsonValue> {
             "refresh_token": token_owned,
         }))
         .unwrap_or_default();
-        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, proxy_owned.as_ref()).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Network error refreshing Codex token: {error}");
@@ -935,13 +996,13 @@ pub async fn refresh_kiro_token(
 }
 
 /// `refreshIflowToken(refreshToken, log)` asal.
-pub async fn refresh_iflow_token(refresh_token: &str) -> Option<JsonValue> {
-    refresh_access_token("iflow", refresh_token, None, None).await
+pub async fn refresh_iflow_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
+    refresh_access_token("iflow", refresh_token, None, proxy_options).await
 }
 
 /// `refreshGitHubToken(refreshToken, log)` asal.
-pub async fn refresh_github_token(refresh_token: &str) -> Option<JsonValue> {
-    refresh_access_token("github", refresh_token, None, None).await
+pub async fn refresh_github_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
+    refresh_access_token("github", refresh_token, None, proxy_options).await
 }
 
 /// `refreshCopilotToken(githubAccessToken, log)` asal.
@@ -1043,6 +1104,7 @@ async fn refresh_codebuddy_common(
     domain: &str,
     fail_label: &str,
     refresh_token: &str,
+    proxy_options: Option<&ProxyOptions>,
 ) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
@@ -1051,6 +1113,7 @@ async fn refresh_codebuddy_common(
     let provider_owned = provider.to_string();
     let domain_owned = domain.to_string();
     let fail_owned = fail_label.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null(provider, refresh_token, || async move {
         let oauth = crate::registry::by_id(&provider_owned);
         let url = oauth
@@ -1072,7 +1135,7 @@ async fn refresh_codebuddy_common(
         headers.set("X-Refresh-Token", &token_owned);
         headers.set("X-Auth-Refresh-Source", "plugin");
         headers.set("X-Product", "SaaS");
-        let response = match post_fetch(&url, &headers, Some(b"{}".to_vec()), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(b"{}".to_vec()), None, proxy_owned.as_ref()).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing {fail_owned} token: {error}");
@@ -1112,17 +1175,17 @@ async fn refresh_codebuddy_common(
 }
 
 /// `refreshCodebuddyToken(refreshToken, log)` asal.
-pub async fn refresh_codebuddy_token(refresh_token: &str) -> Option<JsonValue> {
-    refresh_codebuddy_common("codebuddy-cn", "copilot.tencent.com", "CodeBuddy", refresh_token).await
+pub async fn refresh_codebuddy_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
+    refresh_codebuddy_common("codebuddy-cn", "copilot.tencent.com", "CodeBuddy", refresh_token, proxy_options).await
 }
 
 /// `refreshCodebuddyIntlToken(refreshToken, log)` asal.
-pub async fn refresh_codebuddy_intl_token(refresh_token: &str) -> Option<JsonValue> {
-    refresh_codebuddy_common("codebuddy-intl", "www.codebuddy.ai", "CodeBuddy intl", refresh_token).await
+pub async fn refresh_codebuddy_intl_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
+    refresh_codebuddy_common("codebuddy-intl", "www.codebuddy.ai", "CodeBuddy intl", refresh_token, proxy_options).await
 }
 
 /// `refreshTraeToken(refreshToken, credentials, log)` asal.
-pub async fn refresh_trae_token(refresh_token: &str) -> Option<JsonValue> {
+pub async fn refresh_trae_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
     }
@@ -1133,6 +1196,7 @@ pub async fn refresh_trae_token(refresh_token: &str) -> Option<JsonValue> {
         return None;
     };
     let token_owned = refresh_token.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null("trae", refresh_token, || async move {
         let mut headers = Headers::new();
         headers.set("Content-Type", "application/json");
@@ -1145,7 +1209,7 @@ pub async fn refresh_trae_token(refresh_token: &str) -> Option<JsonValue> {
             "UserID": "",
         }))
         .unwrap_or_default();
-        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, None).await {
+        let response = match post_fetch(&url, &headers, Some(body.into_bytes()), None, proxy_owned.as_ref()).await {
             Ok(r) => r,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing Trae token: {error}");
@@ -1219,8 +1283,9 @@ pub fn refresh_zed_token() -> Option<JsonValue> {
     None
 }
 
-/// `refreshWindsurfToken(credentials, log)` asal: selalu null.
-pub async fn refresh_windsurf_token() -> Option<JsonValue> {
+/// `refreshWindsurfToken(credentials, log)` asal: selalu null (tanpa jaringan,
+/// jadi `proxy_options` diterima untuk keseragaman signature tapi tidak dipakai).
+pub async fn refresh_windsurf_token(_proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     tracing::info!(target: "TOKEN_REFRESH", "windsurf: apiKey is long-lived (no refresh_token flow) — skipping");
     None
 }
@@ -1235,13 +1300,14 @@ fn minimax_code_token_url(provider: &str) -> Option<&'static str> {
 }
 
 /// `refreshMiniMaxCodeToken(provider, refreshToken, log)` asal.
-pub async fn refresh_minimax_code_token(provider: &str, refresh_token: &str) -> Option<JsonValue> {
+pub async fn refresh_minimax_code_token(provider: &str, refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     let token_url = minimax_code_token_url(provider)?;
     if refresh_token.is_empty() {
         return None;
     }
     let token_owned = refresh_token.to_string();
     let provider_owned = provider.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null(provider, refresh_token, || async move {
         let mut headers = Headers::new();
         headers.set("Content-Type", "application/x-www-form-urlencoded");
@@ -1253,7 +1319,7 @@ pub async fn refresh_minimax_code_token(provider: &str, refresh_token: &str) -> 
             ("scope".into(), "agent.default".into()),
             ("audience".into(), "agent-backend".into()),
         ]);
-        let (status, data) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
+        let (status, data) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), proxy_owned.as_ref()).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing MiniMax token ({provider_owned}): {error}");
@@ -1288,7 +1354,7 @@ pub async fn refresh_minimax_code_token(provider: &str, refresh_token: &str) -> 
 }
 
 /// `refreshOpencodeToken(refreshToken, log)` asal.
-pub async fn refresh_opencode_token(refresh_token: &str) -> Option<JsonValue> {
+pub async fn refresh_opencode_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     let token_url = reg_str("opencode-go", "oauth", "tokenUrl");
     let Some(token_url) = token_url else {
         return None;
@@ -1297,6 +1363,7 @@ pub async fn refresh_opencode_token(refresh_token: &str) -> Option<JsonValue> {
         return None;
     }
     let token_owned = refresh_token.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null("opencode-console", refresh_token, || async move {
         let mut headers = Headers::new();
         headers.set("Content-Type", "application/json");
@@ -1311,7 +1378,7 @@ pub async fn refresh_opencode_token(refresh_token: &str) -> Option<JsonValue> {
             "client_id": reg_str("opencode-go", "oauth", "clientId"),
         }))
         .unwrap_or_default();
-        let (status, data) = match post_fetch_json(&token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
+        let (status, data) = match post_fetch_json(&token_url, &headers, Some(body.into_bytes()), Some(30_000), proxy_owned.as_ref()).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing OpenCode Console token: {error}");
@@ -1350,11 +1417,12 @@ pub async fn refresh_opencode_token(refresh_token: &str) -> Option<JsonValue> {
 }
 
 /// `refreshNousToken(refreshToken, log)` asal.
-pub async fn refresh_nous_token(refresh_token: &str) -> Option<JsonValue> {
+pub async fn refresh_nous_token(refresh_token: &str, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     if refresh_token.is_empty() {
         return None;
     }
     let token_owned = refresh_token.to_string();
+    let proxy_owned = proxy_options.cloned();
     dedup_or_null("nous", refresh_token, || async move {
         let mut headers = Headers::new();
         headers.set("Content-Type", "application/x-www-form-urlencoded");
@@ -1366,7 +1434,7 @@ pub async fn refresh_nous_token(refresh_token: &str) -> Option<JsonValue> {
             ("client_id".into(), "hermes-cli".into()),
         ]);
         let token_url = "https://portal.nousresearch.com/api/oauth/token";
-        let (status, token_data) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
+        let (status, token_data) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), proxy_owned.as_ref()).await {
             Ok(v) => v,
             Err(error) => {
                 tracing::error!(target: "TOKEN_REFRESH", "Error refreshing Nous token: {error}");
@@ -1397,7 +1465,7 @@ pub async fn refresh_nous_token(refresh_token: &str) -> Option<JsonValue> {
             let agent_body = serde_json::to_string(&json!({ "min_ttl_seconds": 7200 }))
                 .unwrap_or_default();
             let agent_url = "https://portal.nousresearch.com/api/oauth/agent-key";
-            match post_fetch_json(agent_url, &h2, Some(agent_body.into_bytes()), Some(15_000), None).await {
+            match post_fetch_json(agent_url, &h2, Some(agent_body.into_bytes()), Some(15_000), proxy_owned.as_ref()).await {
                 Ok((s2, key_data)) if (200..300).contains(&s2) => {
                     agent_key = key_data.get("api_key").and_then(JsonValue::as_str).map(str::to_string);
                     agent_key_id = key_data.get("key_id").and_then(JsonValue::as_str).map(str::to_string);
@@ -1455,7 +1523,7 @@ fn chatgpt_earliest_refresh_ms(value: Option<&JsonValue>) -> i64 {
 }
 
 /// `refreshChatgptToken(credentials, log)` asal.
-pub async fn refresh_chatgpt_token(credentials: Option<&JsonValue>) -> Option<JsonValue> {
+pub async fn refresh_chatgpt_token(credentials: Option<&JsonValue>, proxy_options: Option<&ProxyOptions>) -> Option<JsonValue> {
     let client_id = credentials
         .and_then(|c| c.get("providerSpecificData"))
         .and_then(|d| d.get("clientId"))
@@ -1522,7 +1590,7 @@ pub async fn refresh_chatgpt_token(credentials: Option<&JsonValue>) -> Option<Js
         ("refresh_token".into(), refresh_token.clone()),
         ("resource".into(), resource.to_string()),
     ]);
-    let (status, tokens) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), None).await {
+    let (status, tokens) = match post_fetch_json(token_url, &headers, Some(body.into_bytes()), Some(30_000), proxy_options).await {
         Ok(v) => v,
         Err(error) => {
             tracing::warn!(target: "TOKEN_REFRESH", "ChatGPT refresh failed: {error}");
@@ -1682,17 +1750,17 @@ mod tests {
 
     #[tokio::test]
     async fn empty_tokens_return_none_without_network() {
-        assert!(refresh_cline_token("").await.is_none());
-        assert!(refresh_google_token("", "cid", "sec").await.is_none());
-        assert!(refresh_codex_token("").await.is_none());
+        assert!(refresh_cline_token("", None).await.is_none());
+        assert!(refresh_google_token("", "cid", "sec", None).await.is_none());
+        assert!(refresh_codex_token("", None).await.is_none());
         assert!(refresh_copilot_token("", None).await.is_none());
-        assert!(refresh_nous_token("").await.is_none());
+        assert!(refresh_nous_token("", None).await.is_none());
     }
 
     #[tokio::test]
     async fn chatgpt_requires_oaiapp_client() {
         let creds = json!({"refreshToken": "rt", "providerSpecificData": {"clientId": "bukan-oaiapp"}});
-        let out = refresh_chatgpt_token(Some(&creds)).await.expect("result");
+        let out = refresh_chatgpt_token(Some(&creds), None).await.expect("result");
         assert_eq!(out["error"], "unrecoverable_refresh_error");
         assert_eq!(out["code"], "invalid_client");
     }
