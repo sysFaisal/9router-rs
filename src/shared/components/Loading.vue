@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/Loading.js. Named export Spinner/PageLoading/Skeleton/CardSkeleton asal -> varian prop type. -->
+<!-- ponytail: port 1:1 dari 9router 0.5.123 (chunk 5497): Skeleton bg-surface-2 tanpa rounded, CardSkeleton p-6 rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)]. Named export Spinner/PageLoading/Skeleton/CardSkeleton asal -> varian prop type. -->
 <script setup>
 import { computed } from "vue";
 import { cn } from "@/shared/utils/cn.js";
@@ -19,14 +19,14 @@ const spinnerClass = computed(() => cn("material-symbols-outlined animate-spin t
     <span :class="cn('material-symbols-outlined animate-spin text-brand-600', sizes.xl)">progress_activity</span>
     <p class="mt-4 text-text-muted">{{ message }}</p>
   </div>
-  <div v-else-if="type === 'skeleton'" v-bind="$attrs" :class="cn('animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10', className)" />
-  <div v-else-if="type === 'card'" class="p-6 rounded-[18px] lg-surface">
+  <div v-else-if="type === 'skeleton'" v-bind="$attrs" :class="cn('animate-pulse bg-surface-2', className)" />
+  <div v-else-if="type === 'card'" class="p-6 rounded-[14px] border border-border-subtle bg-surface shadow-[var(--shadow-soft)]">
     <div class="flex items-center justify-between mb-4">
-      <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-4 w-24" />
-      <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 size-10 rounded-[10px]" />
+      <div class="animate-pulse bg-surface-2 h-4 w-24" />
+      <div class="animate-pulse bg-surface-2 size-10 rounded-[10px]" />
     </div>
-    <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-8 w-16 mb-2" />
-    <div class="animate-pulse rounded-[10px] bg-black/5 dark:bg-white/10 h-3 w-20" />
+    <div class="animate-pulse bg-surface-2 h-8 w-16 mb-2" />
+    <div class="animate-pulse bg-surface-2 h-3 w-20" />
   </div>
   <span v-else :class="spinnerClass">progress_activity</span>
 </template>

@@ -189,7 +189,10 @@ function handleTabChange(value) {
       <SegmentedControl v-if="activeTab === 'overview'" size="sm" aria-label="Period" :options="PERIODS" :value="period" class-name="w-full sm:w-auto" @change="(v) => (period = v)" @update:model-value="(v) => (period = v)" />
     </div>
 
-    <p v-if="statsLoading" class="text-sm text-text-muted">Loading usage...</p>
+    <div v-if="statsLoading" class="flex flex-col gap-6">
+      <Loading type="card" />
+      <Loading type="card" />
+    </div>
     <p v-else-if="statsError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ statsError }}</p>
     <UsageStats v-if="activeTab === 'overview' && !statsLoading && !statsError" hide-period-selector :period="period" :set-period="(v) => (period = v)" :stats="stats" :providers="providers" :sort-by="sortBy" :sort-order="sortOrder" @toggle-sort="toggleSort" @update:period="(v) => (period = v)" />
 
@@ -197,6 +200,5 @@ function handleTabChange(value) {
 
     <RequestDetailsTab v-else-if="activeTab === 'details'" />
 
-    <Loading v-if="false" type="card" />
   </div>
 </template>

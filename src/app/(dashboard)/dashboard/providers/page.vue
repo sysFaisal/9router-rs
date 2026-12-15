@@ -349,7 +349,10 @@ function iconBg(provider) {
 
 <template>
   <div class="flex min-w-0 flex-col gap-6 px-1 sm:px-0">
-    <div v-if="providersLoading || catalogLoading" class="text-center py-8 text-text-muted text-sm">Loading providers...</div>
+    <div v-if="providersLoading || catalogLoading" class="flex flex-col gap-8">
+      <Loading type="card" />
+      <Loading type="card" />
+    </div>
     <div v-else-if="providersError || catalogError" role="alert" class="py-8 border border-dashed border-red-300 dark:border-red-800 rounded-xl text-center text-sm text-red-700 dark:text-red-400">
       {{ providersError || catalogError }}
     </div>
@@ -358,6 +361,7 @@ function iconBg(provider) {
       <p class="text-text-muted text-sm">No providers match your search or filters</p>
     </div>
 
+  <template v-else>
     <!-- Custom Providers (OpenAI/Anthropic Compatible) — dynamic -->
     <div class="flex flex-col gap-4">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -609,6 +613,7 @@ function iconBg(provider) {
         Show all {{ apikeyEntries.length }} providers
       </button>
     </div>
+  </template>
   </div>
 
   <AddCompatibleModal variant="openai" :is-open="showAddCompatibleModal" :on-close="() => (showAddCompatibleModal = false)" :on-created="() => { showAddCompatibleModal = false; fetchProviderNodes(); }" />

@@ -11,6 +11,7 @@ import ConfirmModal from "@/shared/components/ConfirmModal.vue";
 import Select from "@/shared/components/Select.vue";
 import SmartPolicyModal from "@/shared/components/SmartPolicyModal.vue";
 import CapacityBadges from "@/shared/components/CapacityBadges.vue";
+import Loading from "@/shared/components/Loading.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import { cn } from "@/shared/utils/cn.js";
 
@@ -619,7 +620,10 @@ function capAddModel(key) {
     </div>
 
     <!-- Combos List -->
-    <div v-if="combosLoading" class="text-center py-8 text-text-muted text-sm">Loading combos...</div>
+    <div v-if="combosLoading" class="flex flex-col gap-6">
+      <Loading type="card" />
+      <Loading type="card" />
+    </div>
     <Card v-else-if="combos.length === 0">
       <div class="text-center py-12">
         <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-primary mb-4">
