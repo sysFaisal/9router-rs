@@ -165,13 +165,13 @@ pub async fn execute_via_executor(
 
     let chat_body = json!({"contents": [{"role": "user", "parts": parts}]});
 
-    let req = ExecutorRequest {
-        provider: "antigravity".to_string(),
-        model: target_model,
-        body: chat_body,
-        credentials: credentials.clone(),
-        stream: false,
-    };
+    let req = ExecutorRequest::new(
+        "antigravity".to_string(),
+        target_model,
+        chat_body,
+        credentials.clone(),
+        false,
+    );
     let response = executor
         .execute_json(req)
         .await

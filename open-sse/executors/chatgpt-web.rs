@@ -4,17 +4,22 @@
 //! HTTP-first: sesi access token dari `/api/auth/session`, chat turn
 //! plaintext HTTP (`chatHttp`), image picture_v2 HTTP (`imageGenHttp`).
 //! Jalur browser (cleanRoom adapter / in-page image gen) adalah fallback
-//! Turnstile yang fail-closed di build ini (Playwright belum terport) —
-//! tidak pernah sukses palsu.
+//! Turnstile yang nyata lewat pool CDP (`browserPool`): adapter
+//! `create_default_session` membangun sesi page-backed, lalu chat berjalan
+//! via first-party turn di page dan gambar via pipeline picture_v2
+//! in-page (`imageGen::generate_chat_gpt_web_image_on_page`).
 //!
-//! ponytail (browser fail-closed): `execute_chat_gpt_web_clean_room`
-//! (adapter.rs) berhenti di `create_default_session` fail-closed setelah
-//! validasi/preparasi persis asal; `generate_chat_gpt_web_image`
-//! (imageGen.rs) fail-closed di `ensure_first_party_bridge`. Executor ini
-//! memanggilnya apa adanya; error browser hilang diklasifikasi
-//! `is_missing_browser_executable` -> 503 actionable persis asal. Jalur
-//! HTTP (chat/image) berfungsi penuh tanpa browser — persis niat asal
-//! (browser hanya menang saat Turnstile ditegakkan).
+//! ponytail (browser pool): sesi adapter memakai
+//! `close_page_on_cleanup=false`, jadi `cleanup()` sesi tidak menutup page
+//! — pada jalur chat context pool tetap hidup untuk reuse antar-request
+//! (eviksi TTL pool). Cabang gambar melepaskan context pool-nya eksplisit lewat
+//! `release_browser_context` sesudah `cleanup()` (kunci dihitung ulang dari
+//! digest publik adapter yang sama dengan yang dipakai adapter), karena
+//! model pool per-proses di sini hanya punya satu target page per context:
+//! menutup target saja akan menyisakan page mati ter-pool. Error browser
+//! hilang diklasifikasi `is_missing_browser_executable` -> 503 actionable
+//! persis asal. Jalur HTTP (chat/image) berfungsi penuh tanpa browser —
+//! persis niat asal (browser hanya menang saat Turnstile ditegakkan).
 //!
 //! ponytail (signal/log): `AbortSignal` tidak dibawa (konvensi port);
 //! `log` JS diganti `tracing` target `"CGPT-WEB"`/`"CGPT-WEB-IMG"`
@@ -223,6 +228,18 @@ fn rebuild_response(status: u16, headers: &[(&str, &str)], body: String) -> reqw
     reqwest::Response::from(http_response)
 }
 
+/// String `providerSpecificData[field]` ter-trim; kosong/absen -> `None`
+/// (padanan `optionalString` adapter untuk input `createDefaultSession`).
+fn provider_string(credentials: &JsonValue, field: &str) -> Option<String> {
+    credentials
+        .get("providerSpecificData")
+        .and_then(|d| d.get(field))
+        .and_then(JsonValue::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn provider_user_agent(credentials: &JsonValue) -> String {
     credentials
         .get("providerSpecificData")
@@ -329,12 +346,16 @@ impl ChatGptWebExecutor {
     }
 
     /// `execute(input)` asal — HTTP-first, lalu browser cleanRoom.
+    /// `abort` adalah token per-request klien yang diteruskan ke
+    /// jalur browser; jalur HTTP tidak mem-poll token (loop executor
+    /// mengikuti follow-up port-wide, lihat ponytail di chatCore).
     pub async fn execute(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> ExecuteResultOut {
         match self.execute_http(model, body, stream, credentials).await {
             Ok(Some(response)) => return result_out(response, body),
@@ -353,6 +374,7 @@ impl ChatGptWebExecutor {
             body: body.clone(),
             stream,
             credentials: credentials.clone(),
+            abort,
         })
         .await
         {
@@ -464,8 +486,8 @@ impl ChatGptWebExecutor {
         Ok(results)
     }
 
-    /// `#generateOneImage({...})` asal — HTTP picture_v2 pertama; browser
-    /// (in-page) hanya untuk Turnstile (fail-closed di build ini).
+    /// `#generateOneImage({...})` asal — HTTP picture_v2 pertama; bila
+    /// Turnstile ditegakkan, browser in-page lewat sesi pool CDP.
     async fn generate_one_image(
         &self,
         args: &GenerateMediaArgs,
@@ -488,15 +510,66 @@ impl ChatGptWebExecutor {
             .and_then(JsonValue::as_str)
             .map(|s| s.trim())
             .filter(|s| !s.is_empty());
-        let Some(_connection_id) = connection_id else {
+        let Some(connection_id) = connection_id else {
             return Err("ChatGPT Web image generation requires a connection ID".to_string());
         };
-        let _ = _connection_id;
-        // ponytail: jalur browser in-page belum terwire di executor ini.
-        // Fail-closed langsung — jangan buat sesi browser lalu dibuang.
-        // Upgrade: wire page CDP nyata ke `generate_chat_gpt_web_image`
-        // (`imageGen.rs`) dan kembalikan hasilnya di sini.
-        Err("ChatGPT Web image generation requires a browser session".to_string())
+        // Kunci pool yang sama dengan yang dihitung adapter di
+        // `create_default_session` (sesi tidak mengekspos key-nya; digest
+        // publik adapter adalah API yang sama). Dilepas di semua jalur
+        // keluar cabang browser di bawah.
+        let pool_key = format!(
+            "chatgpt-web-cleanroom:{}",
+            adapter::session_pool_digest(connection_id, storage_state)
+        );
+        // Seleksi persis upstream `#generateOneImage`: picker GPT-5.6 Sol
+        // effort 0 (pipeline picture_v2 sendiri memakai model "auto"
+        // in-page; seleksi hanya dibawa sesi seperti asal).
+        let session = match adapter::create_default_session(&adapter::DefaultSessionInput {
+            connection_id: connection_id.to_string(),
+            storage_state: storage_state.clone(),
+            selection: adapter::Selection::Picker {
+                model_label: "GPT-5.6 Sol".to_string(),
+                effort_index: 0,
+            },
+            user_agent: Some(user_agent.to_string()),
+            locale: provider_string(credentials, "locale"),
+            timezone: provider_string(credentials, "timezone"),
+            chrome_executable_path: provider_string(credentials, "chromeExecutablePath"),
+        })
+        .await
+        {
+            Ok(session) => session,
+            Err(message) => {
+                crate::open_sse_services_browser_pool::release_browser_context(&pool_key);
+                return Err(message);
+            }
+        };
+
+        let result = async {
+            session.start().await?;
+            let page = session
+                .page
+                .clone()
+                .ok_or_else(|| firstParty::FIRST_PARTY_PAGE_UNAVAILABLE.to_string())?;
+            let (b64, mime) = imageGen::generate_chat_gpt_web_image_on_page(
+                &page,
+                &imageGen::GenerateImageOptions {
+                    prompt: args.prompt.clone(),
+                    size_hint: args.size.clone(),
+                },
+            )
+            .await?;
+            Ok::<GeneratedMedia, String>(GeneratedMedia { b64, mime })
+        }
+        .await;
+        // Cleanup selalu (sukses/gagal): `cleanup()` sesi adalah no-op
+        // untuk page karena adapter memasang close_page_on_cleanup=false,
+        // jadi context pool dilepas eksplisit di sini (model per-proses:
+        // satu target per context, tidak ada page terpisah untuk ditutup
+        // lalu dipakai ulang — lihat header modul).
+        session.cleanup().await;
+        crate::open_sse_services_browser_pool::release_browser_context(&pool_key);
+        result
     }
 
     async fn generate_one_image_http(
@@ -545,7 +618,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for ChatGptWebExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         Ok(self
-            .execute(&req.model, &req.body, true, &req.credentials)
+            .execute(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
             .response)
     }
@@ -555,7 +628,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for ChatGptWebExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         Ok(self
-            .execute(&req.model, &req.body, false, &req.credentials)
+            .execute(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
             .response)
     }
@@ -595,6 +668,15 @@ mod tests {
         assert!(!exec.test_connection(&json!({"apiKey": "plain-token"})));
         assert!(!exec.test_connection(&json!({})));
         assert!(!exec.test_connection(&json!({"apiKey": "   "})));
+    }
+
+    #[test]
+    fn provider_string_trim_and_filter() {
+        let creds = json!({"providerSpecificData": {"locale": " en-US ", "timezone": "  ", "chromeExecutablePath": 42}});
+        assert_eq!(provider_string(&creds, "locale").as_deref(), Some("en-US"));
+        assert_eq!(provider_string(&creds, "timezone"), None);
+        assert_eq!(provider_string(&creds, "chromeExecutablePath"), None);
+        assert_eq!(provider_string(&json!({}), "locale"), None);
     }
 
     #[test]

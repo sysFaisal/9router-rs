@@ -29,6 +29,7 @@
 //! asal; `close_page` karenanya mengakhiri sesi page context. Upgrade
 //! path shared-browser (satu proses, banyak target) tidak berubah.
 
+use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
@@ -36,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_USER_AGENT: &str =
@@ -479,6 +480,264 @@ impl BrowserLauncher for FailClosedBrowserLauncher {
     }
 }
 
+/// Timeout call dispatcher untuk method pendek (padanan
+/// `CDP_CALL_TIMEOUT` webLogin untuk `CdpConn::call` lama).
+const CDP_DISPATCH_TIMEOUT: Duration = Duration::from_secs(10);
+const CDP_DISPATCH_INIT_ERR: &str = "CDP dispatcher initialization failed";
+
+/// Alias tipe conn lama yang dipertahankan apa adanya di struct publik
+/// (konstruktor test di browserLease mengandalkan tipe ini).
+type CdpConnShared = tokio::sync::Mutex<crate::open_sse_services_web_login::CdpConn>;
+type CdpPending =
+    HashMap<u64, (String, tokio::sync::oneshot::Sender<Result<Value, String>>)>;
+
+/// Dispatcher per koneksi CDP: satu reader task memiliki setengah baca WS
+/// dan merutekan balasan berdasarkan `id` ke oneshot receiver pemanggil;
+/// pemanggil hanya memegang lock writer selama pengiriman satu frame.
+/// Dengan begitu `Runtime.evaluate` yang sedang menunggu `awaitPromise`
+/// (turn) tidak menghalangi frame abort dari task lain — keduanya masuk
+/// lewat id yang berbeda pada WS yang sama.
+///
+/// ponytail: dispatcher disimpan di registry statis per alamat
+/// `Arc<Mutex<CdpConn>>` (diverifikasi via `Weak::ptr_eq`, jadi alamat
+/// yang ter-reuse setelah free tidak salah cocok), dan WS asli di-swap
+/// keluar dari `CdpConn` sekali saat init (diganti dummy loopback yang
+/// tidak pernah dipakai). `CdpConn` di webLogin tidak diubah sama sekali
+/// — runner-nya memakai instan conn-nya sendiri. Upgrade path: ubah tipe
+/// field `conn` menjadi dispatcher ini langsung bila konstruktor test di
+/// browserLease boleh diubah.
+struct CdpDispatcher {
+    writer: Arc<
+        tokio::sync::Mutex<
+            futures_util::stream::SplitSink<
+                crate::open_sse_services_web_login::WsStream,
+                tokio_tungstenite::tungstenite::Message,
+            >,
+        >,
+    >,
+    pending: Arc<Mutex<CdpPending>>,
+    next_id: AtomicU64,
+    closed: Arc<AtomicBool>,
+}
+
+/// Rutekan satu pesan masuk ke pending berdasarkan `id`. Mengembalikan
+/// `true` bila pesan adalah balasan untuk call yang sedang menunggu.
+/// Event tanpa `id` dan balasan untuk id tak dikenal (mis. call yang
+/// sudah timeout) dibuang — sama seperti loop baca `call_inner` lama.
+fn route_cdp_reply(pending: &mut CdpPending, value: &Value) -> bool {
+    let Some(id) = value.get("id").and_then(Value::as_u64) else {
+        return false;
+    };
+    let Some((_method, tx)) = pending.remove(&id) else {
+        return false;
+    };
+    if let Some(err) = value.get("error") {
+        let _ = tx.send(Err(err
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| err.to_string())));
+    } else {
+        let _ = tx.send(Ok(value.get("result").cloned().unwrap_or(Value::Null)));
+    }
+    true
+}
+
+fn fail_all_cdp_pending(
+    pending: &Arc<Mutex<CdpPending>>,
+    make_err: impl Fn(&str) -> String,
+) {
+    let mut guard = pending.lock().unwrap();
+    for (_id, (method, tx)) in guard.drain() {
+        let _ = tx.send(Err(make_err(&method)));
+    }
+}
+
+impl CdpDispatcher {
+    /// Padanan `CdpConn::call` lama (timeout 10s, format error sama).
+    async fn call(
+        &self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+    ) -> Result<Value, String> {
+        self.call_timed(method, params, session, Some(CDP_DISPATCH_TIMEOUT))
+            .await
+    }
+
+    /// Tanpa timeout transport: untuk `Runtime.evaluate` yang bisa
+    /// berjalan selama turn in-page (deadline in-page + timeout sesi
+    /// pemanggil yang membatasinya, bukan cap 10s ini).
+    async fn call_untimed(
+        &self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+    ) -> Result<Value, String> {
+        self.call_timed(method, params, session, None).await
+    }
+
+    async fn call_timed(
+        &self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Result<Value, String> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(format!("CDP connection closed during {method}"));
+        }
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.pending
+            .lock()
+            .unwrap()
+            .insert(id, (method.to_string(), tx));
+        let mut msg = serde_json::json!({"id": id, "method": method, "params": params});
+        if let Some(s) = session {
+            msg["sessionId"] = serde_json::json!(s);
+        }
+        let send_result = {
+            let mut writer = self.writer.lock().await;
+            writer
+                .send(tokio_tungstenite::tungstenite::Message::Text(
+                    msg.to_string().into(),
+                ))
+                .await
+        };
+        if let Err(e) = send_result {
+            self.pending.lock().unwrap().remove(&id);
+            return Err(format!("CDP send {method}: {e}"));
+        }
+        // Lock writer sudah lepas di sini: menunggu balasan berdasarkan
+        // id tidak menghalangi frame dari call konkuren lain.
+        match timeout {
+            Some(limit) => match tokio::time::timeout(limit, rx).await {
+                Ok(Ok(result)) => result,
+                Ok(Err(_)) => Err(format!("CDP connection closed during {method}")),
+                Err(_) => {
+                    self.pending.lock().unwrap().remove(&id);
+                    Err(format!("CDP call {method} timed out"))
+                }
+            },
+            None => match rx.await {
+                Ok(result) => result,
+                Err(_) => Err(format!("CDP connection closed during {method}")),
+            },
+        }
+    }
+}
+
+/// WS loopback sekali-pakai untuk mengisi `CdpConn.ws` setelah WS asli
+/// diambil alih dispatcher. Tidak pernah dipakai membaca/menulis lagi
+/// (semua jalur browserPool bermigrasi ke dispatcher); hanya perlu
+/// menjadi `WsStream` yang valid agar swap-out berhasil.
+async fn dummy_ws_stream() -> Result<crate::open_sse_services_web_login::WsStream, String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .map_err(|_| CDP_DISPATCH_INIT_ERR.to_string())?;
+    let addr = listener
+        .local_addr()
+        .map_err(|_| CDP_DISPATCH_INIT_ERR.to_string())?;
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = listener.accept().await {
+            // Handshake lalu drop: sisi klien dummy melihat EOF, tidak
+            // pernah dibaca pemanggil mana pun.
+            let _ws = tokio_tungstenite::accept_async(stream).await;
+        }
+    });
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/"))
+        .await
+        .map_err(|_| CDP_DISPATCH_INIT_ERR.to_string())?;
+    Ok(ws)
+}
+
+/// Ambil WS asli dari `CdpConn`, split, dan spawn reader task.
+async fn spawn_cdp_dispatcher(conn: &Arc<CdpConnShared>) -> Result<Arc<CdpDispatcher>, String> {
+    let dummy = dummy_ws_stream().await?;
+    let (ws, seed) = {
+        let mut guard = conn.lock().await;
+        let ws = std::mem::replace(&mut guard.ws, dummy);
+        let seed = guard.next_id;
+        guard.next_id = 0;
+        (ws, seed)
+    };
+    let (writer_half, mut reader_half) = ws.split();
+    let dispatcher = Arc::new(CdpDispatcher {
+        writer: Arc::new(tokio::sync::Mutex::new(writer_half)),
+        pending: Arc::new(Mutex::new(HashMap::new())),
+        next_id: AtomicU64::new(seed),
+        closed: Arc::new(AtomicBool::new(false)),
+    });
+    let pending = dispatcher.pending.clone();
+    let writer = dispatcher.writer.clone();
+    let closed = dispatcher.closed.clone();
+    tokio::spawn(async move {
+        use tokio_tungstenite::tungstenite::Message;
+        loop {
+            match reader_half.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    if let Ok(value) = serde_json::from_str::<Value>(text.as_str()) {
+                        let mut guard = pending.lock().unwrap();
+                        route_cdp_reply(&mut guard, &value);
+                    }
+                }
+                Some(Ok(Message::Ping(payload))) => {
+                    let mut writer = writer.lock().await;
+                    let _ = writer.send(Message::Pong(payload)).await;
+                }
+                Some(Ok(_)) => continue,
+                Some(Err(e)) => {
+                    closed.store(true, Ordering::SeqCst);
+                    fail_all_cdp_pending(&pending, |method| {
+                        format!("CDP recv {method}: {e}")
+                    });
+                    break;
+                }
+                None => {
+                    closed.store(true, Ordering::SeqCst);
+                    fail_all_cdp_pending(&pending, |method| {
+                        format!("CDP connection closed during {method}")
+                    });
+                    break;
+                }
+            }
+        }
+    });
+    Ok(dispatcher)
+}
+
+struct CdpDispatcherEntry {
+    conn: Weak<CdpConnShared>,
+    dispatcher: Arc<CdpDispatcher>,
+}
+
+fn cdp_dispatcher_registry() -> &'static Mutex<HashMap<usize, CdpDispatcherEntry>> {
+    static REGISTRY: std::sync::OnceLock<Mutex<HashMap<usize, CdpDispatcherEntry>>> =
+        std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cdp_dispatcher_init_lock() -> &'static tokio::sync::Mutex<()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+fn cdp_dispatcher_lookup(
+    key: usize,
+    conn: &Arc<CdpConnShared>,
+) -> Option<Arc<CdpDispatcher>> {
+    let registry = cdp_dispatcher_registry().lock().unwrap();
+    let entry = registry.get(&key)?;
+    // Identitas alokasi, bukan sekadar alamat: alamat yang ter-reuse
+    // setelah conn lama free tidak akan lolos `ptr_eq` terhadap Weak-nya.
+    let upgraded = entry.conn.upgrade()?;
+    if Arc::ptr_eq(&upgraded, conn) {
+        return Some(entry.dispatcher.clone());
+    }
+    None
+}
+
 /// Handle satu context CDP: proses Chrome anak + koneksi WS flattened +
 /// satu target page. Cookie values tidak pernah di-log (hanya jumlah).
 ///
@@ -497,38 +756,65 @@ pub struct CdpContextHandle {
 }
 
 impl CdpContextHandle {
+    /// Dispatcher multiplexing untuk koneksi ini, dibuat malas sekali
+    /// (init diserialkan lock khusus; pemanggil konkuren menunggu init
+    /// lalu berbagi dispatcher yang sama).
+    async fn dispatcher(&self) -> Result<Arc<CdpDispatcher>, String> {
+        let key = Arc::as_ptr(&self.conn) as usize;
+        if let Some(existing) = cdp_dispatcher_lookup(key, &self.conn) {
+            return Ok(existing);
+        }
+        let _guard = cdp_dispatcher_init_lock().lock().await;
+        if let Some(existing) = cdp_dispatcher_lookup(key, &self.conn) {
+            return Ok(existing);
+        }
+        let dispatcher = spawn_cdp_dispatcher(&self.conn).await?;
+        cdp_dispatcher_registry().lock().unwrap().insert(
+            key,
+            CdpDispatcherEntry {
+                conn: Arc::downgrade(&self.conn),
+                dispatcher: dispatcher.clone(),
+            },
+        );
+        Ok(dispatcher)
+    }
+
     /// Emulation padanan `browser.newContext({userAgent, locale,
     /// timezoneId, viewport})` asal. Error dipropagasi.
     pub async fn apply_emulation(&self, options: &BrowserContextOptions) -> Result<(), String> {
         let locale = options.locale.as_deref().unwrap_or("en-US");
-        let mut conn = self.conn.lock().await;
-        conn.call(
-            "Emulation.setUserAgentOverride",
-            serde_json::json!({
-                "userAgent": options.user_agent.as_deref().unwrap_or(DEFAULT_USER_AGENT),
-                "acceptLanguage": locale,
-            }),
-            Some(&self.session_id),
-        )
-        .await?;
-        conn.call(
-            "Emulation.setLocaleOverride",
-            serde_json::json!({"locale": locale}),
-            Some(&self.session_id),
-        )
-        .await?;
-        conn.call(
-            "Emulation.setTimezoneOverride",
-            serde_json::json!({"timezoneId": options.timezone.as_deref().unwrap_or("America/New_York")}),
-            Some(&self.session_id),
-        )
-        .await?;
-        conn.call(
-            "Emulation.setDeviceMetricsOverride",
-            serde_json::json!({"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false}),
-            Some(&self.session_id),
-        )
-        .await?;
+        let dispatcher = self.dispatcher().await?;
+        dispatcher
+            .call(
+                "Emulation.setUserAgentOverride",
+                serde_json::json!({
+                    "userAgent": options.user_agent.as_deref().unwrap_or(DEFAULT_USER_AGENT),
+                    "acceptLanguage": locale,
+                }),
+                Some(&self.session_id),
+            )
+            .await?;
+        dispatcher
+            .call(
+                "Emulation.setLocaleOverride",
+                serde_json::json!({"locale": locale}),
+                Some(&self.session_id),
+            )
+            .await?;
+        dispatcher
+            .call(
+                "Emulation.setTimezoneOverride",
+                serde_json::json!({"timezoneId": options.timezone.as_deref().unwrap_or("America/New_York")}),
+                Some(&self.session_id),
+            )
+            .await?;
+        dispatcher
+            .call(
+                "Emulation.setDeviceMetricsOverride",
+                serde_json::json!({"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false}),
+                Some(&self.session_id),
+            )
+            .await?;
         Ok(())
     }
 
@@ -559,13 +845,14 @@ impl CdpContextHandle {
                 Value::Object(obj)
             })
             .collect();
-        let mut conn = self.conn.lock().await;
-        conn.call(
-            "Network.setCookies",
-            serde_json::json!({"cookies": params_cookies}),
-            Some(&self.session_id),
-        )
-        .await?;
+        let dispatcher = self.dispatcher().await?;
+        dispatcher
+            .call(
+                "Network.setCookies",
+                serde_json::json!({"cookies": params_cookies}),
+                Some(&self.session_id),
+            )
+            .await?;
         tracing::debug!("[browserPool] seeded {} cookies", cookies.len());
         Ok(())
     }
@@ -594,22 +881,22 @@ impl CdpContextHandle {
         source.push_str("){for(const [k,v] of Object.entries(");
         source.push_str(&entries_json);
         source.push_str(")){try{window.localStorage.setItem(k,v)}catch{}}}");
-        let mut conn = self.conn.lock().await;
-        conn.call(
-            "Page.addScriptToEvaluateOnNewDocument",
-            serde_json::json!({"source": source}),
-            Some(&self.session_id),
-        )
-        .await?;
+        let dispatcher = self.dispatcher().await?;
+        dispatcher
+            .call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                serde_json::json!({"source": source}),
+                Some(&self.session_id),
+            )
+            .await?;
         Ok(())
     }
 
     /// Navigasi warmup best-effort (padanan `createWarmupPage`: kegagalan
     /// navigasi ditelan, tidak pernah menggagalkan pembuatan context).
     pub async fn navigate_warmup(&self, url: &str) {
-        {
-            let mut conn = self.conn.lock().await;
-            let _ = conn
+        if let Ok(dispatcher) = self.dispatcher().await {
+            let _ = dispatcher
                 .call(
                     "Page.navigate",
                     serde_json::json!({"url": url}),
@@ -627,10 +914,20 @@ impl CdpContextHandle {
     /// localStorage, atau materi sesi) dan string error mengalir ke
     /// respons API klien — truncation bukan sanitasi. Expression/arg
     /// juga tidak pernah disertakan. Error transport generik tanpa nilai.
+    ///
+    /// Lewat dispatcher: lock writer hanya dipegang selama pengiriman
+    /// frame, lalu respons ditunggu berdasarkan `id` tanpa lock apa pun
+    /// — evaluate abort konkuren bisa menyela di tengah turn. Tanpa
+    /// timeout transport (turn dibatasi deadline in-page + timeout sesi
+    /// pemanggil; cap 10s `CdpConn::call` lama akan membunuh turn
+    /// panjang sebelum deadline in-pagenya tercapai).
     async fn evaluate_inner(&self, expression: &str) -> Result<Value, String> {
-        let mut conn = self.conn.lock().await;
-        let res = conn
-            .call(
+        let dispatcher = self
+            .dispatcher()
+            .await
+            .map_err(|_| "Runtime.evaluate failed".to_string())?;
+        let res = dispatcher
+            .call_untimed(
                 "Runtime.evaluate",
                 serde_json::json!({
                     "expression": expression,
@@ -668,6 +965,33 @@ impl CdpContextHandle {
         self.evaluate_inner(&expression).await
     }
 
+    /// Jalur abort eksplisit: panggil `abort_fn_source` dengan satu arg
+    /// JSON sama seperti [`Self::evaluate_with_arg`], tetapi dimaksudkan
+    /// dipanggil dari task lain saat turn evaluate masih in-flight.
+    /// Sejak dispatcher, frame abort tidak menunggu turn selesai — ia
+    /// terkirim sesegera lock writer bebas (hanya selama satu frame
+    /// lain) dan di eksekusi page saat main thread menerima giliran
+    /// antar-`await` driver turn. Lihat [`Self::evaluate_inner`] untuk
+    /// sanitasi error.
+    pub async fn evaluate_abort(
+        &self,
+        abort_fn_source: String,
+        arg: Value,
+    ) -> Result<Value, String> {
+        let arg_json =
+            serde_json::to_string(&arg).map_err(|_| "Runtime.evaluate failed".to_string())?;
+        let expression = format!("({abort_fn_source})({arg_json})");
+        self.evaluate_inner(&expression).await
+    }
+
+    /// Evaluate expression abort arbitrer; callable konkuren dengan
+    /// evaluate turn mana pun pada handle yang sama (lihat
+    /// [`Self::evaluate_abort`]). Lihat [`Self::evaluate_inner`] untuk
+    /// sanitasi error.
+    pub async fn abort_evaluate(&self, expression: String) -> Result<Value, String> {
+        self.evaluate_inner(&expression).await
+    }
+
     /// URL page utama saat ini (`window.location.href`). Semua
     /// kegagalan menjadi Err generik values-free.
     pub async fn page_url(&self) -> Result<String, String> {
@@ -688,8 +1012,11 @@ impl CdpContextHandle {
     /// di sini URL page publik, tetap tidak di-echo.
     pub async fn goto(&self, url: &str, timeout_ms: u64) -> Result<(), String> {
         {
-            let mut conn = self.conn.lock().await;
-            let res = conn
+            let dispatcher = self
+                .dispatcher()
+                .await
+                .map_err(|_| "page navigation failed".to_string())?;
+            let res = dispatcher
                 .call(
                     "Page.navigate",
                     serde_json::json!({"url": url}),
@@ -729,14 +1056,15 @@ impl CdpContextHandle {
     /// Upgrade path: target page terpisah per `openPage` di atas satu
     /// proses bersama.
     pub async fn close_page(&self) {
-        let mut conn = self.conn.lock().await;
-        let _ = conn
-            .call(
-                "Target.closeTarget",
-                serde_json::json!({"targetId": self.target_id}),
-                None,
-            )
-            .await;
+        if let Ok(dispatcher) = self.dispatcher().await {
+            let _ = dispatcher
+                .call(
+                    "Target.closeTarget",
+                    serde_json::json!({"targetId": self.target_id}),
+                    None,
+                )
+                .await;
+        }
     }
 
     /// Padanan `page.isClosed()`: flag closed atau proses anak mati
@@ -749,9 +1077,10 @@ impl CdpContextHandle {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        {
-            let mut conn = self.conn.lock().await;
-            let _ = conn.call("Browser.close", serde_json::json!({}), None).await;
+        if let Ok(dispatcher) = self.dispatcher().await {
+            let _ = dispatcher
+                .call("Browser.close", serde_json::json!({}), None)
+                .await;
         }
         // Ambil Child keluar dari lock dulu: guard tidak boleh hidup
         // melewati await wait() (future harus Send).
@@ -1629,6 +1958,42 @@ mod tests {
         assert_eq!(origin_of("bukan-url"), None);
         assert_eq!(storage_state_cookies(&Value::Null), Vec::new());
         assert_eq!(storage_state_local_storage(&Value::Null), Vec::new());
+    }
+
+    #[tokio::test]
+    async fn cdp_dispatcher_routes_replies_by_id_out_of_order() {
+        // Tanpa Chrome hidup: pending map + route message saja. Balasan
+        // abort (id 2) boleh tiba sebelum balasan turn (id 1); event
+        // tanpa id dan id tak dikenal dibuang persis loop baca lama.
+        let mut pending: CdpPending = HashMap::new();
+        let (tx_turn, rx_turn) = tokio::sync::oneshot::channel();
+        pending.insert(1, ("Runtime.evaluate".to_string(), tx_turn));
+        let (tx_abort, rx_abort) = tokio::sync::oneshot::channel();
+        pending.insert(2, ("Runtime.evaluate".to_string(), tx_abort));
+
+        assert!(route_cdp_reply(
+            &mut pending,
+            &serde_json::json!({"id": 2, "result": {"value": true}})
+        ));
+        assert!(!route_cdp_reply(
+            &mut pending,
+            &serde_json::json!({"method": "Runtime.executionContextCreated", "params": {}})
+        ));
+        assert!(!route_cdp_reply(
+            &mut pending,
+            &serde_json::json!({"id": 99, "result": {}})
+        ));
+        assert!(route_cdp_reply(
+            &mut pending,
+            &serde_json::json!({"id": 1, "error": {"message": "boom"}})
+        ));
+        assert!(pending.is_empty());
+
+        assert_eq!(
+            rx_abort.await.unwrap().unwrap(),
+            serde_json::json!({"value": true})
+        );
+        assert_eq!(rx_turn.await.unwrap().unwrap_err(), "boom");
     }
 
     /// Live CDP smoke: launch Chromium sistem nyata, seeding, evaluate.

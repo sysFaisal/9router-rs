@@ -28,10 +28,11 @@ use serde_json::{json, Value};
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::db::driver::DbPool;
 use crate::open_sse_handlers::chat_core::{
-    handle_chat_core, CredentialsRefreshedHook, TokenSaverOptions,
+    handle_chat_core_with_abort, CredentialsRefreshedHook, TokenSaverOptions,
 };
 use crate::open_sse_services_combo::{
     detect_required_capabilities, handle_combo_chat, handle_fusion_chat, ComboModelHandler,
@@ -56,6 +57,41 @@ fn error_response(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
 
+/// Bungkus body respons dengan penjaga disconnect (pola watcher yang sama
+/// dengan `src/app/api/mcp/[plugin]/sse/route.rs`: channel `tx.closed()`
+/// di watcher terpisah). `rx` disimpan di state stream: bila klien putus
+/// di tengah, body dibuang -> `rx` drop -> watcher membatalkan token
+/// (kecuali stream sudah selesai normal — flag `finished`). Drop saat
+/// selesai normal tidak membatalkan: token bersama dipakai attempt
+/// combo/akun berikutnya oleh pemanggil lain.
+fn wire_disconnect(
+    resp: Response,
+    rx: tokio::sync::mpsc::Receiver<()>,
+    finished: std::sync::Arc<AtomicBool>,
+) -> Response {
+    let (parts, body) = resp.into_parts();
+    let stream = axum::body::Body::into_data_stream(body);
+    let tapped = futures_util::stream::unfold(
+        (stream, rx, finished, false),
+        |(mut s, rx, finished, done)| async move {
+            if done {
+                return None;
+            }
+            match futures_util::StreamExt::next(&mut s).await {
+                Some(Ok(chunk)) => Some((Ok::<_, axum::Error>(chunk), (s, rx, finished, false))),
+                other => {
+                    finished.store(true, Ordering::SeqCst);
+                    match other {
+                        Some(Err(e)) => Some((Err(e), (s, rx, finished, true))),
+                        _ => None,
+                    }
+                }
+            }
+        },
+    );
+    Response::from_parts(parts, axum::body::Body::from_stream(tapped))
+}
+
 /// Konteks per-request `handleChat` asal: keyAccess + bypass + combo
 /// delegation di utas `handle_chat_with_db_and_raw_headers`. Dibagi ke
 /// nested-combo di `handle_single_model_chat` (dipanggil ulang dari sana
@@ -75,6 +111,11 @@ struct ChatCtx {
     /// dibawa untuk paritas signature.
     #[allow(dead_code)]
     panel_clean: bool,
+    /// Token abort per client request (mirror JS `request.signal`):
+    /// satu token untuk semua attempt akun/model/combo dari request ini;
+    /// watcher di `handle_chat_with_db_and_raw_headers` membatalkannya
+    /// saat klien putus. Clone handle = state berbagi.
+    abort: tokio_util::sync::CancellationToken,
 }
 
 struct ChatComboHandler {
@@ -366,6 +407,26 @@ pub async fn handle_chat_with_db_and_raw_headers(
         }
     };
 
+    // Satu CancellationToken per client request (mirror `request.signal`
+    // asal). Watcher (pola `tx.closed()` di route.rs MCP SSE): `rx`
+    // disimpan `wire_disconnect` di state body respons akhir — body
+    // dibuang klien (disconnect) -> rx drop -> tx.closed() resolve ->
+    // token dibatalkan, kecuali stream sudah selesai normal. Early
+    // return apa pun men-drop rx di sini sehingga watcher selalu selesai.
+    let abort = tokio_util::sync::CancellationToken::new();
+    let (watch_tx, disconnect_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let disconnect_finished = std::sync::Arc::new(AtomicBool::new(false));
+    {
+        let finished = disconnect_finished.clone();
+        let token = abort.clone();
+        tokio::spawn(async move {
+            watch_tx.closed().await;
+            if !finished.load(Ordering::SeqCst) {
+                token.cancel();
+            }
+        });
+    }
+
     // Marker [1m]: hanya annotation sisi client; capability dibawa header
     // anthropic-beta, diteruskan via credentials.rawHeaders ke executor
     // (merge untuk `anthropic`; cloaking penuh di executor default).
@@ -508,9 +569,10 @@ pub async fn handle_chat_with_db_and_raw_headers(
         raw_headers: raw_headers.clone(),
         key_ctx,
         panel_clean: false,
+        abort: abort.clone(),
     };
 
-    match get_combo_models(db, &model_str).await {
+    let resp = match get_combo_models(db, &model_str).await {
         Ok(Some(models)) => dispatch_combo(&ctx, &body, &model_str, &settings, &models).await,
         Ok(None) => {
             // Single model: capacity-adapter augmentation asal (bila target
@@ -547,7 +609,11 @@ pub async fn handle_chat_with_db_and_raw_headers(
                     let mut log = ComboLog::noop();
                     let result =
                         handle_combo_chat(&body, &augmented, &handler, &mut log, &options, None).await;
-                    return combo_response_to_axum(result);
+                    return wire_disconnect(
+                        combo_response_to_axum(result),
+                        disconnect_rx,
+                        disconnect_finished.clone(),
+                    );
                 }
             }
             match handle_single_model_chat_ctx(&ctx, &body, &model_str, false).await {
@@ -559,7 +625,8 @@ pub async fn handle_chat_with_db_and_raw_headers(
             tracing::error!("[CHAT] getComboModels failed: {e}");
             error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
         }
-    }
+    };
+    wire_disconnect(resp, disconnect_rx, disconnect_finished)
 }
 
 /// `handleSingleModelChat()` MVP. `depth` adalah batas nesting combo.
@@ -579,6 +646,9 @@ pub async fn handle_single_model_chat(
         raw_headers: raw_headers.cloned(),
         key_ctx: None,
         panel_clean: false,
+        // ponytail: jalur publik tanpa handler axum — token segar tanpa
+        // watcher disconnect (tidak ada body respons untuk dijaga).
+        abort: tokio_util::sync::CancellationToken::new(),
     };
     let _ = depth;
     match handle_single_model_chat_ctx(&ctx, body, model_str, false).await {
@@ -783,7 +853,7 @@ async fn handle_single_model_chat_ctx(
                 })
             },
         );
-        let result = handle_chat_core(
+        let result = handle_chat_core_with_abort(
             &executor,
             &provider,
             &model,
@@ -792,6 +862,7 @@ async fn handle_single_model_chat_ctx(
             endpoint,
             saver.clone(),
             Some(on_credentials_refreshed),
+            ctx.abort.clone(),
         )
         .await;
 
