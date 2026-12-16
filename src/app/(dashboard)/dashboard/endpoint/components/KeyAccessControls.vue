@@ -52,14 +52,14 @@ function onToggleChange(checked) {
 </script>
 
 <template>
-  <div :class="inline ? '' : 'mt-2'" data-testid="key-access">
+  <div :class="inline ? 'flex flex-wrap items-center gap-x-3 gap-y-1.5' : 'mt-2'" data-testid="key-access">
     <Toggle
       size="sm"
       :checked="access.restricted"
       label="Restrict access"
       @change="onToggleChange"
     />
-    <div v-if="access.restricted" class="mt-2 flex flex-wrap items-center gap-1.5">
+    <div v-if="access.restricted" :class="inline ? 'flex flex-wrap items-center gap-1.5' : 'mt-2 flex flex-wrap items-center gap-1.5'">
       <span v-if="access.allow.length === 0" class="text-xs text-orange-500">No combos or models allowed — this key can call nothing.</span>
       <span
         v-for="entry in access.allow"
