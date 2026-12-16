@@ -82,7 +82,7 @@ const customNode = computed(() => (isCustom.value ? customNodes.value.find((n) =
 const provider = computed(() => {
   if (isCustom.value) {
     const n = customNode.value;
-    return n ? { id: n.id, name: n.name || "Custom Embedding", prefix: n.prefix || "", color: n.color || "#6366F1", textIcon: (n.name || "CE").slice(0, 2).toUpperCase() } : null;
+    return n ? { id: n.id, name: n.name || "Custom Embedding", prefix: n.prefix || "", baseUrl: n.baseUrl || "", color: n.color || "#6366F1", textIcon: (n.name || "CE").slice(0, 2).toUpperCase() } : null;
   }
   return builtInProvider.value;
 });
@@ -114,19 +114,9 @@ const showEditCustomEmbedding = ref(false);
 const proxyPoolId = ref(NONE_PROXY_POOL_VALUE);
 const rotateStrategy = ref("none");
 const proxyPools = ref([]);
-const detailConnections = ref(null);
 const deleteBusy = ref(false);
 const deleteError = ref("");
 const router = useRouter();
-
-function isNonEmptyValue(v) {
-  if (v === null || v === undefined) return false;
-  if (typeof v === "string") return v.trim() !== "";
-  if (typeof v === "boolean") return v;
-  if (Array.isArray(v)) return v.length > 0;
-  if (typeof v === "object") return Object.keys(v).length > 0;
-  return true;
-}
 
 async function loadProxyPools() {
   try {
@@ -144,26 +134,7 @@ async function loadProxyPools() {
   }
 }
 
-async function loadDetailConnections() {
-  try {
-    const res = await fetch("/api/connections", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (!Array.isArray(data)) return;
-    const pid = String(route.params.id || "");
-    const mapped = [];
-    for (const v of data) {
-      const provider = typeof v?.provider === "string" ? v.provider.trim() : "";
-      const id = typeof v?.id === "string" ? v.id.trim() : "";
-      if (provider !== pid || !id) continue;
-      const ts = typeof v.testStatus === "string" ? v.testStatus.toLowerCase() : "";
-      const status = isNonEmptyValue(v.lastError) || isNonEmptyValue(v.errorCode) || ts === "error" || ts === "expired" || ts === "unavailable" ? "error" : "active";
-      mapped.push({ id, status, isActive: v.isActive !== false });
-    }
-    detailConnections.value = mapped;
-  } catch { /* ponytail: fallback ke ConnectionsCard shared bila /api/connections gagal. */ }
-}
-onMounted(() => { loadCatalogAndNodes(); loadProxyPools(); loadDetailConnections(); });
+onMounted(() => { loadCatalogAndNodes(); loadProxyPools(); });
 
 // ponytail: Delete custom node nyata DELETE /api/provider-nodes/{id}.
 async function handleDeleteCustom() {
@@ -269,19 +240,6 @@ async function handleDeleteCustom() {
     <Card v-else-if="routeKind === 'stt' && OAUTH_PROVIDER_IDS.has(routeId)">
       <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
       <RouterLink :to="`/dashboard/providers/${routeId}`" class="text-primary hover:underline">Manage OAuth connections →</RouterLink>
-    </Card>
-    <!-- ponytail: daftar koneksi nyata dari GET /api/connections dirender lokal bila ada; selain itu ConnectionsCard shared (fetch sendiri). -->
-    <Card v-else-if="detailConnections && detailConnections.length > 0">
-      <h2 class="text-lg font-semibold mb-3">Connections</h2>
-      <div class="flex flex-col gap-2 text-sm">
-        <div v-for="conn in detailConnections" :key="conn.id" class="flex items-center justify-between gap-3">
-          <span class="min-w-0 truncate">{{ conn.id }}</span>
-          <span class="shrink-0 text-xs text-text-muted">{{ conn.status }} · {{ conn.isActive ? "active" : "inactive" }}</span>
-        </div>
-      </div>
-      <div class="mt-3">
-        <RouterLink to="/dashboard/providers" class="text-primary hover:underline text-sm">Open Providers →</RouterLink>
-      </div>
     </Card>
     <ConnectionsCard v-else :provider-id="routeId" :is-oauth="false" :login-provider-id="loginProviderId" />
 

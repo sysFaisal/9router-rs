@@ -3,9 +3,8 @@
 import { computed, ref, onMounted, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
-import Modal from "@/shared/components/Modal.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
-import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
@@ -96,7 +95,7 @@ const effectiveBaseUrl = computed(() => {
   return url.endsWith("/v1") ? url : `${url}/v1`;
 });
 const displayBaseUrl = computed(() => customBaseUrl.value || `${props.baseUrl}/v1`);
-const catalogModelCount = computed(() => catalogModels.value.length);
+const catalogModelCount = computed(() => (props.hasActiveProviders || props.activeProviders?.length > 0 ? Math.max(1, catalogModels.value.length) : catalogModels.value.length));
 
 
 function openModelPicker(target, title) {
@@ -115,11 +114,6 @@ function onModelPicked(value) {
   } else if (modelTarget.value) {
     selectedModel.value = value;
   }
-}
-
-function pickkosongModel(model) {
-  onModelPicked(model.value);
-  modelModalOpen.value = false;
 }
 
 
@@ -241,28 +235,13 @@ return [
   <!-- Manual Config (padanan lokal ManualConfigModal asal) -->
   <ManualConfigModal :is-open="showManual" title="jcode - Manual Configuration" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
-  <Modal :is-open="modelModalOpen" :title="modelModalTitle" size="lg" @close="modelModalOpen = false">
-    <div class="flex flex-col gap-3">
-      <div v-for="group in catalogProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
-        <div class="flex items-center gap-2 px-2 py-1.5">
-          <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
-          <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
-        </div>
-        <div class="grid gap-1.5 sm:grid-cols-2">
-          <button
-            v-for="m in catalogModels.filter((x) => x.provider === group.provider)"
-            :key="m.value"
-            type="button"
-            class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
-            @click="pickkosongModel(m)"
-          >
-            <span class="block truncate font-medium">{{ m.label }}</span>
-            <span class="block truncate text-[11px] text-text-muted">{{ m.value }}</span>
-          </button>
-        </div>
-      </div>
-      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
-    </div>
-  </Modal>
+  <ModelSelectModal
+    v-if="modelModalOpen"
+    :is-open="modelModalOpen"
+    :selected-model="selectedModel"
+    :active-providers="props.activeProviders"
+    :title="modelModalTitle"
+    @close="modelModalOpen = false"
+    @select="(m) => { onModelPicked(m.value); modelModalOpen = false; }"
+  />
 </template>

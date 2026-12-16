@@ -66,7 +66,7 @@ impl KvStore {
 
     /// `setMany(obj)` — satu transaction.
     pub async fn set_many(&self, db: &DbPool, obj: &Value) -> Result<()> {
-        let mut tx = db.begin().await?;
+        let mut tx = crate::db::driver::begin_immediate(db).await?;
         if let Some(m) = obj.as_object() {
             for (k, v) in m {
                 upsert_kv(&mut *tx, &self.scope, k, &stringify_json(v)).await?;

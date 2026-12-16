@@ -33,7 +33,7 @@ pub async fn get(Path(plugin): Path<String>) -> Response {
             Some(())
         }).await;
     });
-    let stream = futures_util::stream::unfold(rx, |mut r| async move { r.recv().await.map(|v| (Ok::<String, std::convert::Infallible>(v), r)) });
+    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(rx, |mut r| async move { r.recv().await.map(|v| (Ok::<String, std::convert::Infallible>(v), r)) }));
     let mut resp = Response::new(Body::from_stream(Box::pin(stream)));
     *resp.status_mut() = StatusCode::OK;
     let h = resp.headers_mut();

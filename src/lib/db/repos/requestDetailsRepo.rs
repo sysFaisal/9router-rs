@@ -171,7 +171,7 @@ async fn flush_to_database(db: &DbPool) -> Result<()> {
         let settings = settingsRepo::get_settings(db).await.unwrap_or_else(|_| json!({}));
         let config = get_observability_config(&settings).await;
 
-        let mut tx = db.begin().await?;
+        let mut tx = crate::db::driver::begin_immediate(db).await?;
         for item in &items {
             let mut item = item.clone();
             let id = match get_str(&item, "id") {

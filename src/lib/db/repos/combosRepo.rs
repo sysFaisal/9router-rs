@@ -68,7 +68,7 @@ pub async fn create_combo(db: &DbPool, data: &Value) -> Result<Value> {
 
 /// `updateCombo(id, data)`
 pub async fn update_combo(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM combos WHERE id = ?")).bind(id).fetch_optional(&mut *tx).await?;
     let Some(row) = row else {
         tx.rollback().await.ok();

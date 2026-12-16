@@ -34,13 +34,11 @@ async function loadDetailData() {
   loading.value = true;
   loadError.value = "";
   try {
-    const [provRes, keysRes, settingsRes, tunnelRes, modelsRes, v1Res] = await Promise.all([
+    const [provRes, keysRes, settingsRes, tunnelRes] = await Promise.all([
       fetch("/api/providers", { credentials: "same-origin" }),
       fetch("/api/keys", { credentials: "same-origin" }),
       fetch("/api/settings", { credentials: "same-origin" }),
       fetch("/api/tunnel/status", { credentials: "same-origin" }),
-      fetch("/api/models", { credentials: "same-origin" }),
-      fetch("/v1/models", { credentials: "same-origin" }),
     ]);
     const provData = await provRes.json().catch(() => null);
     if (!provRes.ok) throw new Error(provData?.error ? String(provData.error) : `HTTP ${provRes.status}`);
@@ -63,29 +61,48 @@ async function loadDetailData() {
     if (settingsRes.ok && settingsData && typeof settingsData === "object") {
       cloudEnabled.value = settingsData.cloudEnabled === true;
     }
-    const byProvider = {};
-    const modelsData = await modelsRes.json().catch(() => null);
-    if (modelsRes.ok && modelsData && Array.isArray(modelsData.models)) {
-      for (const m of modelsData.models) {
-        const pid = String(m?.provider || "").trim();
-        const mid = String(m?.model || "").trim();
-        if (!pid || !mid) continue;
-        (byProvider[pid] ||= []).push({ id: mid, name: String(m.name || mid) });
-      }
-    }
-    const v1Data = await v1Res.json().catch(() => null);
-    const v1Items = v1Res.ok && v1Data ? (Array.isArray(v1Data) ? v1Data : Array.isArray(v1Data.data) ? v1Data.data : []) : [];
-    const aliasByProvider = {};
-    for (const item of v1Items) {
-      const id = typeof item?.id === "string" ? item.id : "";
-      if (!id || !id.includes("/")) continue;
-      const [alias, mid] = [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
-      const pid = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : alias;
-      aliasByProvider[pid] = alias;
-      (byProvider[pid] ||= []).push({ id: mid, name: mid });
-    }
-    liveModels.value = byProvider;
-    liveAliases.value = aliasByProvider;
+    void fetch("/api/models", { credentials: "same-origin" })
+      .then(async (modelsRes) => {
+        if (!modelsRes.ok) return;
+        const modelsData = await modelsRes.json().catch(() => null);
+        if (!modelsData || !Array.isArray(modelsData.models)) return;
+        const byProvider = {};
+        const aliasByProvider = {};
+        for (const m of modelsData.models) {
+          const pid = String(m?.provider || "").trim();
+          const mid = String(m?.model || "").trim();
+          if (!pid || !mid) continue;
+          const routed = typeof m?.routedModel === "string" ? m.routedModel : "";
+          const slash = routed.indexOf("/");
+          if (slash > 0) aliasByProvider[pid] = routed.slice(0, slash);
+          (byProvider[pid] ||= []).push({ id: mid, name: String(m.name || mid) });
+        }
+        liveModels.value = byProvider;
+        liveAliases.value = aliasByProvider;
+      })
+      .catch(() => {});
+
+    void fetch("/v1/models", { credentials: "same-origin" })
+      .then(async (v1Res) => {
+        if (!v1Res.ok) return;
+        const v1Data = await v1Res.json().catch(() => null);
+        const v1Items = v1Data ? (Array.isArray(v1Data) ? v1Data : Array.isArray(v1Data.data) ? v1Data.data : []) : [];
+        if (v1Items.length === 0) return;
+        const nextModels = { ...liveModels.value };
+        const nextAliases = { ...liveAliases.value };
+        for (const item of v1Items) {
+          const id = typeof item?.id === "string" ? item.id : "";
+          if (!id || !id.includes("/")) continue;
+          const [alias, mid] = [id.slice(0, id.indexOf("/")), id.slice(id.indexOf("/") + 1)];
+          const pid = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : alias;
+          nextAliases[pid] = alias;
+          const list = (nextModels[pid] ||= []);
+          if (!list.some((m) => m.id === mid)) list.push({ id: mid, name: mid });
+        }
+        liveModels.value = nextModels;
+        liveAliases.value = nextAliases;
+      })
+      .catch(() => {});
   } catch (e) {
     liveProviders.value = [];
     liveApiKeys.value = [];

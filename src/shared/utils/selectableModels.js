@@ -147,7 +147,15 @@ export function buildModelGroups({
   const customModelsSafe = asArray(customModels);
   const modelAliasesSafe = modelAliases || {};
   const disabledModelsSafe = disabledModels || {};
-  const allProviders = providers || ALL_PROVIDERS;
+  const liveAllProviders = { ...OAUTH_PROVIDERS, ...FREE_PROVIDERS, ...FREE_TIER_PROVIDERS, ...APIKEY_PROVIDERS };
+  const allProviders = providers && Object.keys(providers).length > 0 ? providers : liveAllProviders;
+  const providerOrder = [
+    ...Object.keys(OAUTH_PROVIDERS),
+    ...Object.keys(FREE_PROVIDERS),
+    ...Object.keys(FREE_TIER_PROVIDERS),
+    ...Object.keys(APIKEY_PROVIDERS),
+  ];
+  const noAuthIdsAll = Object.keys(AI_PROVIDERS).filter((id) => AI_PROVIDERS[id].noAuth && !AI_PROVIDERS[id].hidden);
   // Paused providers (every connection of theirs is inactive) drop out; providers
   // with no connection row at all stay, e.g. keyless local endpoints.
   const deactivatedProviderIds = getDeactivatedProviderIds(effectiveConnections);
@@ -165,8 +173,8 @@ export function buildModelGroups({
 
   // No-auth providers: filter by kindFilter as well
   const noAuthIds = (kindFilter
-    ? NO_AUTH_PROVIDER_IDS.filter((id) => (AI_PROVIDERS[id]?.serviceKinds || ["llm"]).includes(kindFilter))
-    : NO_AUTH_PROVIDER_IDS).filter((id) => !deactivatedProviderIds.has(id));
+    ? noAuthIdsAll.filter((id) => (AI_PROVIDERS[id]?.serviceKinds || ["llm"]).includes(kindFilter))
+    : noAuthIdsAll).filter((id) => !deactivatedProviderIds.has(id));
 
   // Compatible nodes (OpenAI/Anthropic Compatible) that already have user-added
   // custom models should be selectable even without an API-key connection. Local /
@@ -192,10 +200,10 @@ export function buildModelGroups({
     ...compatibleNodeIds,    // Compatible nodes with user-added models
   ].filter((id) => !deactivatedProviderIds.has(id)));
 
-  // Sort by PROVIDER_ORDER
+  // Sort by providerOrder
   const sortedProviderIds = [...providerIdsToShow].sort((a, b) => {
-    const indexA = PROVIDER_ORDER.indexOf(a);
-    const indexB = PROVIDER_ORDER.indexOf(b);
+    const indexA = providerOrder.indexOf(a);
+    const indexB = providerOrder.indexOf(b);
     return (indexA === -1 ? 999 : indexA) - (indexB === -1 ? 999 : indexB);
   });
 

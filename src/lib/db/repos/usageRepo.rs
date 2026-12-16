@@ -570,7 +570,7 @@ pub async fn save_request_usage(db: &DbPool, entry: &Value, base_pricing: &Value
     let prompt_tokens = tok_i64(&tokens, "prompt_tokens", "input_tokens");
     let completion_tokens = tok_i64(&tokens, "completion_tokens", "output_tokens");
 
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let existing = sqlx::query(
         "SELECT id, endpoint FROM usageHistory WHERE timestamp = ? AND COALESCE(provider, '') = COALESCE(?, '') AND COALESCE(model, '') = COALESCE(?, '') AND COALESCE(connectionId, '') = COALESCE(?, '') AND COALESCE(apiKey, '') = COALESCE(?, '') AND promptTokens = ? AND completionTokens = ? ORDER BY id DESC LIMIT 1",
     )

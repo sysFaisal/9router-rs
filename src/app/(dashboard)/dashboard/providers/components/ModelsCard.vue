@@ -93,7 +93,13 @@ async function fetchData() {
         const pid = String(m?.provider || "").trim();
         const mid = String(m?.model || "").trim();
         if (!pid || !mid) continue;
-        (byProvider[pid] ||= []).push({ id: mid, name: String(m.name || mid), kind: m.kind || m.type || undefined, kinds: m.kinds });
+        (byProvider[pid] ||= []).push({
+          id: mid,
+          name: String(m.name || mid),
+          kind: m.kind || m.type || undefined,
+          kinds: m.kinds,
+          isFree: !!m.isFree,
+        });
       }
       catalogModelsByProvider.value = byProvider;
     }

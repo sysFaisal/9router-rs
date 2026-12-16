@@ -71,7 +71,7 @@ pub(crate) fn wire_disconnect(
 ) -> Response {
     let (parts, body) = resp.into_parts();
     let stream = axum::body::Body::into_data_stream(body);
-    let tapped = futures_util::stream::unfold(
+    let tapped = futures_util::StreamExt::fuse(futures_util::stream::unfold(
         (stream, rx, finished, false),
         |(mut s, rx, finished, done)| async move {
             if done {
@@ -88,7 +88,7 @@ pub(crate) fn wire_disconnect(
                 }
             }
         },
-    );
+    ));
     Response::from_parts(parts, axum::body::Body::from_stream(tapped))
 }
 
@@ -1233,7 +1233,7 @@ where
     if content_type.contains("text/event-stream") {
         let buf: Vec<u8> = Vec::new();
         let stream = axum::body::Body::into_data_stream(body);
-        let mut tapped = futures_util::stream::unfold(
+        let mut tapped = futures_util::StreamExt::fuse(futures_util::stream::unfold(
             (stream, buf, Some(on_usage), pending_guard),
             |(mut s, mut buf, cb, mut guard)| async move {
                 const TAP_CAP: usize = 1 << 20;
@@ -1260,7 +1260,7 @@ where
                     }
                 }
             },
-        );
+        ));
         let _ = &mut tapped;
         return Response::from_parts(parts, axum::body::Body::from_stream(tapped));
     }
@@ -1279,4 +1279,25 @@ where
         }
     }
     Response::from_parts(parts, axum::body::Body::from(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn wire_disconnect_fused_does_not_panic_past_eof() {
+        let (_tx, rx) = tokio::sync::mpsc::channel::<()>(1);
+        let finished = Arc::new(AtomicBool::new(false));
+        let resp = Response::new(axum::body::Body::from(r#"{"ok":true}"#));
+        let wired = wire_disconnect(resp, rx, finished.clone());
+        let mut stream = axum::body::Body::into_data_stream(wired.into_body());
+        while futures_util::StreamExt::next(&mut stream).await.is_some() {}
+        // Polling again after Poll::Ready(None) must not panic (previously hit futures_util unfold panic).
+        let extra = futures_util::StreamExt::next(&mut stream).await;
+        assert!(extra.is_none());
+        assert!(finished.load(Ordering::SeqCst));
+    }
 }

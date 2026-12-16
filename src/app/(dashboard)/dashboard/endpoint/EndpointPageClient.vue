@@ -14,6 +14,8 @@ import StatusAlert from "./components/StatusAlert.vue";
 import Tooltip from "./components/Tooltip.vue";
 import SecurityWarning from "./components/SecurityWarning.vue";
 import KeyAccessControls from "./components/KeyAccessControls.vue";
+import { loadProviderCatalog } from "@/shared/constants/providers.js";
+import { PROVIDER_MODELS, loadProviderModels } from "@/shared/constants/models.js";
 import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./components/KeyLimitFields.vue";
 import KeyLimitStatus from "./components/KeyLimitStatus.vue";
 import Loading from "@/shared/components/Loading.vue";
@@ -146,31 +148,47 @@ const activeProviders = ref([]);
 const modelAliases = ref({});
 const providerNodes = ref([]);
 const customModels = ref([]);
+const disabledModels = ref({});
 const modelCaps = ref({});
 async function loadAccessCatalog() {
-  const [comboRes, capsRes, provRes, aliasRes, nodesRes, customRes] = await Promise.allSettled([
+  void apiJson("/v1/models")
+    .then((val) => {
+      const items = Array.isArray(val) ? val : Array.isArray(val?.data) ? val.data : [];
+      const caps = {};
+      for (const item of items) {
+        const id = typeof item?.id === "string" ? item.id : "";
+        if (id && item.capabilities && typeof item.capabilities === "object") caps[id] = item.capabilities;
+      }
+      if (Object.keys(caps).length > 0) modelCaps.value = caps;
+    })
+    .catch(() => {});
+
+  const [comboRes, provRes, aliasRes, nodesRes, customRes, disabledRes, modelsRes] = await Promise.allSettled([
     apiJson("/api/combos"),
-    apiJson("/v1/models"),
     apiJson("/api/providers"),
     apiJson("/api/models/alias"),
     apiJson("/api/provider-nodes"),
     apiJson("/api/models/custom"),
+    apiJson("/api/models/disabled"),
+    loadProviderModels(),
+    loadProviderCatalog(),
   ]);
+  if (modelsRes.status === "fulfilled" && Object.keys(modelCaps.value).length === 0) {
+    const seeded = {};
+    for (const [alias, list] of Object.entries(PROVIDER_MODELS)) {
+      for (const m of list) {
+        if (m?.id && m?.caps) {
+          seeded[`${alias}/${m.id}`] = m.caps;
+          if (!seeded[m.id]) seeded[m.id] = m.caps;
+        }
+      }
+    }
+    modelCaps.value = seeded;
+  }
   if (comboRes.status === "fulfilled") {
     accessCombos.value = Array.isArray(comboRes.value?.combos) ? comboRes.value.combos : [];
   } else {
     pageError.value = pageError.value || apiErrorMessage(comboRes.reason);
-  }
-  if (capsRes.status === "fulfilled") {
-    const items = Array.isArray(capsRes.value) ? capsRes.value : Array.isArray(capsRes.value?.data) ? capsRes.value.data : [];
-    const caps = {};
-    for (const item of items) {
-      const id = typeof item?.id === "string" ? item.id : "";
-      if (id && item.capabilities && typeof item.capabilities === "object") caps[id] = item.capabilities;
-    }
-    modelCaps.value = caps;
-  } else {
-    pageError.value = pageError.value || apiErrorMessage(capsRes.reason);
   }
   if (provRes.status === "fulfilled") {
     activeProviders.value = Array.isArray(provRes.value?.connections)
@@ -194,6 +212,10 @@ async function loadAccessCatalog() {
     customModels.value = Array.isArray(customRes.value?.models) ? customRes.value.models : [];
   } else {
     pageError.value = pageError.value || apiErrorMessage(customRes.reason);
+  }
+  if (disabledRes.status === "fulfilled") {
+    const d = disabledRes.value?.disabled;
+    disabledModels.value = d && typeof d === "object" && !Array.isArray(d) ? d : {};
   }
 }
 async function loadSettings() {
@@ -1033,9 +1055,11 @@ watch(
               <span class="material-symbols-outlined text-[18px]">delete</span>
             </button>
           </div>
-          <div class="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1.5">
-            <span class="text-xs text-text-muted">Created {{ new Date(key.createdAt).toLocaleDateString() }}</span>
-            <KeyLimitStatus variant="meter" :status="key.limitStatus" />
+          <div class="col-span-2 flex flex-col items-start gap-y-1.5">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+              <span class="text-xs text-text-muted">Created {{ new Date(key.createdAt).toLocaleDateString() }}</span>
+              <KeyLimitStatus variant="meter" :status="key.limitStatus" />
+            </div>
             <KeyAccessControls
               inline
               :api-key="key"
@@ -1043,6 +1067,7 @@ watch(
               :model-aliases="modelAliases"
               :provider-nodes="providerNodes"
               :custom-models="customModels"
+              :disabled-models="disabledModels"
               :model-caps="modelCaps"
               :combos="accessCombos"
               @change="handleUpdateKeyAccess(key.id, $event)"

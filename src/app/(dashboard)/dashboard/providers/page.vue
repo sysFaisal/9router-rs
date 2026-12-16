@@ -249,22 +249,22 @@ async function handleToggleProvider(providerId, authType, newActive) {
     c.provider === providerId && authTypes.includes(c.authType) ? { ...c, isActive: newActive } : c,
   );
   if (!targets.length) return;
-  for (const c of targets) {
-    try {
-      const res = await fetch(`/api/connections/${encodeURIComponent(c.id)}`, {
-        method: "PUT",
-        credentials: "same-origin",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ isActive: newActive }),
-      });
-      if (!res.ok) throw new Error("toggle failed");
-    } catch {
-      connections.value = snapshot;
-      return;
-    }
+  try {
+    const responses = await Promise.all(
+      targets.map((c) =>
+        fetch(`/api/connections/${encodeURIComponent(c.id)}`, {
+          method: "PUT",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ isActive: newActive }),
+        }),
+      ),
+    );
+    if (responses.some((res) => !res.ok)) throw new Error("toggle failed");
+    purgeGetCache("/api/connections");
+  } catch {
+    connections.value = snapshot;
   }
-  purgeGetCache("/api/connections");
-  fetchConnectionsList();
 }
 
 const compatibleProviders = computed(() =>

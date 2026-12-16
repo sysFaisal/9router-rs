@@ -3,10 +3,9 @@
 import { computed, ref, onMounted, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
-import Modal from "@/shared/components/Modal.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
 import Tooltip from "@/shared/components/Tooltip.vue";
-import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
 import { matchKnownEndpoint } from "./cliEndpointMatch.vue";
@@ -215,7 +214,7 @@ function openModelPicker(alias) {
   currentEditingAlias.value = alias;
   modelModalOpen.value = true;
 }
-function pickkosongModel(model) {
+function handleModelSelect(model) {
   if (currentEditingAlias.value) setMapping(currentEditingAlias.value, model.value);
   modelModalOpen.value = false;
 }
@@ -376,33 +375,13 @@ const manualConfigs = computed(() => {
 
   <ManualConfigModal :is-open="showManual" title="Claude CLI - Manual Configuration" :configs="manualConfigs" @close="showManual = false" />
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
-  <Modal :is-open="modelModalOpen" :title="`Select model for ${currentEditingAlias}`" size="lg" @close="modelModalOpen = false">
-    <div class="flex flex-col gap-3">
-      <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
-        <div class="flex items-center gap-2 px-2 py-1.5">
-          <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
-          <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
-        </div>
-        <div class="grid gap-1.5 sm:grid-cols-2">
-          <button
-            v-for="m in group.models"
-            :key="m.value"
-            type="button"
-            :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${getMapping(currentEditingAlias) === m.value ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-            @click="pickkosongModel(m)"
-          >
-            <span class="flex items-center gap-1">
-              <span v-if="getMapping(currentEditingAlias) === m.value" class="material-symbols-outlined text-[12px]">check</span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate font-medium">{{ m.label }}</span>
-                <span class="block truncate text-[11px] text-text-muted">{{ m.value }}</span>
-              </span>
-            </span>
-          </button>
-        </div>
-      </div>
-      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
-    </div>
-  </Modal>
+  <ModelSelectModal
+    v-if="modelModalOpen"
+    :is-open="modelModalOpen"
+    :selected-model="currentEditingAlias ? getMapping(currentEditingAlias) : null"
+    :active-providers="props.activeProviders"
+    :title="`Select model for ${currentEditingAlias}`"
+    @close="modelModalOpen = false"
+    @select="handleModelSelect"
+  />
 </template>

@@ -61,7 +61,7 @@ pub async fn add_custom_model(db: &DbPool, input: &NewCustomModel) -> Result<boo
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
 
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query("SELECT value FROM kv WHERE scope = 'customModels' AND key = ?")
         .bind(strip_null_bytes(&k))
         .fetch_optional(&mut *tx)

@@ -5,6 +5,7 @@ import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import Input from "@/shared/components/Input.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
@@ -215,9 +216,6 @@ function handleAddModel(model) {
   const value = model?.value || model?.name || model;
   if (!value || selectedModels.value.includes(value)) return;
   selectedModels.value = [...selectedModels.value, value];
-}
-function pickkosongModel(model) {
-  handleAddModel(model);
 }
 function openComboModal() {
   comboName.value = "";
@@ -657,35 +655,17 @@ const manualConfigs = computed(() => {
     </div>
   </Modal>
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
-  <Modal :is-open="modelSelectOpen" title="Select Cowork Model" size="lg" @close="modelSelectOpen = false">
-    <div class="flex flex-col gap-3">
-      <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
-        <div class="flex items-center gap-2 px-2 py-1.5">
-          <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
-          <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
-        </div>
-        <div class="grid gap-1.5 sm:grid-cols-2">
-          <button
-            v-for="model in group.models"
-            :key="model.value"
-            type="button"
-            :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${selectedModels.includes(model.value) ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-            @click="pickkosongModel(model)"
-          >
-            <span class="flex items-center gap-1">
-              <span v-if="selectedModels.includes(model.value)" class="material-symbols-outlined text-[12px]">check</span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate font-medium">{{ model.label }}</span>
-                <span class="block truncate text-[11px] text-text-muted">{{ model.value }}</span>
-              </span>
-            </span>
-          </button>
-        </div>
-      </div>
-      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
-    </div>
-  </Modal>
+  <ModelSelectModal
+    v-if="modelSelectOpen"
+    :is-open="modelSelectOpen"
+    :active-providers="props.activeProviders"
+    :added-model-values="selectedModels"
+    :close-on-select="false"
+    title="Select Cowork Model"
+    @close="modelSelectOpen = false"
+    @select="handleAddModel"
+    @deselect="(val) => handleRemoveModel(typeof val === 'string' ? val : val?.value)"
+  />
 
   <!-- ponytail: McpMarketplaceModal shared (src/shared/components/McpMarketplaceModal.vue) tidak dipakai langsung di batch integrasi ini (di luar daftar wiring shared cli-tools); marketplace lokal dipertahankan setara asal CoworkToolCard.js, probe tool asal tidak dipanggil dan daftar tool dari data kosong. -->
   <Modal :is-open="marketplaceOpen" title="Browse MCP Marketplace" size="lg" @close="marketplaceOpen = false">

@@ -106,7 +106,7 @@ pub async fn create_provider_node(db: &DbPool, data: &Value) -> Result<Value> {
     node.insert("createdAt".into(), Value::String(now.clone()));
     node.insert("updatedAt".into(), Value::String(now));
     let node = Value::Object(node);
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     upsert(&mut tx, &node).await?;
     tx.commit().await?;
     Ok(node)
@@ -114,7 +114,7 @@ pub async fn create_provider_node(db: &DbPool, data: &Value) -> Result<Value> {
 
 /// `updateProviderNode(id, data)`
 pub async fn update_provider_node(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerNodes WHERE id = ?"))
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -137,7 +137,7 @@ pub async fn update_provider_node(db: &DbPool, id: &str, data: &Value) -> Result
 
 /// `deleteProviderNode(id)` — juga hapus kv customModels milik node.
 pub async fn delete_provider_node(db: &DbPool, id: &str) -> Result<Option<Value>> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerNodes WHERE id = ?"))
         .bind(id)
         .fetch_optional(&mut *tx)

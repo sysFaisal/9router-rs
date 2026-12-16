@@ -64,7 +64,7 @@ pub async fn get() -> Response {
         }
     });
     let init = if buffered.is_empty() { String::new() } else { format!("data: {}\n\n", json!({ "type": "init", "logs": buffered })) };
-    let rx_stream = futures_util::stream::unfold(rx, |mut r| async move { r.recv().await.map(|v| (Ok::<String, std::convert::Infallible>(v), r)) });
+    let rx_stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(rx, |mut r| async move { r.recv().await.map(|v| (Ok::<String, std::convert::Infallible>(v), r)) }));
     let stream = futures_util::stream::once(async move { Ok::<_, std::convert::Infallible>(init) }).chain(rx_stream);
     let mut resp = Response::new(Body::from_stream(Box::pin(stream)));
     *resp.status_mut() = StatusCode::OK;

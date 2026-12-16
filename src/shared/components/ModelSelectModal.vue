@@ -1,11 +1,12 @@
 <!-- ponytail: port 1:1 dari 9router src/shared/components/ModelSelectModal.js. Semua pemuatan katalog asal via API diganti props opsional (combos, providerNodes, customModels, disabledModels, liveModels, modelCaps); grouping model memakai buildModelGroups dari selectableModels yang sudah terport. -->
 <script setup>
-import { computed, getCurrentInstance, ref } from "vue";
+import { computed, getCurrentInstance, onMounted, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import CapacityBadges from "@/shared/components/CapacityBadges.vue";
-import { AI_PROVIDERS } from "@/shared/constants/providers.js";
-import { buildModelGroups } from "@/shared/utils/selectableModels.js";
+import { AI_PROVIDERS, catalogVersion, loadProviderCatalog } from "@/shared/constants/providers.js";
+import { PROVIDER_MODELS, loadProviderModels, modelsVersion } from "@/shared/constants/models.js";
+import { LIVE_CATALOG_PROVIDERS, buildModelGroups } from "@/shared/utils/selectableModels.js";
 import { parseSearchQuery, matchesSearch } from "@/shared/utils/modelSearchFilter.js";
 import { translate } from "@/i18n/runtime.js";
 
@@ -21,8 +22,8 @@ const props = defineProps({
   addedModelValues: { type: Array, default: () => [] },
   closeOnSelect: { type: Boolean, default: true },
   allowProviderWildcard: { type: Boolean, default: false },
-  // ponytail: data yang asal memuat sendiri dari API diganti props ini; pemanggil batch integrasi mengisinya. Kosong = fallback statis buildModelGroups seperti asal saat katalog live kosong.
-  combos: { type: Array, default: () => [] },
+  // ponytail: data yang asal memuat sendiri dari API diganti props opsional; bila prop tidak diisi pemanggil (mis. dari CLI tools), modal tetap memuat sendiri seperti 9router.
+  combos: { type: Array, default: null },
   providerNodes: { type: Array, default: () => [] },
   customModels: { type: Array, default: () => [] },
   disabledModels: { type: Object, default: () => ({}) },
@@ -50,11 +51,133 @@ function getCapsFor(model) {
   const map = props.modelCaps || {};
   if (map[key]) return map[key];
   const bare = key.includes("/") ? key.slice(key.indexOf("/") + 1) : key;
-  return map[bare] || null;
+  if (map[bare]) return map[bare];
+  void modelsVersion.value;
+  const slash = key.indexOf("/");
+  if (slash > 0) {
+    const alias = key.slice(0, slash);
+    const id = key.slice(slash + 1);
+    const found = (PROVIDER_MODELS[alias] || []).find((m) => m.id === id);
+    if (found?.caps) return found.caps;
+    for (const list of Object.values(PROVIDER_MODELS)) {
+      const anyMatch = list.find((m) => m.id === id && m.caps);
+      if (anyMatch?.caps) return anyMatch.caps;
+    }
+  }
+  return null;
 }
 
-// ponytail: koneksi efektif asal dimuat dari API saat modal dibuka; di sini langsung dari prop activeProviders.
-const effectiveConnections = computed(() => props.activeProviders || []);
+const fetchedConnections = ref(null);
+const fetchedCombos = ref([]);
+const fetchedAliases = ref({});
+const fetchedNodes = ref([]);
+const fetchedCustomModels = ref([]);
+const fetchedDisabledModels = ref({});
+const fetchedLiveModels = ref({});
+const liveLoadedKeys = ref({});
+
+async function loadModalExtras() {
+  if (!props.isOpen) return;
+  if (!props.activeProviders || props.activeProviders.length === 0) {
+    fetch("/api/providers", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.connections)) fetchedConnections.value = data.connections;
+      })
+      .catch(() => {});
+  }
+  if (props.combos === null && !props.kindFilter && !props.capFilter) {
+    fetch("/api/combos", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.combos)) fetchedCombos.value = data.combos;
+      })
+      .catch(() => {});
+  }
+  if (Object.keys(props.modelAliases || {}).length === 0) {
+    fetch("/api/models/alias", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.aliases && typeof data.aliases === "object" && !Array.isArray(data.aliases)) {
+          fetchedAliases.value = data.aliases;
+        }
+      })
+      .catch(() => {});
+  }
+  if ((props.providerNodes || []).length === 0) {
+    fetch("/api/provider-nodes", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.nodes)) fetchedNodes.value = data.nodes;
+      })
+      .catch(() => {});
+  }
+  if ((props.customModels || []).length === 0) {
+    fetch("/api/models/custom", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.models)) fetchedCustomModels.value = data.models;
+      })
+      .catch(() => {});
+  }
+  if (Object.keys(props.disabledModels || {}).length === 0) {
+    fetch("/api/models/disabled", { credentials: "same-origin" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.disabled && typeof data.disabled === "object" && !Array.isArray(data.disabled)) {
+          fetchedDisabledModels.value = data.disabled;
+        }
+      })
+      .catch(() => {});
+  }
+  if (Object.keys(props.liveModels || {}).length === 0) {
+    const active = effectiveConnections.value.filter((p) => p && p.isActive !== false);
+    for (const providerId of LIVE_CATALOG_PROVIDERS) {
+      const ids = active.filter((p) => p.provider === providerId).map((p) => p.id).filter(Boolean);
+      const idsKey = ids.join("|");
+      if (!idsKey || liveLoadedKeys.value[providerId] === idsKey) continue;
+      liveLoadedKeys.value = { ...liveLoadedKeys.value, [providerId]: idsKey };
+      Promise.all(
+        ids.map(async (connectionId) => {
+          try {
+            const res = await fetch(`/api/providers/${encodeURIComponent(connectionId)}/models`, {
+              cache: "no-store",
+              credentials: "same-origin",
+            });
+            if (!res.ok) return [];
+            const data = await res.json().catch(() => null);
+            return Array.isArray(data?.models) ? data.models : [];
+          } catch {
+            return [];
+          }
+        }),
+      ).then((lists) => {
+        const seen = new Set();
+        const merged = lists.flat().filter((m) => {
+          if (!m?.id || seen.has(m.id)) return false;
+          seen.add(m.id);
+          return true;
+        });
+        if (merged.length > 0) {
+          fetchedLiveModels.value = { ...fetchedLiveModels.value, [providerId]: merged };
+        }
+      });
+    }
+  }
+}
+
+watch(
+  [() => props.isOpen, () => props.activeProviders],
+  () => {
+    if (props.isOpen) void loadModalExtras();
+  },
+  { immediate: true },
+);
+
+// ponytail: koneksi efektif memakai prop activeProviders bila ada, selain itu hasil fetch /api/providers saat modal dibuka.
+const effectiveConnections = computed(() =>
+  props.activeProviders && props.activeProviders.length > 0 ? props.activeProviders : (fetchedConnections.value || []),
+);
 
 // Filter effectiveConnections by active state and serviceKinds when kindFilter set (e.g. "webSearch", "webFetch")
 const filteredActiveProviders = computed(() => {
@@ -68,18 +191,44 @@ const filteredActiveProviders = computed(() => {
 });
 
 // Group models by provider with priority order (logika grouping identik asal, via buildModelGroups terport)
-const groupedModels = computed(() =>
-  buildModelGroups({
+onMounted(() => {
+  void loadProviderCatalog().catch(() => {});
+  void loadProviderModels().catch(() => {});
+});
+const groupedModels = computed(() => {
+  void catalogVersion.value;
+  void modelsVersion.value;
+  const effectiveAliases =
+    props.modelAliases && Object.keys(props.modelAliases).length > 0
+      ? props.modelAliases
+      : fetchedAliases.value;
+  const effectiveNodes =
+    props.providerNodes && props.providerNodes.length > 0
+      ? props.providerNodes
+      : fetchedNodes.value;
+  const effectiveCustom =
+    props.customModels && props.customModels.length > 0
+      ? props.customModels
+      : fetchedCustomModels.value;
+  const effectiveDisabled =
+    props.disabledModels && Object.keys(props.disabledModels).length > 0
+      ? props.disabledModels
+      : fetchedDisabledModels.value;
+  const effectiveLive =
+    props.liveModels && Object.keys(props.liveModels).length > 0
+      ? props.liveModels
+      : fetchedLiveModels.value;
+  return buildModelGroups({
     connections: filteredActiveProviders.value,
     allConnections: effectiveConnections.value,
     kindFilter: props.kindFilter,
-    modelAliases: props.modelAliases,
-    providerNodes: props.providerNodes,
-    customModels: props.customModels,
-    disabledModels: props.disabledModels,
-    liveModels: props.liveModels,
-  })
-);
+    modelAliases: effectiveAliases,
+    providerNodes: effectiveNodes,
+    customModels: effectiveCustom,
+    disabledModels: effectiveDisabled,
+    liveModels: effectiveLive,
+  });
+});
 
 // Parse search query into structured query (regex, positive tokens, negative tokens)
 const parsedQuery = computed(() => parseSearchQuery(searchQuery.value));
@@ -87,8 +236,9 @@ const parsedQuery = computed(() => parseSearchQuery(searchQuery.value));
 // Filter combos by search query (and hide combos when kindFilter is set — combos are LLM-only by design)
 const filteredCombos = computed(() => {
   if (props.kindFilter || props.capFilter) return [];
-  if (parsedQuery.value.isEmpty) return props.combos || [];
-  return (props.combos || []).filter((c) => matchesSearch(c.name, parsedQuery.value));
+  const list = props.combos !== null ? props.combos : fetchedCombos.value;
+  if (parsedQuery.value.isEmpty) return list || [];
+  return (list || []).filter((c) => matchesSearch(c.name, parsedQuery.value));
 });
 
 // Sort models alphabetically, with added models floated to top

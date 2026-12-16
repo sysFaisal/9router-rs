@@ -132,7 +132,7 @@ pub async fn get_pricing_for_model(db: &DbPool, provider: Option<&str>, model: O
 
 /// `updatePricing(pricingData)` — atomic merge per-provider dalam tx.
 pub async fn update_pricing(db: &DbPool, pricing_data: &Value) -> Result<Value> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     if let Some(obj) = pricing_data.as_object() {
         for (provider, models) in obj {
             let row = sqlx::query("SELECT value FROM kv WHERE scope = 'pricing' AND key = ?")
@@ -169,7 +169,7 @@ pub async fn reset_pricing(db: &DbPool, provider: &str, model: Option<&str>) -> 
     if provider.is_empty() {
         return get_user_pricing(db).await;
     }
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     match model {
         None => {
             sqlx::query("DELETE FROM kv WHERE scope = 'pricing' AND key = ?").bind(provider).execute(&mut *tx).await?;

@@ -721,7 +721,7 @@ fn translate_sse_stream(
 ) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, std::io::Error>> + Send {
     let upstream: futures_util::stream::BoxStream<'static, Result<axum::body::Bytes, reqwest::Error>> =
         upstream.boxed();
-    futures_util::stream::unfold(
+    futures_util::StreamExt::fuse(futures_util::stream::unfold(
         (upstream, String::new(), Vec::<String>::new(), state, target_format, source_format, false),
         |(mut upstream, mut buffer, mut pending_data, mut state, target_format, source_format, flushed)| async move {
             if flushed {
@@ -812,7 +812,7 @@ fn translate_sse_stream(
                 }
             }
         },
-    )
+    ))
 }
 
 /// `handleChatCore()` — detectFormat -> translateRequest -> executor ->

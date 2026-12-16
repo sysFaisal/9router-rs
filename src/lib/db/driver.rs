@@ -21,6 +21,15 @@ use super::paths;
 
 pub type DbPool = SqlitePool;
 
+/// Start a `BEGIN IMMEDIATE` SQLite transaction on the pool so concurrent
+/// read-then-write transactions wait up to `busy_timeout` instead of failing
+/// immediately with `SQLITE_BUSY_SNAPSHOT`.
+pub async fn begin_immediate(
+    db: &DbPool,
+) -> std::result::Result<sqlx::Transaction<'_, sqlx::Sqlite>, sqlx::Error> {
+    db.begin_with("BEGIN IMMEDIATE").await
+}
+
 /// Opsi koneksi dengan PRAGMA_SQL persis dari schema asal. sqlx menerapkan
 /// pragma per-koneksi lewat SqliteConnectOptions (bukan PRAGMA_SQL mentah),
 /// nilainya identik: journal_mode=WAL, synchronous=NORMAL,

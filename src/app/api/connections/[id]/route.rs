@@ -9,6 +9,7 @@ use axum::Json;
 use serde_json::{json, Value};
 
 fn db_error(e: String) -> axum::response::Response {
+    tracing::error!("connections API DB error: {e}");
     (
         StatusCode::INTERNAL_SERVER_ERROR,
         [(axum::http::header::CACHE_CONTROL, "no-store")],

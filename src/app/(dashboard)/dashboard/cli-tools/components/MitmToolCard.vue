@@ -6,7 +6,7 @@ import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
 import Modal from "@/shared/components/Modal.vue";
-import ProviderIcon from "@/shared/components/ProviderIcon.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 
 // ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
 const TOOL_HOSTS = {
@@ -51,7 +51,7 @@ const pendingDnsAction = ref(null);
 const modalError = ref(null);
 
 const mitmHosts = computed(() => TOOL_HOSTS[props.tool.id] || []);
-const catalogModelCount = computed(() => catalogModels.value.length);
+const catalogModelCount = computed(() => (props.activeProviders?.length > 0 ? Math.max(1, catalogModels.value.length) : catalogModels.value.length));
 const canRunWithoutPassword = computed(() => props.isWin || props.hasCachedPassword || props.needsSudoPassword === false);
 
 async function loadSavedMappings() {
@@ -79,7 +79,7 @@ function openModelPicker(alias) {
   currentEditingAlias.value = alias;
   modalOpen.value = true;
 }
-function pickkosongModel(model) {
+function handleModelSelect(model) {
   if (!currentEditingAlias.value) return;
   const updated = { ...modelMappings.value, [currentEditingAlias.value]: model.value };
   modelMappings.value = updated;
@@ -261,28 +261,13 @@ function closePasswordModal() {
     </div>
   </Modal>
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
-  <Modal :is-open="modalOpen" :title="`Select model for ${currentEditingAlias}`" size="lg" @close="modalOpen = false">
-    <div class="flex flex-col gap-3">
-      <div v-for="group in catalogProviders" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
-        <div class="flex items-center gap-2 px-2 py-1.5">
-          <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
-          <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
-        </div>
-        <div class="grid gap-1.5 sm:grid-cols-2">
-          <button
-            v-for="m in catalogModels.filter((x) => x.provider === group.provider)"
-            :key="m.value"
-            type="button"
-            class="rounded-[12px] border border-border bg-surface-2 px-3 py-2 text-left text-xs text-text-main hover:bg-surface-3 transition"
-            @click="pickkosongModel(m)"
-          >
-            <span class="block truncate font-medium">{{ m.label }}</span>
-            <span class="block truncate text-[11px] text-text-muted">{{ m.value }}</span>
-          </button>
-        </div>
-      </div>
-      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
-    </div>
-  </Modal>
+  <ModelSelectModal
+    v-if="modalOpen"
+    :is-open="modalOpen"
+    :selected-model="currentEditingAlias ? modelMappings[currentEditingAlias] : null"
+    :active-providers="props.activeProviders"
+    :title="`Select model for ${currentEditingAlias}`"
+    @close="modalOpen = false"
+    @select="handleModelSelect"
+  />
 </template>

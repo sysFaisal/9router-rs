@@ -140,7 +140,7 @@ pub async fn create_proxy_pool(db: &DbPool, data: &Value) -> Result<Value> {
     pool.insert("createdAt".into(), Value::String(now.clone()));
     pool.insert("updatedAt".into(), Value::String(now));
     let pool = Value::Object(pool);
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     upsert(&mut tx, &pool).await?;
     tx.commit().await?;
     Ok(pool)
@@ -148,7 +148,7 @@ pub async fn create_proxy_pool(db: &DbPool, data: &Value) -> Result<Value> {
 
 /// `updateProxyPool(id, data)`
 pub async fn update_proxy_pool(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM proxyPools WHERE id = ?"))
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -171,7 +171,7 @@ pub async fn update_proxy_pool(db: &DbPool, id: &str, data: &Value) -> Result<Op
 
 /// `deleteProxyPool(id)`
 pub async fn delete_proxy_pool(db: &DbPool, id: &str) -> Result<Option<Value>> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM proxyPools WHERE id = ?"))
         .bind(id)
         .fetch_optional(&mut *tx)

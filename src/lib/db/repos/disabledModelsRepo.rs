@@ -49,7 +49,7 @@ pub async fn disable_models(db: &DbPool, provider_alias: &str, ids: &[Value]) ->
     if provider_alias.is_empty() {
         return Ok(());
     }
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query("SELECT value FROM kv WHERE scope = ? AND key = ?")
         .bind(SCOPE)
         .bind(provider_alias)
@@ -88,7 +88,7 @@ pub async fn enable_models(db: &DbPool, provider_alias: &str, ids: &[Value]) -> 
     if provider_alias.is_empty() {
         return Ok(());
     }
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     if ids.is_empty() {
         sqlx::query("DELETE FROM kv WHERE scope = ? AND key = ?")
             .bind(SCOPE)
