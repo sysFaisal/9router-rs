@@ -837,12 +837,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chatgpt_web_seam_fails_closed() {
+    async fn chatgpt_web_seam_delegates_to_executor() {
+        // Seam kini delegasi nyata ke ChatGptWebExecutor::generate_media;
+        // credentials kosong gagal di executor (bukan pesan seam mati),
+        // tanpa network call.
         let mut creds = json!({});
         let opts = ImageOptions::default();
         let out = handle_image_generation_core(&json!({"prompt": "p"}), "chatgpt-web", "gpt-image", &mut creds, &opts).await;
         assert!(!out.success);
         let body: JsonValue = serde_json::from_slice(&out.body).unwrap();
-        assert!(body["error"]["message"].as_str().unwrap().contains("ChatGPT Web executor not found"));
+        let message = body["error"]["message"].as_str().unwrap();
+        assert!(
+            !message.contains("executor not found"),
+            "seam must delegate to the real executor, got: {message}"
+        );
     }
 }

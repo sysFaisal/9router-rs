@@ -9,10 +9,10 @@
 //! base64url-encoded into the job id returned to the client —
 //! GET /v1/videos/{id} stays a flat path.
 //!
-//! ponytail (auth minting): `refreshVertexToken` asal butuh JWT RS256
-//! signing; port tokenRefresh Rust untuk slice vertex sudah fail-closed
-//! (selalu `None`) — lihat header `services/tokenRefresh.rs`. Di sini
-//! cabang SA JSON tetap persis asal: mint gagal -> error
+//! Auth: kredensial SA JSON di-mint menjadi access token lewat
+//! `refresh_vertex_token` (JWT RS256 + exchange jwt-bearer, cache per
+//! `client_email` — lihat header `services/tokenRefresh.rs`); mint
+//! gagal -> error persis asal
 //! `"Vertex video: failed to mint access token from service account JSON"`.
 //! OAuth access token langsung tetap bekerja persis asal.
 
@@ -115,9 +115,7 @@ async fn resolve_auth(credentials: &JsonValue) -> Result<ResolvedAuth, String> {
         .unwrap_or_default()
         .to_string();
     if let Some(sa) = &sa_json {
-        // ponytail: refreshVertexToken fail-closed di port tokenRefresh
-        // (butuh RS256 signing) — mint selalu gagal di build ini, dan
-        // cabang errornya persis asal.
+        // Mint access token dari SA JSON (JWT RS256); gagal -> error asal.
         let proxy_options =
             crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(&credentials));
         let minted = crate::open_sse_services_token_refresh::refresh_vertex_token(sa, proxy_options.as_ref()).await;

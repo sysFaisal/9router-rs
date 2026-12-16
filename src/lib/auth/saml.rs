@@ -9,6 +9,11 @@
 //! (raw-deflate stored blocks + base64 + urlencode), InResponseTo replay,
 //! expiry (NotOnOrAfter + clock skew), digest + XMLDSig RSA signature
 //! verification (SHA1/SHA256, inclusive + basic exclusive C14N subset).
+//!
+//! SECURITY (paritas SHA-1): `rsa-sha1` + SHA-1 Reference digest diterima
+//! hanya untuk paritas dengan upstream `@node-saml/node-saml` (xml-crypto)
+//! yang menerimanya. SHA-1 lemah (collision/chosen-prefix praktis); pakai
+//! IdP `rsa-sha256`/SHA-256 bila memungkinkan — ini paritas, bukan rekomendasi.
 //! ponytail: C14N subset covers IdPs emitting inclusive/exclusive canonical
 //! forms without comments/PI; exotic transforms fail closed. `quick-xml`
 //! ditambahkan nanti bila perlu parse penuh.
@@ -746,59 +751,15 @@ fn canonicalize_into(elem: &XmlElem, exclusive: bool, inherited_ns: &[(String, S
     out.push('>');
 }
 
-fn sha1_digest(data: &[u8]) -> Vec<u8> {
-    // Minimal SHA-1 (FIPS 180-1) — SAML SHA1 digests still appear in the wild.
-    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    let bitlen = (data.len() as u64) * 8;
-    let mut msg = data.to_vec();
-    msg.push(0x80);
-    while msg.len() % 64 != 56 {
-        msg.push(0);
-    }
-    msg.extend_from_slice(&bitlen.to_be_bytes());
-    for chunk in msg.chunks_exact(64) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes([chunk[i * 4], chunk[i * 4 + 1], chunk[i * 4 + 2], chunk[i * 4 + 3]]);
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let (mut a, mut b, mut c, mut d, mut e) = (h[0], h[1], h[2], h[3], h[4]);
-        for i in 0..80 {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
-                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
-                _ => (b ^ c ^ d, 0xCA62C1D6),
-            };
-            let tmp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(w[i]);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = tmp;
-        }
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-    }
-    h.iter().flat_map(|x| x.to_be_bytes()).collect()
-}
-
 fn digest_for_alg(alg_uri: &str, data: &[u8]) -> Result<Vec<u8>, String> {
     use sha2::Digest;
     match alg_uri {
         "http://www.w3.org/2001/04/xmlenc#sha256" | "http://www.w3.org/2001/04/xmldsig-more#sha256" => {
             Ok(sha2::Sha256::digest(data).to_vec())
         }
-        // SHA-1 ditolak fail-closed: digest lemah dapat ditempa (collision)
-        // pada C14N subset ini; IdP wajib SHA-256.
-        "http://www.w3.org/2000/09/xmldsig#sha1" => {
-            Err("SAML: SHA-1 digest algorithm not accepted; configure IdP for SHA-256".to_string())
-        }
+        // SHA-1: paritas upstream node-saml/xml-crypto (lihat header SECURITY).
+        // Lemah terhadap collision; IdP tetap harus dimigrasi ke SHA-256.
+        "http://www.w3.org/2000/09/xmldsig#sha1" => Ok(sha1::Sha1::digest(data).to_vec()),
         other => Err(format!("SAML: unsupported digest algorithm {other:?}")),
     }
 }
@@ -963,6 +924,16 @@ fn rsa_verify_pkcs1_sha256(pubkey: &rsa::RsaPublicKey, data: &[u8], sig: &[u8]) 
         .map_err(|e| format!("SAML signature verification failed: {e}"))
 }
 
+// Sebangun rsa_verify_pkcs1_sha256: digest SHA-1 atas signed content,
+// verify PKCS#1 v1.5 dengan public key IdP (dari samlCert, parser sama).
+fn rsa_verify_pkcs1_sha1(pubkey: &rsa::RsaPublicKey, data: &[u8], sig: &[u8]) -> Result<(), String> {
+    let vk = rsa::pkcs1v15::VerifyingKey::<sha1::Sha1>::new(pubkey.clone());
+    let signature = rsa::pkcs1v15::Signature::try_from(sig)
+        .map_err(|e| format!("SAML signature malformed: {e}"))?;
+    rsa::signature::Verifier::verify(&vk, data, &signature)
+        .map_err(|e| format!("SAML signature verification failed: {e}"))
+}
+
 fn verify_signature(
     sig_elem: &XmlElem,
     doc: &XmlElem,
@@ -987,17 +958,13 @@ fn verify_signature(
         .and_then(|m| m.attr("Algorithm"))
         .unwrap_or("")
         .to_string();
-    let (digest_alg, _is_sha256) = match method_uri.as_str() {
-        "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256" => (
-            "http://www.w3.org/2001/04/xmlenc#sha256",
-            true,
-        ),
-        "http://www.w3.org/2000/09/xmldsig#rsa-sha1" => (
-            "http://www.w3.org/2000/09/xmldsig#sha1",
-            false,
-        ),
-        other => return Err(format!("SAML: unsupported SignatureMethod {other:?}")),
-    };
+    // Fail-fast untuk SignatureMethod tak dikenal; pesan values-free
+    // (tidak merefleksikan nilai dari XML penyerang).
+    match method_uri.as_str() {
+        "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"
+        | "http://www.w3.org/2000/09/xmldsig#rsa-sha1" => {}
+        _ => return Err("SAML: unsupported SignatureMethod".to_string()),
+    }
 
     // 1) Verify each Reference digest against its referenced element.
     let mut references: Vec<&XmlElem> = Vec::new();
@@ -1048,10 +1015,13 @@ fn verify_signature(
             rsa_verify_pkcs1_sha256(&pubkey, si_canonical.as_bytes(), &signature)?;
             Ok(referenced_ids)
         }
-        _ => {
-            let _ = digest_alg;
-            Err("SAML: rsa-sha1 not supported (sha1 crate unavailable); configure IdP for rsa-sha256".to_string())
+        // Paritas SHA-1 upstream node-saml/xml-crypto (header SECURITY):
+        // sama-sama PKCS#1 v1.5, hanya DigestInfo prefix SHA-1 yang beda.
+        "http://www.w3.org/2000/09/xmldsig#rsa-sha1" => {
+            rsa_verify_pkcs1_sha1(&pubkey, si_canonical.as_bytes(), &signature)?;
+            Ok(referenced_ids)
         }
+        _ => Err("SAML: unsupported SignatureMethod".to_string()),
     }
 }
 
@@ -1568,6 +1538,75 @@ mod tests {
         let tampered_b64 = b64_encode(tampered.as_bytes());
         assert!(rt.block_on(validate_saml_response(&headers, "http://localhost:20228/", &tampered_b64, "_req123", &settings)).is_err());
         let _ = hex_placeholder();
+    }
+
+    #[test]
+    fn signed_response_validate_rsa_sha1_and_tamper() {
+        use sha1::Digest as _;
+        // Mirror signed_response_validate_and_tamper (SHA-256) dengan SHA-1:
+        // Reference digest SHA-1 + signature rsa-sha1, kunci uji sekali pakai.
+        let mut rng_bytes = [0u8; 32];
+        getrandom::fill(&mut rng_bytes).unwrap();
+        struct Rng;
+        impl rsa::rand_core::RngCore for Rng {
+            fn next_u32(&mut self) -> u32 { let mut b = [0u8; 4]; let _ = self.fill_bytes(&mut b); u32::from_le_bytes(b) }
+            fn next_u64(&mut self) -> u64 { let mut b = [0u8; 8]; let _ = self.fill_bytes(&mut b); u64::from_le_bytes(b) }
+            fn fill_bytes(&mut self, dest: &mut [u8]) { let _ = getrandom::fill(dest); }
+            fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rsa::rand_core::Error> { getrandom::fill(dest).map_err(|_| rsa::rand_core::Error::new(std::io::Error::new(std::io::ErrorKind::Other, "getrandom failed"))) }
+        }
+        impl rsa::rand_core::CryptoRng for Rng {}
+        let mut rng = Rng;
+        let private = rsa::RsaPrivateKey::new(&mut rng, 1024).unwrap();
+        let public = rsa::RsaPublicKey::from(&private);
+
+        // digest_for_alg SHA-1: vektor dikenal SHA1("abc").
+        assert_eq!(
+            b64_encode(&digest_for_alg("http://www.w3.org/2000/09/xmldsig#sha1", b"abc").unwrap()),
+            "qZk+NkcGgWq6PiVxeFDCbJzQ2J0="
+        );
+
+        let assertion_xml = r#"<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_assert1" Version="2.0" IssueInstant="2023-11-14T22:13:20Z"><saml:Issuer>https://idp.example.com</saml:Issuer><saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">user@example.com</saml:NameID></saml:Subject><saml:Conditions NotBefore="2023-11-14T22:00:00Z" NotOnOrAfter="2100-01-01T00:00:00Z"><saml:AudienceRestriction><saml:Audience>urn:9router:sp</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>user@example.com</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>"#;
+        let assertion_doc = parse_xml(assertion_xml).unwrap();
+        let canon_assertion = canonicalize(&assertion_doc, true, &[]);
+        let digest_b64 = b64_encode(&sha1::Sha1::digest(canon_assertion.as_bytes()));
+
+        let signedinfo_xml = format!(
+            r##"<ds:SignedInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/06/xml-c14n11#WithComments"/><ds:SignatureMethod Algorithm="http://www.w3.org/2000/09/xmldsig#rsa-sha1"/><ds:Reference URI="#_assert1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha1"/><ds:DigestValue>{digest}</ds:DigestValue></ds:Reference></ds:SignedInfo>"##,
+            digest = digest_b64
+        );
+        let si_doc = parse_xml(&signedinfo_xml).unwrap();
+        let canon_si = canonicalize(&si_doc, true, &[]);
+        let hashed = sha1::Sha1::digest(canon_si.as_bytes());
+        let sig = private.sign(rsa::Pkcs1v15Sign::new::<sha1::Sha1>(), &hashed).unwrap();
+        // Verifikasi langsung lewat fungsi modul; konten tamper ditolak.
+        rsa_verify_pkcs1_sha1(&public, canon_si.as_bytes(), &sig).expect("rsa-sha1 verify");
+        assert!(rsa_verify_pkcs1_sha1(&public, b"tampered", &sig).is_err());
+        let sig_b64 = b64_encode(&sig);
+
+        let response_xml = format!(
+            r#"<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="_resp1" InResponseTo="_req123" IssueInstant="2023-11-14T22:13:20Z"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">{signedinfo}<ds:SignatureValue>{sig}</ds:SignatureValue></ds:Signature>{assertion}</samlp:Response>"#,
+            signedinfo = signedinfo_xml, sig = sig_b64, assertion = assertion_xml
+        );
+        use rsa::pkcs8::der::Encode as _;
+        let spki_pem = {
+            use rsa::pkcs8::EncodePublicKey as _;
+            public.to_public_key_pem(rsa::pkcs8::der::pem::LineEnding::LF).unwrap().to_string()
+        };
+        let settings = json!({
+            "samlEntryPoint": "https://idp.example.com/sso",
+            "samlIssuer": "urn:9router:sp",
+            "samlCert": spki_pem,
+        });
+        let b64_resp = b64_encode(response_xml.as_bytes());
+        let headers = axum::http::HeaderMap::new();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let profile = rt.block_on(validate_saml_response(&headers, "http://localhost:20228/", &b64_resp, "_req123", &settings)).expect("valid rsa-sha1 signed response");
+        assert_eq!(profile["nameID"], "user@example.com");
+        assert_eq!(profile["email"], "user@example.com");
+        // Tampered assertion (digest mismatch) -> reject.
+        let tampered = response_xml.replace("user@example.com</saml:NameID>", "evil@example.com</saml:NameID>");
+        let tampered_b64 = b64_encode(tampered.as_bytes());
+        assert!(rt.block_on(validate_saml_response(&headers, "http://localhost:20228/", &tampered_b64, "_req123", &settings)).is_err());
     }
 
     fn hex_placeholder() {}

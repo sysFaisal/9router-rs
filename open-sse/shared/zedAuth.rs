@@ -6,27 +6,21 @@
 //! terenkripsi RSA pada callback lokal dan mendekripsinya lokal dengan
 //! private key yang tidak pernah meninggalkan host.
 //!
-//! SECURITY / ponytail (krypto `decryptZedAccessToken`):
-//! - Primitif asal persis: RSA PKCS#1 v1.5 padding sebagai fallback setelah
-//!   OAEP-SHA256 (`crypto.privateDecrypt` OAEP `{oaepHash:"sha256"}`, lalu
-//!   `RSA_PKCS1_PADDING` dengan validasi printable-ASCII >= 16 char untuk
-//!   menutup implicit-rejection OpenSSL).
-//! - Cargo.toml TIDAK menyediakan crate RSA/OAEP (tidak ada `rsa`, `ring`
-//!   sebagai dependensi langsung, `openssl`, `pkcs1`/`pkcs8`). Sesuai aturan
-//!   batch (dependency baru dilarang), [`decrypt_zed_access_token`] fail-closed:
-//!   selalu `Err("Failed to decrypt Zed access token: ...")` — TIDAK PERNAH
-//!   plaintext fallback untuk ciphertext. Request path di `zed.rs` tidak
-//!   memanggil fungsi ini (access token tersimpan sudah plaintext), jadi
-//!   fail-closed hanya mematikan jalur login native baru sampai koordinator
-//!   menambahkan crate RSA.
-//! - Upgrade path: tambah crate `rsa` (+ `pkcs1`/`pkcs8` untuk parse PEM PKCS#1)
-//!   di Cargo.toml oleh koordinator, lalu implementasikan OAEP-SHA256 +
-//!   fallback PKCS#1 v1.5 + validasi regex yang sama di fungsi itu.
-//!
-//! `createZedNativeAuthData` juga fail-closed dengan alasan sama (generasi
-//! keypair RSA-2048 butuh crate yang sama): mengembalikan `Err` jelas, bukan
-//! keypair lemah/palsu. Login Zed lama (credentials tersimpan dengan
-//! accessToken plaintext) tidak terpengaruh.
+//! SECURITY / skema asal (`zedAuth.js:73-99`, `zedAuth.js:141-174`):
+//! - `createZedNativeAuthData`: keypair RSA-2048 ephemeral; private key
+//!   PKCS#1 PEM (masuk verifier `zed-rsa-pkcs1:<b64url>`), public key PKCS#1
+//!   DER base64url-padded pada URL `native_app_signin`.
+//! - `decryptZedAccessToken`: ciphertext base64url; RSA OAEP-SHA256 lebih
+//!   dulu (`crypto.privateDecrypt` `{oaepHash:"sha256"}`), fallback PKCS#1
+//!   v1.5 dengan penolakan output invalid-UTF8 / mengandung U+FFFD — padanan
+//!   persis cek replacement-character asal (`zedAuth.js:163-168`): padding
+//!   v1.5 tanpa integritas membuat dekripsi wrong-key bisa "sukses" sampah.
+//! - Crate `rsa` 0.9 sudah ada di Cargo.toml (`std,pem,u64_digit,sha2`):
+//!   `pem` mengaktifkan encoding PEM pkcs1/pkcs8 dan `sha2` mengaktifkan
+//!   `Oaep<Sha256>`; modul crate `pkcs1`/`pkcs8` sendiri selalu di-re-export
+//!   `rsa` 0.9, jadi tidak perlu feature terpisah untuk keduanya.
+//! - Error values-free: pesan kegagalan tidak pernah memuat private key,
+//!   ciphertext, atau token hasil dekripsi; jalur ini tidak menulis log.
 //!
 //! ponytail (deklarasi lokal): file ini belum terdaftar di `src/main.rs`.
 //! Dimuat lewat deklarasi lokal di tree-root executors
@@ -178,18 +172,157 @@ pub struct ZedNativeAuthData {
     pub public_key: String,
 }
 
-/// `createZedNativeAuthData(config, options)` — fail-closed: generasi RSA-2048
-/// butuh crate `rsa` yang tidak ada di Cargo.toml (lihat header modul).
-/// ponytail: kembalikan `Err` jelas; jangan pernah keypair palsu/lemah.
+/// RNG adapter for the `rsa` crate's `rand_core` (`CryptoRngCore`) over
+/// `getrandom` — pola yang sama dengan `src/lib/oauth/providers/zed.rs`.
+struct GetRandomRng;
+
+impl rand_core::RngCore for GetRandomRng {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        let _ = self.fill_bytes(&mut b);
+        u32::from_le_bytes(b)
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        let _ = self.fill_bytes(&mut b);
+        u64::from_le_bytes(b)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        let _ = getrandom::fill(dest);
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        getrandom::fill(dest).map_err(|_| {
+            rand_core::Error::new(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "getrandom failed",
+            ))
+        })
+    }
+}
+
+impl rand_core::CryptoRng for GetRandomRng {}
+
+/// Percent-encoding `URLSearchParams` asal (`zedAuth.js:85-90`):
+/// application/x-www-form-urlencoded — spasi jadi `+`, hanya
+/// `[A-Za-z0-9 * - . _]` yang lolos tanpa encoding.
+fn form_urlencode_component(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for &b in value.as_bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'*' | b'-' | b'.' | b'_' => {
+                out.push(b as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// `Number(options.nativeAppPort || config.defaultNativeAppPort || 58443)`
+/// asal (`zedAuth.js:80-82`): nilai falsy (0, "", absen) jatuh ke fallback
+/// berikutnya; string numerik diterima seperti konversi `Number` JS.
+fn json_truthy_port(value: Option<&JsonValue>) -> Option<u64> {
+    match value {
+        Some(JsonValue::Number(n)) => n
+            .as_u64()
+            .filter(|&p| p > 0)
+            .or_else(|| n.as_f64().and_then(|f| if f > 0.0 { Some(f as u64) } else { None }))
+            .filter(|&p| p > 0),
+        Some(JsonValue::String(s)) if !s.is_empty() => {
+            s.trim().parse::<u64>().ok().filter(|&p| p > 0)
+        }
+        _ => None,
+    }
+}
+
+/// Decode base64url ciphertext ala `Buffer.from(value, "base64url")` asal
+/// (`zedAuth.js:143`): varian padded/tanpa padding diterima.
+fn b64url_decode_bytes(value: &str) -> Option<Vec<u8>> {
+    let v = value.trim();
+    if let Ok(bytes) = URL_SAFE_NO_PAD.decode(v) {
+        return Some(bytes);
+    }
+    if let Ok(bytes) = URL_SAFE.decode(v) {
+        return Some(bytes);
+    }
+    if let Ok(bytes) = B64_STANDARD.decode(v) {
+        return Some(bytes);
+    }
+    let mut padded = v.replace('-', "+").replace('_', "/");
+    while padded.len() % 4 != 0 {
+        padded.push('=');
+    }
+    B64_STANDARD.decode(padded.as_bytes()).ok()
+}
+
+/// `createZedNativeAuthData(config, options)` asal (`zedAuth.js:73-99`):
+/// keypair RSA-2048 baru — private key PKCS#1 PEM (hanya masuk verifier),
+/// public key PKCS#1 DER base64url-padded pada URL signin. Default port
+/// 58443; `systemId` dari options atau UUID v4 baru.
 pub fn create_zed_native_auth_data(
-    _config: Option<&JsonValue>,
-    _options: Option<&JsonValue>,
+    config: Option<&JsonValue>,
+    options: Option<&JsonValue>,
 ) -> Result<ZedNativeAuthData, String> {
-    Err(
-        "Zed RSA keypair generation unavailable: no RSA crate in Cargo.toml \
-         (decrypt/generate fail-closed; coordinator must add the `rsa` crate)"
-            .to_string(),
+    use rsa::pkcs1::{EncodeRsaPrivateKey as _, EncodeRsaPublicKey as _};
+    use rsa::pkcs8::der::Encode as _;
+
+    // Pesan error tetap (values-free): tidak ada material kunci di pesan.
+    const KEYGEN_FAIL: &str = "Failed to generate Zed RSA keypair";
+    let mut rng = GetRandomRng;
+    let private = rsa::RsaPrivateKey::new(&mut rng, 2048).map_err(|_| KEYGEN_FAIL.to_string())?;
+    let public = rsa::RsaPublicKey::from(&private);
+    let private_key_pem = private
+        .to_pkcs1_pem(rsa::pkcs8::der::pem::LineEnding::LF)
+        .map_err(|_| KEYGEN_FAIL.to_string())?
+        .to_string();
+    let public_der = public
+        .to_pkcs1_der()
+        .map_err(|_| KEYGEN_FAIL.to_string())?
+        .as_bytes()
+        .to_vec();
+    let public_key = b64url_padded(&public_der);
+
+    let native_app_port = json_truthy_port(
+        options
+            .and_then(|o| o.get("nativeAppPort").or_else(|| o.get("native_app_port"))),
     )
+    .or_else(|| {
+        json_truthy_port(
+            config.and_then(|c| c.get("defaultNativeAppPort").or_else(|| c.get("default_native_app_port"))),
+        )
+    })
+    .unwrap_or(58443);
+    let system_id = options
+        .and_then(|o| o.get("systemId").or_else(|| o.get("system_id")))
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+    let web_base = config
+        .and_then(|c| c.get("webBaseUrl").or_else(|| c.get("web_base_url")))
+        .and_then(JsonValue::as_str);
+    let base = normalize_base_url(web_base, ZED_WEB_BASE_URL);
+    let mut auth_url = format!(
+        "{base}/native_app_signin?native_app_port={}&native_app_public_key={}",
+        form_urlencode_component(&native_app_port.to_string()),
+        form_urlencode_component(&public_key),
+    );
+    if !system_id.is_empty() {
+        auth_url.push_str(&format!(
+            "&system_id={}",
+            form_urlencode_component(&system_id)
+        ));
+    }
+
+    Ok(ZedNativeAuthData {
+        auth_url,
+        private_key_verifier: encode_zed_private_key_verifier(&private_key_pem),
+        native_app_port,
+        system_id,
+        public_key,
+    })
 }
 
 /// Hasil `parseZedCallbackPayload` asal.
@@ -307,24 +440,49 @@ pub fn parse_zed_callback_payload(input: Option<&str>) -> Result<ZedCallbackPayl
     }
 }
 
-/// `decryptZedAccessToken(encryptedAccessToken, privateKeyVerifier)` — RSA
-/// OAEP-SHA256, fallback PKCS#1 v1.5 (validasi printable >= 16 char).
+/// `decryptZedAccessToken(encryptedAccessToken, privateKeyVerifier)` asal
+/// (`zedAuth.js:141-174`): RSA OAEP-SHA256 lebih dulu, fallback PKCS#1 v1.5.
 ///
-/// SECURITY: fail-closed. Tidak ada crate RSA di Cargo.toml, jadi fungsi ini
-/// SELALU `Err` dan tidak pernah mengembalikan ciphertext/plaintext palsu.
-/// Verifier yang hilang tetap ditolak lebih dulu dengan pesan asal persis
-/// (kontrak pemanggil: "rejects a missing verifier"; lihat header modul).
+/// SECURITY: verifier hilang ditolak lebih dulu dengan pesan asal persis
+/// (kontrak pemanggil: "rejects a missing verifier"). Semua kegagalan
+/// dekripsi memakai pesan tetap values-free — tidak ada private key,
+/// ciphertext, atau token di pesan, dan tidak ada yang di-log.
 pub fn decrypt_zed_access_token(
-    _encrypted_access_token: &str,
+    encrypted_access_token: &str,
     private_key_verifier: Option<&str>,
 ) -> Result<String, String> {
+    use rsa::pkcs1::DecodeRsaPrivateKey as _;
+    use rsa::sha2::Sha256;
+    use rsa::traits::PublicKeyParts as _;
+
+    const FAIL: &str = "Failed to decrypt Zed access token: decryption failed";
     // Kontrak asal: verifier hilang/invalid ditolak sebelum decrypt apa pun.
-    let _private_key_pem = decode_zed_private_key_verifier(private_key_verifier)?;
-    Err(
-        "Failed to decrypt Zed access token: RSA decryption unavailable \
-         (no RSA crate in Cargo.toml; fail-closed, coordinator must add the `rsa` crate)"
-            .to_string(),
-    )
+    let private_key_pem = decode_zed_private_key_verifier(private_key_verifier)?;
+    let encrypted =
+        b64url_decode_bytes(encrypted_access_token).ok_or_else(|| FAIL.to_string())?;
+    let private =
+        rsa::RsaPrivateKey::from_pkcs1_pem(&private_key_pem).map_err(|_| FAIL.to_string())?;
+    if encrypted.is_empty() || encrypted.len() != private.size() {
+        return Err(FAIL.to_string());
+    }
+    match private.decrypt(rsa::Oaep::new::<Sha256>(), &encrypted) {
+        // Jalur OAEP terverifikasi integritasnya; `.toString("utf8")` asal
+        // bersifat lossy untuk byte non-UTF8 — cerminkan dengan lossy.
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(_) => match private.decrypt(rsa::Pkcs1v15Encrypt, &encrypted) {
+            Ok(bytes) => {
+                // PKCS#1 v1.5 tanpa integritas: dekripsi wrong-key bisa
+                // "sukses" berisi sampah. Asal menolak teks mengandung
+                // U+FFFD (`zedAuth.js:163-168`); strict UTF-8 di Rust
+                // menolak sekaligus byte invalid yang di JS menjadi U+FFFD.
+                match String::from_utf8(bytes) {
+                    Ok(text) if !text.contains('\u{FFFD}') => Ok(text),
+                    _ => Err(FAIL.to_string()),
+                }
+            }
+            Err(_) => Err(FAIL.to_string()),
+        },
+    }
 }
 
 /// `buildZedUserAuthHeader(credentials)` — header `Authorization` bentuk
@@ -856,4 +1014,137 @@ pub fn clear_zed_caches() {
 
 pub fn module_name() -> &'static str {
     "open-sse/shared/zedAuth.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn public_from_b64url_padded(public_key: &str) -> rsa::RsaPublicKey {
+        use rsa::pkcs1::DecodeRsaPublicKey as _;
+        let der = URL_SAFE.decode(public_key).expect("public key b64url-padded");
+        rsa::RsaPublicKey::from_pkcs1_der(&der).expect("public key PKCS#1 DER")
+    }
+
+    /// Simulate zed.dev: encrypt a plaintext token against the flow's
+    /// public key (upstream test helper, zed-native-auth.test.js:70-79).
+    fn encrypt_for_callback(public: &rsa::RsaPublicKey, plaintext: &str, pkcs1v15: bool) -> String {
+        use rsa::sha2::Sha256;
+        let mut rng = GetRandomRng;
+        let ct = if pkcs1v15 {
+            public
+                .encrypt(&mut rng, rsa::Pkcs1v15Encrypt, plaintext.as_bytes())
+                .unwrap()
+        } else {
+            public
+                .encrypt(&mut rng, rsa::Oaep::new::<Sha256>(), plaintext.as_bytes())
+                .unwrap()
+        };
+        b64url(&ct)
+    }
+
+    #[test]
+    fn create_zed_native_auth_data_shape_and_defaults() {
+        let auth = create_zed_native_auth_data(None, None).unwrap();
+        assert_eq!(auth.native_app_port, 58443);
+        assert_eq!(auth.system_id.len(), 36); // UUID v4
+        assert!(auth.auth_url.starts_with("https://zed.dev/native_app_signin?"));
+        assert!(auth.auth_url.contains("native_app_port=58443"));
+        assert!(auth
+            .auth_url
+            .contains(&form_urlencode_component(&auth.public_key)));
+        assert!(auth.auth_url.contains(&format!("system_id={}", auth.system_id)));
+        let pem = decode_zed_private_key_verifier(Some(&auth.private_key_verifier)).unwrap();
+        assert!(pem.contains("-----BEGIN RSA PRIVATE KEY-----"));
+        assert!(pem.contains("-----END RSA PRIVATE KEY-----"));
+        let _ = public_from_b64url_padded(&auth.public_key);
+    }
+
+    #[test]
+    fn create_zed_native_auth_data_explicit_port_and_system_id() {
+        let auth = create_zed_native_auth_data(
+            Some(&json!({ "defaultNativeAppPort": 1111 })),
+            Some(&json!({ "nativeAppPort": 59999, "systemId": "sys-fixed-1" })),
+        )
+        .unwrap();
+        assert_eq!(auth.native_app_port, 59999);
+        assert_eq!(auth.system_id, "sys-fixed-1");
+        assert!(auth.auth_url.contains("native_app_port=59999"));
+        assert!(auth.auth_url.contains("system_id=sys-fixed-1"));
+
+        // config.defaultNativeAppPort dipakai bila options absen (`||` asal).
+        let auth = create_zed_native_auth_data(
+            Some(&json!({ "defaultNativeAppPort": 2222 })),
+            None,
+        )
+        .unwrap();
+        assert_eq!(auth.native_app_port, 2222);
+    }
+
+    #[test]
+    fn decrypt_round_trips_oaep_sha256_and_pkcs1v15() {
+        // Token yang sama dengan test upstream (zed-native-auth.test.js:92).
+        let token = "plaintext-token-abc";
+        let auth = create_zed_native_auth_data(
+            Some(&json!({})),
+            Some(&json!({ "nativeAppPort": 1 })),
+        )
+        .unwrap();
+        let public = public_from_b64url_padded(&auth.public_key);
+
+        let enc_oaep = encrypt_for_callback(&public, token, false);
+        assert_eq!(
+            decrypt_zed_access_token(&enc_oaep, Some(&auth.private_key_verifier)).unwrap(),
+            token
+        );
+        // Varian base64url padded juga diterima decoder asal.
+        let ct = URL_SAFE_NO_PAD.decode(&enc_oaep).unwrap();
+        let enc_padded = URL_SAFE.encode(&ct);
+        assert_eq!(
+            decrypt_zed_access_token(&enc_padded, Some(&auth.private_key_verifier)).unwrap(),
+            token
+        );
+
+        let enc_pkcs1 = encrypt_for_callback(&public, token, true);
+        assert_eq!(
+            decrypt_zed_access_token(&enc_pkcs1, Some(&auth.private_key_verifier)).unwrap(),
+            token
+        );
+    }
+
+    #[test]
+    fn decrypt_rejects_missing_verifier_wrong_key_and_garbage() {
+        use rsa::pkcs1::EncodeRsaPrivateKey as _;
+        let token = "plaintext-token-abc";
+        let auth = create_zed_native_auth_data(
+            Some(&json!({})),
+            Some(&json!({ "nativeAppPort": 1 })),
+        )
+        .unwrap();
+        let public = public_from_b64url_padded(&auth.public_key);
+        let enc = encrypt_for_callback(&public, token, false);
+
+        // Verifier hilang: kontrak asal, ditolak sebelum dekripsi apa pun.
+        let err = decrypt_zed_access_token(&enc, None).unwrap_err();
+        assert!(err.contains("private key verifier"));
+        let err = decrypt_zed_access_token(&enc, Some("no-prefix")).unwrap_err();
+        assert!(err.contains("private key verifier"));
+
+        // Wrong key: gagal values-free (token & private key tidak di pesan).
+        let mut rng = GetRandomRng;
+        let other = rsa::RsaPrivateKey::new(&mut rng, 1024).unwrap();
+        let other_pem = other
+            .to_pkcs1_pem(rsa::pkcs8::der::pem::LineEnding::LF)
+            .unwrap()
+            .to_string();
+        let other_verifier = encode_zed_private_key_verifier(&other_pem);
+        let err = decrypt_zed_access_token(&enc, Some(&other_verifier)).unwrap_err();
+        assert!(err.starts_with("Failed to decrypt Zed access token"));
+        assert!(!err.contains(token));
+        assert!(!err.contains("PRIVATE KEY"));
+        assert!(!err.contains(&other_pem));
+
+        assert!(decrypt_zed_access_token("!!!not-base64!!!", Some(&auth.private_key_verifier)).is_err());
+        assert!(decrypt_zed_access_token("", Some(&auth.private_key_verifier)).is_err());
+    }
 }
