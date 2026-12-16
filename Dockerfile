@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-ARG RUST_IMAGE=rust:1.91-bookworm
+ARG RUST_IMAGE=rust:1.98-bookworm
 ARG NODE_IMAGE=node:22.23.4-alpine
 ARG DEBIAN_IMAGE=debian:bookworm-slim
 ARG NPM_REGISTRY=https://registry.npmjs.org/
@@ -18,6 +18,7 @@ RUN --mount=type=cache,target=/root/.npm \
       --fetch-retry-mintimeout=10000 \
       --fetch-timeout=300000
 COPY vite.config.js ./
+COPY index.html ./
 COPY src ./src
 COPY public ./public
 RUN npm run build
@@ -30,6 +31,10 @@ COPY Cargo.toml Cargo.lock* ./
 COPY src ./src
 COPY open-sse ./open-sse
 COPY tests ./tests
+# btls-sys (wreq) builds BoringSSL via CMake and bindgen needs libclang.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends cmake ninja-build perl clang libclang-dev pkg-config \
+ && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
     cargo build --release --locked --bin 9road && \
