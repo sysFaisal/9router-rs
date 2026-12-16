@@ -7,7 +7,9 @@
 //! disajikan di sini dari sumber yang sama (`crate::registry::all()`),
 //! persis seperti `GET /api/models` membangun `AI_MODELS` darinya.
 
-use axum::{extract::State, response::IntoResponse, Json};
+use std::sync::OnceLock;
+
+use axum::{body::Bytes, extract::State, http::HeaderMap};
 use serde_json::{json, Value};
 
 fn reg_to_json(v: &crate::registry::Value) -> Value {
@@ -81,17 +83,10 @@ const DISPLAY_KEYS: &[&str] = &[
     "deprecationNotice",
 ];
 
-/// `GET /api/providers/catalog`
-/// Query `?lite=1` / `?lite=true`: entry tanpa `models` (array model statis semua
-/// provider adalah porsi terbesar katalog; hanya halaman detail provider yang
-/// memakainya). Tanpa query, bentuk penuh persis seperti sebelumnya.
-pub async fn get(
-    _state: State<crate::AppState>,
-    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
-) -> axum::response::Response {
-    let lite = params
-        .get("lite")
-        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+static CATALOG_FULL_CACHE: OnceLock<(Bytes, String)> = OnceLock::new();
+static CATALOG_LITE_CACHE: OnceLock<(Bytes, String)> = OnceLock::new();
+
+fn build_catalog_payload(lite: bool) -> (Bytes, String) {
     let mut providers = Vec::new();
     for def in crate::registry::all() {
         let alias = def
@@ -157,7 +152,26 @@ pub async fn get(
         }
         providers.push(entry);
     }
-    Json(json!({ "providers": providers })).into_response()
+    let bytes = Bytes::from(serde_json::to_vec(&json!({ "providers": providers })).unwrap_or_default());
+    let etag = crate::proxy::compute_weak_etag(&bytes);
+    (bytes, etag)
+}
+
+/// `GET /api/providers/catalog`
+/// Query `?lite=1` / `?lite=true`: entry tanpa `models` (array model statis semua
+/// provider adalah porsi terbesar katalog; hanya halaman detail provider yang
+/// memakainya). Tanpa query, bentuk penuh persis seperti sebelumnya.
+pub async fn get(
+    _state: State<crate::AppState>,
+    headers: HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> axum::response::Response {
+    let lite = params
+        .get("lite")
+        .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+    let slot = if lite { &CATALOG_LITE_CACHE } else { &CATALOG_FULL_CACHE };
+    let (bytes, etag) = slot.get_or_init(|| build_catalog_payload(lite));
+    crate::proxy::etag_json_response(&headers, bytes.clone(), etag)
 }
 
 fn direct_auth_modes(category: Option<&str>) -> &'static [&'static str] {

@@ -155,7 +155,7 @@ pub async fn get_settings(db: &DbPool) -> Result<Value> {
 
 /// `updateSettings(updates)` — atomic read-merge-write inside transaction.
 pub async fn update_settings(db: &DbPool, updates: &Value) -> Result<Value> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query("SELECT data FROM settings WHERE id = 1")
         .fetch_optional(&mut *tx)
         .await?;

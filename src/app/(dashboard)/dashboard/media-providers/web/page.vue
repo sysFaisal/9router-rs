@@ -152,9 +152,9 @@ async function handleCreateCombo(kind) {
           <Button size="sm" variant="secondary" icon="add" :disabled="!!createBusy" @click="handleCreateCombo('webSearch')">Create Combo</Button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          <div v-for="provider in searchProviders" :key="provider.id" class="group relative">
-            <RouterLink :to="`/dashboard/media-providers/webSearch/${provider.id}`" class="block">
-              <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(provider.id).allDisabled ? 'opacity-50' : ''}`">
+          <div v-for="provider in searchProviders" :key="provider.id" class="group relative min-w-0 h-full">
+            <RouterLink :to="`/dashboard/media-providers/webSearch/${provider.id}`" class="block h-full">
+              <Card padding="xs" :class-name="`h-full flex items-center hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(provider.id).allDisabled ? 'opacity-50' : ''}`">
                 <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                   <div class="flex min-w-0 items-center gap-3">
                     <div class="size-8 rounded-lg flex items-center justify-center shrink-0" :style="{ backgroundColor: iconBg(provider) }">
@@ -192,9 +192,9 @@ async function handleCreateCombo(kind) {
           <Button size="sm" variant="secondary" icon="add" :disabled="!!createBusy" @click="handleCreateCombo('webFetch')">Create Combo</Button>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          <div v-for="provider in fetchProviders" :key="provider.id" class="group relative">
-            <RouterLink :to="`/dashboard/media-providers/webFetch/${provider.id}`" class="block">
-              <Card padding="xs" :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(provider.id).allDisabled ? 'opacity-50' : ''}`">
+          <div v-for="provider in fetchProviders" :key="provider.id" class="group relative min-w-0 h-full">
+            <RouterLink :to="`/dashboard/media-providers/webFetch/${provider.id}`" class="block h-full">
+              <Card padding="xs" :class-name="`h-full flex items-center hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${statsFor(provider.id).allDisabled ? 'opacity-50' : ''}`">
                 <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
                   <div class="flex min-w-0 items-center gap-3">
                     <div class="size-8 rounded-lg flex items-center justify-center shrink-0" :style="{ backgroundColor: iconBg(provider) }">

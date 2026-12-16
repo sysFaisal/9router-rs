@@ -2,7 +2,10 @@
 // nyata dimuat dari GET /api/providers/catalog (registry backend Rust) lewat
 // loadProviderCatalog(). Sampai fetch selesai/merekam error, ekspor di bawah
 // kosong — tidak ada daftar provider karangan.
+import { ref } from "vue";
 let REGISTRY = [];
+export const catalogVersion = ref(0);
+let catalogPromise = null;
 import { RISK_NOTICE } from "@/shared/constants/providersDisplay.js";
 
 const MEDIA_ENTRY_KEYS = [
@@ -92,15 +95,72 @@ export const OPENAI_COMPATIBLE_PREFIX = "openai-compatible-";
 export const ANTHROPIC_COMPATIBLE_PREFIX = "anthropic-compatible-";
 export const CUSTOM_EMBEDDING_PREFIX = "custom-embedding-";
 
+function replaceMap(target, source) {
+  for (const k of Object.keys(target)) delete target[k];
+  Object.assign(target, source);
+}
+
+function replaceArray(target, items) {
+  target.length = 0;
+  target.push(...items);
+}
+
+function syncRegistryExports() {
+  replaceMap(FREE_PROVIDERS, byCategory("free"));
+  replaceMap(FREE_TIER_PROVIDERS, byCategory("freeTier"));
+  replaceMap(OAUTH_PROVIDERS, byCategory("oauth"));
+  replaceMap(APIKEY_PROVIDERS, byCategory("apikey"));
+  replaceMap(WEB_COOKIE_PROVIDERS, byCategory("webCookie"));
+  replaceMap(AI_PROVIDERS, {
+    ...FREE_PROVIDERS,
+    ...FREE_TIER_PROVIDERS,
+    ...OAUTH_PROVIDERS,
+    ...APIKEY_PROVIDERS,
+    ...WEB_COOKIE_PROVIDERS,
+  });
+  replaceMap(
+    ALIAS_TO_ID,
+    Object.values(AI_PROVIDERS).reduce((acc, p) => {
+      acc[p.alias] = p.id;
+      return acc;
+    }, {}),
+  );
+  replaceMap(
+    ID_TO_ALIAS,
+    Object.values(AI_PROVIDERS).reduce((acc, p) => {
+      acc[p.id] = p.alias;
+      return acc;
+    }, {}),
+  );
+  replaceArray(
+    USAGE_SUPPORTED_PROVIDERS,
+    REGISTRY.filter((r) => r.features?.usage).map((r) => r.id),
+  );
+  replaceArray(
+    USAGE_APIKEY_PROVIDERS,
+    REGISTRY.filter((r) => r.features?.usageApikey).map((r) => r.id),
+  );
+  catalogVersion.value += 1;
+}
+
 // Muat katalog provider nyata dari backend. Kembalikan array provider mentah
 // (bentuk AI_PROVIDERS asal) dan isi ekspor modul di bawah.
-export async function loadProviderCatalog() {
-  const res = await fetch("/api/providers/catalog?lite=1", { credentials: "same-origin" });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
-  if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
-  REGISTRY = data.providers.filter((p) => p && String(p.id || "").trim());
-  return REGISTRY;
+export async function loadProviderCatalog(force = false) {
+  if (!force && REGISTRY.length > 0) return REGISTRY;
+  if (!force && catalogPromise) return catalogPromise;
+  catalogPromise = (async () => {
+    const res = await fetch("/api/providers/catalog?lite=1", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    if (!data || !Array.isArray(data.providers)) throw new Error("Invalid provider catalog response");
+    REGISTRY = data.providers.filter((p) => p && String(p.id || "").trim());
+    syncRegistryExports();
+    return REGISTRY;
+  })().catch((err) => {
+    catalogPromise = null;
+    throw err;
+  });
+  return catalogPromise;
 }
 
 export function isOpenAICompatibleProvider(providerId) {

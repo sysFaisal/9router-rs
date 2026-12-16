@@ -5,6 +5,7 @@ import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
@@ -91,14 +92,31 @@ const showManualConfigModal = ref(false);
 const customBaseUrl = ref("");
 const { copy } = useCopyToClipboard();
 
-selectedModels.value = Array.isArray(status.value?.opencode?.models)
-  ? [...status.value.opencode.models]
-  : [];
-activeModel.value = status.value?.opencode?.activeModel || "";
-if (status.value?.config?.agent?.explorer?.model?.startsWith("9router/")) {
-  subagentModel.value = status.value.config.agent.explorer.model.replace("9router/", "");
-}
-selectedApiKey.value = props.apiKeys?.[0]?.key ?? catalogApiKeys[0]?.key;
+watch(
+  liveStatus,
+  (next) => {
+    if (!next) return;
+    if (selectedModels.value.length === 0 && Array.isArray(next?.opencode?.models)) {
+      selectedModels.value = [...next.opencode.models];
+    }
+    if (!activeModel.value && next?.opencode?.activeModel) {
+      activeModel.value = next.opencode.activeModel;
+    }
+    if (!subagentModel.value && next?.config?.agent?.explorer?.model?.startsWith("9router/")) {
+      subagentModel.value = next.config.agent.explorer.model.replace("9router/", "");
+    }
+  },
+  { immediate: true },
+);
+watch(
+  () => props.apiKeys,
+  (keys) => {
+    if (!selectedApiKey.value && Array.isArray(keys) && keys.length > 0) {
+      selectedApiKey.value = keys[0].key || "";
+    }
+  },
+  { immediate: true },
+);
 
 const effectiveApiKeys = computed(() => (props.apiKeys?.length ? props.apiKeys : props.apiKeys || []));
 const keyToUse = computed(() =>
@@ -194,20 +212,47 @@ async function removeModel(model) {
     message.value = { type: "error", text: e?.message || "Failed to remove model" };
   }
 }
-function pickkosongModel(model) {
-  if (subagentModalOpen.value) {
-    subagentModel.value = model.value;
-    subagentModalOpen.value = false;
-    return;
+function handleSelectModel(model) {
+  const value = model?.value;
+  if (!value) return;
+  if (!selectedModels.value.includes(value)) {
+    selectedModels.value = [...selectedModels.value, value];
+    if (!activeModel.value) activeModel.value = value;
   }
-  if (selectedModels.value.includes(model.value)) {
-    const remaining = selectedModels.value.filter((current) => current !== model.value);
-    selectedModels.value = remaining;
-    if (activeModel.value === model.value) activeModel.value = remaining[0] || "";
-  } else {
-    selectedModels.value = [...selectedModels.value, model.value];
-    if (!activeModel.value) activeModel.value = model.value;
+}
+function handleDeselectModel(model) {
+  const value = model?.value;
+  if (!value) return;
+  const remaining = selectedModels.value.filter((current) => current !== value);
+  selectedModels.value = remaining;
+  if (activeModel.value === value) activeModel.value = remaining[0] || "";
+}
+function handleSelectModelsBatch(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  const next = [...selectedModels.value];
+  const seen = new Set(next);
+  for (const entry of entries) {
+    const value = entry?.value || (typeof entry === "string" ? entry : "");
+    if (value && !seen.has(value)) {
+      seen.add(value);
+      next.push(value);
+    }
   }
+  selectedModels.value = next;
+  if (!activeModel.value && next.length > 0) activeModel.value = next[0];
+}
+function handleDeselectModelsBatch(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  const targets = new Set(entries.map((entry) => entry?.value || (typeof entry === "string" ? entry : "")).filter(Boolean));
+  const remaining = selectedModels.value.filter((current) => !targets.has(current));
+  selectedModels.value = remaining;
+  if (targets.has(activeModel.value)) activeModel.value = remaining[0] || "";
+}
+function handleSelectSubagentModel(model) {
+  const value = model?.value;
+  if (!value) return;
+  subagentModel.value = value;
+  subagentModalOpen.value = false;
 }
 function closeAddModelModal() {
   modalOpen.value = false;
@@ -379,7 +424,7 @@ const manualConfigs = computed(() => {
             </div>
           </div>
 
-          <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr] sm:items-center sm:gap-2">
+          <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-[8rem_auto_1fr_auto] sm:items-center sm:gap-2">
             <span class="text-xs font-medium text-text-muted sm:text-right">Subagent Model</span>
             <span class="material-symbols-outlined hidden text-text-muted sm:inline" style="font-size: 14px">arrow_forward</span>
             <input
@@ -388,24 +433,26 @@ const manualConfigs = computed(() => {
               placeholder="provider/model-id (defaults to main model)"
               class="h-9 w-full min-w-0 rounded-full px-3 text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
             />
-            <button
-              type="button"
-              :disabled="!hasProvidersForPicker"
-              :class="hasProvidersForPicker ? 'lg-inset text-text-main hover:border-brand-500 cursor-pointer' : 'opacity-50 cursor-not-allowed border-border'"
-              class="h-9 w-full whitespace-nowrap rounded-full px-3 text-xs transition-colors sm:w-auto sm:shrink-0"
-              @click="subagentModalOpen = true"
-            >
-              Select Model
-            </button>
-            <button
-              v-if="subagentModel"
-              type="button"
-              class="p-1 text-text-muted hover:text-red-500 rounded transition-colors"
-              title="Clear (will use main model)"
-              @click="subagentModel = ''"
-            >
-              <span class="material-symbols-outlined" style="font-size: 14px">close</span>
-            </button>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                :disabled="!hasProvidersForPicker"
+                :class="hasProvidersForPicker ? 'lg-inset text-text-main hover:border-brand-500 cursor-pointer' : 'opacity-50 cursor-not-allowed border-border'"
+                class="h-9 w-full whitespace-nowrap rounded-full px-3 text-xs transition-colors sm:w-auto sm:shrink-0"
+                @click="subagentModalOpen = true"
+              >
+                Select Model
+              </button>
+              <button
+                v-if="subagentModel"
+                type="button"
+                class="p-1 text-text-muted hover:text-red-500 rounded transition-colors"
+                title="Clear (will use main model)"
+                @click="subagentModel = ''"
+              >
+                <span class="material-symbols-outlined" style="font-size: 14px">close</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -430,65 +477,32 @@ const manualConfigs = computed(() => {
     </div>
   </Card>
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
-  <Modal :is-open="modalOpen" title="Add Model for OpenCode" size="lg" @close="closeAddModelModal">
-    <div class="flex flex-col gap-3">
-      <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
-        <div class="flex items-center gap-2 px-2 py-1.5">
-          <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
-          <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
-        </div>
-        <div class="grid gap-1.5 sm:grid-cols-2">
-          <button
-            v-for="model in group.models"
-            :key="model.value"
-            type="button"
-            :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${selectedModels.includes(model.value) ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-            @click="pickkosongModel(model)"
-          >
-            <span class="flex items-center gap-1">
-              <span v-if="selectedModels.includes(model.value)" class="material-symbols-outlined text-[12px]">check</span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate font-medium">{{ model.label }}</span>
-                <span class="block truncate text-[11px] text-text-muted">{{ model.value }}</span>
-              </span>
-            </span>
-          </button>
-        </div>
-      </div>
-      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
-    </div>
-  </Modal>
+  <ModelSelectModal
+    v-if="modalOpen"
+    :is-open="modalOpen"
+    title="Add Model for OpenCode"
+    size="lg"
+    :close-on-select="false"
+    :active-providers="props.activeProviders"
+    :added-model-values="selectedModels"
+    @select="handleSelectModel"
+    @deselect="handleDeselectModel"
+    @select-batch="handleSelectModelsBatch"
+    @deselect-batch="handleDeselectModelsBatch"
+    @close="closeAddModelModal"
+  />
 
-  <!-- ponytail: ModelSelectModal shared Vue memakai katalog buildModelGroups penuh dari activeProviders (asal memuat koneksi via API saat modal dibuka); picker data kosong dalam file ini dipertahankan karena hanya model katalog (value/label) yang tersedia tanpa data baru, sehingga tampilan tidak berubah. -->
-  <Modal :is-open="subagentModalOpen" title="Select Subagent Model for OpenCode" size="lg" @close="subagentModalOpen = false">
-    <div class="flex flex-col gap-3">
-      <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
-        <div class="flex items-center gap-2 px-2 py-1.5">
-          <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
-          <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
-        </div>
-        <div class="grid gap-1.5 sm:grid-cols-2">
-          <button
-            v-for="model in group.models"
-            :key="model.value"
-            type="button"
-            :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${subagentModel === model.value ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-            @click="pickkosongModel(model)"
-          >
-            <span class="flex items-center gap-1">
-              <span v-if="subagentModel === model.value" class="material-symbols-outlined text-[12px]">check</span>
-              <span class="min-w-0 flex-1">
-                <span class="block truncate font-medium">{{ model.label }}</span>
-                <span class="block truncate text-[11px] text-text-muted">{{ model.value }}</span>
-              </span>
-            </span>
-          </button>
-        </div>
-      </div>
-      <p v-if="catalogModels.length === 0" class="text-xs text-text-muted">No models available.</p>
-    </div>
-  </Modal>
+  <ModelSelectModal
+    v-if="subagentModalOpen"
+    :is-open="subagentModalOpen"
+    title="Select Subagent Model for OpenCode"
+    size="lg"
+    :close-on-select="true"
+    :selected-model="subagentModel"
+    :active-providers="props.activeProviders"
+    @select="handleSelectSubagentModel"
+    @close="subagentModalOpen = false"
+  />
 
   <ManualConfigModal :is-open="showManualConfigModal" title="OpenCode - Manual Configuration" :configs="manualConfigs" @close="showManualConfigModal = false" />
 </template>

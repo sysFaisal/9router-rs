@@ -16,7 +16,7 @@ path = "tests/harness.rs"
 axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-tower-http = { version = "0.6", features = ["fs", "cors", "trace", "compression-gzip"] }
+tower-http = { version = "0.6", features = ["fs", "cors", "trace", "compression-gzip", "compression-br", "compression-deflate"] }
 http = "1"
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "tls-rustls"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "socks", "rustls-tls", "gzip", "deflate", "brotli"] }
@@ -61,3 +61,14 @@ p256 = { version = "0.13", default-features = false, features = ["ecdsa", "pem"]
 ecdsa = { version = "0.16", default-features = false, features = ["signing", "verifying"] }
 rand_core = "0.6"
 interprocess = { version = "2", features = ["tokio"] }
+
+# Binary sekecil mungkin: thin LTO, satu codegen unit, tanpa debuginfo,
+# simbol & string debug di-strip, panic abort.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = "s"
+debug = false
+strip = "symbols"
+panic = "abort"
+incremental = false

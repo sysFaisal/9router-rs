@@ -17,6 +17,7 @@ use axum::{
 use std::net::SocketAddr;
 use std::sync::{Mutex, OnceLock};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use tower_http::{
     cors::CorsLayer,
     services::{ServeDir, ServeFile},
@@ -470,22 +471,81 @@ async fn static_cache_headers(req: Request, next: Next) -> Response {
     res
 }
 
+/// Compute a weak ETag (`W/"<16-hex>"`) from a serialized payload.
+pub(crate) fn compute_weak_etag(bytes: &[u8]) -> String {
+    let digest = Sha256::digest(bytes);
+    let mut hex = String::with_capacity(16);
+    for b in &digest[..8] {
+        use std::fmt::Write;
+        let _ = write!(hex, "{b:02x}");
+    }
+    format!("W/\"{hex}\"")
+}
+
+/// Serve pre-serialized JSON `Bytes` with `ETag` / `If-None-Match` (`304 Not Modified`).
+pub(crate) fn etag_json_response(headers: &HeaderMap, body: Bytes, etag: &str) -> Response {
+    let matched = headers
+        .get(axum::http::header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|raw| {
+            raw.split(',').any(|part| {
+                let t = part.trim();
+                t == "*"
+                    || t == etag
+                    || t.strip_prefix("W/") == Some(etag)
+                    || etag.strip_prefix("W/") == Some(t)
+            })
+        });
+    let cache_ctrl = axum::http::HeaderValue::from_static("private, no-cache");
+    let etag_val = axum::http::HeaderValue::from_str(etag)
+        .unwrap_or_else(|_| axum::http::HeaderValue::from_static("W/\"0\""));
+    if matched {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (axum::http::header::ETAG, etag_val),
+                (axum::http::header::CACHE_CONTROL, cache_ctrl),
+            ],
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                axum::http::HeaderValue::from_static("application/json"),
+            ),
+            (axum::http::header::ETAG, etag_val),
+            (axum::http::header::CACHE_CONTROL, cache_ctrl),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn serve_spa_dir(dir: &str) -> Router<AppState> {
+    let index = format!("{dir}/index.html");
+    Router::new().fallback_service(
+        ServeDir::new(dir)
+            .precompressed_br()
+            .precompressed_gzip()
+            .fallback(
+                ServeFile::new(index)
+                    .precompressed_br()
+                    .precompressed_gzip(),
+            ),
+    )
+}
+
 pub fn router(state: AppState) -> Router {
-    // ponytail: static dir checked at startup; restart after `trunk build` (frontend Leptos, crates/frontend/dist) — jalur dist root dipertahankan.
-    // ponytail: WASM frontend ~5 MB mentah; gzip di sub-router ini saja (API/streaming /v1 tidak ikut terbuffer).
+    // ponytail: static dir checked at startup; precompressed .br/.gz served directly via ServeDir/ServeFile.
     let frontend: Router<AppState> = if Path::new("crates/frontend/dist/index.html").exists() {
-        Router::new().fallback_service(
-            ServeDir::new("crates/frontend/dist").fallback(ServeFile::new("crates/frontend/dist/index.html")),
-        )
+        serve_spa_dir("crates/frontend/dist")
     } else if Path::new("vue-dist/index.html").exists() {
-        // ponytail: branch main9 (Vue). Utamakan vue-dist di sini bila crates/frontend/dist tidak ada; di main urutan ini dibalik lewat keberadaan soubor Leptos.
-        Router::new().fallback_service(
-            ServeDir::new("vue-dist").fallback(ServeFile::new("vue-dist/index.html")),
-        )
+        serve_spa_dir("vue-dist")
     } else if Path::new("dist/index.html").exists() {
-        Router::new().fallback_service(
-            ServeDir::new("dist").fallback(ServeFile::new("dist/index.html")),
-        )
+        serve_spa_dir("dist")
     } else {
         Router::new().fallback(spa_not_built)
     };
@@ -705,8 +765,8 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn(dashboard_guard_gate))
         .layer(middleware::from_fn(stamp_peer_headers))
-        .merge(frontend.layer(tower_http::compression::CompressionLayer::new()))
-        // ponytail: gzip respons API JSON (catalog 213KB -> ~36KB, providers 55KB -> ~8KB); DefaultPredicate tower-http tetap melewatkan SSE text/event-stream dan gambar. Upgrade path: Brotli bila feature compression-br ditambah.
+        .merge(frontend)
+        // ponytail: gzip/br/deflate respons API JSON & aset statis; DefaultPredicate tower-http tetap melewatkan SSE text/event-stream dan gambar.
         .layer(tower_http::compression::CompressionLayer::new())
         .layer(middleware::from_fn(static_cache_headers))
         .with_state(state)

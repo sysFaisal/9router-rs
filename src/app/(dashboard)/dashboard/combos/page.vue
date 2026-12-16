@@ -13,6 +13,8 @@ import SmartPolicyModal from "@/shared/components/SmartPolicyModal.vue";
 import CapacityBadges from "@/shared/components/CapacityBadges.vue";
 import Loading from "@/shared/components/Loading.vue";
 import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
+import { loadProviderCatalog } from "@/shared/constants/providers.js";
+import { PROVIDER_MODELS, loadProviderModels } from "@/shared/constants/models.js";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
 import { cn } from "@/shared/utils/cn.js";
 
@@ -43,6 +45,7 @@ const capsByFull = ref({});
 const modelAliases = ref({});
 const providerNodes = ref([]);
 const customModels = ref([]);
+const disabledModels = ref({});
 const DEFAULT_FALLBACK_MODEL_CATALOG = "";
 const DEFAULT_CAPS = { vision: false, pdf: false, audioInput: false, videoInput: false, imageOutput: false, audioOutput: false, search: false, tools: false, reasoning: false, contextWindow: 128000, maxOutput: 4096 };
 
@@ -265,25 +268,45 @@ async function readJson(url) {
   return data;
 }
 async function loadCatalogModels() {
-  const [capsRes, provRes, aliasRes, nodesRes, customRes] = await Promise.allSettled([
-    readJson("/v1/models"),
+  void readJson("/v1/models")
+    .then((val) => {
+      const items = Array.isArray(val) ? val : Array.isArray(val?.data) ? val.data : null;
+      if (!items) return;
+      const caps = {};
+      for (const item of items) {
+        const id = typeof item?.id === "string" ? item.id : "";
+        if (!id) continue;
+        if (item.capabilities && typeof item.capabilities === "object") caps[id] = item.capabilities;
+      }
+      capsByFull.value = caps;
+    })
+    .catch(() => {});
+
+  const [provRes, aliasRes, nodesRes, customRes, disabledRes, modelsRes] = await Promise.allSettled([
     readJson("/api/providers"),
     readJson("/api/models/alias"),
     readJson("/api/provider-nodes"),
     readJson("/api/models/custom"),
+    readJson("/api/models/disabled"),
+    loadProviderModels(),
+    loadProviderCatalog(),
   ]);
-  // Caps dari /v1/models (field benar: `capabilities`, sebelumnya `caps` sehingga selalu kosong).
-  if (capsRes.status === "fulfilled") {
-    const items = Array.isArray(capsRes.value) ? capsRes.value : Array.isArray(capsRes.value?.data) ? capsRes.value.data : null;
-    if (!items) throw new Error("Invalid models response");
-    const caps = {};
-    for (const item of items) {
-      const id = typeof item?.id === "string" ? item.id : "";
-      if (!id) continue;
-      if (item.capabilities && typeof item.capabilities === "object") caps[id] = item.capabilities;
+  if (modelsRes.status === "fulfilled" && Object.keys(capsByFull.value).length === 0) {
+    const seeded = {};
+    for (const [alias, list] of Object.entries(PROVIDER_MODELS)) {
+      for (const m of list) {
+        if (m?.id && m?.caps) {
+          seeded[`${alias}/${m.id}`] = m.caps;
+          if (!seeded[m.id]) seeded[m.id] = m.caps;
+        }
+      }
     }
-    capsByFull.value = caps;
-  } else pageError.value = pageError.value || apiErrorMessage(capsRes.reason);
+    capsByFull.value = seeded;
+  }
+  if (disabledRes.status === "fulfilled") {
+    const d = disabledRes.value?.disabled;
+    disabledModels.value = d && typeof d === "object" && !Array.isArray(d) ? d : {};
+  }
   // Koneksi aktif nyata dari /api/providers — tanpa ini picker grouping kosong.
   if (provRes.status === "fulfilled") {
     const conns = Array.isArray(provRes.value?.connections) ? provRes.value.connections.filter((c) => c && c.isActive !== false) : null;
@@ -1060,6 +1083,7 @@ function capAddModel(key) {
       :model-aliases="modelAliases"
       :provider-nodes="providerNodes"
       :custom-models="customModels"
+      :disabled-models="disabledModels"
       :combos="[]"
       :added-model-values="pickerAddedValues"
       @select="onPickerSelect"

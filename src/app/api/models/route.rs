@@ -8,7 +8,7 @@
 use axum::{
     body::Bytes,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -66,7 +66,7 @@ fn thinking_field(provider: &str, model: &str) -> Option<Value> {
 }
 
 /// `GET /api/models`
-pub async fn get(State(state): State<crate::AppState>) -> Response {
+pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Response {
     let model_aliases = match crate::db::repos::aliasRepo::get_model_aliases(&state.db).await {
         Ok(v) => v,
         Err(e) => {
@@ -121,8 +121,21 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
                 "alias": alias_for(&full_model, model_id),
                 "caps": caps_value(provider, model_id, None),
             });
+            let obj = entry.as_object_mut().unwrap();
+            if let Some(kind) = m.get("kind").and_then(crate::registry::Value::as_str) {
+                obj.insert("kind".into(), json!(kind));
+            }
+            if let Some(kinds) = m.get("kinds").and_then(crate::registry::Value::as_arr) {
+                let arr: Vec<&str> = kinds.iter().filter_map(crate::registry::Value::as_str).collect();
+                if !arr.is_empty() {
+                    obj.insert("kinds".into(), json!(arr));
+                }
+            }
+            if let Some(is_free) = m.get("isFree").and_then(crate::registry::Value::as_bool) {
+                obj.insert("isFree".into(), json!(is_free));
+            }
             if let Some(levels) = thinking_field(provider, model_id) {
-                entry.as_object_mut().unwrap().insert("thinking_levels".into(), levels);
+                obj.insert("thinking_levels".into(), levels);
             }
             models.push(entry);
         }
@@ -160,7 +173,9 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
         models.push(entry);
     }
 
-    Json(json!({ "models": models })).into_response()
+    let bytes = Bytes::from(serde_json::to_vec(&json!({ "models": models })).unwrap_or_default());
+    let etag = crate::proxy::compute_weak_etag(&bytes);
+    crate::proxy::etag_json_response(&headers, bytes, &etag)
 }
 
 /// `PUT /api/models` — set alias. Catatan: asal memanggil

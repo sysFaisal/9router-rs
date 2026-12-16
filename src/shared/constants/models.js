@@ -1,26 +1,48 @@
+import { ref } from "vue";
 // Model catalog nyata dari GET /api/models (registry backend). ponytail:
 // providerModels.js asal tidak terport; PROVIDER_MODELS diisi
 // loadProviderModels() dari respons backend, bukan stub statis.
 export const PROVIDER_MODELS = {};
+export const modelsVersion = ref(0);
+let modelsPromise = null;
 
-export async function loadProviderModels() {
-  const res = await fetch("/api/models", { credentials: "same-origin" });
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
-  const items = data && Array.isArray(data.models) ? data.models : null;
-  if (!items) throw new Error("Invalid models response");
-  for (const k of Object.keys(PROVIDER_MODELS)) delete PROVIDER_MODELS[k];
-  for (const k of Object.keys(PROVIDER_ID_TO_ALIAS)) delete PROVIDER_ID_TO_ALIAS[k];
-  for (const m of items) {
-    const provider = String(m?.provider || "").trim();
-    const modelId = String(m?.model || "").trim();
-    if (!provider || !modelId) continue;
-    const alias = String(m?.alias || provider).trim() || provider;
-    (PROVIDER_MODELS[alias] ||= []).push({ id: modelId, name: String(m.name || modelId), caps: m.caps, thinking_levels: m.thinking_levels });
-    PROVIDER_ID_TO_ALIAS[provider] = alias;
-  }
-  syncAiModels();
-  return PROVIDER_MODELS;
+export async function loadProviderModels(force = false) {
+  if (!force && Object.keys(PROVIDER_MODELS).length > 0) return PROVIDER_MODELS;
+  if (!force && modelsPromise) return modelsPromise;
+  modelsPromise = (async () => {
+    const res = await fetch("/api/models", { credentials: "same-origin" });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error ? String(data.error) : `HTTP ${res.status}`);
+    const items = data && Array.isArray(data.models) ? data.models : null;
+    if (!items) throw new Error("Invalid models response");
+    for (const k of Object.keys(PROVIDER_MODELS)) delete PROVIDER_MODELS[k];
+    for (const k of Object.keys(PROVIDER_ID_TO_ALIAS)) delete PROVIDER_ID_TO_ALIAS[k];
+    for (const m of items) {
+      const provider = String(m?.provider || "").trim();
+      const modelId = String(m?.model || "").trim();
+      if (!provider || !modelId) continue;
+      const routed = typeof m?.routedModel === "string" ? m.routedModel : "";
+      const slash = routed.indexOf("/");
+      const alias = (slash > 0 ? routed.slice(0, slash) : "") || provider;
+      (PROVIDER_MODELS[alias] ||= []).push({
+        id: modelId,
+        name: String(m.name || modelId),
+        caps: m.caps,
+        thinking_levels: m.thinking_levels,
+        ...(m.kind ? { kind: m.kind } : {}),
+        ...(m.kinds ? { kinds: m.kinds } : {}),
+        ...(m.isFree ? { isFree: true } : {}),
+      });
+      PROVIDER_ID_TO_ALIAS[provider] = alias;
+    }
+    syncAiModels();
+    modelsVersion.value += 1;
+    return PROVIDER_MODELS;
+  })().catch((err) => {
+    modelsPromise = null;
+    throw err;
+  });
+  return modelsPromise;
 }
 function syncAiModels() {
   const next = Object.entries(PROVIDER_MODELS).flatMap(([alias, models]) =>

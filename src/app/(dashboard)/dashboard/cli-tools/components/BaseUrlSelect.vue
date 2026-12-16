@@ -39,6 +39,7 @@ const buildOptions = ({ requiresExternalUrl, tunnelEnabled, tunnelPublicUrl, tai
 };
 
 const props = defineProps({
+  modelValue: { type: String, default: undefined },
   value: { type: String, default: "" },
   requiresExternalUrl: { type: Boolean, default: false },
   tunnelEnabled: { type: Boolean, default: false },
@@ -51,9 +52,12 @@ const props = defineProps({
   currentUrl: { type: String, default: "" },
 });
 
-const emit = defineEmits(["update:value", "change"]);
+const emit = defineEmits(["update:modelValue", "update:value", "change"]);
+
+const currentValue = computed(() => (props.modelValue !== undefined ? props.modelValue : props.value));
 
 function onChange(url) {
+  emit("update:modelValue", url);
   emit("update:value", url);
   emit("change", url);
 }
@@ -90,13 +94,13 @@ const options = computed(() =>
 
 // Adopt the configured URL only when it changes; never overwrite a manual choice.
 watch(
-  () => [props.currentUrl, options.value, props.value],
+  () => [props.currentUrl, options.value, currentValue.value],
   () => {
     if (!props.currentUrl) return;
     const desired = normalizeUrl(props.currentUrl, props.withV1);
     if (!desired || appliedCurrentUrl.value === desired) return;
     appliedCurrentUrl.value = desired;
-    if (normalizeUrl(props.value, props.withV1) === desired) return;
+    if (normalizeUrl(currentValue.value, props.withV1) === desired) return;
     const match = options.value.find((option) => normalizeUrl(option.url, props.withV1) === desired);
     onChange(match ? match.url : desired);
   },
@@ -104,15 +108,15 @@ watch(
 
 // First visit: start from the first available endpoint.
 watch(
-  () => [props.value, props.currentUrl, options.value],
+  () => [currentValue.value, props.currentUrl, options.value],
   () => {
-    if (props.value || props.currentUrl || !options.value.length) return;
+    if (currentValue.value || props.currentUrl || !options.value.length) return;
     onChange(options.value[0].url);
   },
 );
 
-const selected = computed(() => options.value.find((option) => normalizeUrl(option.url, props.withV1) === normalizeUrl(props.value, props.withV1)));
-const displayValue = computed(() => selected.value?.label || props.value || "Select endpoint");
+const selected = computed(() => options.value.find((option) => normalizeUrl(option.url, props.withV1) === normalizeUrl(currentValue.value, props.withV1)));
+const displayValue = computed(() => selected.value?.label || currentValue.value || "Select endpoint");
 
 function choose(url) {
   onChange(url);
@@ -126,7 +130,7 @@ function useCustom() {
 
 function removeSaved(name, url) {
   deletePreset(name);
-  if (normalizeUrl(props.value, props.withV1) === normalizeUrl(url, props.withV1)) onChange("");
+  if (normalizeUrl(currentValue.value, props.withV1) === normalizeUrl(url, props.withV1)) onChange("");
 }
 </script>
 
@@ -140,7 +144,7 @@ function removeSaved(name, url) {
       :aria-label="`Endpoint: ${displayValue}`"
       class="flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-full px-3 text-left text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
     >
-      <span :class="`min-w-0 truncate font-mono ${value ? '' : 'text-text-muted'}`">{{ displayValue }}</span>
+      <span :class="`min-w-0 truncate font-mono ${currentValue ? '' : 'text-text-muted'}`">{{ displayValue }}</span>
       <span class="material-symbols-outlined shrink-0 text-text-muted" style="font-size: 14px">expand_more</span>
     </button>
 

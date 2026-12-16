@@ -22,7 +22,7 @@ use anyhow::Result;
 use serde_json::{Map, Value};
 use sqlx::{Row, Sqlite, Transaction};
 
-use super::super::driver::DbPool;
+use super::super::driver::{begin_immediate, DbPool};
 use super::super::helpers::jsonCol::{get_str, merge_obj, now_iso, obj_or_empty, parse_json, strip_fields, stringify_json};
 use super::super::helpers::nullBytes::strip_null_bytes;
 
@@ -268,7 +268,7 @@ pub async fn get_provider_connection_by_id(db: &DbPool, id: &str) -> Result<Opti
 /// === false → ProviderNameConflict (JS err.code PROVIDER_NAME_CONFLICT).
 pub async fn create_provider_connection(db: &DbPool, data: &Value) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
     let now = now_iso();
-    let mut tx = db.begin().await?;
+    let mut tx = begin_immediate(db).await?;
 
     let is_apikey = get_str(data, "authType") == Some("apikey") && get_str(data, "name").is_some();
     let provider = get_str(data, "provider").unwrap_or("").to_string();
@@ -406,7 +406,7 @@ pub async fn create_provider_connection(db: &DbPool, data: &Value) -> Result<Val
 
 /// `updateProviderConnection(id, data)` — atomic merge inside transaction.
 pub async fn update_provider_connection(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
-    let mut tx = db.begin().await?;
+    let mut tx = begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerConnections WHERE id = ?"))
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -431,7 +431,7 @@ pub async fn update_provider_connection(db: &DbPool, id: &str, data: &Value) -> 
 
 /// `deleteProviderConnection(id)`
 pub async fn delete_provider_connection(db: &DbPool, id: &str) -> Result<bool> {
-    let mut tx = db.begin().await?;
+    let mut tx = begin_immediate(db).await?;
     let row = sqlx::query("SELECT provider FROM providerConnections WHERE id = ?")
         .bind(id)
         .fetch_optional(&mut *tx)
@@ -463,7 +463,7 @@ pub async fn delete_provider_connections_by_provider(db: &DbPool, provider_id: &
 
 /// `reorderProviderConnections(providerId)`
 pub async fn reorder_provider_connections(db: &DbPool, provider_id: &str) -> Result<()> {
-    let mut tx = db.begin().await?;
+    let mut tx = begin_immediate(db).await?;
     reorder_in_tx(&mut tx, provider_id).await?;
     tx.commit().await?;
     Ok(())
@@ -478,7 +478,7 @@ pub async fn cleanup_provider_connections(db: &DbPool) -> Result<i64> {
         "lastTested", "lastError", "lastErrorAt", "rateLimitedUntil", "expiresIn",
         "consecutiveUseCount",
     ];
-    let mut tx = db.begin().await?;
+    let mut tx = begin_immediate(db).await?;
     let rows = sqlx::query(&format!("SELECT {COLUMNS} FROM providerConnections"))
         .fetch_all(&mut *tx)
         .await?;
@@ -516,4 +516,50 @@ pub async fn cleanup_provider_connections(db: &DbPool) -> Result<i64> {
 
 pub fn module_name() -> &'static str {
     "src/lib/db/repos/connectionsRepo.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn concurrent_updates_do_not_hit_sqlite_busy() {
+        let dir = std::env::temp_dir().join(format!("9road-conn-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_file = dir.join("test.sqlite");
+        let pool = crate::db::driver::connect_pool_options(db_file.clone()).await.unwrap();
+
+        let mut ids = Vec::new();
+        for i in 0..8 {
+            let created = create_provider_connection(
+                &pool,
+                &json!({
+                    "provider": "openai-compatible-test",
+                    "authType": "apikey",
+                    "name": format!("conn-{i}"),
+                    "apiKey": format!("sk-test-{i}"),
+                    "isActive": true,
+                }),
+            )
+            .await
+            .unwrap();
+            ids.push(created["id"].as_str().unwrap().to_string());
+        }
+
+        let mut handles = Vec::new();
+        for id in &ids {
+            let p = pool.clone();
+            let cid = id.clone();
+            handles.push(tokio::spawn(async move {
+                update_provider_connection(&p, &cid, &json!({ "isActive": false })).await
+            }));
+        }
+        for h in handles {
+            let updated = h.await.unwrap().unwrap().unwrap();
+            assert_eq!(updated["isActive"], json!(false));
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

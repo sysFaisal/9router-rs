@@ -250,12 +250,27 @@ struct AllowSets {
     provider_wildcards: std::collections::HashSet<String>,
 }
 
+fn has_valid_cli_token(headers: &HeaderMap) -> bool {
+    use sha2::{Digest, Sha256};
+    let Some(token) = headers.get("x-9r-cli-token").and_then(|v| v.to_str().ok()) else {
+        return false;
+    };
+    if token.is_empty() {
+        return false;
+    }
+    let expected = crate::stub_shared_utils_machineId::get_consistent_machine_id(Some("9r-cli-auth"));
+    Sha256::digest(token.as_bytes()) == Sha256::digest(expected.as_bytes())
+}
+
 /// `getKeyAccessContext(request)` asal.
 pub async fn get_key_access_context(
     db: &DbPool,
     headers: &HeaderMap,
     query_key: Option<&str>,
 ) -> Result<Option<KeyAccessContext>> {
+    if has_valid_cli_token(headers) {
+        return Ok(None);
+    }
     let Some(api_key) = extract_client_api_key(headers, query_key) else {
         return Ok(None);
     };
@@ -305,9 +320,16 @@ async fn get_allow_sets(db: &DbPool, ctx: &mut KeyAccessContext) -> Result<Allow
             continue;
         }
         // `provider/*`: izinkan semua model provider itu (picker ModelSelectModal
-        // mengirim bentuk ini saat nama provider diklik).
+        // mengirim bentuk ini saat nama provider diklik). Resolve juga prefix
+        // custom node (mis. `natu/*` -> `openai-compatible-chat-...`).
         if let Some(provider) = wildcard_provider(&entry) {
-            sets.provider_wildcards.insert(lower(&resolve_provider_id(&provider)));
+            let resolved = resolve_provider_id(&provider);
+            sets.provider_wildcards.insert(lower(&resolved));
+            if let Ok(info) = get_model_info(db, &format!("{provider}/_")).await {
+                if let Some(p) = info.provider {
+                    sets.provider_wildcards.insert(lower(&resolve_provider_id(&p)));
+                }
+            }
             continue;
         }
         let info = get_model_info(db, &entry).await?;

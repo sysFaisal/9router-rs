@@ -140,7 +140,7 @@ pub async fn handle_responses_core<E: ChatExecutor>(
     if client_requested_streaming && is_sse {
         let (_parts, body) = result.into_parts();
         let mut transform = create_responses_api_transform_stream(None);
-        let stream = futures_util::stream::unfold(
+        let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(
             (body.into_data_stream(), transform, false),
             |(mut stream, mut transform, mut flushed)| async move {
                 if flushed {
@@ -166,7 +166,7 @@ pub async fn handle_responses_core<E: ChatExecutor>(
                     }
                 }
             },
-        );
+        ));
         let mut builder = Response::builder().status(StatusCode::OK);
         for (k, v) in SSE_HEADERS_CORS {
             builder = builder.header(*k, *v);

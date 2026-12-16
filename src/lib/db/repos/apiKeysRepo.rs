@@ -189,7 +189,7 @@ fn limit_to_columns(limit: &Value) -> (Option<String>, Option<f64>, Option<Strin
 
 /// `updateApiKey(id, data)` — merge { ...rowToKey, ...data }.
 pub async fn update_api_key(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
-    let mut tx = db.begin().await?;
+    let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM apiKeys WHERE id = ?"))
         .bind(id)
         .fetch_optional(&mut *tx)

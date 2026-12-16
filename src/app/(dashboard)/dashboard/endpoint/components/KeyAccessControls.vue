@@ -35,9 +35,40 @@ function add(entry) {
   }
 }
 
+function addBatch(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  const next = [...access.value.allow];
+  const seen = new Set(next.map((e) => e.toLowerCase()));
+  for (const entry of entries) {
+    const value = entry?.value || (typeof entry === "string" ? entry : "");
+    if (value && !seen.has(value.toLowerCase())) {
+      seen.add(value.toLowerCase());
+      next.push(value);
+    }
+  }
+  if (next.length !== access.value.allow.length) {
+    setAllow(next);
+  }
+}
+
 function remove(value) {
   const found = access.value.allow.find((e) => e.toLowerCase() === String(value).toLowerCase());
   if (found) setAllow(access.value.allow.filter((e) => e !== found));
+}
+
+function removeBatch(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+  const targets = new Set(
+    entries
+      .map((entry) => entry?.value || (typeof entry === "string" ? entry : ""))
+      .filter(Boolean)
+      .map((v) => v.toLowerCase()),
+  );
+  if (targets.size === 0) return;
+  const next = access.value.allow.filter((e) => !targets.has(String(e).toLowerCase()));
+  if (next.length !== access.value.allow.length) {
+    setAllow(next);
+  }
 }
 
 function onToggleChange(checked) {
@@ -50,14 +81,14 @@ function onToggleChange(checked) {
 </script>
 
 <template>
-  <div :class="inline ? 'flex flex-wrap items-center gap-x-3 gap-y-1.5' : 'mt-2'" data-testid="key-access">
+  <div :class="inline ? '' : 'mt-2'" data-testid="key-access">
     <Toggle
       size="sm"
       :checked="access.restricted"
       label="Restrict access"
       @change="onToggleChange"
     />
-    <div v-if="access.restricted" :class="inline ? 'flex flex-wrap items-center gap-1.5' : 'mt-2 flex flex-wrap items-center gap-1.5'">
+    <div v-if="access.restricted" class="mt-2 flex flex-wrap items-center gap-1.5">
       <span v-if="access.allow.length === 0" class="text-xs text-orange-500">No combos or models allowed — this key can call nothing.</span>
       <span
         v-for="entry in access.allow"
@@ -105,6 +136,8 @@ function onToggleChange(checked) {
       :added-model-values="access.allow"
       @select="add"
       @deselect="(model) => remove(model?.value || model)"
+      @select-batch="addBatch"
+      @deselect-batch="removeBatch"
       @close="pickerOpen = false"
     />
   </div>

@@ -282,11 +282,11 @@ const allProviders = computed(() => [
       No providers support <strong>{{ kindConfig?.label }}</strong> yet.
     </div>
     <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-      <div v-for="provider in allProviders" :key="provider.id" class="group relative">
-        <RouterLink :to="`/dashboard/media-providers/${kind}/${provider.id}`" class="block">
+      <div v-for="provider in allProviders" :key="provider.id" class="group relative min-w-0 h-full">
+        <RouterLink :to="`/dashboard/media-providers/${kind}/${provider.id}`" class="block h-full">
           <Card
             padding="xs"
-            :class-name="`h-full hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${providerStats(provider.id).allDisabled ? 'opacity-50' : ''}`"
+            :class-name="`h-full flex items-center hover:bg-black/[0.01] dark:hover:bg-white/[0.01] transition-colors cursor-pointer ${providerStats(provider.id).allDisabled ? 'opacity-50' : ''}`"
           >
             <div class="flex min-w-0 items-center justify-between gap-3 pr-12">
               <div class="flex min-w-0 items-center gap-3">

@@ -6,14 +6,18 @@ import Button from "@/shared/components/Button.vue";
 import { readKeyPresets, deleteKeyPreset, subscribeKeyPresets } from "./cliEndpointPresets.vue";
 
 const props = defineProps({
+  modelValue: { type: String, default: undefined },
   value: { type: String, default: "" },
   apiKeys: { type: Array, default: () => [] },
   className: { type: String, default: "" },
 });
 
-const emit = defineEmits(["update:value", "change"]);
+const emit = defineEmits(["update:modelValue", "update:value", "change"]);
+
+const currentValue = computed(() => (props.modelValue !== undefined ? props.modelValue : props.value));
 
 function onChange(key) {
+  emit("update:modelValue", key);
   emit("update:value", key);
   emit("change", key);
 }
@@ -44,12 +48,12 @@ const mask = (key) => {
   return key.length <= 12 ? "••••" : `${key.slice(0, 6)}…${key.slice(-4)}`;
 };
 
-const selected = computed(() => props.apiKeys.find((key) => key.key === props.value) || savedKeys.value.find((preset) => preset.key === props.value));
+const selected = computed(() => props.apiKeys.find((key) => key.key === currentValue.value) || savedKeys.value.find((preset) => preset.key === currentValue.value));
 const selectedLabel = computed(() =>
-  props.value
+  currentValue.value
     ? selected.value?.name
-      ? `${selected.value.name} · ${mask(props.value)}`
-      : mask(props.value)
+      ? `${selected.value.name} · ${mask(currentValue.value)}`
+      : mask(currentValue.value)
     : "Select API key",
 );
 
@@ -65,7 +69,7 @@ function useCustom() {
 
 function removeSaved(name) {
   deleteKeyPreset(name);
-  if (savedKeys.value.some((preset) => preset.name === name && preset.key === props.value)) {
+  if (savedKeys.value.some((preset) => preset.name === name && preset.key === currentValue.value)) {
     onChange("");
   }
 }
@@ -81,7 +85,7 @@ function removeSaved(name) {
       :aria-label="`API key: ${selectedLabel}`"
       class="flex h-9 w-full min-w-0 items-center justify-between gap-2 rounded-full px-3 text-left text-xs text-text-main lg-inset focus:outline-none focus:ring-2 focus:ring-brand-500/25"
     >
-      <span :class="`min-w-0 truncate font-mono ${value ? '' : 'text-text-muted'}`">{{ selectedLabel }}</span>
+      <span :class="`min-w-0 truncate font-mono ${currentValue ? '' : 'text-text-muted'}`">{{ selectedLabel }}</span>
       <span class="material-symbols-outlined shrink-0 text-text-muted" style="font-size: 14px">expand_more</span>
     </button>
 
@@ -92,22 +96,22 @@ function removeSaved(name) {
           :key="key.key"
           type="button"
           @click="choose(key.key)"
-          :aria-pressed="value === key.key"
-          :class="`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${value === key.key ? 'bg-primary/10 text-primary' : 'text-text-main hover:bg-surface-2'}`"
+          :aria-pressed="currentValue === key.key"
+          :class="`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${currentValue === key.key ? 'bg-primary/10 text-primary' : 'text-text-main hover:bg-surface-2'}`"
         >
           <span class="min-w-0 truncate font-mono">{{ key.name ? `${key.name} · ` : "" }}{{ mask(key.key) }}</span>
-          <span v-if="value === key.key" class="material-symbols-outlined text-[16px]">check</span>
+          <span v-if="currentValue === key.key" class="material-symbols-outlined text-[16px]">check</span>
         </button>
 
         <div v-for="preset in savedKeys" :key="preset.name" class="flex items-center gap-1">
           <button
             type="button"
             @click="choose(preset.key)"
-            :aria-pressed="value === preset.key"
-            :class="`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${value === preset.key ? 'bg-primary/10 text-primary' : 'text-text-main hover:bg-surface-2'}`"
+            :aria-pressed="currentValue === preset.key"
+            :class="`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${currentValue === preset.key ? 'bg-primary/10 text-primary' : 'text-text-main hover:bg-surface-2'}`"
           >
             <span class="min-w-0 truncate font-mono">{{ preset.name ? `${preset.name} · ` : "" }}{{ mask(preset.key) }}</span>
-            <span v-if="value === preset.key" class="material-symbols-outlined text-[16px]">check</span>
+            <span v-if="currentValue === preset.key" class="material-symbols-outlined text-[16px]">check</span>
           </button>
           <button
             type="button"

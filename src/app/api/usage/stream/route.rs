@@ -120,9 +120,9 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
 
     // ponytail: `tokio-stream` tidak ada di Cargo.toml; `futures-util` sudah
     // dipakai crate. ReceiverStream manual via `stream::unfold`.
-    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|s| (s, rx))
-    })
+    }))
     .map(|s| Ok::<_, std::convert::Infallible>(s));
     let mut resp = Response::new(Body::from_stream(stream));
     resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
