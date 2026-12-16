@@ -388,11 +388,14 @@ impl std::fmt::Display for UcWebError {
 
 impl std::error::Error for UcWebError {}
 
+/// Pesan abort konstan values-free (SECURITY: tanpa URL/token/cookie).
+const REQUEST_ABORTED: &str = "Request aborted";
+
 fn uc_err(message: impl Into<String>) -> UcWebError {
-    UcWebError {
-        message: message.into(),
-        status: None,
-    }
+    let message = message.into();
+    // Abort klien persis pesan konstan -> 499; pesan lain tetap `None`.
+    let status = if message == REQUEST_ABORTED { Some(499) } else { None };
+    UcWebError { message, status }
 }
 
 fn uc_err_status(message: impl Into<String>, status: u16) -> UcWebError {
@@ -1339,4 +1342,18 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for UcWebExecutor {
 
 pub fn module_name() -> &'static str {
     "open-sse/executors/uc-web.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn abort_error_carries_499_other_errors_stay_none() {
+        let err = uc_err("Request aborted");
+        assert_eq!(err.status, Some(499));
+        assert_eq!(err.message, "Request aborted");
+        assert_eq!(uc_err("UC image request failed").status, None);
+        assert_eq!(uc_err("failed: Request aborted").status, None);
+    }
 }

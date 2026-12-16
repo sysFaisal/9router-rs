@@ -1075,14 +1075,13 @@ pub fn build_streaming_body(
         }
         loop {
             if is_aborted(&abort) {
+                // SECURITY: pesan konstan values-free; buffer parsial
+                // dibuang, bukan EOF bersih (pola windsurf/trae).
                 finished = true;
                 let next: StreamingTuple = (
                     upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
                 );
-                if out.is_empty() {
-                    return None;
-                }
-                return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
+                return Some((Err("Request aborted".to_string()), next));
             }
             if extract.is_stopped() {
                 close_stream_frames(&mut out, &streaming, &cid, created, &model, tool_registry.as_ref());
@@ -1095,7 +1094,22 @@ pub fn build_streaming_body(
                 }
                 return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
             }
-            match upstream.next().await {
+            let abort_token = abort.clone();
+            let next_item = match abort_token {
+                Some(token) => tokio::select! {
+                    biased;
+                    _ = token.cancelled() => {
+                        finished = true;
+                        let next: StreamingTuple = (
+                            upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
+                        );
+                        return Some((Err("Request aborted".to_string()), next));
+                    }
+                    item = upstream.next() => item,
+                },
+                None => upstream.next().await,
+            };
+            match next_item {
                 Some(Ok(bytes)) => {
                     let events = reader.feed(&bytes);
                     let mut brk = false;

@@ -24,9 +24,11 @@
 //! setara ada di `imageGenHttp.rs` (dipakai executor sebagai jalur utama).
 //! Token abort dipasang di poll (`poll_conversation_images`: cek kepala
 //! loop + race initial/interval sleep, error konstan "Request
-//! aborted"); pemanggil di `chatgpt-web.rs` belum meneruskan token
-//! (jalur `generate_media` executor tak punya token — titik putusnya
-//! di signature file itu), jadi kini selalu `None` = perilaku lama.
+//! aborted"); token kini diteruskan pemanggil media HTTP
+//! (`ImageOptions.abort` di imageGenerationCore -> adapter
+//! imageProviders chatgpt-web -> `generate_media` executor ->
+//! `generate_chat_gpt_web_image_on_page` di file ini); `None` hanya
+//! pemanggil non-HTTP/test.
 
 #![allow(dead_code)]
 

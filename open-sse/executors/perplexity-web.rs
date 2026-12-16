@@ -1408,6 +1408,8 @@ pub fn build_streaming_body(
         }
         loop {
             if is_aborted(&abort) {
+                // SECURITY: pesan konstan values-free; buffer parsial
+                // dibuang, bukan EOF bersih (pola windsurf/trae).
                 finished = true;
                 let next: StreamState = (
                     upstream,
@@ -1424,10 +1426,7 @@ pub fn build_streaming_body(
                     current_msg,
                     abort,
                 );
-                if out.is_empty() {
-                    return None;
-                }
-                return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
+                return Some((Err("Request aborted".to_string()), next));
             }
             if extract.is_stopped() {
                 // final/error upstream: asal break lalu close.
@@ -1459,7 +1458,34 @@ pub fn build_streaming_body(
                 );
                 return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
             }
-            match upstream.next().await {
+            let abort_token = abort.clone();
+            let next_item = match abort_token {
+                Some(token) => tokio::select! {
+                    biased;
+                    _ = token.cancelled() => {
+                        finished = true;
+                        let next: StreamState = (
+                            upstream,
+                            reader,
+                            extract,
+                            full_answer,
+                            resp_backend_uuid,
+                            started,
+                            finished,
+                            model,
+                            cid,
+                            created,
+                            history,
+                            current_msg,
+                            abort,
+                        );
+                        return Some((Err("Request aborted".to_string()), next));
+                    }
+                    item = upstream.next() => item,
+                },
+                None => upstream.next().await,
+            };
+            match next_item {
                 Some(Ok(bytes)) => {
                     let events = reader.feed(&bytes);
                     let brk = process_events_stream(

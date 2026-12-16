@@ -4,10 +4,11 @@
 //! conversation SSE -> poll -> download. Token abort (padanan
 //! `AbortSignal` asal) dipasang di poll (`poll_conversation_images`:
 //! cek kepala loop + race initial/interval sleep, error konstan
-//! "Request aborted"); pemanggil di `chatgpt-web.rs` belum
-//! meneruskan token (jalur `generate_media` executor tak punya
-//! token — titik putusnya di signature file itu), jadi kini selalu
-//! `None` = perilaku lama. Timeout per-fetch memakai
+//! "Request aborted"); token kini diteruskan pemanggil media HTTP
+//! (`ImageOptions.abort` di imageGenerationCore -> adapter
+//! imageProviders chatgpt-web -> `generate_media` executor ->
+//! `generate_chat_gpt_web_image_http` di file ini); `None` hanya
+//! pemanggil non-HTTP/test. Timeout per-fetch memakai
 //! `tokio::time::timeout`.
 
 #![allow(dead_code)]
