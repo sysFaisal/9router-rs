@@ -553,6 +553,30 @@ fn fail_all_cdp_pending(
     }
 }
 
+/// RAII guard entri `pending` satu call CDP: future `call_timed` yang
+/// di-drop (mis. kalah race abort `select!`) menghapus `id`-nya sendiri
+/// dari `pending`, termasuk oneshot sender di dalamnya. `id` unik per
+/// call (`next_id.fetch_add` monoton), jadi remove ini tidak pernah
+/// menyentuh entri call lain; remove atas id yang sudah terhapus jalur
+/// reply/timeout/close adalah no-op.
+/// SECURITY: `Drop` tidak panic — lock poison dipulihkan via `into_inner`.
+struct PendingGuard {
+    pending: Arc<Mutex<CdpPending>>,
+    id: u64,
+    completed: bool,
+}
+
+impl Drop for PendingGuard {
+    fn drop(&mut self) {
+        if !self.completed {
+            self.pending
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&self.id);
+        }
+    }
+}
+
 impl CdpDispatcher {
     /// Padanan `CdpConn::call` lama (timeout 10s, format error sama).
     async fn call(
@@ -593,6 +617,11 @@ impl CdpDispatcher {
             .lock()
             .unwrap()
             .insert(id, (method.to_string(), tx));
+        let mut guard = PendingGuard {
+            pending: self.pending.clone(),
+            id,
+            completed: false,
+        };
         let mut msg = serde_json::json!({"id": id, "method": method, "params": params});
         if let Some(s) = session {
             msg["sessionId"] = serde_json::json!(s);
@@ -607,11 +636,12 @@ impl CdpDispatcher {
         };
         if let Err(e) = send_result {
             self.pending.lock().unwrap().remove(&id);
+            guard.completed = true;
             return Err(format!("CDP send {method}: {e}"));
         }
         // Lock writer sudah lepas di sini: menunggu balasan berdasarkan
         // id tidak menghalangi frame dari call konkuren lain.
-        match timeout {
+        let result = match timeout {
             Some(limit) => match tokio::time::timeout(limit, rx).await {
                 Ok(Ok(result)) => result,
                 Ok(Err(_)) => Err(format!("CDP connection closed during {method}")),
@@ -623,7 +653,12 @@ impl CdpDispatcher {
             None => match rx.await {
                 Ok(result) => result,
                 Err(_) => Err(format!("CDP connection closed during {method}")),
-            },        }
+            },
+        };
+        // Semua jalur selesai-normal sudah menghapus entri (reply routing,
+        // timeout di atas, atau close yang menguras `pending`).
+        guard.completed = true;
+        result
     }
 }
 

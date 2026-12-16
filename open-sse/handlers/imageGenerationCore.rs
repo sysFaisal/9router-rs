@@ -40,6 +40,7 @@ mod http_status {
     pub const UNAUTHORIZED: u16 = 401;
     pub const FORBIDDEN: u16 = 403;
     pub const BAD_GATEWAY: u16 = 502;
+    pub const CLIENT_CLOSED_REQUEST: u16 = 499;
 }
 
 /// Hasil `handleImageGenerationCore` asal: `{ success, response, status?,
@@ -127,6 +128,17 @@ pub struct ExecutorDelegationError {
     pub message: String,
     pub status: Option<u16>,
     pub resets_at_ms: Option<i64>,
+}
+
+/// Abort klien: pesan konstan persis `"Request aborted"` (values-free,
+/// tanpa URL/token/cookie) dipetakan ke 499 sebelum fallback 502;
+/// status eksplisit lain dipertahankan apa adanya.
+fn abort_status(message: &str, status: Option<u16>) -> Option<u16> {
+    if message == "Request aborted" {
+        Some(http_status::CLIENT_CLOSED_REQUEST)
+    } else {
+        status
+    }
 }
 
 /// `body.output_format || "png"` -> (fmt, mime, ext) — cabang binaryOutput asal.
@@ -292,7 +304,7 @@ pub async fn handle_image_generation_core(
                 );
             }
             Err(error) => {
-                let status = error.status.unwrap_or(http_status::BAD_GATEWAY);
+                let status = abort_status(&error.message, error.status).unwrap_or(http_status::BAD_GATEWAY);
                 let err_msg = format_error(&error.message, provider, model, status);
                 tracing::debug!(target: "IMAGE", "Executor error: {err_msg}");
                 return ImageGenerationResult::from_error(&create_error_result(
@@ -749,18 +761,21 @@ async fn execute_via_executor_adapter(
     credentials: &mut JsonValue,
     abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<JsonValue, ExecutorDelegationError> {
-    let map_err = |e: String| ExecutorDelegationError {
-        message: e,
-        status: None,
-        resets_at_ms: None,
+    let map_err = |e: String| {
+        let status = abort_status(&e, None);
+        ExecutorDelegationError {
+            message: e,
+            status,
+            resets_at_ms: None,
+        }
     };
     match adapter {
         ImageAdapter::Antigravity => {
             crate::open_sse_handlers_image_providers_antigravity::execute_via_executor(model, body, credentials)
                 .await
                 .map_err(|e| ExecutorDelegationError {
-                    message: e.message,
-                    status: e.status,
+                    message: e.message.clone(),
+                    status: abort_status(&e.message, e.status),
                     resets_at_ms: e.resets_at_ms,
                 })
         }
@@ -805,6 +820,16 @@ pub fn module_name() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abort_exact_match_maps_to_499() {
+        assert_eq!(abort_status("Request aborted", None), Some(499));
+        assert_eq!(abort_status("Request aborted", Some(502)), Some(499));
+        assert_eq!(abort_status("upstream failed", Some(429)), Some(429));
+        assert_eq!(abort_status("upstream failed", None), None);
+        // Exact match saja: substring yang mengandung abort tidak dipetakan.
+        assert_eq!(abort_status("failed: Request aborted", None), None);
+    }
 
     #[tokio::test]
     async fn missing_prompt_is_bad_request() {

@@ -52,9 +52,10 @@
 //! cek kepala loop + race sleep vs cancelled, error konstan
 //! "Request aborted" (499 via `status_for_error`). `None` = perilaku
 //! lama persis; evaluate tunggal di luar loop tidak di-race. Jalur
-//! media: pemanggil `generate_media` di handler (image/video) belum
-//! punya token di rantainya — teruskan `Some(req.abort.clone())` dari
-//! titik itu bila tersedia (saat ini `None`). `log` JS diganti `tracing`
+//! media: token kini diteruskan pemanggil handler (image:
+//! `ImageOptions.abort` via imageGenerationCore+adapter; video:
+//! `VideoOptions.abort` via videoCore) ke `generate_media`; `None`
+//! hanya pemanggil non-HTTP/test. `log` JS diganti `tracing`
 //! target `"MUSE-WEB"` persis asal. Streaming asal memakai `ReadableStream`
 //! per-delta; di port ini (pola `perplexity-web.rs`) delta dikumpulkan
 //! selama `poll_chat` lalu body SSE dibangun sebagai String penuh dan
@@ -1303,6 +1304,10 @@ impl MuseWebExecutor {
                     // `{ error: { message } }` lalu SSE_DONE. Di port ini body
                     // stream dibangun penuh sesudah polling, jadi frame error
                     // adalah keseluruhan body bila alur gagal.
+                    // ponytail (abort streaming): abort di cabang stream tetap
+                    // frame error 200 ini — header stream sudah dibuka, status
+                    // tak bisa diubah jadi 499; 499 hanya untuk non-streaming
+                    // via `status_for_error` di bawah.
                     let mut out = String::new();
                     let error_frame = json!({ "error": { "message": message } });
                     out.push_str(&format!(
@@ -1340,6 +1345,14 @@ impl MuseWebExecutor {
     /// page, menempel lampiran input, mengirim prompt media, menunggu
     /// attachment hasil, lalu mengunduhnya in-page sebagai base64.
     /// Context pool dilepas di semua jalur keluar tiap iterasi.
+    ///
+    /// Abort klien menghasilkan `Plain("Request aborted")`
+    /// (`status_for_error` -> 499 untuk chat non-streaming). Jalur media
+    /// kehilangan tipe error di adapter (`format!("{e}")` di
+    /// imageProviders muse-web — di luar file ini) dan di videoCore,
+    /// jadi status 499-nya dipulihkan oleh exact-match pesan konstan
+    /// `"Request aborted"` di imageGenerationCore/videoCore; pesan
+    /// error tidak diubah, hanya status yang diteruskan.
     pub async fn generate_media(
         &self,
         args: &GenerateMediaArgs,

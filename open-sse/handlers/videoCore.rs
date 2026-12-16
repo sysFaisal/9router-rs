@@ -45,6 +45,7 @@ mod http_status {
     pub const FORBIDDEN: u16 = 403;
     pub const REQUEST_TIMEOUT: u16 = 408;
     pub const BAD_GATEWAY: u16 = 502;
+    pub const CLIENT_CLOSED_REQUEST: u16 = 499;
 }
 
 /// `VIDEO_FETCH_TIMEOUT_MS = Number(process.env.VIDEO_FETCH_TIMEOUT_MS || 120000)` asal.
@@ -302,9 +303,10 @@ async fn execute_executor_driven_video(
                     None,
                 ));
             }
+            let effective_status = abort_status(&message, status).unwrap_or(502);
             let sanitized = sanitize_secrets(&message, Some(credentials));
             return VideoProxyResult::from_error(&create_error_result(
-                status.unwrap_or(502),
+                effective_status,
                 &format!("[{provider}] {sanitized}"),
                 None,
                 None,
@@ -359,6 +361,17 @@ async fn execute_executor_driven_video(
     }
 }
 
+/// Abort klien: pesan konstan persis `"Request aborted"` (values-free,
+/// tanpa URL/token/cookie) dipetakan ke 499 sebelum fallback 502;
+/// status eksplisit lain dipertahankan apa adanya.
+fn abort_status(message: &str, status: Option<u16>) -> Option<u16> {
+    if message == "Request aborted" {
+        Some(http_status::CLIENT_CLOSED_REQUEST)
+    } else {
+        status
+    }
+}
+
 /// Dispatch `executor.generateMedia` per provider terport (seam header).
 async fn generate_media_dispatch(
     provider: &str,
@@ -395,7 +408,11 @@ async fn generate_media_dispatch(
                         .map(|m| ExecutorMedia { b64: m.b64, mime: m.mime, width: m.width.map(|w| w as i64), height: m.height.map(|h| h as i64) })
                         .collect()
                 })
-                .map_err(|e| (format!("{e}"), None))
+                .map_err(|e| {
+                    let message = format!("{e}");
+                    let status = abort_status(&message, None);
+                    (message, status)
+                })
         }
         "uc-web" => {
             let executor = crate::open_sse_executors::uc_web::UcWebExecutor::new();
@@ -412,7 +429,7 @@ async fn generate_media_dispatch(
                 .generate_media(&args, credentials, abort)
                 .await
                 .map(|list| list.into_iter().map(|m| ExecutorMedia { b64: m.b64, mime: m.mime, width: None, height: None }).collect())
-                .map_err(|e| (e.message.clone(), e.status))
+                .map_err(|e| (e.message.clone(), abort_status(&e.message, e.status)))
         }
         "veoaifree-web" => {
             let executor = crate::open_sse_executors::veoaifree_web::VeoAiFreeWebExecutor::new();
@@ -436,7 +453,10 @@ async fn generate_media_dispatch(
                         })
                         .collect()
                 })
-                .map_err(|e| (e, None))
+                .map_err(|e| {
+                    let status = abort_status(&e, None);
+                    (e, status)
+                })
         }
         "grok-web" => {
             let executor = crate::open_sse_executors::grok_web::GrokWebExecutor::new();
@@ -451,7 +471,10 @@ async fn generate_media_dispatch(
                 .generate_media(&args, credentials, abort)
                 .await
                 .map(|list| list.into_iter().map(|m| ExecutorMedia { b64: m.b64, mime: m.mime, width: None, height: None }).collect())
-                .map_err(|e| (e, None))
+                .map_err(|e| {
+                    let status = abort_status(&e, None);
+                    (e, status)
+                })
         }
         _ => Err(("__NO_EXECUTOR_VIDEO_SUPPORT__".to_string(), None)),
     }
@@ -736,6 +759,15 @@ pub fn module_name() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn abort_exact_match_maps_to_499() {
+        assert_eq!(abort_status("Request aborted", None), Some(499));
+        assert_eq!(abort_status("Request aborted", Some(502)), Some(499));
+        assert_eq!(abort_status("upstream failed", Some(429)), Some(429));
+        assert_eq!(abort_status("upstream failed", None), None);
+        assert_eq!(abort_status("failed: Request aborted", None), None);
+    }
 
     #[test]
     fn sanitize_redacts_bearer_and_secrets() {

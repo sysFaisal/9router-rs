@@ -64,7 +64,7 @@ fn error_response(status: StatusCode, message: &str) -> Response {
 /// (kecuali stream sudah selesai normal — flag `finished`). Drop saat
 /// selesai normal tidak membatalkan: token bersama dipakai attempt
 /// combo/akun berikutnya oleh pemanggil lain.
-fn wire_disconnect(
+pub(crate) fn wire_disconnect(
     resp: Response,
     rx: tokio::sync::mpsc::Receiver<()>,
     finished: std::sync::Arc<AtomicBool>,
@@ -92,6 +92,32 @@ fn wire_disconnect(
     Response::from_parts(parts, axum::body::Body::from_stream(tapped))
 }
 
+/// Ambil `rx` keluar dari slot `ChatCtx.disconnect_rx` (P2-2) lalu tap
+/// seperti `wire_disconnect`. Bila slot sudah kosong (jalur wire ganda,
+/// `rx` sudah diambil titik wire sebelumnya), respons dikembalikan apa
+/// adanya dan `None` diabaikan.
+fn wire_disconnect_taken(
+    resp: Response,
+    slot: &std::sync::Arc<std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<()>>>>,
+    finished: std::sync::Arc<AtomicBool>,
+) -> Response {
+    match slot.lock().ok().and_then(|mut g| g.take()) {
+        Some(rx) => wire_disconnect(resp, rx, finished),
+        None => resp,
+    }
+}
+
+/// Status untuk error executor jalur chat: pesan abort persis konstan
+/// `"Request aborted"` (match exact, tanpa substring) -> 499 client
+/// closed request; error lain tetap 502 seperti semula.
+fn chat_error_status(message: &str) -> StatusCode {
+    if message == "Request aborted" {
+        StatusCode::from_u16(499).unwrap_or(StatusCode::BAD_GATEWAY)
+    } else {
+        StatusCode::BAD_GATEWAY
+    }
+}
+
 /// Konteks per-request `handleChat` asal: keyAccess + bypass + combo
 /// delegation di utas `handle_chat_with_db_and_raw_headers`. Dibagi ke
 /// nested-combo di `handle_single_model_chat` (dipanggil ulang dari sana
@@ -116,6 +142,14 @@ struct ChatCtx {
     /// watcher di `handle_chat_with_db_and_raw_headers` membatalkannya
     /// saat klien putus. Clone handle = state berbagi.
     abort: tokio_util::sync::CancellationToken,
+    /// Slot guard disconnect pre-response (P2-2): `rx` watcher disimpan
+    /// di sini sejak token dibuat, sebelum respons ada. Clone ctx ke
+    /// fase pre-response (combo expansion, lookup kredensial) ikut
+    /// menahan `rx` — future handler di-drop hyper saat disconnect ->
+    /// `rx` drop -> watcher cancel token walau respons belum jadi.
+    /// `wire_disconnect_taken` mengambilnya keluar (`take()`) sekali
+    /// saat respons di-wire ke body; `None` sesudah itu diabaikan.
+    disconnect_rx: std::sync::Arc<std::sync::Mutex<Option<tokio::sync::mpsc::Receiver<()>>>>,
 }
 
 struct ChatComboHandler {
@@ -409,12 +443,18 @@ pub async fn handle_chat_with_db_and_raw_headers(
 
     // Satu CancellationToken per client request (mirror `request.signal`
     // asal). Watcher (pola `tx.closed()` di route.rs MCP SSE): `rx`
-    // disimpan `wire_disconnect` di state body respons akhir — body
-    // dibuang klien (disconnect) -> rx drop -> tx.closed() resolve ->
-    // token dibatalkan, kecuali stream sudah selesai normal. Early
-    // return apa pun men-drop rx di sini sehingga watcher selalu selesai.
+    // ditahan di slot `disconnect_rx_slot` — lokal handler ini dan, lewat
+    // clone `ChatCtx.disconnect_rx`, juga di fase pre-response (combo
+    // expansion, lookup kredensial) sebelum respons jadi (P2-2). Future
+    // handler di-drop hyper saat disconnect -> `rx` drop -> tx.closed()
+    // resolve -> token dibatalkan, kecuali stream sudah selesai normal
+    // (flag `finished`). Saat respons jadi, `wire_disconnect_taken`
+    // mengambil `rx` keluar dari slot ke penutup body respons. Early
+    // return apa pun men-drop slot di sini sehingga watcher selalu selesai.
     let abort = tokio_util::sync::CancellationToken::new();
     let (watch_tx, disconnect_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let disconnect_rx_slot =
+        std::sync::Arc::new(std::sync::Mutex::new(Some(disconnect_rx)));
     let disconnect_finished = std::sync::Arc::new(AtomicBool::new(false));
     {
         let finished = disconnect_finished.clone();
@@ -570,6 +610,7 @@ pub async fn handle_chat_with_db_and_raw_headers(
         key_ctx,
         panel_clean: false,
         abort: abort.clone(),
+        disconnect_rx: disconnect_rx_slot.clone(),
     };
 
     let resp = match get_combo_models(db, &model_str).await {
@@ -609,16 +650,16 @@ pub async fn handle_chat_with_db_and_raw_headers(
                     let mut log = ComboLog::noop();
                     let result =
                         handle_combo_chat(&body, &augmented, &handler, &mut log, &options, None).await;
-                    return wire_disconnect(
+                    return wire_disconnect_taken(
                         combo_response_to_axum(result),
-                        disconnect_rx,
+                        &ctx.disconnect_rx,
                         disconnect_finished.clone(),
                     );
                 }
             }
             match handle_single_model_chat_ctx(&ctx, &body, &model_str, false).await {
                 Ok(r) => r,
-                Err(e) => error_response(StatusCode::BAD_GATEWAY, &e),
+                Err(e) => error_response(chat_error_status(&e), &e),
             }
         }
         Err(e) => {
@@ -626,7 +667,7 @@ pub async fn handle_chat_with_db_and_raw_headers(
             error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error")
         }
     };
-    wire_disconnect(resp, disconnect_rx, disconnect_finished)
+    wire_disconnect_taken(resp, &ctx.disconnect_rx, disconnect_finished)
 }
 
 /// `handleSingleModelChat()` MVP. `depth` adalah batas nesting combo.
@@ -649,11 +690,12 @@ pub async fn handle_single_model_chat(
         // ponytail: jalur publik tanpa handler axum — token segar tanpa
         // watcher disconnect (tidak ada body respons untuk dijaga).
         abort: tokio_util::sync::CancellationToken::new(),
+        disconnect_rx: std::sync::Arc::new(std::sync::Mutex::new(None)),
     };
     let _ = depth;
     match handle_single_model_chat_ctx(&ctx, body, model_str, false).await {
         Ok(r) => r,
-        Err(e) => error_response(StatusCode::BAD_GATEWAY, &e),
+        Err(e) => error_response(chat_error_status(&e), &e),
     }
 }
 
@@ -996,7 +1038,10 @@ async fn handle_single_model_chat_ctx(
             Err(e) => {
                 crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, true);
                 tracing::error!("[CHAT] handleChatCore failed for {provider}/{model}: {e}");
-                return Ok(error_response(StatusCode::BAD_GATEWAY, &format!("{e}")));
+                // Abort = klien putus (pesan konstan "Request aborted",
+                // match exact di chat_error_status): 499 dan return
+                // langsung di sini — tanpa fallback akun berikutnya.
+                return Ok(error_response(chat_error_status(&e.to_string()), &format!("{e}")));
             }
         }
     }

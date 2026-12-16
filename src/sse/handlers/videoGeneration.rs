@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::{
     body::Bytes,
@@ -23,6 +24,7 @@ use crate::open_sse_handlers_video_core::{
     get_video_config, handle_video_proxy_core, sanitize_secrets, VideoOptions,
 };
 use crate::open_sse_utils_error::create_error_result;
+use crate::sse_handlers::chat::wire_disconnect;
 use crate::sse_handlers::embeddings::{
     clear_account_error, mark_account_unavailable,
 };
@@ -94,6 +96,27 @@ fn header_str(headers: &HeaderMap, name: &str) -> Option<String> {
 }
 
 pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_body: &[u8], action: &str) -> Response {
+    // Watcher disconnect per client request (pola chat.rs): `rx` ditahan
+    // guard lokal selama await generasi — future handler di-drop hyper
+    // saat disconnect -> rx drop -> tx.closed() resolve -> token batal
+    // (kecuali `finished`, diset tap `wire_disconnect` saat body selesai
+    // normal). Watcher dibuat sekali di sini; clone token diteruskan ke
+    // jalur no-auth dan tiap attempt loop akun. Respons generasi
+    // dipindah ke tap `wire_disconnect` (loop akun: satu titik wire
+    // sesudah loop, semua exit loop `break` ke titik itu).
+    let abort_token = tokio_util::sync::CancellationToken::new();
+    let (watch_tx, disconnect_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let disconnect_finished = std::sync::Arc::new(AtomicBool::new(false));
+    {
+        let finished = disconnect_finished.clone();
+        let token = abort_token.clone();
+        tokio::spawn(async move {
+            watch_tx.closed().await;
+            if !finished.load(Ordering::SeqCst) {
+                token.cancel();
+            }
+        });
+    }
     if let Some(e) = require_valid_api_key(db, headers).await { return e; }
     let content_type = header_str(headers, "content-type").unwrap_or_default();
     let is_json = content_type.contains("application/json");
@@ -122,30 +145,30 @@ pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_b
 
     if NO_AUTH_VIDEO_PROVIDERS.contains(&provider.as_str()) {
         let mut creds = Value::Null;
-        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, None, &mut creds, None, &VideoOptions { on_credentials_refreshed: None, abort: Some(tokio_util::sync::CancellationToken::new()) }).await;
-        if result.success { return raw_to_response(result.status, &result.headers, result.body); }
-        return err_axum(if result.status == 0 { 502 } else { result.status }, result.error.as_deref().unwrap_or("Video generation failed"));
+        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, None, &mut creds, None, &VideoOptions { on_credentials_refreshed: None, abort: Some(abort_token.clone()) }).await;
+        if result.success { return wire_disconnect(raw_to_response(result.status, &result.headers, result.body), disconnect_rx, disconnect_finished.clone()); }
+        return wire_disconnect(err_axum(if result.status == 0 { 502 } else { result.status }, result.error.as_deref().unwrap_or("Video generation failed")), disconnect_rx, disconnect_finished.clone());
     }
 
     let mut exclude: Vec<String> = Vec::new();
     let mut exclude_set: HashSet<String> = HashSet::new();
     let mut last_error: Option<String> = None;
     let mut last_status: Option<u16> = None;
-    loop {
+    let resp = loop {
         let cred_opts = ProviderCredentialsOptions { preferred_connection_id: preferred_connection_id.clone(), ..Default::default() };
-        let credentials = match get_provider_credentials_with_options(db, &provider, &exclude, model.as_deref(), &cred_opts).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
+        let credentials = match get_provider_credentials_with_options(db, &provider, &exclude, model.as_deref(), &cred_opts).await { Ok(c) => c, Err(_) => break err_axum(500, "Internal Server Error") };
         if let Some(c) = &credentials {
             let label_model = model.as_deref().unwrap_or("video");
             if let Some((status, message, ra, ra_h)) = all_rate_limited_fields(c, &last_error, last_status, &format!("[{provider}/{label_model}]")) {
                 let u = crate::open_sse_utils_error::unavailable_response(status, &message, &ra, &ra_h, None);
                 let mut resp = (axum::http::StatusCode::from_u16(u.status).unwrap_or(axum::http::StatusCode::SERVICE_UNAVAILABLE), Json(u.body)).into_response();
                 for (k, v) in &u.headers { if let (Ok(n), Ok(vv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v)) { resp.headers_mut().insert(n, vv); } }
-                return resp;
+                break resp;
             }
         }
         let Some(credentials) = credentials else {
-            if exclude_set.is_empty() { return err_axum(400, &format!("No credentials for provider: {provider}")); }
-            return err_axum(last_status.unwrap_or(503), last_error.as_deref().unwrap_or("All accounts unavailable"));
+            if exclude_set.is_empty() { break err_axum(400, &format!("No credentials for provider: {provider}")); }
+            break err_axum(last_status.unwrap_or(503), last_error.as_deref().unwrap_or("All accounts unavailable"));
         };
         let conn_id = credentials.get("connectionId").and_then(Value::as_str).unwrap_or("").to_string();
         let refreshed = check_and_refresh_token(db, &provider, &credentials, false).await;
@@ -158,11 +181,11 @@ pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_b
             let db2 = db_cb.clone(); let id2 = conn_cb.clone();
             tokio::spawn(async move { let _ = update_provider_credentials(&db2, &id2, &Value::Object(payload)).await; });
         };
-        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, idempotency_key.as_deref(), &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed), abort: Some(tokio_util::sync::CancellationToken::new()) }).await;
+        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, idempotency_key.as_deref(), &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed), abort: Some(abort_token.clone()) }).await;
         if result.success {
             clear_account_error(db, &conn_id, &credentials, model.as_deref()).await;
             tracing::info!("[VIDEO] {} | {action} accepted (connection {conn_id})", provider.to_uppercase());
-            return with_connection_header(raw_to_response(result.status, &result.headers, result.body), &conn_id);
+            break with_connection_header(raw_to_response(result.status, &result.headers, result.body), &conn_id);
         }
         let status = if result.status == 0 { 502 } else { result.status };
         let raw_error = result.error.clone().unwrap_or_else(|| "Video generation failed".to_string());
@@ -173,14 +196,34 @@ pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_b
             last_error = Some(raw_error); last_status = Some(status);
             continue;
         }
-        if result.body.is_empty() { return err_axum(status, &sanitized); }
+        if result.body.is_empty() { break err_axum(status, &sanitized); }
         let mut resp = raw_to_response(status, &result.headers, result.body);
         // JS: return result.response verbatim (no connection header on failure)
-        return resp;
-    }
+        break resp;
+    };
+    wire_disconnect(resp, disconnect_rx, disconnect_finished)
 }
 
 pub async fn handle_video_get_with_db(db: &DbPool, headers: &HeaderMap, request_id: &str, query: &HashMap<String, String>) -> Response {
+    // Watcher disconnect per client request (pola chat.rs): `rx` ditahan
+    // guard lokal selama await generasi — future handler di-drop hyper
+    // saat disconnect -> rx drop -> tx.closed() resolve -> token batal
+    // (kecuali `finished`, diset tap `wire_disconnect` saat body selesai
+    // normal). Watcher dibuat sekali di sini; clone token diteruskan ke
+    // core. Respons generasi dipindah ke tap `wire_disconnect`.
+    let abort_token = tokio_util::sync::CancellationToken::new();
+    let (watch_tx, disconnect_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let disconnect_finished = std::sync::Arc::new(AtomicBool::new(false));
+    {
+        let finished = disconnect_finished.clone();
+        let token = abort_token.clone();
+        tokio::spawn(async move {
+            watch_tx.closed().await;
+            if !finished.load(Ordering::SeqCst) {
+                token.cancel();
+            }
+        });
+    }
     if let Some(e) = require_valid_api_key(db, headers).await { return e; }
     if request_id.is_empty() { return err_axum(400, "Missing video request id"); }
     let preferred = header_str(headers, "x-connection-id");
@@ -202,17 +245,17 @@ pub async fn handle_video_get_with_db(db: &DbPool, headers: &HeaderMap, request_
         let db2 = db_cb.clone(); let id2 = conn_cb.clone();
         tokio::spawn(async move { let _ = update_provider_credentials(&db2, &id2, &Value::Object(payload)).await; });
     };
-    let result = handle_video_proxy_core(&provider, None, Some(request_id), None, None, None, &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed), abort: Some(tokio_util::sync::CancellationToken::new()) }).await;
+    let result = handle_video_proxy_core(&provider, None, Some(request_id), None, None, None, &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed), abort: Some(abort_token.clone()) }).await;
     if result.success {
         clear_account_error(db, &conn_id, &credentials, None).await;
-        return with_connection_header(raw_to_response(result.status, &result.headers, result.body), &conn_id);
+        return wire_disconnect(with_connection_header(raw_to_response(result.status, &result.headers, result.body), &conn_id), disconnect_rx, disconnect_finished.clone());
     }
     let status = if result.status == 0 { 502 } else { result.status };
     let raw_error = result.error.clone().unwrap_or_else(|| "Video generation failed".to_string());
     let sanitized = sanitize_secrets(&raw_error, Some(&refreshed));
     mark_account_unavailable(db, &conn_id, status, &sanitized, Some(&provider), None, None).await;
-    if result.body.is_empty() { return err_axum(status, &sanitized); }
-    raw_to_response(status, &result.headers, result.body)
+    if result.body.is_empty() { return wire_disconnect(err_axum(status, &sanitized), disconnect_rx, disconnect_finished.clone()); }
+    wire_disconnect(raw_to_response(status, &result.headers, result.body), disconnect_rx, disconnect_finished)
 }
 
 pub async fn handle_video_create(State(state): State<crate::AppState>, Path(action): Path<String>, headers: HeaderMap, body: Bytes) -> Response {

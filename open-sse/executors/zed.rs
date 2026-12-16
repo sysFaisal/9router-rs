@@ -650,12 +650,14 @@ fn wrap_zed_stream_internal(
         let mut finished_now = finished;
         loop {
             if is_aborted(&abort) {
+                // SECURITY: pesan konstan values-free; buffer parsial
+                // dibuang, bukan EOF bersih (pola windsurf/trae).
                 done = true;
                 let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now, abort);
-                if out.is_empty() {
-                    return None;
-                }
-                return Some((Ok(axum::body::Bytes::from(out)), next));
+                return Some((
+                    Err(std::io::Error::new(std::io::ErrorKind::Other, "Request aborted")),
+                    next,
+                ));
             }
             // Proses semua baris lengkap yang sudah terbuffer sebelum poll
             // upstream berikutnya (persis loop `while indexOf("\n")` asal).
@@ -682,7 +684,23 @@ fn wrap_zed_stream_internal(
                 return Some((Ok(axum::body::Bytes::from(out)), next));
             }
             let _ = progressed;
-            match upstream.next().await {
+            let abort_token = abort.clone();
+            let next_item = match abort_token {
+                Some(token) => tokio::select! {
+                    biased;
+                    _ = token.cancelled() => {
+                        done = true;
+                        let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now, abort);
+                        return Some((
+                            Err(std::io::Error::new(std::io::ErrorKind::Other, "Request aborted")),
+                            next,
+                        ));
+                    }
+                    item = upstream.next() => item,
+                },
+                None => upstream.next().await,
+            };
+            match next_item {
                 Some(Ok(bytes)) => {
                     buffer.push_str(&String::from_utf8_lossy(&bytes));
                 }

@@ -1202,12 +1202,18 @@ async fn run_devin_child(
 
     if matches!(end, LoopEnd::Aborted) {
         // SECURITY: pesan konstan values-free — tanpa isi output child,
-        // token, atau path. try_send non-blocking: stream ditutup oleh
-        // drop `tx` saat task selesai bila channel penuh/receiver mati.
-        let _ = proc.tx.try_send(Err(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            "Request aborted",
-        )));
+        // token, atau path. `send().await` terbatas timeout 100ms agar
+        // item abort terminal tidak hilang diam-diam saat channel penuh
+        // (try_send lama), tanpa deadlock bila consumer sudah pergi:
+        // receiver mati membuat `send` langsung Err.
+        let _ = tokio::time::timeout(
+            Duration::from_millis(100),
+            proc.tx.send(Err(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "Request aborted",
+            ))),
+        )
+        .await;
         return Err("Request aborted".to_string());
     }
     Ok(())

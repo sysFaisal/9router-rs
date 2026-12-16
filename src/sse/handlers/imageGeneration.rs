@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::{
     body::Bytes,
@@ -27,6 +28,7 @@ use crate::open_sse_services_combo::{
     handle_combo_chat, ComboModelHandler, ComboResponse, HandleComboOptions,
 };
 use crate::open_sse_utils_error::create_error_result;
+use crate::sse_handlers::chat::wire_disconnect;
 use crate::sse_handlers::embeddings::{
     clear_account_error, mark_account_unavailable,
 };
@@ -252,6 +254,26 @@ impl ComboModelHandler for ImageComboHandler {
 }
 
 pub async fn handle_image_generation_with_db(db: &DbPool, headers: &HeaderMap, raw_body: &[u8], endpoint: &str, query: &HashMap<String, String>) -> Response {
+    // Watcher disconnect per client request (pola chat.rs): `rx` ditahan
+    // guard lokal selama await generasi — future handler di-drop hyper
+    // saat disconnect -> rx drop -> tx.closed() resolve -> token batal
+    // (kecuali `finished`, diset tap `wire_disconnect` saat body selesai
+    // normal). Watcher dibuat sekali di sini; clone token diteruskan ke
+    // ImageSingleArgs, termasuk tiap attempt ImageComboHandler. Respons
+    // generasi dipindah ke tap `wire_disconnect` di penutup body respons.
+    let abort_token = tokio_util::sync::CancellationToken::new();
+    let (watch_tx, disconnect_rx) = tokio::sync::mpsc::channel::<()>(1);
+    let disconnect_finished = std::sync::Arc::new(AtomicBool::new(false));
+    {
+        let finished = disconnect_finished.clone();
+        let token = abort_token.clone();
+        tokio::spawn(async move {
+            watch_tx.closed().await;
+            if !finished.load(Ordering::SeqCst) {
+                token.cancel();
+            }
+        });
+    }
     let body: Value = match serde_json::from_slice::<Value>(raw_body) { Ok(v) if v.is_object() => v, _ => return err_axum(400, "Invalid JSON body") };
     let binary_output = query.get("response_format").map(|v| v == "binary").unwrap_or(false);
     let wants_stream = headers.get("accept").and_then(|v| v.to_str().ok()).map(|v| v.contains("text/event-stream")).unwrap_or(false);
@@ -267,13 +289,11 @@ pub async fn handle_image_generation_with_db(db: &DbPool, headers: &HeaderMap, r
     if body.get("prompt").map(|v| v.is_null()).unwrap_or(true) { return err_axum(400, "Missing required field: prompt"); }
     let mut key_ctx = match get_key_access_context(db, headers, None).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
     match enforce_key_access(db, key_ctx.as_mut(), &model_str).await { Ok(Some(d)) => return d.to_axum(), Ok(None) => {}, Err(_) => return err_axum(500, "Internal Server Error") }
-    // Token abort per client request (pola chat.rs wire_disconnect):
-    // disimpan di args; executor media mem-poll token ini di loop-nya.
-    // Tanpa body-stream watcher di jalur non-streaming ini token tetap
-    // hidup sampai request usai — disconnect klien terdeteksi lewat
-    // future handlers yang di-drop axum saat socket mati.
-    let args = ImageSingleArgs { wants_stream, binary_output, api_key, endpoint: endpoint.to_string(), preferred_connection_id, abort: Some(tokio_util::sync::CancellationToken::new()) };
-    let combo_models = match get_combo_models(db, &model_str).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
+    // Clone token per-request dari watcher di atas (dibuat sekali per
+    // client request di fungsi ini); combo meneruskannya via
+    // ImageSingleArgs.abort ke tiap attempt model/akun.
+    let args = ImageSingleArgs { wants_stream, binary_output, api_key, endpoint: endpoint.to_string(), preferred_connection_id, abort: Some(abort_token.clone()) };
+    let combo_models = match get_combo_models(db, &model_str).await { Ok(c) => c, Err(_) => return wire_disconnect(err_axum(500, "Internal Server Error"), disconnect_rx, disconnect_finished.clone()) };
     if let Some(combo_models) = combo_models {
         let strategies = settings.get("comboStrategies").cloned().unwrap_or(json!({}));
         let strategy = strategies.get(&model_str).and_then(|s| s.get("fallbackStrategy")).and_then(Value::as_str).map(str::to_string).or_else(|| settings.get("comboStrategy").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| "fallback".to_string());
@@ -286,12 +306,12 @@ pub async fn handle_image_generation_with_db(db: &DbPool, headers: &HeaderMap, r
         if let Some(b) = result.body {
             let mut resp = (axum::http::StatusCode::from_u16(result.status).unwrap_or(axum::http::StatusCode::BAD_GATEWAY), Json(b)).into_response();
             for (k, v) in &result.headers { if let (Ok(n), Ok(vv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), axum::http::HeaderValue::from_str(v)) { resp.headers_mut().insert(n, vv); } }
-            return resp;
+            return wire_disconnect(resp, disconnect_rx, disconnect_finished.clone());
         }
-        if let Some(chunks) = result.sse_chunks { return raw_to_response(result.status, &result.headers, chunks.into_iter().flatten().collect()); }
-        return err_axum(if result.status == 0 { 502 } else { result.status }, "Image generation failed");
+        if let Some(chunks) = result.sse_chunks { return wire_disconnect(raw_to_response(result.status, &result.headers, chunks.into_iter().flatten().collect()), disconnect_rx, disconnect_finished.clone()); }
+        return wire_disconnect(err_axum(if result.status == 0 { 502 } else { result.status }, "Image generation failed"), disconnect_rx, disconnect_finished.clone());
     }
-    match handle_single_model_image_inner(db, &body, &model_str, &args).await { Ok(r) => r, Err(_) => err_axum(500, "Internal Server Error") }
+    wire_disconnect(match handle_single_model_image_inner(db, &body, &model_str, &args).await { Ok(r) => r, Err(_) => err_axum(500, "Internal Server Error") }, disconnect_rx, disconnect_finished)
 }
 
 pub async fn handle_image_generation(State(state): State<crate::AppState>, headers: HeaderMap, Query(query): Query<HashMap<String, String>>, body: Bytes) -> Response {

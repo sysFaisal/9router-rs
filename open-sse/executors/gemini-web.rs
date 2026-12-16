@@ -43,10 +43,10 @@
 //! tidak berubah (cek state dulu, lalu tunggu). Akuisisi
 //! `BrowserLeaseGuard` sengaja tidak di-race — abort hanya berlaku
 //! sesudah lease didapat, di titik poll turn. Jalur `generate_media`
-//! belum punya sumber token di file ini: pemanggilnya
-//! (`handlers/imageProviders/gemini-web.rs`) tidak meneruskan signal,
-//! jadi ia meneruskan `None` sampai wave pemanggil men-plumb-nya;
-//! signature publiknya tidak diubah di wave ini.
+//! kini menerima token nyata dari pemanggil media HTTP
+//! (`ImageOptions.abort` di imageGenerationCore, diteruskan adapter
+//! `handlers/imageProviders/gemini-web.rs`); `None` hanya pemanggil
+//! non-HTTP/test.
 //!
 //! Nama mengikuti mapping JS: `buildGeminiPrompt -> build_gemini_prompt`,
 //! `buildGeminiToolPrompt -> build_gemini_tool_prompt`,
@@ -1138,7 +1138,17 @@ impl GeminiWebExecutor {
         message: &str,
         stream: bool,
     ) -> ExecuteResultOut {
-        let response = if is_missing_browser_executable(Some(message)) {
+        let response = if message == REQUEST_ABORTED {
+            // Abort klien (pesan konstan values-free): non-streaming -> 499.
+            // ponytail (streaming): cabang stream tetap frame error 200 —
+            // status stream sudah terkirim/tak bisa diubah sesudah header
+            // stream dibuka, jadi abort hanya tampil sebagai error frame.
+            if stream {
+                self.stream_error_frame(message)
+            } else {
+                error_response_str(499, message)
+            }
+        } else if is_missing_browser_executable(Some(message)) {
             error_response_str(503, BROWSER_UNAVAILABLE_MESSAGE)
         } else if message.contains("waitForSelector")
             || message.contains("Timeout")
@@ -1501,6 +1511,15 @@ mod tests {
         assert!(sleep_or_abort(std::time::Duration::from_millis(1), &None)
             .await
             .is_ok());
+    }
+
+    #[test]
+    fn browser_error_out_abort_non_streaming_is_499_streaming_is_200_frame() {
+        let exec = GeminiWebExecutor::new();
+        let out = exec.browser_error_out(GEMINI_APP_URL, &json!({}), REQUEST_ABORTED, false);
+        assert_eq!(out.response.status().as_u16(), 499);
+        let out = exec.browser_error_out(GEMINI_APP_URL, &json!({}), REQUEST_ABORTED, true);
+        assert_eq!(out.response.status().as_u16(), 200);
     }
 
     // Env proses-global: test yang memaksa missing-binary diserialisasi

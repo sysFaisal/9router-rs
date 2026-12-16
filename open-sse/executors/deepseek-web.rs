@@ -23,9 +23,10 @@
 //! `execute_streaming`/`execute_json`) dan dipoll di kepala loop
 //! stream/collect + titik masuk helper sesi/token (`None` = perilaku
 //! lama, mis. `test_connection`); abort klien menghasilkan error
-//! konstan `"Request aborted"` values-free. Deteksi substring
-//! `AbortError`/`aborted` di catch `execute` dipertahankan sebagai
-//! klasifikasi error upstream/network. Fetch challenge PoW di
+//! konstan `"Request aborted"` values-free. Di catch `execute`,
+//! klasifikasi 499 memakai exact match `"Request aborted"` (atau
+//! suffix `": Request aborted"`); deteksi substring `AbortError`
+//! dipertahankan sebagai klasifikasi error upstream/network. Fetch challenge PoW di
 //! subfile `pow.rs` tidak di-race (read-only di wave ini) — abort
 //! terlihat pada cek sebelum/sesudahnya. `log` JS diganti `tracing`
 //! target `"DEEPSEEK-WEB"` persis asal.
@@ -1459,10 +1460,14 @@ impl DeepSeekWebExecutor {
             Ok(out) => out,
             Err(e) => {
                 // mapping catch asal: AbortError -> 499, lain -> 502.
-                // Abort klien kini datang dari token sebagai error konstan
-                // "Request aborted" (juga cocok substring `aborted`);
-                // deteksi substring upstream/network dipertahankan.
-                if e.contains("AbortError") || e.contains("aborted") {
+                // Abort klien dari token adalah error konstan
+                // "Request aborted" (atau terbingkus format internal
+                // "...: Request aborted"): exact match, bukan substring
+                // `aborted` bebas pada seluruh error upstream.
+                if e.contains("AbortError")
+                    || e == "Request aborted"
+                    || e.ends_with(": Request aborted")
+                {
                     result_out(
                         error_response(499, "Request cancelled", None),
                         COMPLETION_URL,
