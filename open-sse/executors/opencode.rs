@@ -25,8 +25,8 @@
 //!   (prune entri kedaluwarsa saat get/set) — semantik TTL sama tanpa
 //!   thread background.
 //! - `AbortSignal`/`sleep(ms, signal)` asal tidak punya padanan di
-//!   `ExecuteArgs` Rust; backoff memakai `tokio::time::sleep` dan abort
-//!   dicek lewat flag yang diteruskan pemanggil bila tersedia.
+//!   `ExecuteArgs` Rust; backoff memakai `tokio::time::sleep` tanpa cek
+//!   abort (tidak ada CancellationToken yang di-plumb di port ini).
 //! - Jalur TLS impersonation (`opencodeTlsFetch`) dipasang sebagai hook
 //!   `direct_fetch` pada clone `BaseExecutor` (lihat `execute_common`):
 //!   adapter proxyCapable mengembalikan error TLS/proxy apa adanya — bukan
@@ -1056,7 +1056,6 @@ impl OpenCodeExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
-        signal_aborted: bool,
     ) -> Result<reqwest::Response, String> {
         // `execute(args)` asal: siapkan kredensial sesi dulu, lalu
         // super.execute dengan directFetch = opencodeTlsFetch (adapter
@@ -1079,8 +1078,7 @@ impl OpenCodeExecutor {
         // strict + intended + tak ter-resolve gagal sebelum fetch apa pun,
         // selain itu `opencode_tls_fetch` dengan proxy ter-resolve (atau
         // "" untuk direct). Di-hoist sebelum loop agar hook yang sama
-        // dipakai setiap attempt; `signal_aborted` ditangkap by-copy.
-        let signal_aborted_captured = signal_aborted;
+        // dipakai setiap attempt.
         let mut base = self.inner.base.clone();
         base.direct_fetch = Some(Arc::new(
             move |url: String,
@@ -1088,7 +1086,6 @@ impl OpenCodeExecutor {
                   body: String,
                   credentials: JsonValue|
              -> DirectFetchFuture {
-                let signal_aborted = signal_aborted_captured;
                 Box::pin(async move {
                     let po = crate::open_sse_services_token_refresh::proxy_options_from_credentials(
                         Some(&credentials),
@@ -1108,12 +1105,20 @@ impl OpenCodeExecutor {
                                 body: Some(body.into_bytes()),
                                 ..Default::default()
                             };
-                        crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
+                        match crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
                             &url,
                             &options,
                             po.as_ref(),
                         )
                         .await
+                        {
+                            Ok(resp) => Ok(resp),
+                            Err(e) => Err(opencode_tls_client::sanitize(
+                                &e.to_string(),
+                                po.as_ref()
+                                    .and_then(|o| o.vercel_relay_url.as_deref()),
+                            )),
+                        }
                     } else if strict
                         && po.as_ref().is_some_and(|o| o.is_proxy_intended())
                         && proxy_url.is_none()
@@ -1131,7 +1136,9 @@ impl OpenCodeExecutor {
                                 method: Some("POST".to_string()),
                                 headers: Some(JsonValue::Object(headers_obj)),
                                 body: Some(body),
-                                signal_aborted,
+                                // ponytail: no CancellationToken plumbed in port — upstream
+                                // merged AbortSignal; upgrade path: ExecutorRequest token.
+                                signal_aborted: false,
                                 timeout_ms: None,
                                 proxy_url: proxy_url.clone(),
                             },
@@ -1222,9 +1229,10 @@ impl OpenCodeExecutor {
                     return Ok(rebuild_response(status, headers_snapshot, body_text));
                 }
                 Rejection::Overload => {
-                    // A disconnected client should not keep the retry loop (and the free lane)
-                    // busy for another ~20 s.
-                    if attempt >= OPENCODE_OVERLOAD_ATTEMPTS || signal_aborted {
+                    // ponytail: no CancellationToken plumbed in port, so no
+                    // mid-backoff abort check (upstream merged AbortSignal);
+                    // upgrade path: ExecutorRequest token.
+                    if attempt >= OPENCODE_OVERLOAD_ATTEMPTS {
                         return Ok(rebuild_response(status, headers_snapshot, body_text));
                     }
                     tracing::debug!(target: "RETRY", "OpenCode free lane overloaded, retry {attempt}/{}",
@@ -1234,10 +1242,6 @@ impl OpenCodeExecutor {
                     // `sleep(backoff + Math.random() * 250, signal)` asal.
                     let jitter_ms = (now_ms() % 251) as u64;
                     tokio::time::sleep(Duration::from_millis(backoff + jitter_ms)).await;
-                    // Aborted mid-backoff: surface it the way a disconnect during the fetch does.
-                    if signal_aborted {
-                        return Err("The operation was aborted.".to_string());
-                    }
                     attempt += 1;
                 }
             }
@@ -1254,6 +1258,9 @@ fn rebuild_response(
 ) -> reqwest::Response {
     let mut builder = axum::http::Response::builder().status(status);
     for (name, value) in headers.iter() {
+        if name.as_str().eq_ignore_ascii_case("x-9r-proxy-via") {
+            continue;
+        }
         builder = builder.header(name.as_str(), value.as_bytes());
     }
     let http_response = builder.body(body_text).expect("valid response builder");
@@ -1265,7 +1272,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for OpenCodeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials, false)
+        self.execute_common(&req.model, &req.body, true, &req.credentials)
             .await
     }
 
@@ -1273,7 +1280,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for OpenCodeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials, false)
+        self.execute_common(&req.model, &req.body, false, &req.credentials)
             .await
     }
 }

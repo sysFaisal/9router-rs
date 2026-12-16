@@ -20,6 +20,12 @@
 //!   oleh runtime wreq.
 //! - Redirect mengikuti default wreq (`Policy::follow`, maks 10), sama seperti
 //!   `redirect: "follow"` asal.
+//! - Timeout divergence: upstream passes `timeoutMs` to wreq-js; Rust uses a
+//!   read (idle) timeout so healthy >120s streams are not cut; the connect
+//!   phase is bounded by the caller (base connect timeout).
+//! - `signal_aborted` is preserved for API parity but the live executor path
+//!   always passes false (no cancellation token plumbed in the port; the
+//!   request is not cancellable mid-flight).
 
 #![allow(dead_code)]
 
@@ -59,7 +65,9 @@ impl fmt::Display for OpencodeTlsUnavailableError {
 impl std::error::Error for OpencodeTlsUnavailableError {}
 
 /// `normalizeProxyKey(proxyUrl)` — credentials tidak pernah muncul di
-/// log/error; hanya `scheme://host:port` yang dipertahankan.
+/// log/error; hanya `scheme://host:port` yang dipertahankan. Parse gagal →
+/// sentinel `"proxy"` (parity with `claudeTlsClient::proxy_key`), never the
+/// raw string, which may carry credentials.
 pub fn normalize_proxy_key(proxy_url: Option<&str>) -> String {
     let raw = proxy_url.map(str::trim).unwrap_or("");
     if raw.is_empty() {
@@ -67,7 +75,7 @@ pub fn normalize_proxy_key(proxy_url: Option<&str>) -> String {
     }
     match parse_proxy_key(raw) {
         Some(key) => key,
-        None => raw.to_string(), // unverifiable — treat the raw string as its own key
+        None => "proxy".to_string(),
     }
 }
 
@@ -85,9 +93,51 @@ fn parse_proxy_key(raw: &str) -> Option<String> {
     Some(format!("{scheme}://{host_port}"))
 }
 
+/// Minimal `%XX` hex decode; invalid sequences are left as-is.
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && (bytes[i + 1] as char).is_ascii_hexdigit()
+            && (bytes[i + 2] as char).is_ascii_hexdigit()
+        {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(byte) = u8::from_str_radix(hex, 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Percent-encode every byte outside `[A-Za-z0-9-._~]` as `%XX` (uppercase).
+fn percent_encode(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for &byte in input.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn base64_encode(input: &str) -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    STANDARD.encode(input.as_bytes())
+}
+
 /// Representasi proxy yang aman untuk error text: kredensial (raw URL maupun
 /// userinfo-nya) ditukar dengan [`normalize_proxy_key`]-nya.
-fn sanitize(text: &str, proxy_url: Option<&str>) -> String {
+pub(crate) fn sanitize(text: &str, proxy_url: Option<&str>) -> String {
     let mut out = text.to_string();
     let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) else {
         return out;
@@ -105,10 +155,42 @@ fn sanitize(text: &str, proxy_url: Option<&str>) -> String {
         .split(['/', '?', '#'])
         .next()
         .unwrap_or("");
+    let mut userinfo: Option<&str> = None;
     if let Some(idx) = authority.rfind('@') {
-        let userinfo = &authority[..idx];
-        if !userinfo.is_empty() {
-            out = out.replace(userinfo, "***");
+        let ui = &authority[..idx];
+        if !ui.is_empty() {
+            userinfo = Some(ui);
+            out = out.replace(ui, "***");
+        }
+    }
+    // Harden: the password can surface alone, percent-encoded/decoded, or
+    // inside a base64 blob (e.g. an Authorization header echoed in an error).
+    // Split userinfo at the first ':'; do NOT replace the bare username —
+    // too broad, it would mangle unrelated text. Variants shorter than 2
+    // chars are skipped to avoid mangling text.
+    if let Some(ui) = userinfo {
+        if let Some((_user, password_raw)) = ui.split_once(':') {
+            let password_decoded = percent_decode(password_raw);
+            let decoded_userinfo = match ui.split_once(':') {
+                Some((user, _)) if !password_decoded.is_empty() => {
+                    format!("{user}:{password_decoded}")
+                }
+                _ => ui.to_string(),
+            };
+            let mut variants: Vec<String> = vec![
+                password_raw.to_string(),
+                password_decoded.clone(),
+                percent_encode(&password_decoded),
+                base64_encode(ui),
+                base64_encode(&decoded_userinfo),
+            ];
+            variants.sort_by(|a, b| b.len().cmp(&a.len()));
+            variants.dedup();
+            for variant in variants {
+                if variant.chars().count() >= 2 {
+                    out = out.replace(&variant, "***");
+                }
+            }
         }
     }
     out
@@ -232,28 +314,40 @@ pub async fn opencode_tls_fetch(
         })?;
 
     let mut headers = wreq::header::HeaderMap::new();
+    let mut skipped_headers: usize = 0;
     if let Some(serde_json::Value::Object(obj)) = &init.headers {
         for (k, v) in obj {
-            let Some(s) = v.as_str() else { continue };
+            let Some(s) = v.as_str() else {
+                skipped_headers += 1;
+                continue;
+            };
             if let (Ok(name), Ok(val)) = (
                 wreq::header::HeaderName::from_bytes(k.as_bytes()),
                 wreq::header::HeaderValue::from_str(s),
             ) {
                 headers.append(name, val);
+            } else {
+                skipped_headers += 1;
             }
         }
+    }
+    if skipped_headers > 0 {
+        tracing::debug!("skipped {skipped_headers} invalid header entries");
     }
 
     let timeout_ms = init.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
     let mut builder = session
         .request(method, url)
         .headers(headers)
-        .timeout(Duration::from_millis(timeout_ms));
+        .read_timeout(Duration::from_millis(timeout_ms));
     if let Some(body) = &init.body {
         builder = builder.body(body.clone());
     }
     let wreq_resp = builder.send().await.map_err(|e| {
-        OpencodeTlsUnavailableError::new(sanitize(&format!("{e}"), Some(&proxy_trimmed)))
+        OpencodeTlsUnavailableError::new(sanitize(
+            &format!("{}", e.without_uri()),
+            Some(&proxy_trimmed),
+        ))
     })?;
 
     let status = wreq_resp.status();
@@ -270,7 +364,10 @@ pub async fn opencode_tls_fetch(
         item.map_err(|e| {
             std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                sanitize(&format!("{e}"), Some(&proxy_for_stream)),
+                sanitize(
+                    &format!("{}", e.without_uri()),
+                    Some(&proxy_for_stream),
+                ),
             )
         })
     });
@@ -301,6 +398,23 @@ mod tests {
         assert!(!normalize_proxy_key(Some("http://user:pass@127.0.0.1:7890")).contains("pass"));
         assert_eq!(normalize_proxy_key(None), "");
         assert_eq!(normalize_proxy_key(Some("  ")), "");
+    }
+
+    #[test]
+    fn sanitize_covers_encoded_forms() {
+        assert_eq!(normalize_proxy_key(Some("http://user:pass@")), "proxy");
+        let proxy = "http://user:p%40ss@127.0.0.1:7890";
+        let b64_decoded = base64_encode("user:p@ss");
+        let b64_raw = base64_encode("user:p%40ss");
+        let text = format!(
+            "err {proxy} user:p%40ss p@ss p%40ss {b64_decoded} {b64_raw}"
+        );
+        let out = sanitize(&text, Some(proxy));
+        assert!(!out.contains("p@ss"), "{out}");
+        assert!(!out.contains("p%40ss"), "{out}");
+        assert!(!out.contains(&b64_decoded), "{out}");
+        assert!(!out.contains(&b64_raw), "{out}");
+        assert!(!out.contains("user:p"), "{out}");
     }
 
     #[tokio::test]

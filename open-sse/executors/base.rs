@@ -500,7 +500,6 @@ impl BaseExecutor {
                 Some(delay_ms)
             };
 
-            let headers_map = headers.to_header_map()?;
             // `directFetch` hook subclass bila dipasang (mis. opencode TLS
             // impersonation); timeout wrapper di bawah tetap berlaku — drop
             // future-nya membatalkan request hook.
@@ -514,6 +513,7 @@ impl BaseExecutor {
                     )
                     .await
                 } else {
+                    let headers_map = headers.to_header_map()?;
                     let client = reqwest::Client::new();
                     client
                         .post(&url)
