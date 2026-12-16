@@ -310,7 +310,7 @@ const CDP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10)
 pub struct CdpWebLoginRunner;
 
 /// Isi `DevToolsActivePort`: baris 1 port, baris 2 path WS browser.
-fn parse_devtools_active_port(content: &str) -> Option<(u16, String)> {
+pub(crate) fn parse_devtools_active_port(content: &str) -> Option<(u16, String)> {
     let mut lines = content.lines();
     let port: u16 = lines.next()?.trim().parse().ok()?;
     let path = lines.next()?.trim().to_string();
@@ -340,7 +340,7 @@ fn chrome_args(profile_dir: &Path, is_root: bool) -> Vec<String> {
     args
 }
 
-fn effective_uid_zero(status_text: &str) -> bool {
+pub(crate) fn effective_uid_zero(status_text: &str) -> bool {
     status_text
         .lines()
         .find_map(|l| l.strip_prefix("Uid:"))
@@ -359,16 +359,25 @@ fn set_session_error(provider_id: &str, message: String) {
     }
 }
 
-type WsStream =
+pub(crate) type WsStream =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-struct CdpConn {
-    ws: WsStream,
-    next_id: u64,
+pub(crate) struct CdpConn {
+    pub(crate) ws: WsStream,
+    pub(crate) next_id: u64,
 }
 
 impl CdpConn {
-    async fn call(
+    /// Plain `ws://127.0.0.1` connect for loopback DevTools endpoints;
+    /// error text carries no URL (loopback only, no credentials).
+    pub(crate) async fn connect(url: &str) -> Result<Self, String> {
+        let (ws, _) = tokio_tungstenite::connect_async(url)
+            .await
+            .map_err(|e| format!("Failed to connect to Chrome DevTools: {e}"))?;
+        Ok(Self { ws, next_id: 0 })
+    }
+
+    pub(crate) async fn call(
         &mut self,
         method: &str,
         params: Value,

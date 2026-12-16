@@ -9,8 +9,9 @@
 //! menyuplai closure-nya dari `super::default`.
 //!
 //! Perbedaan yang dipaksa bahasa (PLAN.md prinsip 5):
-//! - `proxyAwareFetch` / `AbortSignal` / `directFetch` / `proxyOptions`
-//!   belum diport; request dikirim dengan `reqwest::Client` dan gate
+//! - `proxyAwareFetch` / `AbortSignal` / `proxyOptions` belum diport;
+//!   `directFetch` dipasang lewat hook [`BaseExecutor::direct_fetch`].
+//!   Tanpa hook request dikirim dengan `reqwest::Client` dan gate
 //!   connect-timeout memakai `tokio::time::timeout`. Delay retry memakai
 //!   `tokio::time::sleep`.
 //! - `shouldRefreshCredentials` (`services/oauthCredentialManager.js`)
@@ -23,6 +24,9 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value as JsonValue};
@@ -205,6 +209,17 @@ pub struct ExecuteArgs<'a> {
     pub provider_overrides: Option<&'a JsonValue>,
 }
 
+/// Future yang dikembalikan hook `directFetch` ([`DirectFetchFn`]).
+pub type DirectFetchFuture =
+    Pin<Box<dyn Future<Output = Result<reqwest::Response, String>> + Send>>;
+
+/// Hook `directFetch(url, { headers, body }, proxyUrl)` asal, sebagai closure:
+/// argumen `(url, headers, body_str, credentials)`. Executor khusus (mis.
+/// opencode) memasangnya untuk transport sendiri (TLS impersonation + proxy);
+/// error hook diteruskan apa adanya ke jalur retry base.
+pub type DirectFetchFn =
+    Arc<dyn Fn(String, Headers, String, JsonValue) -> DirectFetchFuture + Send + Sync>;
+
 /// Hasil `execute` JS: `{ response, url, headers, transformedBody }`.
 pub struct ExecuteResult {
     pub response: reqwest::Response,
@@ -221,6 +236,9 @@ pub struct BaseExecutor {
     pub provider: String,
     pub config: Option<JsonValue>,
     pub no_auth: bool,
+    /// Hook `directFetch` subclass (`None` = jalur reqwest polos). Lihat
+    /// [`DirectFetchFn`].
+    pub direct_fetch: Option<DirectFetchFn>,
 }
 
 impl BaseExecutor {
@@ -234,7 +252,14 @@ impl BaseExecutor {
             provider: provider.to_string(),
             config,
             no_auth,
+            direct_fetch: None,
         }
+    }
+
+    /// Pasang (atau lepas, dengan `None`) hook `directFetch` subclass.
+    pub fn with_direct_fetch(mut self, f: Option<DirectFetchFn>) -> Self {
+        self.direct_fetch = f;
+        self
     }
 
     pub fn get_provider(&self) -> &str {
@@ -388,11 +413,13 @@ impl BaseExecutor {
     /// di-supply subclass (JS method override).
     ///
     /// ponytail: hook subclass opsional di JS (`beforeUpstreamFetch`,
-    /// `beforeUpstreamRetry`, `computeRetryDelay`, `directFetch`,
-    /// `proxyOptions`/`forceFreshSocket`, `signal` abort) belum dipasangkan
-    /// di slice ini — `DefaultExecutor` asal tidak mendefinisikannya, jadi
-    /// loop di sini setara untuk jalur yang dipakai default. Tambahkan
-    /// parameter closure bila executor khusus yang membutuhkannya masuk.
+    /// `beforeUpstreamRetry`, `computeRetryDelay`, `proxyOptions`/
+    /// `forceFreshSocket`, `signal` abort) belum dipasangkan di slice ini —
+    /// `DefaultExecutor` asal tidak mendefinisikannya, jadi loop di sini
+    /// setara untuk jalur yang dipakai default. `directFetch` SUDAH
+    /// didukung lewat hook [`BaseExecutor::direct_fetch`] (dipakai executor
+    /// opencode); tambahkan parameter closure lain bila executor khusus
+    /// yang membutuhkannya masuk.
     pub async fn execute_with<F, G, H>(
         &self,
         args: ExecuteArgs<'_>,
@@ -474,15 +501,28 @@ impl BaseExecutor {
             };
 
             let headers_map = headers.to_header_map()?;
+            // `directFetch` hook subclass bila dipasang (mis. opencode TLS
+            // impersonation); timeout wrapper di bawah tetap berlaku — drop
+            // future-nya membatalkan request hook.
             let send_result = async {
-                let client = reqwest::Client::new();
-                client
-                    .post(&url)
-                    .headers(headers_map)
-                    .body(body_str.clone())
-                    .send()
+                if let Some(hook) = &self.direct_fetch {
+                    hook(
+                        url.clone(),
+                        headers.clone(),
+                        body_str.clone(),
+                        args.credentials.clone(),
+                    )
                     .await
-                    .map_err(|e| format!("upstream request failed: {e}"))
+                } else {
+                    let client = reqwest::Client::new();
+                    client
+                        .post(&url)
+                        .headers(headers_map)
+                        .body(body_str.clone())
+                        .send()
+                        .await
+                        .map_err(|e| format!("upstream request failed: {e}"))
+                }
             };
 
             match tokio::time::timeout(Duration::from_millis(timeout_ms), send_result).await {

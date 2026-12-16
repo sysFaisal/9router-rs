@@ -27,11 +27,10 @@
 //! - `AbortSignal`/`sleep(ms, signal)` asal tidak punya padanan di
 //!   `ExecuteArgs` Rust; backoff memakai `tokio::time::sleep` dan abort
 //!   dicek lewat flag yang diteruskan pemanggil bila tersedia.
-//! - Jalur TLS impersonation (`opencodeTlsFetch`): fail-closed eksplisit
-//!   (lihat [`opencode_tls_fetch`]). `execute` di sini tetap mengikuti
-//!   asal sejauh mungkin: bila TLS client gagal, error actionable
-//!   dikembalikan apa adanya — bukan sukses palsu, bukan upstream 5xx
-//!   retryable diam-diam.
+//! - Jalur TLS impersonation (`opencodeTlsFetch`) dipasang sebagai hook
+//!   `direct_fetch` pada clone `BaseExecutor` (lihat `execute_common`):
+//!   adapter proxyCapable mengembalikan error TLS/proxy apa adanya — bukan
+//!   sukses palsu, bukan fallback direct diam-diam.
 //! - `classifyRejection` membaca clone body respons; di Rust body
 //!   dibaca penuh untuk klasifikasi 429/403 dan respons non-retryable
 //!   dibangun ulang dari bytes yang sama agar tetap utuh untuk pemanggil.
@@ -58,13 +57,13 @@ pub mod opencode_tls_client;
 pub use crate::open_sse_config_runtime_config as runtime_config;
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
-use super::base::{ExecuteArgs, Headers};
+use super::base::{DirectFetchFuture, ExecuteArgs, Headers};
 use super::default_executor::DefaultExecutor;
 use crate::open_sse_providers_models_helpers::is_muse_spark_model;
 use crate::open_sse_providers_shared::ANTHROPIC_API_VERSION;
@@ -1060,15 +1059,11 @@ impl OpenCodeExecutor {
         signal_aborted: bool,
     ) -> Result<reqwest::Response, String> {
         // `execute(args)` asal: siapkan kredensial sesi dulu, lalu
-        // super.execute dengan directFetch = opencodeTlsFetch.
-        //
-        // ponytail (koordinator): jalur TLS impersonation wreq-js tidak
-        // punya padanan Rust — `opencode_tls_fetch` fail-closed dengan
-        // error actionable. Di titik panggil ini error tersebut
-        // dikembalikan apa adanya (bukan sukses palsu, bukan upstream
-        // 5xx retryable diam-diam); retry loop overload di bawah hanya
-        // berjalan bila transport benar-benar mengembalikan respons
-        // (mis. setelah upgrade path TLS terhubung).
+        // super.execute dengan directFetch = opencodeTlsFetch (adapter
+        // proxyCapable di proxyFetch.js). Di port ini hook tersebut
+        // dipasang pada clone BaseExecutor di bawah; error TLS/proxy
+        // dikembalikan apa adanya (strict membungkusnya) — tanpa fallback
+        // direct diam-diam.
         let prepared = self.prepare_request_credentials(&PrepareCredentialsArgs {
             body: Some(body),
             credentials: Some(credentials),
@@ -1080,6 +1075,88 @@ impl OpenCodeExecutor {
             .and_then(JsonValue::as_str)
             .map(str::to_string);
 
+        // Adapter `directFetch` proxyCapable asal: Vercel relay menang,
+        // strict + intended + tak ter-resolve gagal sebelum fetch apa pun,
+        // selain itu `opencode_tls_fetch` dengan proxy ter-resolve (atau
+        // "" untuk direct). Di-hoist sebelum loop agar hook yang sama
+        // dipakai setiap attempt; `signal_aborted` ditangkap by-copy.
+        let signal_aborted_captured = signal_aborted;
+        let mut base = self.inner.base.clone();
+        base.direct_fetch = Some(Arc::new(
+            move |url: String,
+                  headers: Headers,
+                  body: String,
+                  credentials: JsonValue|
+             -> DirectFetchFuture {
+                let signal_aborted = signal_aborted_captured;
+                Box::pin(async move {
+                    let po = crate::open_sse_services_token_refresh::proxy_options_from_credentials(
+                        Some(&credentials),
+                    );
+                    let proxy_url =
+                        crate::open_sse_utils_proxy_fetch::resolve_proxy_url(&url, po.as_ref());
+                    let strict = po.as_ref().is_some_and(|o| o.strict_proxy);
+                    let relay_configured = po
+                        .as_ref()
+                        .and_then(|o| o.vercel_relay_url.as_deref())
+                        .is_some_and(|s| !s.trim().is_empty());
+                    if relay_configured {
+                        let options =
+                            crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions {
+                                method: Some("POST".to_string()),
+                                headers: headers.clone(),
+                                body: Some(body.into_bytes()),
+                                ..Default::default()
+                            };
+                        crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
+                            &url,
+                            &options,
+                            po.as_ref(),
+                        )
+                        .await
+                    } else if strict
+                        && po.as_ref().is_some_and(|o| o.is_proxy_intended())
+                        && proxy_url.is_none()
+                    {
+                        Err("[ProxyFetch] Proxy required but none resolved (strictProxy=true)"
+                            .to_string())
+                    } else {
+                        let mut headers_obj = Map::new();
+                        for (k, v) in &headers.0 {
+                            headers_obj.insert(k.clone(), JsonValue::String(v.clone()));
+                        }
+                        match opencode_tls_client::opencode_tls_fetch(
+                            &url,
+                            opencode_tls_client::OpencodeTlsFetchOptions {
+                                method: Some("POST".to_string()),
+                                headers: Some(JsonValue::Object(headers_obj)),
+                                body: Some(body),
+                                signal_aborted,
+                                timeout_ms: None,
+                                proxy_url: proxy_url.clone(),
+                            },
+                        )
+                        .await
+                        {
+                            Ok(resp) => Ok(resp),
+                            // Adapter proxyCapable asal me-rethrow error apa adanya:
+                            // tidak ada fallback direct.
+                            Err(e) => {
+                                if strict {
+                                    Err(format!(
+                                        "[ProxyFetch] Proxy required but failed (strictProxy=true): {}",
+                                        e.message
+                                    ))
+                                } else {
+                                    Err(e.message)
+                                }
+                            }
+                        }
+                    }
+                })
+            },
+        ));
+
         // The free lane sheds load with 429 "The inference service is overloaded.
         // Please try again later." even after the request passes the TLS gate, and
         // the OpenCode CLI retries it. Match that behaviour here: inspect a clone of
@@ -1087,31 +1164,13 @@ impl OpenCodeExecutor {
         // other response untouched.
         let mut attempt: usize = 1;
         loop {
-            // Bila upgrade TLS terhubung, directFetch asal memanggil
-            // `opencode_tls_fetch(url, { method, headers, body }, { signal, proxyUrl })`;
-            // di port ini titik panggil yang sama fail-closed sampai
-            // transport impersonation tersedia.
-            let tls_probe = opencode_tls_client::opencode_tls_fetch(
-                "",
-                opencode_tls_client::OpencodeTlsFetchOptions {
-                    signal_aborted,
-                    ..Default::default()
-                },
-            )
-            .await;
-            if let Err(err) = tls_probe {
-                return Err(err.message);
-            }
-
             let mut effective_body = body.clone();
             if let Some(obj) = effective_body.as_object_mut() {
                 obj.insert("model".to_string(), JsonValue::String(model.to_string()));
                 obj.insert("stream".to_string(), JsonValue::Bool(stream));
             }
             let me = self.clone();
-            let result = self
-                .inner
-                .base
+            let result = base
                 .execute_with(
                     ExecuteArgs {
                         model,

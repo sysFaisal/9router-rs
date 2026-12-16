@@ -2,25 +2,32 @@
 //!
 //! Shared stealth browser pool for web-cookie providers.
 //!
-//! ponytail: Playwright/Chromium tidak punya padanan Rust di binary ini
-//! (`load_runtime_dep("playwright-core")` selalu gagal, `launchChromium...`
-//! di `executors/browserExecutableCheck` belum diport). Pool di sini karena
-//! itu adalah seam state + metrik + opsi launch persis asal di balik trait
-//! [`BrowserLauncher`]/[`BrowserContextHandle`]; launcher default
-//! fail-closed dengan pesan `load_runtime_dep` asal. Seluruh logika murni
-//! (pool key, cookie seeding parsing, metrik, status, eviction timing
-//! decisions) diport 1:1. Upgrade path: implementasikan trait dengan
-//! runtime browser sungguhan (CDP/Playwright) tanpa mengubah permukaan
-//! ekspor file ini.
+//! ponytail: tier plain Chromium kini nyata sebagai [`CdpBrowserLauncher`]
+//! (spawn Chrome sistem, kendali CDP hand-rolled yang dipakai ulang dari
+//! `webLogin`); [`FailClosedBrowserLauncher`] dipertahankan untuk
+//! test/fallback. Seluruh logika murni (pool key, cookie seeding parsing,
+//! metrik, status, eviction timing decisions) diport 1:1.
 //!
-//! Engine priority (headless): Obscura → cloakbrowser → plain playwright
-//! Chromium (persis asal, hidup di [`launch_browser_instance`]).
+//! Engine priority (headless): Obscura → cloakbrowser → plain Chromium
+//! (persis asal). Tier plain kini CDP sungguhan ([`CdpBrowserLauncher`]);
+//! obscura/cloakbrowser tetap degrade ke plain — asal hanya mencuba
+//! keduanya bila binary/modulnya terpasang, jadi bila keduanya absen
+//! paritasnya penuh, bila terpasang asal memilih engine stealth sedangkan
+//! di sini selalu plain Chromium (lebih mudah terdeteksi anti-bot).
+//!
+//! ponytail: satu proses Chrome per acquire di seam ini, bukan satu browser
+//! bersama dengan banyak context Playwright seperti asal. Upgrade path:
+//! pertahankan satu proses per (headless/headed) dan buat target/context
+//! CDP di atasnya. Nilai cookie tidak pernah di-log (hanya jumlah).
 
 use serde_json::Value;
 use std::collections::HashMap;
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_USER_AGENT: &str =
@@ -85,6 +92,7 @@ type LaunchFuture = Pin<Box<dyn Future<Output = Result<BrowserHandle, String>> +
 /// Handle browser sungguhan (seam Playwright `Browser`/`connectOverCDP`).
 pub struct BrowserHandle {
     pub connected: bool,
+    pub engine: Option<String>,
     pub context: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
 
@@ -92,6 +100,7 @@ impl BrowserHandle {
     pub fn new() -> Self {
         BrowserHandle {
             connected: true,
+            engine: None,
             context: None,
         }
     }
@@ -357,6 +366,493 @@ impl BrowserLauncher for FailClosedBrowserLauncher {
     }
 }
 
+/// Handle satu context CDP: proses Chrome anak + koneksi WS flattened +
+/// satu target page. Cookie values tidak pernah di-log (hanya jumlah).
+pub struct CdpContextHandle {
+    pub conn: Arc<tokio::sync::Mutex<crate::open_sse_services_web_login::CdpConn>>,
+    pub session_id: String,
+    pub target_id: String,
+    pub browser_context_id: Option<String>,
+    pub child: Arc<Mutex<Option<tokio::process::Child>>>,
+    pub profile_dir: PathBuf,
+    pub closed: AtomicBool,
+}
+
+impl CdpContextHandle {
+    /// Emulation padanan `browser.newContext({userAgent, locale,
+    /// timezoneId, viewport})` asal. Error dipropagasi.
+    pub async fn apply_emulation(&self, options: &BrowserContextOptions) -> Result<(), String> {
+        let locale = options.locale.as_deref().unwrap_or("en-US");
+        let mut conn = self.conn.lock().await;
+        conn.call(
+            "Emulation.setUserAgentOverride",
+            serde_json::json!({
+                "userAgent": options.user_agent.as_deref().unwrap_or(DEFAULT_USER_AGENT),
+                "acceptLanguage": locale,
+            }),
+            Some(&self.session_id),
+        )
+        .await?;
+        conn.call(
+            "Emulation.setLocaleOverride",
+            serde_json::json!({"locale": locale}),
+            Some(&self.session_id),
+        )
+        .await?;
+        conn.call(
+            "Emulation.setTimezoneOverride",
+            serde_json::json!({"timezoneId": options.timezone.as_deref().unwrap_or("America/New_York")}),
+            Some(&self.session_id),
+        )
+        .await?;
+        conn.call(
+            "Emulation.setDeviceMetricsOverride",
+            serde_json::json!({"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false}),
+            Some(&self.session_id),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Konkret `Network.setCookies` per [`CookieSeed`] (versi trait menelan
+    /// error): name/value/domain/path selalu; `expires` hanya bila >= 0;
+    /// httpOnly/secure selalu; `sameSite` hanya nilai dikenal CDP.
+    pub async fn add_cookies(&self, cookies: &[CookieSeed]) -> Result<(), String> {
+        if cookies.is_empty() {
+            return Ok(());
+        }
+        let params_cookies: Vec<Value> = cookies
+            .iter()
+            .map(|c| {
+                let mut obj = serde_json::Map::new();
+                obj.insert("name".to_string(), Value::String(c.name.clone()));
+                obj.insert("value".to_string(), Value::String(c.value.clone()));
+                obj.insert("domain".to_string(), Value::String(c.domain.clone()));
+                obj.insert("path".to_string(), Value::String(c.path.clone()));
+                if c.expires >= 0 {
+                    obj.insert("expires".to_string(), serde_json::json!(c.expires));
+                }
+                obj.insert("httpOnly".to_string(), Value::Bool(c.http_only));
+                obj.insert("secure".to_string(), Value::Bool(c.secure));
+                if matches!(c.same_site.as_str(), "Lax" | "Strict" | "None") {
+                    obj.insert("sameSite".to_string(), Value::String(c.same_site.clone()));
+                }
+                Value::Object(obj)
+            })
+            .collect();
+        let mut conn = self.conn.lock().await;
+        conn.call(
+            "Network.setCookies",
+            serde_json::json!({"cookies": params_cookies}),
+            Some(&self.session_id),
+        )
+        .await?;
+        tracing::debug!("[browserPool] seeded {} cookies", cookies.len());
+        Ok(())
+    }
+
+    /// Padanan `context.addInitScript` asal: skrip ter-guard origin
+    /// didaftarkan via `Page.addScriptToEvaluateOnNewDocument` (berlaku di
+    /// navigasi berikutnya, mis. warmup). Kegagalan registrasi init-script
+    /// menggagalkan seeding, persis `addInitScript` asal yang melempar.
+    pub async fn seed_local_storage(
+        &self,
+        origin: &str,
+        entries: &[(String, String)],
+    ) -> Result<(), String> {
+        if entries.is_empty() {
+            return Ok(());
+        }
+        let origin_json = serde_json::to_string(origin).unwrap_or_else(|_| "\"\"".to_string());
+        let mut entries_map = serde_json::Map::new();
+        for (k, v) in entries {
+            entries_map.insert(k.clone(), Value::String(v.clone()));
+        }
+        let entries_json = serde_json::to_string(&Value::Object(entries_map))
+            .map_err(|e| e.to_string())?;
+        let mut source = String::from("if(window.location.origin===");
+        source.push_str(&origin_json);
+        source.push_str("){for(const [k,v] of Object.entries(");
+        source.push_str(&entries_json);
+        source.push_str(")){try{window.localStorage.setItem(k,v)}catch{}}}");
+        let mut conn = self.conn.lock().await;
+        conn.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            serde_json::json!({"source": source}),
+            Some(&self.session_id),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Navigasi warmup best-effort (padanan `createWarmupPage`: kegagalan
+    /// navigasi ditelan, tidak pernah menggagalkan pembuatan context).
+    pub async fn navigate_warmup(&self, url: &str) {
+        {
+            let mut conn = self.conn.lock().await;
+            let _ = conn
+                .call(
+                    "Page.navigate",
+                    serde_json::json!({"url": url}),
+                    Some(&self.session_id),
+                )
+                .await;
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+
+    async fn close_inner(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        {
+            let mut conn = self.conn.lock().await;
+            let _ = conn.call("Browser.close", serde_json::json!({}), None).await;
+        }
+        // Ambil Child keluar dari lock dulu: guard tidak boleh hidup
+        // melewati await wait() (future harus Send).
+        let owned_child = match self.child.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(_) => None,
+        };
+        if let Some(mut child) = owned_child {
+            let _ = child.start_kill();
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
+        }
+        let _ = std::fs::remove_dir_all(&self.profile_dir);
+    }
+}
+
+impl Drop for CdpContextHandle {
+    /// Jalur pool sinkron (release/shutdown/evict) melepas handle tanpa
+    /// sempat `close()` async: bunuh proses + hapus profil temp di sini.
+    fn drop(&mut self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Ok(mut child) = self.child.try_lock() {
+            if let Some(child) = child.as_mut() {
+                let _ = child.start_kill();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.profile_dir);
+    }
+}
+
+impl BrowserContextHandle for CdpContextHandle {
+    fn is_connected(&self) -> bool {
+        if self.closed.load(Ordering::SeqCst) {
+            return false;
+        }
+        match self.child.lock() {
+            Ok(mut child) => match child.as_mut() {
+                Some(child) => matches!(child.try_wait(), Ok(None)),
+                None => false,
+            },
+            Err(_) => false,
+        }
+    }
+
+    fn close(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async move { self.close_inner().await })
+    }
+
+    fn add_cookies(&self, cookies: &[CookieSeed]) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        let cookies = cookies.to_vec();
+        Box::pin(async move {
+            let count = cookies.len();
+            if let Err(e) = self.add_cookies(&cookies).await {
+                tracing::warn!("[browserPool] failed to seed {count} cookies: {e}");
+            }
+        })
+    }
+}
+
+/// Argumen spawn tier plain: flag debugging + profil temp + `options.args`
+/// + `--headless=new` bila headless + `--no-sandbox` bila root.
+pub(crate) fn cdp_spawn_args(
+    options: &BrowserLaunchOptions,
+    profile: &Path,
+    headless: bool,
+    is_root: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "--remote-debugging-port=0".to_string(),
+        "--remote-debugging-address=127.0.0.1".to_string(),
+        format!("--user-data-dir={}", profile.display()),
+        "--no-first-run".to_string(),
+        "--no-default-browser-check".to_string(),
+    ];
+    args.extend(options.args.iter().cloned());
+    if headless {
+        args.push("--headless=new".to_string());
+    }
+    if is_root && !args.iter().any(|a| a == "--no-sandbox") {
+        args.push("--no-sandbox".to_string());
+    }
+    args
+}
+
+static PROFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Origin (`scheme://host[:port]`) dari URL via `url::Url` origin
+/// ascii_serialization, untuk guard init-script localStorage.
+/// `None` bila parse gagal atau origin opaque (`"null"`, mis. `about:blank`).
+pub(crate) fn origin_of(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    let origin = parsed.origin().ascii_serialization();
+    if origin == "null" || origin.is_empty() {
+        None
+    } else {
+        Some(origin)
+    }
+}
+
+/// Cookie dari Playwright `storageState` (`{cookies:[...]}`): entri tanpa
+/// name/value/domain di-skip; `expires` default -1, path default "/".
+pub(crate) fn storage_state_cookies(state: &Value) -> Vec<CookieSeed> {
+    let Some(cookies) = state.get("cookies").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    cookies
+        .iter()
+        .filter_map(|c| {
+            Some(CookieSeed {
+                name: c.get("name")?.as_str()?.to_string(),
+                value: c.get("value")?.as_str()?.to_string(),
+                domain: c.get("domain")?.as_str()?.to_string(),
+                path: c
+                    .get("path")
+                    .and_then(Value::as_str)
+                    .unwrap_or("/")
+                    .to_string(),
+                expires: c
+                    .get("expires")
+                    .and_then(Value::as_i64)
+                    .or_else(|| c.get("expires").and_then(Value::as_f64).map(|f| f as i64))
+                    .unwrap_or(-1),
+                http_only: c.get("httpOnly").and_then(Value::as_bool).unwrap_or(false),
+                secure: c.get("secure").and_then(Value::as_bool).unwrap_or(false),
+                same_site: c
+                    .get("sameSite")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            })
+        })
+        .collect()
+}
+
+/// Entry localStorage dari Playwright `storageState`
+/// (`{origins:[{origin, localStorage:[{name,value}]}]}`) sebagai
+/// `(origin, name, value)`; entri tanpa origin/name/value di-skip.
+pub(crate) fn storage_state_local_storage(state: &Value) -> Vec<(String, String, String)> {
+    let Some(origins) = state.get("origins").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in origins {
+        let Some(origin) = entry.get("origin").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(items) = entry.get("localStorage").and_then(Value::as_array) else {
+            continue;
+        };
+        for item in items {
+            if let (Some(name), Some(value)) = (
+                item.get("name").and_then(Value::as_str),
+                item.get("value").and_then(Value::as_str),
+            ) {
+                out.push((origin.to_string(), name.to_string(), value.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Launcher tier plain: spawn Chrome/Chromium sistem dan kendalikan via CDP.
+pub struct CdpBrowserLauncher;
+
+pub fn default_browser_launcher() -> CdpBrowserLauncher {
+    CdpBrowserLauncher
+}
+
+impl BrowserLauncher for CdpBrowserLauncher {
+    fn launch(&self, options: &BrowserLaunchOptions, headless: bool) -> LaunchFuture {
+        let options = options.clone();
+        Box::pin(async move {
+            use crate::open_sse_services_web_login::{effective_uid_zero, parse_devtools_active_port, CdpConn};
+            let executable: PathBuf = match options
+                .executable_path
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .map(PathBuf::from)
+            {
+                Some(p) => p,
+                None => match crate::open_sse_executors::browser_executable_check::resolve_system_chrome_executable() {
+                    Some(p) => p,
+                    None => {
+                        return Err("chromium.launch: Executable doesn't exist — \
+                            install a system Chrome/Chromium or run playwright install"
+                            .to_string())
+                    }
+                },
+            };
+            let counter = PROFILE_COUNTER.fetch_add(1, Ordering::SeqCst);
+            let profile_dir = std::env::temp_dir()
+                .join(format!("9road-browserpool-{}-{counter}", std::process::id()));
+            std::fs::create_dir_all(&profile_dir)
+                .map_err(|e| format!("Failed to create browser profile dir: {e}"))?;
+            let active_port_file = profile_dir.join("DevToolsActivePort");
+            let _ = std::fs::remove_file(&active_port_file);
+            let is_root = std::fs::read_to_string("/proc/self/status")
+                .map(|s| effective_uid_zero(&s))
+                .unwrap_or(false);
+            // Headed tanpa X server (Docker/VPS polos): Xvfb privat seperti
+            // asal (`ensureVirtualDisplay`); errornya menggagalkan launch.
+            let display: Option<String> = if headless {
+                None
+            } else {
+                let vd_deps =
+                    crate::open_sse_services_virtual_display::EnsureVirtualDisplayDeps::new();
+                match crate::open_sse_services_virtual_display::ensure_virtual_display(&vd_deps)
+                    .await
+                {
+                    Ok(d) => d,
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(&profile_dir);
+                        return Err(e.to_string());
+                    }
+                }
+            };
+            let mut command = tokio::process::Command::new(&executable);
+            command
+                .args(cdp_spawn_args(&options, &profile_dir, headless, is_root))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(false);
+            if let Some(d) = display {
+                command.env("DISPLAY", d);
+            }
+            let mut child = match command.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(&profile_dir);
+                    return Err(format!("Failed to launch Chrome: {e}"));
+                }
+            };
+
+            // Poll endpoint DevTools ≤30s (250ms), keluar awal bila proses mati.
+            let endpoint: (u16, String) = {
+                let deadline = Instant::now() + Duration::from_millis(30_000);
+                let mut found: Option<(u16, String)> = None;
+                while found.is_none() {
+                    if let Ok(Some(status)) = child.try_wait() {
+                        let _ = std::fs::remove_dir_all(&profile_dir);
+                        return Err(format!(
+                            "Chromium exited before DevToolsActivePort appeared (status {status})"
+                        ));
+                    }
+                    if let Ok(content) = std::fs::read_to_string(&active_port_file) {
+                        found = parse_devtools_active_port(&content);
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        let _ = std::fs::remove_dir_all(&profile_dir);
+                        return Err("Timed out waiting for the Chrome DevTools endpoint".to_string());
+                    }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                found.unwrap()
+            };
+            let (port, ws_path) = endpoint;
+
+            let setup = async {
+                let url = format!("ws://127.0.0.1:{port}{ws_path}");
+                let mut conn = CdpConn::connect(&url).await?;
+                // BrowserContext terisolasi bila didukung; fallback ke
+                // target browser default bila pembuatan context gagal.
+                let browser_context_id = match conn
+                    .call(
+                        "Target.createBrowserContext",
+                        serde_json::json!({"disposeOnDetach": true}),
+                        None,
+                    )
+                    .await
+                {
+                    Ok(v) => v
+                        .get("browserContextId")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    Err(_) => None,
+                };
+                let mut target_params = serde_json::json!({"url": "about:blank", "background": true});
+                if let Some(ctx) = &browser_context_id {
+                    target_params["browserContextId"] = serde_json::json!(ctx);
+                }
+                let target = conn.call("Target.createTarget", target_params, None).await?;
+                let target_id = target
+                    .get("targetId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "CDP Target.createTarget returned no targetId".to_string())?
+                    .to_string();
+                let attached = conn
+                    .call(
+                        "Target.attachToTarget",
+                        serde_json::json!({"targetId": target_id, "flatten": true}),
+                        None,
+                    )
+                    .await?;
+                let session_id = attached
+                    .get("sessionId")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "CDP Target.attachToTarget returned no sessionId".to_string())?
+                    .to_string();
+                conn.call("Page.enable", serde_json::json!({}), Some(&session_id)).await?;
+                conn.call("Network.enable", serde_json::json!({}), Some(&session_id)).await?;
+                let _ = conn
+                    .call("Runtime.enable", serde_json::json!({}), Some(&session_id))
+                    .await;
+                Ok::<(CdpConn, String, String, Option<String>), String>((
+                    conn,
+                    session_id,
+                    target_id,
+                    browser_context_id,
+                ))
+            };
+            let (conn, session_id, target_id, browser_context_id) = match setup.await {
+                Ok(pair) => pair,
+                Err(e) => {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    let _ = std::fs::remove_dir_all(&profile_dir);
+                    return Err(e);
+                }
+            };
+
+            let handle = CdpContextHandle {
+                conn: Arc::new(tokio::sync::Mutex::new(conn)),
+                session_id,
+                target_id,
+                browser_context_id,
+                child: Arc::new(Mutex::new(Some(child))),
+                profile_dir,
+                closed: AtomicBool::new(false),
+            };
+            Ok(BrowserHandle {
+                connected: true,
+                engine: Some("chromium".to_string()),
+                context: Some(Box::new(handle) as Box<dyn std::any::Any + Send + Sync>),
+            })
+        })
+    }
+}
+
 /// `acquireBrowserContext` asal di balik seam launcher: pool-idempotent per
 /// key, dedup pending creation, seeding cookies/localStorage dicatat pada
 /// context handle bila launcher menyediakan handle.
@@ -397,31 +893,118 @@ pub async fn acquire_browser_context(
     let launch_options = resolve_plain_browser_launch_options(options);
     let generation_at_start = pool_state().lock().unwrap().generation;
     match launcher.launch(&launch_options, headless).await {
-        Ok(_browser) => {
-            let mut guard = pool_state().lock().unwrap();
-            guard.pending_contexts.remove(&key_owned);
-            if guard.generation != generation_at_start {
+        Ok(mut browser) => {
+            // Context CDP keluar dari BrowserHandle bila launcher menyediakannya;
+            // launcher lain (context None / tipe lain) mempertahankan insert
+            // handle-None seperti sebelumnya.
+            let cdp_handle = browser
+                .context
+                .take()
+                .and_then(|boxed| boxed.downcast::<CdpContextHandle>().ok())
+                .map(|boxed| *boxed);
+            // Launch berhasil: hitung sekarang (persis `launchBrowser`
+            // asal), bukan saat insert — seeding yang gagal tetap sudah
+            // meluncurkan browser.
+            {
+                let mut guard = pool_state().lock().unwrap();
+                guard.metrics.browser_launches += 1;
+                if let Some(engine) = &browser.engine {
+                    guard.engine = Some(engine.clone());
+                }
+            }
+            // Seeding CDP tanpa memegang lock pool, urutan asal
+            // (`newContext` emulation → `seedContextSession` →
+            // `createWarmupPage`): emulation → cookies → localStorage →
+            // warmup. Kegagalan menggagalkan pembuatan context (persis
+            // createPromise asal → contextCreateFailures).
+            // Seam: launcher non-CDP (handle None) tidak di-seed.
+            if let Some(handle) = &cdp_handle {
+                let seeding = async {
+                    handle.apply_emulation(options).await?;
+                    let mut cookies = options
+                        .storage_state
+                        .as_ref()
+                        .map(storage_state_cookies)
+                        .unwrap_or_default();
+                    if let (Some(raw), Some(domain)) =
+                        (&options.cookie_string, &options.cookie_domain)
+                    {
+                        cookies.extend(parse_cookie_string(raw, domain));
+                    }
+                    if !cookies.is_empty() {
+                        handle.add_cookies(&cookies).await?;
+                    }
+                    let expected_origin = options
+                        .local_storage_origin
+                        .as_deref()
+                        .or(options.warmup_url.as_deref())
+                        .and_then(origin_of);
+                    let mut entries_map: HashMap<String, String> = options
+                        .local_storage
+                        .clone()
+                        .unwrap_or_default();
+                    if let (Some(state), Some(expected)) =
+                        (&options.storage_state, &expected_origin)
+                    {
+                        for (origin, name, value) in storage_state_local_storage(state) {
+                            let normalized =
+                                origin_of(&origin).unwrap_or_else(|| origin.clone());
+                            if &normalized == expected {
+                                entries_map.insert(name, value);
+                            }
+                        }
+                    }
+                    if !entries_map.is_empty() {
+                        // Asal melempar di `new URL("")` bila origin kosong/
+                        // invalid; cerminkan sebagai kegagalan context.
+                        let origin = expected_origin
+                            .ok_or_else(|| "Invalid URL".to_string())?;
+                        let mut entries: Vec<(String, String)> =
+                            entries_map.into_iter().collect();
+                        entries.sort();
+                        handle.seed_local_storage(&origin, &entries).await?;
+                    }
+                    if let Some(url) = options.warmup_url.as_deref().filter(|u| !u.is_empty()) {
+                        handle.navigate_warmup(url).await;
+                    }
+                    Ok::<(), String>(())
+                }
+                .await;
+                if let Err(err) = seeding {
+                    handle.close_inner().await;
+                    let mut guard = pool_state().lock().unwrap();
+                    guard.pending_contexts.remove(&key_owned);
+                    guard.metrics.context_create_failures += 1;
+                    return Err(err);
+                }
+            }
+            let generation_changed = {
+                pool_state().lock().unwrap().generation != generation_at_start
+            };
+            if generation_changed {
+                if let Some(handle) = &cdp_handle {
+                    handle.close_inner().await;
+                }
+                let mut guard = pool_state().lock().unwrap();
+                guard.pending_contexts.remove(&key_owned);
                 guard.metrics.context_create_failures += 1;
                 return Err("Pool shut down during context creation".to_string());
             }
+            let mut guard = pool_state().lock().unwrap();
+            guard.pending_contexts.remove(&key_owned);
             let is_stealth = headless
                 && (guard.engine.as_deref() == Some("obscura") || guard.cloak_launch_present);
-            let cookies = match (&options.cookie_string, &options.cookie_domain) {
-                (Some(raw), Some(domain)) => parse_cookie_string(raw, domain),
-                _ => Vec::new(),
-            };
-            let _ = cookies; // seeding nyata terjadi di handle launcher (seam).
             guard.contexts.insert(
                 key_owned.clone(),
                 PooledContext {
                     id: key_owned.clone(),
                     last_used: Instant::now(),
                     is_stealth,
-                    handle: None,
+                    handle: cdp_handle
+                        .map(|h| Box::new(h) as Box<dyn BrowserContextHandle>),
                 },
             );
             guard.metrics.contexts_created += 1;
-            guard.metrics.browser_launches += 1;
             guard.last_activity = Some(Instant::now());
             Ok(key_owned)
         }
@@ -501,5 +1084,98 @@ mod tests {
         assert!(!release_browser_context("k1"));
         let status = get_browser_pool_status();
         assert_eq!(status.last_activity_ago_ms >= 0 || status.last_activity_ago_ms == -1, true);
+    }
+
+    #[test]
+    fn cdp_spawn_args_headless_headed_and_root() {
+        let profile = Path::new("/tmp/9road-profile");
+        let bare_headless = BrowserLaunchOptions {
+            headless: true,
+            executable_path: None,
+            args: vec![],
+        };
+        let args = cdp_spawn_args(&bare_headless, profile, true, false);
+        assert!(args.iter().any(|a| a == "--remote-debugging-port=0"));
+        assert!(args.iter().any(|a| a == "--remote-debugging-address=127.0.0.1"));
+        assert!(args.iter().any(|a| a == "--user-data-dir=/tmp/9road-profile"));
+        assert!(args.iter().any(|a| a == "--no-first-run"));
+        assert!(args.iter().any(|a| a == "--no-default-browser-check"));
+        assert!(args.iter().any(|a| a == "--headless=new"));
+        assert!(!args.iter().any(|a| a == "--no-sandbox"));
+
+        // options.args asal diteruskan apa adanya.
+        let bare_headed = BrowserLaunchOptions {
+            headless: false,
+            executable_path: None,
+            args: vec!["--disable-dev-shm-usage".to_string()],
+        };
+        let headed = cdp_spawn_args(&bare_headed, profile, false, false);
+        assert!(headed.iter().any(|a| a == "--disable-dev-shm-usage"));
+        assert!(!headed.iter().any(|a| a.starts_with("--headless")));
+
+        let headed_root = cdp_spawn_args(&bare_headed, profile, false, true);
+        assert!(headed_root.iter().any(|a| a == "--no-sandbox"));
+        assert!(!headed_root.iter().any(|a| a.starts_with("--headless")));
+
+        assert_eq!(origin_of("https://x.com:8443/path?q=1"), Some("https://x.com:8443".to_string()));
+        assert_eq!(origin_of("https://user@x.com/path"), Some("https://x.com".to_string()));
+        assert_eq!(origin_of("about:blank"), None);
+        assert_eq!(origin_of(""), None);
+
+        // Root + `--no-sandbox` sudah di options.args (resolvePlain selalu
+        // menambahkannya): tidak boleh dobel.
+        let with_sandbox = BrowserLaunchOptions {
+            headless: true,
+            executable_path: None,
+            args: vec!["--no-sandbox".to_string()],
+        };
+        let deduped = cdp_spawn_args(&with_sandbox, profile, true, true);
+        assert_eq!(deduped.iter().filter(|a| *a == "--no-sandbox").count(), 1);
+    }
+
+    #[test]
+    fn storage_state_parsing_and_origin() {
+        let state = serde_json::json!({
+            "cookies": [
+                {"name": "sso", "value": "abc", "domain": ".grok.com", "path": "/",
+                 "expires": 1893456000, "httpOnly": true, "secure": true, "sameSite": "Lax"},
+                {"name": "bare", "value": "v", "domain": "grok.com"},
+                {"name": "no-domain", "value": "v"},
+                {"value": "v", "domain": "grok.com"},
+                {"name": "no-value", "domain": "grok.com"},
+            ],
+            "origins": [
+                {"origin": "https://grok.com", "localStorage": [
+                    {"name": "tok", "value": "xyz"},
+                    {"name": "no-value"},
+                ]},
+                {"localStorage": [{"name": "tok", "value": "xyz"}]},
+            ],
+        });
+        let cookies = storage_state_cookies(&state);
+        assert_eq!(cookies.len(), 2);
+        assert_eq!(cookies[0].name, "sso");
+        assert_eq!(cookies[0].domain, ".grok.com");
+        assert_eq!(cookies[0].path, "/");
+        assert_eq!(cookies[0].expires, 1893456000);
+        assert!(cookies[0].http_only);
+        assert!(cookies[0].secure);
+        assert_eq!(cookies[0].same_site, "Lax");
+        assert_eq!(cookies[1].path, "/");
+        assert_eq!(cookies[1].expires, -1);
+        assert!(!cookies[1].http_only);
+        assert!(!cookies[1].secure);
+        assert_eq!(cookies[1].same_site, "");
+
+        let entries = storage_state_local_storage(&state);
+        assert_eq!(
+            entries,
+            vec![("https://grok.com".to_string(), "tok".to_string(), "xyz".to_string())]
+        );
+
+        assert_eq!(origin_of("https://grok.com/path"), Some("https://grok.com".to_string()));
+        assert_eq!(origin_of("bukan-url"), None);
+        assert_eq!(storage_state_cookies(&Value::Null), Vec::new());
+        assert_eq!(storage_state_local_storage(&Value::Null), Vec::new());
     }
 }
