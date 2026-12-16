@@ -24,11 +24,20 @@
 //!   dibangun lewat channel `tokio::sync::mpsc` + `futures_util::stream::unfold`
 //!   dibungkus `axum::body::Body::from_stream` ke [`reqwest::Response::from`],
 //!   menggantikan `ReadableStream` + `new Response(...)` asal.
-//! - `ExecutorRequest` Rust tidak membawa `signal`/`log` (JS
-//!   `execute({ ..., signal, log })`); abort-signal menjadi no-op. Penggantinya:
-//!   child dimiliki task pemilik stream — disconnect client menutup receiver,
-//!   task membunuh child. Signal abort JS (`SIGTERM` saat abort) belum
-//!   tersambung sampai signature membawa cancellation token.
+//! - `ExecutorRequest` Rust tidak membawa `log` (JS
+//!   `execute({ ..., signal, log })`); `signal` dipetakan dari `req.abort`
+//!   (`Option<CancellationToken>` clone, pola `gemini-cli.rs`): token
+//!   di-thread ke `execute_always_streaming` -> `run_devin_child`, dipoll di
+//!   kepala loop baca stdout dan di-race (`tokio::select!` biased) terhadap
+//!   timeout recv 200ms. Cancelled -> stop loop, `child.kill().await` +
+//!   `child.wait().await`, stream berakhir dengan error konstan values-free
+//!   `"Request aborted"` (SECURITY: tanpa isi output child/token/path di
+//!   pesan). `None` = perilaku lama persis (tanpa poll; `kill_on_drop`
+//!   tetap). Disconnect client via receiver tertutup tetap jalur
+//!   `Disconnected` terpisah. ponytail: `kill()` tokio di Unix = SIGKILL
+//!   paksa, bukan SIGTERM POSIX eksplisit + grace ala JS asal — lebih kuat,
+//!   tanpa hook cleanup child; bila sinyal bertahap dibutuhkan, kirim
+//!   SIGTERM via crate signal (`nix`/`libc`) lalu grace sebelum kill.
 //! - Regex `<cwd>...</cwd>` asal diganti scan manual bebas-regex
 //!   ([`scan_cwd_tags`]); semantik sama untuk tag yang valid.
 //! - Panjang string untuk estimasi token memakai unit UTF-16
@@ -746,13 +755,16 @@ impl DevinCliExecutor {
     }
 
     /// `execute({ model, body, credentials, signal, log })` asal — selalu stream.
-    /// ponytail: `ExecutorRequest` tidak membawa `signal`/`log`; abort JS
-    /// menjadi no-op di sini dan kill-on-disconnect ditangani task pemilik
-    /// child (lihat header modul).
+    /// ponytail: `signal` JS kini terhubung via `abort: Option<CancellationToken>`
+    /// (clone `req.abort` dari trait; lihat header modul) — di-thread ke task
+    /// pemilik child (`run_devin_child`) yang menghentikan child dengan
+    /// kill+wait saat cancelled. `None` = tanpa polling (perilaku lama).
+    /// SIGTERM POSIX eksplisit tetap di luar kontrak: `kill()` tokio = SIGKILL.
     async fn execute_always_streaming(
         &self,
         model: &str,
         body: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let b = body;
         let messages: Vec<JsonValue> = if let Some(arr) = b.get("messages").and_then(JsonValue::as_array) {
@@ -945,6 +957,14 @@ impl DevinCliExecutor {
             }
         };
 
+        // Poll pra-spawn task: token sudah cancelled -> jangan mulai child
+        // task; child drop di sini (kill_on_drop) dan MCP dir dibersihkan.
+        // SECURITY: pesan error konstan values-free.
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            cleanup_mcp_dir(&mut mcp_config_dir);
+            return Err("Request aborted".to_string());
+        }
+
         let (tx, rx) = mpsc::channel::<Result<axum::body::Bytes, std::io::Error>>(16);
         tokio::spawn(run_devin_child(
             child,
@@ -956,6 +976,7 @@ impl DevinCliExecutor {
                 mcp_config_dir,
             },
             tx,
+            abort,
         ));
 
         Ok(sse_response(futures_util::stream::unfold(
@@ -1002,15 +1023,19 @@ enum LoopEnd {
     Finished,
     Eof,
     Disconnected,
+    Aborted,
 }
 
 /// Task pemilik child: pembaca stdout NDJSON + state machine ACP + emitter SSE.
 /// Menggantikan `ReadableStream.start(controller)` + handler event child asal.
+/// `abort: None` = tanpa polling (perilaku lama persis); cancelled ->
+/// `Err("Request aborted")` konstan values-free setelah kill+wait child.
 async fn run_devin_child(
     mut child: Child,
     cfg: DevinRunConfig,
     tx: mpsc::Sender<Result<axum::body::Bytes, std::io::Error>>,
-) {
+    abort: Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
     let mut stdin = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -1079,6 +1104,12 @@ async fn run_devin_child(
     )
     .await;
 
+    enum LoopRecv {
+        Line(Option<String>),
+        Timeout,
+        Aborted,
+    }
+
     let mut end = LoopEnd::Eof;
     loop {
         if proc.finished {
@@ -1090,8 +1121,33 @@ async fn run_devin_child(
             end = LoopEnd::Disconnected;
             break;
         }
-        match tokio::time::timeout(Duration::from_millis(200), line_rx.recv()).await {
-            Ok(Some(line)) => {
+        // Poll kepala loop baca stdout: cancelled berhenti sebelum recv
+        // berikutnya; race di select bawah menutup jeda tunggu 200ms.
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            end = LoopEnd::Aborted;
+            break;
+        }
+        let ev = match &abort {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => LoopRecv::Aborted,
+                res = tokio::time::timeout(Duration::from_millis(200), line_rx.recv()) => match res {
+                    Ok(line) => LoopRecv::Line(line),
+                    Err(_) => LoopRecv::Timeout,
+                },
+            },
+            None => match tokio::time::timeout(Duration::from_millis(200), line_rx.recv()).await {
+                Ok(line) => LoopRecv::Line(line),
+                Err(_) => LoopRecv::Timeout,
+            },
+        };
+        match ev {
+            LoopRecv::Aborted => {
+                end = LoopEnd::Aborted;
+                break;
+            }
+            LoopRecv::Timeout => continue,
+            LoopRecv::Line(Some(line)) => {
                 // ── stdout reader (NDJSON) ──────────────────────────────────
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
@@ -1102,17 +1158,18 @@ async fn run_devin_child(
                 };
                 proc.process_message(&msg).await;
             }
-            Ok(None) => {
+            LoopRecv::Line(None) => {
                 end = LoopEnd::Eof;
                 break;
             }
-            Err(_) => continue,
         }
     }
 
     // `child.on("close", code)` asal + timer SIGKILL 2s di `finish` asal:
     // beri kesempatan keluar bersih setelah stdin ditutup, lalu SIGKILL.
-    let exit_status = if matches!(end, LoopEnd::Disconnected) {
+    // Aborted sama dengan Disconnected: kill tokio (SIGKILL Unix, bukan
+    // SIGTERM+grace JS) + wait segera.
+    let exit_status = if matches!(end, LoopEnd::Disconnected | LoopEnd::Aborted) {
         let _ = child.kill().await;
         child.wait().await.ok()
     } else {
@@ -1142,6 +1199,18 @@ async fn run_devin_child(
     }
     // `cleanupMcp()` pada close (finish sudah membersihkan; idempoten).
     proc.cleanup_mcp();
+
+    if matches!(end, LoopEnd::Aborted) {
+        // SECURITY: pesan konstan values-free — tanpa isi output child,
+        // token, atau path. try_send non-blocking: stream ditutup oleh
+        // drop `tx` saat task selesai bila channel penuh/receiver mati.
+        let _ = proc.tx.try_send(Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            "Request aborted",
+        )));
+        return Err("Request aborted".to_string());
+    }
+    Ok(())
 }
 
 /// State machine ACP asal (`sendRpc`/`emitDelta`/`emitToolUse`/`finish` +
@@ -1628,7 +1697,8 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for DevinCliExecutor {
     ) -> Result<reqwest::Response, String> {
         // JS asal selalu men-stream; abaikan `req.stream`.
         let _ = req.stream;
-        self.execute_always_streaming(&req.model, &req.body).await
+        self.execute_always_streaming(&req.model, &req.body, Some(req.abort.clone()))
+            .await
     }
 
     async fn execute_json(
@@ -1639,7 +1709,8 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for DevinCliExecutor {
         // delegasikan ke streaming — buffer/konversi SSE->JSON terjadi di
         // hilir chatCore, sama seperti jalur JS.
         let _ = req.stream;
-        self.execute_always_streaming(&req.model, &req.body).await
+        self.execute_always_streaming(&req.model, &req.body, Some(req.abort.clone()))
+            .await
     }
 }
 

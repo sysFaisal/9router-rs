@@ -15,6 +15,19 @@
 //! - `getModelMeta` (`config/providerModels.js` masih stub): lookup `defaultLocation`
 //!   dibaca langsung dari `crate::registry` (meta statis yang sama); bila tidak
 //!   tersedia, fallback asal `"us-central1"` dipakai dan dilaporkan.
+//!
+//! ponytail (abort): `signal` JS kini dibawa sebagai
+//! `Option<CancellationToken>` dari `req.abort` (clone di trait
+//! `execute_streaming`/`execute_json`) dan dipoll di kepala
+//! `execute_with_credentials_abort` dan pada tiap batas await
+//! (sesudah mint/refresh token, sesudah resolve project, sebelum
+//! fetch final); `None` = perilaku lama (signature publik
+//! `execute_with_credentials` dipertahankan, delegasi dengan `None`).
+//! Titik putus: `refresh_vertex_token`/`refresh_google_token`
+//! (services/tokenRefresh), `resolve_project_id`, dan
+//! `proxy_aware_fetch` final tidak menerima token — abort hanya
+//! terlihat pada cek sebelum/sesudahnya, error konstan values-free
+//! `"Request aborted"`.
 
 #![allow(dead_code)]
 
@@ -25,6 +38,12 @@ use serde_json::Value as JsonValue;
 
 use super::base::{credential_str, BaseExecutor};
 use super::default_executor::registry_value_to_json;
+
+/// `true` bila token abort klien sudah ter-cancel; `None` = tidak pernah
+/// abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
+}
 
 /// `projectIdCache` asal: `{ apiKey -> projectId }` (resolveProjectId).
 /// API key hanya sebagai kunci memori, tidak pernah di-log.
@@ -304,6 +323,22 @@ impl VertexExecutor {
         mut credentials: JsonValue,
         proxy_options: Option<&JsonValue>,
     ) -> Result<reqwest::Response, String> {
+        self.execute_with_credentials_abort(model, body, stream, credentials, proxy_options, None)
+            .await
+    }
+
+    async fn execute_with_credentials_abort(
+        &self,
+        model: &str,
+        body: &JsonValue,
+        stream: bool,
+        mut credentials: JsonValue,
+        proxy_options: Option<&JsonValue>,
+        abort: Option<tokio_util::sync::CancellationToken>,
+    ) -> Result<reqwest::Response, String> {
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let sa_json = parse_vertex_sa_json_of(&credentials);
         let adc_json = credential_str(&credentials, "apiKey")
             .map(str::to_string)
@@ -327,6 +362,10 @@ impl VertexExecutor {
                     );
                 }
             }
+        }
+
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
         }
 
         // ADC user credential flow: refresh Bearer via Google OAuth2 endpoint.
@@ -367,6 +406,10 @@ impl VertexExecutor {
             }
         }
 
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
+
         // vertex-partner dengan raw key: auto-resolve project_id bila belum ada.
         if self.provider == "vertex-partner"
             && sa_json.is_none()
@@ -397,6 +440,9 @@ impl VertexExecutor {
             }
         }
 
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let url = self.build_url(model, stream, 0, &credentials)?;
         let headers = self.build_headers(&credentials, stream);
         let body_str = serde_json::to_string(body)
@@ -421,8 +467,9 @@ impl VertexExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
-        self.execute_with_credentials(model, body, stream, credentials.clone(), None)
+        self.execute_with_credentials_abort(model, body, stream, credentials.clone(), None, abort)
             .await
     }
 }
@@ -432,7 +479,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for VertexExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -440,7 +487,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for VertexExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

@@ -17,10 +17,24 @@
 //!   jalur TLS-fallback/stale-replay/Vercel-relay milik proxyFetch tidak
 //!   terpakai untuk body biner ini. Upgrade path: tambah varian body
 //!   bytes di `proxyFetch.rs` lalu pakai `proxy_aware_fetch` langsung.
-//! - `signal` abort, `log`, `upstreamExtraHeaders`, `proxyOptions` JS
-//!   tidak ada di kontrak `ExecutorRequest` chatCore: abort dibuang,
-//!   log -> `tracing` target `"WS"`, extra headers/proxyOptions selalu
-//!   kosong (pola `trae.rs`).
+//! - `signal` abort JS kini terhubung: `req.abort` (CancellationToken
+//!   di kontrak `ExecutorRequest` chatCore) di-thread sebagai
+//!   `Option<CancellationToken>` clone lewat `execute_common` (cek
+//!   kepala) ke `fetch_binary` (race `send`) dan `transform_to_sse`
+//!   (field `abort` `WsStreamState`: cek kepala loop unfold + race
+//!   `upstream.next()`). Abort = `Err("Request aborted")` konstan
+//!   values-free; `abort: None` (pemanggil internal tanpa token) =
+//!   tanpa polling, perilaku lama persis. File ini tidak punya
+//!   `tokio::time::sleep`, jadi helper `sleep_or_abort` lokal (base.rs
+//!   privat) tidak diperlukan. `log`, `upstreamExtraHeaders`,
+//!   `proxyOptions` JS tidak ada di kontrak: log -> `tracing` target
+//!   `"WS"`, extra headers/proxyOptions selalu kosong (pola `trae.rs`).
+//!   Titik tersisa tanpa polling: pemrosesan sinkron antar-chunk
+//!   (`drain_frames`/`handle_frame` satu batch dan build protobuf di
+//!   `execute_common`; cancel baru terlihat di await/iterasi
+//!   berikutnya), konstruksi proxy/client sinkron di `fetch_binary`
+//!   sebelum race `send`, dan jalur non-2xx yang diteruskan apa adanya
+//!   (`Ok(upstream)`) — body-nya dibaca pemanggil di luar file ini.
 //! - `decodeURIComponent` JS pada `grpc-message` melempar URIError untuk
 //!   `%` rusak; di sini decode persen lossy (urutan lain sama).
 //! - Hook subclass `executor.constructor.decodeCompletionChunk`:
@@ -849,6 +863,12 @@ impl ChunkState {
 
 // SCRATCH-END
 
+/// Token abort klien sudah ter-cancel? `None` (pemanggil internal/test
+/// tanpa token) = tidak pernah abort — perilaku lama persis.
+fn abort_cancelled(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().map_or(false, |token| token.is_cancelled())
+}
+
 /// `WindsurfExecutor` (windsurf.js) — `BaseExecutor("windsurf",
 /// PROVIDERS.windsurf || { id: "windsurf", baseUrl: WS_CHAT_URL })`.
 #[derive(Clone)]
@@ -900,14 +920,23 @@ impl WindsurfExecutor {
     /// `ChatExecutor`: response upstream non-2xx (selain persis 200)
     /// diteruskan apa adanya; sukses diubah menjadi SSE oleh
     /// [`WindsurfExecutor::transform_to_sse`] persis `transformToSSE` asal
-    /// (untuk streaming maupun non-streaming).
+    /// (untuk streaming maupun non-streaming). `signal` JS dipetakan dari
+    /// `abort` (clone `Option<CancellationToken>` dari `req.abort` di
+    /// pemanggil trait): dicek di kepala fungsi ini, di-race di
+    /// `fetch_binary`, dan di-thread ke stream SSE; ter-cancel =
+    /// `Err("Request aborted")` konstan values-free, `None` = tanpa
+    /// polling, perilaku lama persis.
     pub async fn execute_common(
         &self,
         model: &str,
         body: &JsonValue,
         _stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
+        if abort_cancelled(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let api_key = credential_token(credentials);
         let ws_model = resolve_ws_model_id(model);
 
@@ -934,22 +963,26 @@ impl WindsurfExecutor {
 
         tracing::debug!(target: "WS", "Windsurf → {ws_model} ({} messages)", ws_messages.len());
 
-        let upstream = self.fetch_binary(&url, &headers, framed_payload).await?;
+        let upstream = self.fetch_binary(&url, &headers, framed_payload, &abort).await?;
 
         if !upstream.status().is_success() && upstream.status().as_u16() != 200 {
             return Ok(upstream);
         }
 
-        Ok(self.transform_to_sse(upstream, model))
+        Ok(self.transform_to_sse(upstream, model, abort))
     }
 
     /// POST body biner lewat client `proxyFetch` (lihat catatan modul:
-    /// `proxy_aware_fetch` hanya menerima body `String`).
+    /// `proxy_aware_fetch` hanya menerima body `String`). `send`
+    /// di-race terhadap token abort (pola `sleep_or_abort` base.rs,
+    /// privat di sana — inline `select` identik); `abort: None` =
+    /// `send` polos, perilaku lama persis.
     async fn fetch_binary(
         &self,
         url: &str,
         headers: &Headers,
         body: Vec<u8>,
+        abort: &Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let proxy_url = crate::open_sse_utils_proxy_fetch::resolve_proxy_url(url, None);
         let client = crate::open_sse_utils_proxy_fetch::get_or_create_client(
@@ -957,19 +990,31 @@ impl WindsurfExecutor {
             false,
             false,
         )?;
-        client
-            .post(url)
-            .headers(headers.to_header_map()?)
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| format!("upstream request failed: {e}"))
+        let request = client.post(url).headers(headers.to_header_map()?).body(body);
+        let result = match abort {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err("Request aborted".to_string()),
+                result = request.send() => result,
+            },
+            None => request.send().await,
+        };
+        result.map_err(|e| format!("upstream request failed: {e}"))
     }
 
     /// `transformToSSE(upstream, model)` asal: gRPC-web biner -> stream SSE
     /// OpenAI-compatible (role, delta konten, usage dari DoneChunk, frame
     /// error untuk ErrorChunk/trailer, `[DONE]` selalu terakhir).
-    pub fn transform_to_sse(&self, upstream: reqwest::Response, model: &str) -> reqwest::Response {
+    /// `abort` disimpan di state stream: dicek di kepala loop unfold dan
+    /// di-race terhadap `upstream.next()`; ter-cancel = item stream
+    /// `Err("Request aborted")` konstan lalu berhenti, `None` = tanpa
+    /// polling, perilaku lama persis.
+    pub fn transform_to_sse(
+        &self,
+        upstream: reqwest::Response,
+        model: &str,
+        abort: Option<tokio_util::sync::CancellationToken>,
+    ) -> reqwest::Response {
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -982,6 +1027,7 @@ impl WindsurfExecutor {
             pending: Vec::new(),
             chunks: ChunkState::new(response_id, created, model.to_string()),
             finished: false,
+            abort,
         };
         let stream = futures_util::stream::unfold(state, |mut st: WsStreamState| async move {
             if st.finished {
@@ -989,7 +1035,23 @@ impl WindsurfExecutor {
             }
             let mut out = String::new();
             loop {
-                match st.upstream.next().await {
+                if abort_cancelled(&st.abort) {
+                    st.finished = true;
+                    return Some((Err("Request aborted".to_string()), st));
+                }
+                let abort_token = st.abort.clone();
+                let next_item = match abort_token {
+                    Some(token) => tokio::select! {
+                        biased;
+                        _ = token.cancelled() => {
+                            st.finished = true;
+                            return Some((Err("Request aborted".to_string()), st));
+                        }
+                        item = st.upstream.next() => item,
+                    },
+                    None => st.upstream.next().await,
+                };
+                match next_item {
                     Some(Ok(bytes)) => {
                         st.pending.extend_from_slice(&bytes);
                         let WsStreamState { pending, chunks, .. } = &mut st;
@@ -1056,6 +1118,8 @@ struct WsStreamState {
     pending: Vec<u8>,
     chunks: ChunkState,
     finished: bool,
+    /// Token abort klien (`req.abort` clone); `None` = tanpa polling.
+    abort: Option<tokio_util::sync::CancellationToken>,
 }
 
 impl crate::open_sse_handlers::chat_core::ChatExecutor for WindsurfExecutor {
@@ -1063,7 +1127,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for WindsurfExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -1071,7 +1135,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for WindsurfExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

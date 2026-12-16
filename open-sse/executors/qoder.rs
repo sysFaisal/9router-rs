@@ -16,12 +16,17 @@
 //! `QoderExecutor.execute -> execute_custom` (di belakang trait `ChatExecutor`).
 //!
 //! ponytail (perbedaan yang dipaksa bahasa, upgrade path):
-//! - `ExecutorRequest` (chatCore.rs) tidak membawa `signal`/`log`/
-//!   `proxyOptions`/`uploadFn`: proxyOptions dibaca dari credentials JSON bila
-//!   ada (`proxyOptions` field), `uploadFn = None` (attachments memakai
-//!   `default_upload_image` internal), `sleep(ms, signal)` -> tokio sleep
-//!   tanpa abort seam. `tokio::time::timeout` menggantikan AbortController
-//!   connect-timeout per attempt.
+//! - `ExecutorRequest` (chatCore.rs) membawa `abort`
+//!   (`CancellationToken`) tetapi tidak membawa `log`/`proxyOptions`/
+//!   `uploadFn`: proxyOptions dibaca dari credentials JSON bila ada
+//!   (`proxyOptions` field), `uploadFn = None` (attachments memakai
+//!   `default_upload_image` internal; token abort tidak sampai ke sana —
+//!   signature `shared/qoder` tanpa param abort, titik putus).
+//!   `req.abort` diteruskan sebagai `Option<CancellationToken>` ke
+//!   `execute_wrapped` -> `execute_custom`: di-race di `sleep` jeda queue
+//!   dan dipoll di kepala loop queue dan loop peek; `None` = perilaku lama
+//!   persis. `tokio::time::timeout` tetap menggantikan AbortController
+//!   connect-timeout per attempt (fetch in-flight tidak di-race).
 //! - `reqwest::Response` tidak bisa di-tee/dibaca ulang dari reader asal:
 //!   peek pertama + sisa stream di-buffer penuh lalu di-replay sebagai
 //!   response baru (pola `commandcode.rs`, `axum::http::Response` ->
@@ -458,11 +463,28 @@ fn stable_chat_record_id(model: &str, messages: &[JsonValue], tools: Option<&Jso
         .to_string()
 }
 
-/// `sleep(ms, signal)` asal — ponytail: signal seam tidak ada di
-/// `ExecutorRequest`; tokio sleep saja.
-async fn sleep(ms: i64) {
-    if ms > 0 {
-        tokio::time::sleep(Duration::from_millis(ms as u64)).await;
+/// `sleep(ms, signal)` asal — ponytail: token diteruskan pemanggil
+/// sebagai `Option<CancellationToken>`; `Some` di-race terhadap token
+/// (`Err("Request aborted")` konstan, pola `base.rs::sleep_or_abort`),
+/// `None` = sleep polos. Helper privat dengan satu pemanggil (jeda
+/// queue), jadi signature berubah di tempat tanpa varian baru.
+async fn sleep(
+    ms: i64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
+    if ms <= 0 {
+        return Ok(());
+    }
+    match abort {
+        Some(token) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err("Request aborted".to_string()),
+            _ = tokio::time::sleep(Duration::from_millis(ms as u64)) => Ok(()),
+        },
+        None => {
+            tokio::time::sleep(Duration::from_millis(ms as u64)).await;
+            Ok(())
+        }
     }
 }
 
@@ -512,8 +534,9 @@ struct BuiltRequest {
 }
 
 /// `buildQoderRequestBody({model, body, credentials, log, proxyOptions, signal, uploadFn, region})` asal.
-/// ponytail: `signal`/`log`/`uploadFn` seams tidak ada di `ExecutorRequest`:
-/// uploadFn=None, log -> tracing warn/info bertarget QODER.
+/// ponytail: `signal` tidak diteruskan ke sini (abort dipoll di batas
+/// `execute_custom`); `log`/`uploadFn` seams tidak ada di
+/// `ExecutorRequest`: uploadFn=None, log -> tracing warn/info bertarget QODER.
 pub async fn build_qoder_request_body(
     model: &str,
     body: &JsonValue,
@@ -735,18 +758,26 @@ struct PeekResult {
 
 /// `peekFirstQoderFrame` asal atas teks yang sudah di-buffer penuh
 /// (asal membaca per chunk dari reader; hasil peek yang sama atas teks sama).
-fn peek_first_qoder_frame(text: &str) -> PeekResult {
+/// Token abort dipoll di kepala loop scan; cancelled ->
+/// `Err("Request aborted")` konstan, `None` = perilaku lama persis.
+fn peek_first_qoder_frame(
+    text: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<PeekResult, String> {
     let mut offset = 0usize;
     loop {
+        if abort.as_ref().map_or(false, |t| t.is_cancelled()) {
+            return Err("Request aborted".to_string());
+        }
         if offset >= text.len() {
-            return PeekResult {
+            return Ok(PeekResult {
                 is_error: false,
                 is_billing: false,
                 status_val: 200.0,
                 message: String::new(),
                 consumed: text.to_string(),
                 upstream_done: true,
-            };
+            });
         }
         let nl = text[offset..].find('\n').map(|i| offset + i);
         let (line_end, next_offset) = match nl {
@@ -761,26 +792,26 @@ fn peek_first_qoder_frame(text: &str) -> PeekResult {
         }
         let data = line[5..].trim_start();
         if data == "[DONE]" {
-            return PeekResult {
+            return Ok(PeekResult {
                 is_error: false,
                 is_billing: false,
                 status_val: 200.0,
                 message: String::new(),
                 consumed: text.to_string(),
                 upstream_done: false,
-            };
+            });
         }
         let envelope: JsonValue = match serde_json::from_str(data) {
             Ok(v) => v,
             Err(_) => {
-                return PeekResult {
+                return Ok(PeekResult {
                     is_error: false,
                     is_billing: false,
                     status_val: 200.0,
                     message: String::new(),
                     consumed: text.to_string(),
                     upstream_done: false,
-                }
+                });
             }
         };
         let status_val = envelope
@@ -799,23 +830,23 @@ fn peek_first_qoder_frame(text: &str) -> PeekResult {
             } else {
                 inner.clone()
             };
-            return PeekResult {
+            return Ok(PeekResult {
                 is_error: true,
                 is_billing: is_billing_block(&inner),
                 status_val,
                 message,
                 consumed: String::new(),
                 upstream_done: false,
-            };
+            });
         }
-        return PeekResult {
+        return Ok(PeekResult {
             is_error: false,
             is_billing: false,
             status_val,
             message: String::new(),
             consumed: text.to_string(),
             upstream_done: false,
-        };
+        });
     }
 }
 
@@ -945,7 +976,12 @@ fn js_type_name(v: Option<&JsonValue>) -> &'static str {
 /// ponytail: upstream sudah dibaca penuh pemanggil (lihat header modul);
 /// proses baris-pertama-error / coalescer sama persis atas teks yang sama.
 pub fn wrap_qoder_sse(text: &str, status: u16, model: &str) -> reqwest::Response {
-    let peek = peek_first_qoder_frame(text);
+    // ponytail: tokenless — jalur execute mem-poll abort pada peek-nya
+    // sendiri (execute_custom) dan mempropagasi Err sebelum sampai sini.
+    let peek = match peek_first_qoder_frame(text, &None) {
+        Ok(p) => p,
+        Err(e) => return error_response(499, &e),
+    };
     if peek.is_error {
         let status_code = error_status_code(peek.is_billing, peek.status_val);
         return json_response(
@@ -1048,12 +1084,17 @@ impl QoderExecutor {
 
     /// `execute({model, body, stream, credentials, signal, log, proxyOptions})` asal
     /// (FULL custom). Mengembalikan response untuk trait `ChatExecutor`.
+    /// `signal` asal diteruskan pemanggil sebagai `abort` (`req.abort`).
     async fn execute_custom(
         &self,
         model: &str,
         body: &JsonValue,
         credentials_in: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
+        if abort.as_ref().map_or(false, |t| t.is_cancelled()) {
+            return Err("Request aborted".to_string());
+        }
         let mut credentials = credentials_in.clone();
 
         // PAT (pt-...) → exchange for short-lived job token + resolve userId.
@@ -1137,8 +1178,9 @@ impl QoderExecutor {
                 headers.assign(&attempt_headers);
 
                 // ponytail: AbortController connect-timeout asal ->
-                // tokio::time::timeout; signal klien tidak ada di
-                // ExecutorRequest, jadi tidak ada mergedSignal.
+                // tokio::time::timeout; urutan timeout tidak berubah —
+                // token abort hanya dipoll sebelum attempt (kepala loop
+                // queue) dan saat sleep, tidak di-merge ke fetch ini.
                 let timeout_ms = base
                     .cfg("timeoutMs")
                     .and_then(JsonValue::as_u64)
@@ -1227,6 +1269,9 @@ impl QoderExecutor {
         let mut attempt_payload = payload;
 
         loop {
+            if abort.as_ref().map_or(false, |t| t.is_cancelled()) {
+                return Err("Request aborted".to_string());
+            }
             let sent = send_once(&attempt_payload).await?;
             if !sent.status().is_success() {
                 // Pass error response through unchanged so chatCore can capture it.
@@ -1239,7 +1284,7 @@ impl QoderExecutor {
             // dibaca penuh sekali (buffered), peek atas teks yang sama.
             let status = sent.status().as_u16();
             let text = sent.text().await.unwrap_or_default();
-            let peek = peek_first_qoder_frame(&text);
+            let peek = peek_first_qoder_frame(&text, &abort)?;
 
             let queue_info = if peek.is_error {
                 parse_qoder_queue_info_str(&peek.message)
@@ -1360,7 +1405,7 @@ impl QoderExecutor {
             }
 
             if delay_ms > 0 {
-                sleep(delay_ms).await;
+                sleep(delay_ms, &abort).await?;
             }
         }
     }
@@ -1372,8 +1417,9 @@ impl QoderExecutor {
         model: &str,
         body: &JsonValue,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
-        self.execute_custom(model, body, credentials).await
+        self.execute_custom(model, body, credentials, abort).await
     }
 }
 
@@ -1404,14 +1450,14 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for QoderExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_custom(&req.model, &req.body, &req.credentials).await
+        self.execute_custom(&req.model, &req.body, &req.credentials, Some(req.abort.clone())).await
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_custom(&req.model, &req.body, &req.credentials).await
+        self.execute_custom(&req.model, &req.body, &req.credentials, Some(req.abort.clone())).await
     }
 }
 

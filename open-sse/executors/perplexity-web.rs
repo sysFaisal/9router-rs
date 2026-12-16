@@ -7,8 +7,14 @@
 //! (`PROVIDERS["perplexity-web"].baseUrl`), bukan hardcode.
 //!
 //! Ritual port:
-//! - `signal` (AbortSignal) tidak dibawa: pemanggil membatalkan lewat
-//!   futurenya sendiri (konvensi executor lain, mis. github.rs/vertex.rs).
+//! - `signal` (AbortSignal) kini dibawa sebagai
+//!   `Option<CancellationToken>` dari `req.abort` (clone di trait
+//!   `execute_streaming`/`execute_json`) dan dipoll di kepala loop
+//!   streaming (`build_streaming_body`) dan loop agregasi non-streaming
+//!   (`build_non_streaming_response`), plus kepala `execute_common`;
+//!   `None` = perilaku lama. Fetch awal `proxy_aware_fetch` di
+//!   `execute_common` tidak di-race — abort hanya terlihat pada cek
+//!   sebelum/sesudahnya, error konstan values-free `"Request aborted"`.
 //! - `log` JS diganti `tracing` dengan target `"PPLX-WEB"` persis asal.
 //! - `fetch` biasa di proxyFetch.js asal memakai plain `fetch` (bukan
 //!   `proxyAwareFetch`); di Rust itu dipetakan ke
@@ -101,6 +107,12 @@ fn thinking_map_get(model: &str) -> Option<&'static str> {
 pub const SESSION_MAX_AGE_MS: u128 = 3600_000;
 /// `SESSION_MAX_ENTRIES` asal.
 pub const SESSION_MAX_ENTRIES: usize = 200;
+
+/// `true` bila token abort klien sudah ter-cancel; `None` = tidak pernah
+/// abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
+}
 
 /// `Date.now()` asal (ms).
 fn now_ms() -> u128 {
@@ -1327,6 +1339,7 @@ type StreamState = (
     u64,
     Vec<HistoryMsg>,
     String,
+    Option<tokio_util::sync::CancellationToken>,
 );
 
 /// `buildStreamingResponse` asal sebagai stream `futures_util::stream`.
@@ -1342,6 +1355,7 @@ pub fn build_streaming_body(
     created: u64,
     history: Vec<HistoryMsg>,
     current_msg: String,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> reqwest::Body {
     let upstream_stream: futures_util::stream::BoxStream<
         'static,
@@ -1360,6 +1374,7 @@ pub fn build_streaming_body(
         created,
         history,
         current_msg,
+        abort,
     );
     let stream = futures_util::stream::unfold(init, |state| async move {
         let (
@@ -1375,6 +1390,7 @@ pub fn build_streaming_body(
             created,
             history,
             current_msg,
+            abort,
         ) = state;
         if finished {
             return None;
@@ -1391,6 +1407,28 @@ pub fn build_streaming_body(
             ));
         }
         loop {
+            if is_aborted(&abort) {
+                finished = true;
+                let next: StreamState = (
+                    upstream,
+                    reader,
+                    extract,
+                    full_answer,
+                    resp_backend_uuid,
+                    started,
+                    finished,
+                    model,
+                    cid,
+                    created,
+                    history,
+                    current_msg,
+                    abort,
+                );
+                if out.is_empty() {
+                    return None;
+                }
+                return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
+            }
             if extract.is_stopped() {
                 // final/error upstream: asal break lalu close.
                 close_stream_frames(
@@ -1417,6 +1455,7 @@ pub fn build_streaming_body(
                     created,
                     history,
                     current_msg,
+                    abort,
                 );
                 return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
             }
@@ -1458,6 +1497,7 @@ pub fn build_streaming_body(
                             created,
                             history,
                             current_msg,
+                            abort,
                         );
                         return Some((
                             Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())),
@@ -1490,6 +1530,7 @@ pub fn build_streaming_body(
                         created,
                         history,
                         current_msg,
+                        abort,
                     );
                     return Some((
                         Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())),
@@ -1546,6 +1587,7 @@ pub fn build_streaming_body(
                         created,
                         history,
                         current_msg,
+                        abort,
                     );
                     if out.is_empty() {
                         return None;
@@ -1570,6 +1612,7 @@ pub fn build_streaming_body(
                     created,
                     history,
                     current_msg,
+                    abort,
                 );
                 return Some((
                     Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())),
@@ -1591,6 +1634,7 @@ pub async fn build_non_streaming_response(
     created: u64,
     history: &[HistoryMsg],
     current_msg: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> reqwest::Response {
     let mut reader = PplxSseReader::new();
     let mut extract = ExtractState::new();
@@ -1600,6 +1644,14 @@ pub async fn build_non_streaming_response(
 
     let mut upstream = upstream.bytes_stream();
     'outer: loop {
+        if is_aborted(abort) {
+            return json_response(
+                499,
+                &json!({
+                    "error": { "message": "Request aborted", "type": "upstream_error", "code": "PPLX_ERROR" }
+                }),
+            );
+        }
         if extract.is_stopped() {
             break;
         }
@@ -1764,15 +1816,20 @@ impl PerplexityWebExecutor {
 
     /// `execute({model, body, stream, credentials, signal, log})` asal —
     /// port 1:1, mengembalikan `reqwest::Response` (kontrak ChatExecutor).
-    /// `signal` tidak dibawa (konvensi port); `log` diganti tracing target
-    /// `"PPLX-WEB"`. Cookie session-token tidak pernah masuk log/error.
+    /// `signal` kini dibawa sebagai `abort` dari `req.abort` (clone di
+    /// trait); `log` diganti tracing target `"PPLX-WEB"`. Cookie
+    /// session-token tidak pernah masuk log/error.
     pub async fn execute_common(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let endpoint = self
             .base
             .cfg_str("baseUrl")
@@ -1904,6 +1961,9 @@ impl PerplexityWebExecutor {
             ));
         }
 
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let cid = format!(
             "chatcmpl-pplx-{}",
             &uuid::Uuid::new_v4().to_string()[..12]
@@ -1918,6 +1978,7 @@ impl PerplexityWebExecutor {
                 created,
                 parsed.history.clone(),
                 parsed.current_msg.clone(),
+                abort.clone(),
             );
             let mut builder = axum::http::Response::builder().status(200);
             for (k, v) in SSE_HEADERS_NO_BUFFER {
@@ -1935,6 +1996,7 @@ impl PerplexityWebExecutor {
                 created,
                 &parsed.history,
                 &parsed.current_msg,
+                &abort,
             )
             .await)
         }
@@ -1952,7 +2014,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for PerplexityWebExecutor
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -1960,7 +2022,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for PerplexityWebExecutor
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

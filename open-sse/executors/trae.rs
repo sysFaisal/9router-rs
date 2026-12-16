@@ -10,7 +10,16 @@
 //! `credentials.accessToken` apa adanya (executor tidak membuat/memvalidasi
 //! JWT; token tidak pernah masuk log). Fetch lewat
 //! `crate::open_sse_utils_proxy_fetch::proxy_aware_fetch` (pola `vertex.rs`);
-//! `signal` abort JS tidak dibawa — timeout stream ditangani via
+//! ponytail (signal): token abort `req.abort` dari trait `execute_*`
+//! di-thread `Option<CancellationToken>` (`Some(req.abort.clone())`) ke
+//! `execute_common` → `create_session`, `drive_to_completion`, dan
+//! `stream_response`/loop stream: cek kepala loop (setelah cek timeout
+//! deadline nol — timeout tetap menang) + race tiap tunggu
+//! fetch/baca-body/chunk vs `cancelled()` pola `sleep_or_abort`
+//! (`base.rs` privat, inline lokal), error konstan values-free
+//! "Request aborted" (SECURITY: tanpa token sesi/cookie/URL); di
+//! `execute_common` abort diteruskan sebagai `Err`, bukan response
+//! 502. `None` = perilaku lama persis. Timeout stream tetap via
 //! `TRAE_STREAM_TIMEOUT_MS` (deadline `tokio::time`) persis asal.
 //!
 //! Perbedaan yang dipaksa port:
@@ -566,13 +575,21 @@ impl TraeExecutor {
     /// `createSession(headers, query, model, psd, signal)` asal — POST
     /// `/chat_sessions` lewat `proxy_aware_fetch`. Mengembalikan
     /// `(chat_session_id, message_id)` (id non-string distringify JS).
+    /// `signal` kini dibawa sebagai token abort `abort`: cek kepala +
+    /// race fetch & baca body vs `cancelled()` (pola inline
+    /// `sleep_or_abort`); cancelled → `Err("Request aborted")` konstan
+    /// values-free. `None` = perilaku lama persis.
     pub async fn create_session(
         &self,
         headers: &Headers,
         query: &str,
         model: &str,
         psd: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<(String, String), String> {
+        if is_aborted(&abort) {
+            return Err(ERR_ABORTED.to_string());
+        }
         let url = format!("{}/chat_sessions", self.base_url());
         let body = session_body(query, model, psd);
         let options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions::new(
@@ -583,9 +600,23 @@ impl TraeExecutor {
                     .into_bytes(),
             ),
         );
-        let res = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None).await?;
+        let res = match &abort {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err(ERR_ABORTED.to_string()),
+                result = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None) => result?,
+            },
+            None => crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None).await?,
+        };
         let status = res.status().as_u16();
-        let text = res.text().await.map_err(|e| e.to_string())?;
+        let text = match &abort {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err(ERR_ABORTED.to_string()),
+                result = res.text() => result.map_err(|e| e.to_string())?,
+            },
+            None => res.text().await.map_err(|e| e.to_string())?,
+        };
         if !res_status_ok(status) {
             return Err(format!("[{status}] {text}"));
         }
@@ -603,29 +634,53 @@ impl TraeExecutor {
 
     /// `streamEvents` jalur non-streaming: GET events dibaca sampai
     /// `done`/`error`/EOF/timeout, state turn dikembalikan. Error mapping
-    /// status persis asal (`[{status}] events stream failed`).
+    /// status persis asal (`[{status}] events stream failed`). Token
+    /// `abort`: cek kepala + race fetch & tunggu body vs `cancelled()`;
+    /// cancelled → `Err("Request aborted")` konstan. `None` = lama.
     async fn drive_to_completion(
         &self,
         headers: &Headers,
         session_id: &str,
         reply_to: &str,
         timeout_ms: u64,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<TurnState, String> {
+        if is_aborted(&abort) {
+            return Err(ERR_ABORTED.to_string());
+        }
         let url = events_url(&self.base_url(), session_id, reply_to);
         let mut options = crate::open_sse_utils_proxy_fetch::ProxyAwareFetchOptions::new(
             headers.clone(),
             None,
         );
         options.method = Some("GET".to_string());
-        let res = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None).await?;
+        let res = match &abort {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err(ERR_ABORTED.to_string()),
+                result = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None) => result?,
+            },
+            None => crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None).await?,
+        };
         let status = res.status().as_u16();
         if !res_status_ok(status) {
             return Err(format!("[{status}] events stream failed"));
         }
-        let bytes = tokio::time::timeout(Duration::from_millis(timeout_ms), res.bytes())
-            .await
-            .map_err(|_| "trae stream timeout".to_string())?
-            .map_err(|e| e.to_string())?;
+        // Arm timeout dulu (`biased`): seri timeout vs abort dimenangkan
+        // timeout, semantik timeout lama tidak berubah.
+        let bytes = match &abort {
+            Some(token) => tokio::select! {
+                biased;
+                result = tokio::time::timeout(Duration::from_millis(timeout_ms), res.bytes()) => result
+                    .map_err(|_| "trae stream timeout".to_string())?
+                    .map_err(|e| e.to_string())?,
+                _ = token.cancelled() => return Err(ERR_ABORTED.to_string()),
+            },
+            None => tokio::time::timeout(Duration::from_millis(timeout_ms), res.bytes())
+                .await
+                .map_err(|_| "trae stream timeout".to_string())?
+                .map_err(|e| e.to_string())?,
+        };
         let text = String::from_utf8_lossy(&bytes);
         let mut parser = SseParser::default();
         let mut turn = TurnState::default();
@@ -642,13 +697,17 @@ impl TraeExecutor {
     /// ke kontrak `ChatExecutor`: kegagalan create-session dan (non-stream)
     /// kegagalan stream dikembalikan sebagai response 502 `api_error` Ok,
     /// bukan `Err` (persis `errResponse` JS). Jalur stream mengembalikan
-    /// SSE OpenAI yang dibangun dari events.
+    /// SSE OpenAI yang dibangun dari events. `signal` kini dibawa sebagai
+    /// token abort `abort` ke `create_session`/`drive_to_completion`/
+    /// `stream_response`: abort diteruskan sebagai `Err("Request aborted")`
+    /// konstan, bukan response 502; kegagalan lain tetap 502. `None` = lama.
     pub async fn execute_common(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let headers = self.build_headers(credentials, stream);
         let psd = credentials
@@ -670,8 +729,9 @@ impl TraeExecutor {
         let created = (now_ms / 1000) as u64;
         let timeout_ms = stream_timeout_ms();
 
-        let (session_id, message_id) = match self.create_session(&headers, &query, model, &psd).await {
+        let (session_id, message_id) = match self.create_session(&headers, &query, model, &psd, abort.clone()).await {
             Ok(pair) => pair,
+            Err(e) if e.as_str() == ERR_ABORTED => return Err(e),
             Err(e) => return Ok(err_response(502, &e)),
         };
 
@@ -684,14 +744,16 @@ impl TraeExecutor {
                 created,
                 model,
                 timeout_ms,
+                abort.clone(),
             ).await);
         }
 
         let turn = match self
-            .drive_to_completion(&headers, &session_id, &message_id, timeout_ms)
+            .drive_to_completion(&headers, &session_id, &message_id, timeout_ms, abort.clone())
             .await
         {
             Ok(turn) => turn,
+            Err(e) if e.as_str() == ERR_ABORTED => return Err(e),
             Err(e) => return Ok(err_response(502, &e)),
         };
         if let Some(error) = &turn.error {
@@ -727,6 +789,7 @@ impl TraeExecutor {
         created: u64,
         model: &str,
         timeout_ms: u64,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> reqwest::Response {
         let url = events_url(&self.base_url(), session_id, reply_to);
         let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
@@ -735,7 +798,17 @@ impl TraeExecutor {
             None,
         );
         options.method = Some("GET".to_string());
-        let fetch = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None).await;
+        // Race fetch awal vs token (tanpa timeout di titik ini): abort
+        // menjadi `pending_error` konstan, pola error item yang sama
+        // seperti kegagalan GET lain di bawah. `None` = fetch polos.
+        let fetch = match &abort {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => Err(ERR_ABORTED.to_string()),
+                result = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None) => result,
+            },
+            None => crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(&url, &options, None).await,
+        };
         let (upstream, pending_error) = match fetch {
             Ok(res) if res_status_ok(res.status().as_u16()) => (
                 Some(Box::pin(res.bytes_stream()) as TraeUpstream),
@@ -760,6 +833,7 @@ impl TraeExecutor {
             finished: false,
             deadline,
             pending_error,
+            abort,
         };
         let stream = futures_util::stream::unfold(state, |mut st: TraeStreamState| async move {
             if st.finished {
@@ -780,12 +854,36 @@ impl TraeExecutor {
                     st.finished = true;
                     return Some((Err("trae stream timeout".to_string()), st));
                 }
+                // Kepala loop: timeout nol di atas tetap menang; abort
+                // dicek setelahnya, lalu di-race saat tunggu chunk.
+                if is_aborted(&st.abort) {
+                    st.finished = true;
+                    return Some((Err(ERR_ABORTED.to_string()), st));
+                }
+                let abort_token = st.abort.clone();
                 let next = match st.upstream.as_mut() {
-                    Some(up) => tokio::time::timeout(remaining, up.next()).await,
+                    Some(up) => match &abort_token {
+                        // Arm timeout dulu (`biased`): seri timeout vs
+                        // abort dimenangkan timeout. `None` = sentinel
+                        // abort (tanpa return saat `up` masih terpinjam).
+                        Some(token) => tokio::select! {
+                            biased;
+                            result = tokio::time::timeout(remaining, up.next()) => Some(result),
+                            _ = token.cancelled() => None,
+                        },
+                        None => Some(tokio::time::timeout(remaining, up.next()).await),
+                    },
                     None => {
                         st.finished = true;
                         let out = final_frames(&st.turn, &st.response_id, st.created, &st.model);
                         return Some((Ok(axum::body::Bytes::from(out.into_bytes())), st));
+                    }
+                };
+                let next = match next {
+                    Some(next) => next,
+                    None => {
+                        st.finished = true;
+                        return Some((Err(ERR_ABORTED.to_string()), st));
                     }
                 };
                 match next {
@@ -891,6 +989,16 @@ struct TraeStreamState {
     finished: bool,
     deadline: tokio::time::Instant,
     pending_error: Option<String>,
+    abort: Option<tokio_util::sync::CancellationToken>,
+}
+
+/// Pesan abort konstan values-free (SECURITY: tanpa token sesi/cookie/URL).
+const ERR_ABORTED: &str = "Request aborted";
+
+/// `true` bila token abort terpasang dan sudah ter-cancel;
+/// `abort: None` = tidak ada polling abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
 }
 
 /// `res.ok` JS (status 2xx).
@@ -922,7 +1030,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for TraeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -930,7 +1038,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for TraeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }
