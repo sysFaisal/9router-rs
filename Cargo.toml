@@ -19,6 +19,7 @@ tower-http = { version = "0.6", features = ["fs", "cors", "trace", "compression-
 http = "1"
 sqlx = { version = "0.8", default-features = false, features = ["sqlite", "runtime-tokio", "tls-rustls"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "socks", "rustls-tls"] }
+wreq = { version = "0.16", features = ["stream", "socks"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures-util = "0.3"

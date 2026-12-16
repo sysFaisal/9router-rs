@@ -10,19 +10,25 @@
 //! JA4's cipher hash identifies the list (Bun: 5b57614c22b0), so the match is on
 //! the cipher-list hash and nothing else — reordering the same list still passes.
 //!
-//! ponytail: jalur TLS impersonation wreq-js TIDAK punya padanan Rust di
-//! crate yang tersedia (reqwest/rustls tidak mengekspos cipher-list
-//! ClientHello per-request). Permukaan ekspor asal dipertahankan, tetapi
-//! setiap panggilan gagal eksplisit sebagai
-//! [`OpencodeTlsUnavailableError`] dengan pesan actionable — bukan sukses
-//! palsu dan bukan upstream 5xx retryable diam-diam. Executor opencode
-//! mengandalkan error ini di titik panggilnya (lihat `super::opencode`).
-//! Upgrade path: sambungkan crate TLS-impersonation Rust bila tersedia,
-//! lalu ganti badan `opencode_tls_fetch` saja.
+//! Transport: `wreq` (Rust port of wreq-js) with emulation limited to
+//! `{ tlsOptions: { cipherList: OPENCODE_CIPHER_LIST } }` — persis asal, tanpa
+//! profil emulasi UA/HTTP2 tambahan. Session di-cache per proxy key
+//! ([`normalize_proxy_key`], maks 8, evict oldest); proxy dipin di session saat
+//! pembuatan. Gaps vs wreq-js:
+//! - Evict/reset menutup pool hanya lewat drop `wreq::Client` (tidak ada
+//!   `close()` di wreq); koneksi idle yang masih terpinjam dibiarkan selesai
+//!   oleh runtime wreq.
+//! - Redirect mengikuti default wreq (`Policy::follow`, maks 10), sama seperti
+//!   `redirect: "follow"` asal.
 
 #![allow(dead_code)]
 
+use std::borrow::Cow;
 use std::fmt;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+use futures_util::StreamExt;
 
 /// BoringSSL/Chrome-family cipher list the upstream accepts, in the order Bun
 /// sends it. Only the list's hash is compared, so this must stay verbatim.
@@ -79,9 +85,104 @@ fn parse_proxy_key(raw: &str) -> Option<String> {
     Some(format!("{scheme}://{host_port}"))
 }
 
+/// Representasi proxy yang aman untuk error text: kredensial (raw URL maupun
+/// userinfo-nya) ditukar dengan [`normalize_proxy_key`]-nya.
+fn sanitize(text: &str, proxy_url: Option<&str>) -> String {
+    let mut out = text.to_string();
+    let Some(raw) = proxy_url.map(str::trim).filter(|s| !s.is_empty()) else {
+        return out;
+    };
+    let key = normalize_proxy_key(Some(raw));
+    if key != raw && !key.is_empty() {
+        out = out.replace(raw, &key);
+    }
+    // Userinfo bisa muncul tanpa scheme (atau terpisah dari raw utuh di pesan
+    // error upstream) — tukar bentuk mentahnya apa pun bentuknya.
+    let authority = raw
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(raw)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("");
+    if let Some(idx) = authority.rfind('@') {
+        let userinfo = &authority[..idx];
+        if !userinfo.is_empty() {
+            out = out.replace(userinfo, "***");
+        }
+    }
+    out
+}
+
+const SESSIONS_MAX: usize = 8;
+
+static SESSIONS: OnceLock<Mutex<Vec<(String, wreq::Client)>>> = OnceLock::new();
+
+fn sessions() -> &'static Mutex<Vec<(String, wreq::Client)>> {
+    SESSIONS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn build_session(proxy_url: &str) -> Result<wreq::Client, OpencodeTlsUnavailableError> {
+    let trimmed = proxy_url.trim();
+    let tls_options = wreq::tls::TlsOptions::builder()
+        .cipher_list(Cow::Borrowed(OPENCODE_CIPHER_LIST))
+        .preserve_tls13_cipher_list(Some(true))
+        .build();
+    let mut builder = wreq::Client::builder().tls_options(tls_options);
+    if trimmed.is_empty() {
+        // Kosong eksplisit = direct; resolusi proxy sudah dilakukan pemanggil,
+        // jadi jangan warisi system proxy dari env.
+        builder = builder.no_proxy();
+    } else {
+        let proxy = wreq::Proxy::all(trimmed).map_err(|e| {
+            OpencodeTlsUnavailableError::new(format!(
+                "wreq session unavailable ({}) — TLS impersonation transport failed to initialize; the request was NOT sent",
+                sanitize(&format!("{e}"), Some(trimmed))
+            ))
+        })?;
+        builder = builder.proxy(proxy);
+    }
+    builder.build().map_err(|e| {
+        OpencodeTlsUnavailableError::new(format!(
+            "wreq session unavailable ({}) — TLS impersonation transport failed to initialize; the request was NOT sent",
+            sanitize(&format!("{e}"), Some(trimmed))
+        ))
+    })
+}
+
+/// Session untuk proxy key ini (asal `loadSession`): cache FIFO maks
+/// [`SESSIONS_MAX`], evict oldest lewat drop (wreq tidak punya `close()` —
+/// drop `Client` menutup pool-nya). Kunci membuang kredensial (quirk asal),
+/// jadi session pertama untuk host:port yang sama menang.
+fn load_session(proxy_url: &str) -> Result<wreq::Client, OpencodeTlsUnavailableError> {
+    let trimmed = proxy_url.trim();
+    let key = normalize_proxy_key(Some(trimmed));
+    {
+        let guard = sessions().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, client)) = guard.iter().find(|(k, _)| *k == key) {
+            return Ok(client.clone());
+        }
+    }
+    let client = build_session(trimmed)?;
+    let mut guard = sessions().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, existing)) = guard.iter().find(|(k, _)| *k == key) {
+        return Ok(existing.clone());
+    }
+    if guard.len() >= SESSIONS_MAX {
+        guard.remove(0); // drop menutup pool session terlama
+    }
+    guard.push((key, client.clone()));
+    Ok(client)
+}
+
 /// Drop the cached session(s) so the next call builds a fresh one.
-/// ponytail: tidak ada session Rust; no-op fail-closed yang jelas.
-pub fn reset_opencode_tls_session() {}
+pub fn reset_opencode_tls_session() {
+    // Drop semua Client = pool ditutup wreq (tidak ada close() eksplisit).
+    sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+}
 
 /// Opsi `opencodeTlsFetch(url, init, { signal, timeoutMs, proxyUrl })` asal.
 #[derive(Debug, Clone, Default)]
@@ -98,26 +199,86 @@ pub struct OpencodeTlsFetchOptions {
 /// downstream `.body` / `.text()` / `.json()` consumers keep working unchanged.
 ///
 /// Streaming is preserved: the response body is handed over as the live
-/// ReadableStream, never buffered.
+/// stream (`wreq::Response::bytes_stream` -> `reqwest::Body::wrap_stream`),
+/// never buffered.
 ///
 /// `proxyUrl` routes the whole connection (TCP + impersonated TLS) through the
-/// selected proxy. wreq-js owns the transport, so no undici dispatcher is
+/// selected proxy. wreq owns the transport, so no undici dispatcher is
 /// involved. Omit it for the direct path.
-///
-/// ponytail (koordinator): implementasi fail-closed — TLS impersonation
-/// wreq-js tidak punya padanan Rust, jadi fungsi ini selalu mengembalikan
-/// [`OpencodeTlsUnavailableError`] actionable. Executor opencode harus
-/// mengandalkan error ini secara eksplisit di titik panggil, bukan
-/// menganggap sukses.
 pub async fn opencode_tls_fetch(
-    _url: &str,
-    _init: OpencodeTlsFetchOptions,
+    url: &str,
+    init: OpencodeTlsFetchOptions,
 ) -> Result<reqwest::Response, OpencodeTlsUnavailableError> {
-    Err(OpencodeTlsUnavailableError::new(
-        "wreq-js unavailable (no Rust TLS-impersonation equivalent in this build) — \
-         install/connect a TLS-impersonation transport to reach the OpenCode free tier; \
-         the request was NOT sent over the native fetch path",
-    ))
+    let proxy_trimmed = init
+        .proxy_url
+        .as_deref()
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let session = load_session(&proxy_trimmed)?;
+    if init.signal_aborted {
+        return Err(OpencodeTlsUnavailableError::new("The operation was aborted."));
+    }
+    let method_raw = init.method.as_deref().unwrap_or("GET");
+    let method: wreq::Method = method_raw
+        .trim()
+        .to_uppercase()
+        .parse()
+        .map_err(|e| {
+            OpencodeTlsUnavailableError::new(sanitize(
+                &format!("invalid method {method_raw:?}: {e}"),
+                Some(&proxy_trimmed),
+            ))
+        })?;
+
+    let mut headers = wreq::header::HeaderMap::new();
+    if let Some(serde_json::Value::Object(obj)) = &init.headers {
+        for (k, v) in obj {
+            let Some(s) = v.as_str() else { continue };
+            if let (Ok(name), Ok(val)) = (
+                wreq::header::HeaderName::from_bytes(k.as_bytes()),
+                wreq::header::HeaderValue::from_str(s),
+            ) {
+                headers.append(name, val);
+            }
+        }
+    }
+
+    let timeout_ms = init.timeout_ms.unwrap_or(DEFAULT_TIMEOUT_MS);
+    let mut builder = session
+        .request(method, url)
+        .headers(headers)
+        .timeout(Duration::from_millis(timeout_ms));
+    if let Some(body) = &init.body {
+        builder = builder.body(body.clone());
+    }
+    let wreq_resp = builder.send().await.map_err(|e| {
+        OpencodeTlsUnavailableError::new(sanitize(&format!("{e}"), Some(&proxy_trimmed)))
+    })?;
+
+    let status = wreq_resp.status();
+    let mut resp_headers = wreq_resp.headers().clone();
+    if !proxy_trimmed.is_empty() {
+        let key = normalize_proxy_key(Some(&proxy_trimmed));
+        let via = if key.is_empty() { "wreq-js-proxy" } else { key.as_str() };
+        if let Ok(v) = wreq::header::HeaderValue::from_str(via) {
+            resp_headers.insert("x-9r-proxy-via", v);
+        }
+    }
+    let proxy_for_stream = proxy_trimmed.clone();
+    let stream = wreq_resp.bytes_stream().map(move |item| {
+        item.map_err(|e| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                sanitize(&format!("{e}"), Some(&proxy_for_stream)),
+            )
+        })
+    });
+    let body = reqwest::Body::wrap_stream(stream);
+    let mut http_resp = http::Response::new(body);
+    *http_resp.status_mut() = status;
+    *http_resp.headers_mut() = resp_headers;
+    Ok(reqwest::Response::from(http_resp))
 }
 
 /// `__test__` asal: cipher list + normalizeProxyKey.
@@ -125,6 +286,36 @@ pub struct TestExports;
 
 impl TestExports {
     pub const OPENCODE_CIPHER_LIST: &'static str = OPENCODE_CIPHER_LIST;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_proxy_key_strips_credentials() {
+        assert_eq!(
+            normalize_proxy_key(Some("http://user:pass@127.0.0.1:7890")),
+            "http://127.0.0.1:7890"
+        );
+        assert!(!normalize_proxy_key(Some("http://user:pass@127.0.0.1:7890")).contains("pass"));
+        assert_eq!(normalize_proxy_key(None), "");
+        assert_eq!(normalize_proxy_key(Some("  ")), "");
+    }
+
+    #[tokio::test]
+    async fn signal_aborted_returns_aborted_without_network() {
+        let err = opencode_tls_fetch(
+            "http://127.0.0.1:1/",
+            OpencodeTlsFetchOptions {
+                signal_aborted: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(err.message.contains("aborted"), "message: {}", err.message);
+    }
 }
 
 pub fn module_name() -> &'static str {
