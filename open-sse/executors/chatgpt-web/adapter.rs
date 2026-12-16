@@ -2,8 +2,8 @@
 //!
 //! Validasi storage-state, flatten prompt, resolve seleksi model/provider.
 //! Fungsi murni diport 1:1; jalur browser (`create_default_session`,
-//! `execute_chat_gpt_web_clean_room`) fail-closed karena tidak ada padanan
-//! Playwright — berhenti di titik yang sama untuk semua pemakai.
+//! `execute_chat_gpt_web_clean_room`) nyata lewat pool CDP (`browserPool`):
+//! acquire context ter-pool, ambil page seam-nya, lalu sesi page-backed.
 //!
 //! ponytail: `prepare_tool_messages` memakai
 //! `crate::open_sse_translator::web_tools` langsung; `build_tool_mode_response`
@@ -620,16 +620,43 @@ pub fn session_pool_digest(connection_id: &str, storage_state: &JsonValue) -> St
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// `createDefaultSession(input)` asal — fail-closed tanpa browserPool.
+/// `createDefaultSession(input)` asal — lewat pool CDP (`browserPool`).
 pub async fn create_default_session(
     input: &DefaultSessionInput,
 ) -> Result<PlaywrightChatGptWebBrowserSession, String> {
-    let _digest = session_pool_digest(&input.connection_id, &input.storage_state);
-    // ponytail: acquireBrowserContext/openPage (browserPool.js) belum diport;
-    // resolusi executable tetap dijalankan agar pesan gagal identik jalur
-    // browser-missing asal, bukan sukses palsu.
-    let _ = resolve_chat_gpt_web_chrome_executable(input.chrome_executable_path.as_deref());
-    Err("ChatGPT Web browser storage state requires a browser (Playwright not ported yet)".to_string())
+    let digest = session_pool_digest(&input.connection_id, &input.storage_state);
+    let key = format!("chatgpt-web-cleanroom:{digest}");
+    let options = crate::open_sse_services_browser_pool::BrowserContextOptions {
+        cookie_domain: Some("chatgpt.com".to_string()),
+        storage_state: Some(input.storage_state.clone()),
+        user_agent: input.user_agent.clone(),
+        locale: input.locale.clone(),
+        timezone: input.timezone.clone(),
+        warmup_url: Some(CHATGPT_WEB_PAGE_URL.to_string()),
+        headless: Some(true),
+        executable_path: resolve_chat_gpt_web_chrome_executable(
+            input.chrome_executable_path.as_deref(),
+        ),
+        ..Default::default()
+    };
+    let launcher = crate::open_sse_services_browser_pool::default_browser_launcher();
+    let _ = crate::open_sse_services_browser_pool::acquire_browser_context(
+        &key,
+        &options,
+        &launcher,
+    )
+    .await?;
+    let page = crate::open_sse_services_browser_pool::open_page_for_key(&key, true).await?;
+    // ponytail: model per-proses W1 — warmup page ADALAH target utama yang
+    // sama dengan hasil open_page_for_key, jadi hasil mark_warmup_page_used
+    // tidak mengubah handle (asal: pooled.warmupPage ?? await openPage(pooled)).
+    let _ = crate::open_sse_services_browser_pool::mark_warmup_page_used(&key, true);
+    Ok(PlaywrightChatGptWebBrowserSession::new_with_page(
+        page,
+        Some(CHATGPT_WEB_PAGE_URL),
+        Some(input.selection.to_json()),
+        false,
+    ))
 }
 
 fn now_sec() -> i64 {
@@ -709,8 +736,8 @@ pub struct CleanRoomInput {
     pub credentials: JsonValue,
 }
 
-/// `executeChatGptWebCleanRoom(input)` asal — HTTP-less browser path; fail-closed
-/// di `create_default_session` setelah validasi/preparasi persis asal.
+/// `executeChatGptWebCleanRoom(input)` asal — HTTP-less browser path; sesi
+/// dibuat `create_default_session` setelah validasi/preparasi persis asal.
 pub async fn execute_chat_gpt_web_clean_room(input: &CleanRoomInput) -> Result<reqwest::Response, String> {
     let prepared = prepare_chat_gpt_web_browser_request(&input.model, &input.body)?;
     let attachments: Vec<ResolvedAttachment> =

@@ -22,6 +22,12 @@
 //! Private 0700 profile dirs per launch, shared pending completion for
 //! concurrent acquires of the same key, and a lazy 60s evictor started on
 //! first acquire. Still no production caller yet.
+//!
+//! ponytail: `open_page_for_key` mengembalikan target utama sesi (satu-
+//! satunya target dalam model per-proses ini, sekaligus target warmup
+//! bila terpasang), bukan page baru per panggilan seperti `newPage`
+//! asal; `close_page` karenanya mengakhiri sesi page context. Upgrade
+//! path shared-browser (satu proses, banyak target) tidak berubah.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -70,6 +76,15 @@ pub struct PooledContext {
     pub last_used: Instant,
     pub is_stealth: bool,
     pub handle: Option<Box<dyn BrowserContextHandle>>,
+    /// Padanan `warmupPage != null` asal: dalam model per-proses ini
+    /// page warmup ADALAH target utama sesi (sudah dinavigasi ke
+    /// `warmupUrl` saat seeding), jadi flag ini menandai "target utama
+    /// sudah jadi page warmup yang termuat", bukan page terpisah.
+    pub warmup_page_attached: bool,
+    /// Handle CDP konkret untuk page seam (`open_page_for_key`); clone
+    /// berbagi koneksi/proses dengan `handle` ter-boxed. `None` untuk
+    /// launcher non-CDP (trait object tidak bisa di-downcast).
+    pub cdp_handle: Option<Arc<CdpContextHandle>>,
 }
 
 pub trait BrowserContextHandle: Send + Sync {
@@ -466,6 +481,11 @@ impl BrowserLauncher for FailClosedBrowserLauncher {
 
 /// Handle satu context CDP: proses Chrome anak + koneksi WS flattened +
 /// satu target page. Cookie values tidak pernah di-log (hanya jumlah).
+///
+/// `Clone` berbagi conn/child/`closed` (semua `Arc`): boxed handle di
+/// pool dan `PooledContext::cdp_handle` adalah clone yang berbagi
+/// instance yang sama, bukan pemilik proses terpisah.
+#[derive(Clone)]
 pub struct CdpContextHandle {
     pub conn: Arc<tokio::sync::Mutex<crate::open_sse_services_web_login::CdpConn>>,
     pub session_id: String,
@@ -473,7 +493,7 @@ pub struct CdpContextHandle {
     pub browser_context_id: Option<String>,
     pub child: Arc<Mutex<Option<tokio::process::Child>>>,
     pub profile_dir: PathBuf,
-    pub closed: AtomicBool,
+    pub closed: Arc<AtomicBool>,
 }
 
 impl CdpContextHandle {
@@ -600,6 +620,137 @@ impl CdpContextHandle {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
 
+    /// Inti `Runtime.evaluate` untuk page seam: `awaitPromise` +
+    /// `returnByValue` + `userGesture` pada sesi target utama.
+    /// Error `exceptionDetails` disanitasi: deskripsi exception
+    /// dipotong 500 karakter dan expression/arg TIDAK PERNAH
+    /// disertakan — deskripsi bisa memuat teks skrip halaman dan
+    /// nilai localStorage. Error transport generik tanpa nilai.
+    async fn evaluate_inner(&self, expression: &str) -> Result<Value, String> {
+        let mut conn = self.conn.lock().await;
+        let res = conn
+            .call(
+                "Runtime.evaluate",
+                serde_json::json!({
+                    "expression": expression,
+                    "awaitPromise": true,
+                    "returnByValue": true,
+                    "userGesture": true,
+                }),
+                Some(&self.session_id),
+            )
+            .await
+            .map_err(|_| "Runtime.evaluate failed".to_string())?;
+        if let Some(exc) = res.get("exceptionDetails") {
+            let description = exc
+                .get("exception")
+                .and_then(|e| e.get("description"))
+                .and_then(Value::as_str)
+                .or_else(|| exc.get("text").and_then(Value::as_str))
+                .unwrap_or("unknown page exception");
+            let truncated: String = description.chars().take(500).collect();
+            return Err(format!("Runtime.evaluate failed: {truncated}"));
+        }
+        Ok(res
+            .get("result")
+            .and_then(|r| r.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    /// Evaluasi expression arbitrer di page utama (bridge `firstParty`
+    /// adapter). Lihat [`Self::evaluate_inner`] untuk sanitasi error.
+    pub async fn evaluate(&self, expression: String) -> Result<Value, String> {
+        self.evaluate_inner(&expression).await
+    }
+
+    /// Panggil fungsi JS `fn_source` (sumber fungsi dari pemanggil)
+    /// dengan satu argumen yang di-embed sebagai JSON: `(fn)(arg_json)`.
+    /// Lihat [`Self::evaluate_inner`] untuk sanitasi error.
+    pub async fn evaluate_with_arg(&self, fn_source: String, arg: Value) -> Result<Value, String> {
+        let arg_json =
+            serde_json::to_string(&arg).map_err(|_| "Runtime.evaluate failed".to_string())?;
+        let expression = format!("({fn_source})({arg_json})");
+        self.evaluate_inner(&expression).await
+    }
+
+    /// URL page utama saat ini (`window.location.href`). Semua
+    /// kegagalan menjadi Err generik values-free.
+    pub async fn page_url(&self) -> Result<String, String> {
+        let value = self
+            .evaluate_inner("window.location.href")
+            .await
+            .map_err(|_| "page_url: failed to read current page URL".to_string())?;
+        value
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| "page_url: failed to read current page URL".to_string())
+    }
+
+    /// Padanan `page.goto(url)` Playwright: `Page.navigate` lalu poll
+    /// `document.readyState` sampai "interactive"/"complete" (100ms).
+    /// Kegagalan navigate diteruskan sebagai Err (tidak ditelan seperti
+    /// [`Self::navigate_warmup`]); pesan generik tanpa URL/nilai — URL
+    /// di sini URL page publik, tetap tidak di-echo.
+    pub async fn goto(&self, url: &str, timeout_ms: u64) -> Result<(), String> {
+        {
+            let mut conn = self.conn.lock().await;
+            let res = conn
+                .call(
+                    "Page.navigate",
+                    serde_json::json!({"url": url}),
+                    Some(&self.session_id),
+                )
+                .await
+                .map_err(|_| "page navigation failed".to_string())?;
+            let failed = res
+                .get("errorText")
+                .and_then(Value::as_str)
+                .is_some_and(|t| !t.is_empty());
+            if failed {
+                return Err("page navigation failed".to_string());
+            }
+        }
+        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+        loop {
+            if let Ok(state) = self.evaluate_inner("document.readyState").await {
+                if matches!(state.as_str(), Some("interactive") | Some("complete")) {
+                    return Ok(());
+                }
+            }
+            if Instant::now() >= deadline {
+                return Err("page navigation timed out".to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Tutup page via `Target.closeTarget` pada koneksi parent (tanpa
+    /// sesi), best-effort: semua error ditelan.
+    ///
+    /// ponytail: model per-proses kita hanya punya satu target (target
+    /// utama sesi ini), jadi menutupnya pada dasarnya mengakhiri sesi
+    /// page context ini; flag `closed` sengaja tidak disentuh —
+    /// pembersihan proses/profil tetap milik `close_inner`/`Drop`.
+    /// Upgrade path: target page terpisah per `openPage` di atas satu
+    /// proses bersama.
+    pub async fn close_page(&self) {
+        let mut conn = self.conn.lock().await;
+        let _ = conn
+            .call(
+                "Target.closeTarget",
+                serde_json::json!({"targetId": self.target_id}),
+                None,
+            )
+            .await;
+    }
+
+    /// Padanan `page.isClosed()`: flag closed atau proses anak mati
+    /// (logika `is_connected` yang sama, dinegasikan).
+    pub fn is_closed_page(&self) -> bool {
+        !<Self as BrowserContextHandle>::is_connected(self)
+    }
+
     async fn close_inner(&self) {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
@@ -625,6 +776,15 @@ impl CdpContextHandle {
 impl Drop for CdpContextHandle {
     /// Jalur pool sinkron (release/shutdown/evict) melepas handle tanpa
     /// sempat `close()` async: bunuh proses + hapus profil temp di sini.
+    ///
+    /// Clone berbagi `closed` (`Arc<AtomicBool>`): bila `close_inner`
+    /// sudah swap true (dan membunuh proses), Drop clone mana pun
+    /// sesudahnya no-op — benar. Bila TIDAK ada `close_inner`, Drop
+    /// PERTAMA yang membunuh proses + menghapus profil walau clone
+    /// lain masih hidup — risiko yang sama seperti model single-owner
+    /// sebelumnya; pemegang clone harus menganggap sesi mati setelah
+    /// drop pertama (mis. pool melepas context yang page-nya masih
+    /// dipegang adapter).
     fn drop(&mut self) {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
@@ -975,7 +1135,7 @@ impl BrowserLauncher for CdpBrowserLauncher {
                 browser_context_id,
                 child: Arc::new(Mutex::new(Some(child))),
                 profile_dir,
-                closed: AtomicBool::new(false),
+                closed: Arc::new(AtomicBool::new(false)),
             };
             Ok(BrowserHandle {
                 connected: true,
@@ -1004,8 +1164,9 @@ pub async fn acquire_browser_context(
     let headless = options.headless();
     let key_owned = pool_key(headless, key);
 
-    let completion: PendingCompletion;
-    {
+    // Jalur waiter dibaca di dalam lock lalu ditunggu DI LUAR scope lock:
+    // MutexGuard PoolState tidak Send dan tidak boleh hidup melewati await.
+    let waiter_completion: Option<PendingCompletion> = {
         let mut guard = pool_state().lock().unwrap();
         if let Some(existing) = guard.contexts.get_mut(&key_owned) {
             existing.last_used = Instant::now();
@@ -1013,30 +1174,64 @@ pub async fn acquire_browser_context(
             guard.metrics.contexts_reused += 1;
             return Ok(key_owned);
         }
-        if let Some(pending) = guard.pending_contexts.get(&key_owned) {
+        match guard.pending_contexts.get(&key_owned) {
             // Dedup concurrent creations: pemanggil pertama menyelesaikan;
             // waiters share its completion instead of returning a key whose
             // context may not exist yet.
-            let pending_completion = pending.completion.clone();
-            drop(guard);
-            loop {
-                let notified = pending_completion.notify.notified();
-                tokio::pin!(notified);
-                notified.as_mut().enable();
-                if let Some(r) = pending_completion.state.lock().unwrap().clone() {
-                    return r;
-                }
-                notified.await;
+            Some(pending) => Some(pending.completion.clone()),
+            None => None,
+        }
+    };
+    if let Some(pending_completion) = waiter_completion {
+        loop {
+            let notified = pending_completion.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(r) = pending_completion.state.lock().unwrap().clone() {
+                return r;
+            }
+            notified.await;
+        }
+    }
+    let completion = PendingCompletion::new();
+    enum CreatorOrWaiter {
+        Creator,
+        Waiter(PendingCompletion),
+    }
+    let creator_or_waiter = {
+        let mut guard = pool_state().lock().unwrap();
+        // Cek ulang di bawah lock kedua: creator lain mungkin menang lomba
+        // antara pembacaan waiter dan insert ini.
+        if let Some(existing) = guard.contexts.get_mut(&key_owned) {
+            existing.last_used = Instant::now();
+            guard.last_activity = Some(Instant::now());
+            guard.metrics.contexts_reused += 1;
+            return Ok(key_owned);
+        }
+        match guard.pending_contexts.get(&key_owned) {
+            Some(pending) => CreatorOrWaiter::Waiter(pending.completion.clone()),
+            None => {
+                guard.pending_contexts.insert(
+                    key_owned.clone(),
+                    PendingContext {
+                        created_at: Instant::now(),
+                        completion: completion.clone(),
+                    },
+                );
+                CreatorOrWaiter::Creator
             }
         }
-        completion = PendingCompletion::new();
-        guard.pending_contexts.insert(
-            key_owned.clone(),
-            PendingContext {
-                created_at: Instant::now(),
-                completion: completion.clone(),
-            },
-        );
+    };
+    if let CreatorOrWaiter::Waiter(pending_completion) = creator_or_waiter {
+        loop {
+            let notified = pending_completion.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Some(r) = pending_completion.state.lock().unwrap().clone() {
+                return r;
+            }
+            notified.await;
+        }
     }
 
     let launch_options = resolve_plain_browser_launch_options(options);
@@ -1174,14 +1369,31 @@ pub async fn acquire_browser_context(
                 let mut guard = pool_state().lock().unwrap();
                 let is_stealth = headless
                     && (guard.engine.as_deref() == Some("obscura") || guard.cloak_launch_present);
+                // Seeding sampai insert berarti warmup_url terisi sudah
+                // dinavigasikan ke target utama sesi ini (`navigate_warmup`
+                // di blok seeding di atas): page warmup ADALAH target
+                // utama dalam model per-proses ini (padanan `warmupPage`
+                // asal yang kini satu target).
+                let warmup_page_attached = cdp_handle.is_some()
+                    && options
+                        .warmup_url
+                        .as_deref()
+                        .map(|u| !u.is_empty())
+                        .unwrap_or(false);
                 guard.contexts.insert(
                     key_owned.clone(),
                     PooledContext {
                         id: key_owned.clone(),
                         last_used: Instant::now(),
                         is_stealth,
+                        // Clone berbagi conn/child/`closed` dengan
+                        // `cdp_handle` di bawah: `close_inner` pertama
+                        // menang, Drop clone lain no-op (lihat Drop).
                         handle: cdp_handle
-                            .map(|h| Box::new(h) as Box<dyn BrowserContextHandle>),
+                            .as_ref()
+                            .map(|h| Box::new(h.clone()) as Box<dyn BrowserContextHandle>),
+                        cdp_handle: cdp_handle.map(Arc::new),
+                        warmup_page_attached,
                     },
                 );
                 guard.metrics.contexts_created += 1;
@@ -1201,6 +1413,49 @@ pub async fn acquire_browser_context(
             settle_pending(&key_owned, &completion, result.clone());
             result
         }
+    }
+}
+
+/// Padanan `openPage(pooled)` asal untuk adapter chatgpt-web: kembalikan
+/// handle CDP context ter-pool untuk `key` (kunci `pool_key(headless, key)`).
+///
+/// ponytail: model per-proses kita — TIDAK ada page baru per panggilan
+/// seperti `context.newPage()` asal; yang dikembalikan adalah target
+/// utama (satu-satunya) sesi context ini, yang juga target warmup bila
+/// `warmup_page_attached`. Tidak menghitung `contexts_reused` (asal
+/// `openPage` juga tidak; yang menghitung adalah `acquire`). Flag pool
+/// enabled tidak diperiksa: context yang absen cukup menjadi Err.
+/// Upgrade path: page/target CDP terpisah per panggilan di atas satu
+/// proses bersama.
+pub async fn open_page_for_key(key: &str, headless: bool) -> Result<Arc<CdpContextHandle>, String> {
+    const NOT_FOUND: &str = "browserPool: pooled context not found or not a CDP context";
+    let pooled_key = pool_key(headless, key);
+    let mut guard = pool_state().lock().unwrap();
+    let Some(ctx) = guard.contexts.get_mut(&pooled_key) else {
+        return Err(NOT_FOUND.to_string());
+    };
+    let Some(handle) = ctx.cdp_handle.clone() else {
+        return Err(NOT_FOUND.to_string());
+    };
+    if !<CdpContextHandle as BrowserContextHandle>::is_connected(&handle) {
+        return Err(NOT_FOUND.to_string());
+    }
+    ctx.last_used = Instant::now();
+    Ok(handle)
+}
+
+/// Tandai page ter-pool sebagai page warmup yang dipakai (padanan
+/// `pooled.warmupPage = page` asal di adapter). Mengembalikan `false`
+/// bila context tidak ada di pool.
+pub fn mark_warmup_page_used(key: &str, headless: bool) -> bool {
+    let pooled_key = pool_key(headless, key);
+    let mut guard = pool_state().lock().unwrap();
+    match guard.contexts.get_mut(&pooled_key) {
+        Some(ctx) => {
+            ctx.warmup_page_attached = true;
+            true
+        }
+        None => false,
     }
 }
 
@@ -1271,6 +1526,22 @@ mod tests {
         assert!(!release_browser_context("k1"));
         let status = get_browser_pool_status();
         assert_eq!(status.last_activity_ago_ms >= 0 || status.last_activity_ago_ms == -1, true);
+    }
+
+    #[tokio::test]
+    async fn open_page_for_key_miss_is_err() {
+        shutdown_pool("test-open-page-miss");
+        // Pool kosong / key absen: Err generik (tanpa memeriksa flag
+        // enabled), dan mark warmup pada key absen = false.
+        let err = open_page_for_key("nonexistent", true)
+            .await
+            .err()
+            .expect("open_page_for_key on empty pool must be Err");
+        assert_eq!(
+            err,
+            "browserPool: pooled context not found or not a CDP context"
+        );
+        assert!(!mark_warmup_page_used("nonexistent", true));
     }
 
     #[test]
@@ -1364,5 +1635,41 @@ mod tests {
         assert_eq!(origin_of("bukan-url"), None);
         assert_eq!(storage_state_cookies(&Value::Null), Vec::new());
         assert_eq!(storage_state_local_storage(&Value::Null), Vec::new());
+    }
+
+    /// Live CDP smoke: launch Chromium sistem nyata, seeding, evaluate.
+    /// Jalankan manual: `cargo test --bin 9road live_cdp -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore = "requires a system Chrome/Chromium binary"]
+    async fn live_cdp_launcher_roundtrip() {
+        let exe = crate::open_sse_executors::browser_executable_check::resolve_system_chrome_executable()
+            .expect("system Chrome/Chromium required for live CDP smoke");
+        let state = serde_json::json!({
+            "cookies": [{"name": "smoke", "value": "1", "domain": ".example.com",
+                         "path": "/", "expires": -1, "httpOnly": false,
+                         "secure": true, "sameSite": "Lax"}],
+            "origins": []
+        });
+        let options = BrowserContextOptions {
+            storage_state: Some(state),
+            headless: Some(true),
+            executable_path: Some(exe.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let key = format!("live-cdp-smoke-{}", std::process::id());
+        acquire_browser_context(&key, &options, &default_browser_launcher())
+            .await
+            .expect("acquire must launch real Chromium and seed");
+        let page = open_page_for_key(&key, true).await.expect("pooled page handle");
+        assert!(page.is_connected());
+        let url = page.page_url().await.expect("page_url via CDP");
+        assert!(url.starts_with("about:blank") || url.starts_with("data:"), "url={url}");
+        let value = page
+            .evaluate("1+1".to_string())
+            .await
+            .expect("Runtime.evaluate 1+1");
+        // evaluate W1 mengembalikan RemoteObject.value langsung.
+        assert_eq!(value.as_i64(), Some(2), "value={value}");
+        assert!(release_browser_context(&key));
     }
 }
