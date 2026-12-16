@@ -10,9 +10,9 @@
 //! `normalize_provider_id` menerima daftar provider eksplisit
 //! (`&[ProviderLike]` = `{id, name, alias?, credentialForm?}`) supaya perilaku
 //! bisa diuji tanpa registry penuh; helper `normalize_provider_id_from_registry`
-//! memakai registry crate-root. Upgrade path: daftarkan modul
-//! `src/shared/constants/providers.rs` saat koordinator mengintegrasikan,
-//! lalu sumber lookup diganti tabel tersebut (perilaku identik).
+//! memakai registry crate-root sebagai satu-satunya sumber lookup (modul
+//! `src/shared/constants/providers.rs` upstream hanya seam klien; data
+//! provider hidup di registry open-sse).
 
 use serde_json::{Map, Value};
 

@@ -633,11 +633,17 @@ fn decompress_payload(payload: &[u8], flags: u8) -> Vec<u8> {
 
     if flags == compress_flag::GZIP || flags == compress_flag::TRAILER || flags == compress_flag::GZIP_TRAILER {
         // Primary: try gzip decompression (standard gzip header 0x1f 0x8b)
-        // ponytail: flate2 belum ditambahkan — gunzip di cursorProtobuf selalu
-        // None, sama seperti catch asal yang mempertahankan payload mentah
-        // setelah inflate/inflateRaw juga gagal. Upgrade path: tambah crate
-        // `flate2` lalu terapkan fallback gunzip -> inflate -> inflateRaw.
+        // Fallback: TRAILER/GZIP_TRAILER frames sometimes use raw zlib
+        // deflate format; last resort raw deflate (no zlib header) —
+        // rantai gunzip -> inflate -> inflate_raw -> payload mentah
+        // persis upstream `decompressPayload` (cursor.js:307-329).
         if let Some(decompressed) = crate::open_sse_utils_cursor_protobuf::gunzip(payload) {
+            return decompressed;
+        }
+        if let Some(decompressed) = crate::open_sse_utils_cursor_protobuf::inflate(payload) {
+            return decompressed;
+        }
+        if let Some(decompressed) = crate::open_sse_utils_cursor_protobuf::inflate_raw(payload) {
             return decompressed;
         }
         debug_log!("[DECOMPRESS ERROR] flags={flags}, payloadSize={}", payload.len());
@@ -2196,5 +2202,30 @@ mod tests {
         assert_eq!(length, frame.len() - 5);
         let fields = decode_message(&frame[5..]);
         assert!(fields.contains_key(&1));
+    }
+
+    #[test]
+    fn decompress_payload_raw_deflate_round_trip() {
+        use std::io::Write;
+        let original = b"cursor raw deflate payload";
+        let mut enc =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+        enc.write_all(original).unwrap();
+        let compressed = enc.finish().unwrap();
+        // Rantai fallback: gunzip/inflate gagal, inflate_raw memulihkan.
+        assert_eq!(
+            decompress_payload(&compressed, compress_flag::TRAILER),
+            original.to_vec()
+        );
+        assert_eq!(
+            decompress_payload(&compressed, compress_flag::GZIP_TRAILER),
+            original.to_vec()
+        );
+        // Semua gagal -> payload mentah dipertahankan.
+        let junk = b"not compressed at all!!!";
+        assert_eq!(
+            decompress_payload(junk, compress_flag::GZIP),
+            junk.to_vec()
+        );
     }
 }

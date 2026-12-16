@@ -60,8 +60,6 @@ pub mod services {
     pub mod http;
     #[path = "iflow.rs"]
     pub mod iflow;
-    #[path = "index.rs"]
-    pub mod index;
     #[path = "kimchi.rs"]
     pub mod kimchi;
     #[path = "kiro.rs"]

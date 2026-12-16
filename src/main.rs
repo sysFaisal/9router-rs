@@ -45,8 +45,6 @@ pub mod registry;
 pub mod open_sse_config_chatgpt;
 #[path = "../open-sse/config/codexInstructions.rs"]
 pub mod open_sse_config_codex_instructions;
-#[path = "../open-sse/config/constants.rs"]
-pub mod open_sse_config_constants;
 #[path = "../open-sse/config/embeddingParams.rs"]
 pub mod open_sse_config_embedding_params;
 #[path = "../open-sse/config/errorConfig.rs"]
@@ -628,144 +626,14 @@ mod stub_mitm_paths;
 mod stub_mitm_server;
 #[path = "mitm/winElevated.rs"]
 mod stub_mitm_winElevated;
-#[path = "models/index.rs"]
-mod stub_models_index;
-#[path = "shared/components/AddCustomEmbeddingModal.rs"]
-mod stub_shared_components_AddCustomEmbeddingModal;
-#[path = "shared/components/Avatar.rs"]
-mod stub_shared_components_Avatar;
-#[path = "shared/components/AzureDeploymentPoolFields.rs"]
-mod stub_shared_components_AzureDeploymentPoolFields;
-#[path = "shared/components/Badge.rs"]
-mod stub_shared_components_Badge;
-#[path = "shared/components/Button.rs"]
-mod stub_shared_components_Button;
-#[path = "shared/components/CapacityBadges.rs"]
-mod stub_shared_components_CapacityBadges;
-#[path = "shared/components/Card.rs"]
-mod stub_shared_components_Card;
-#[path = "shared/components/ChangelogModal.rs"]
-mod stub_shared_components_ChangelogModal;
-#[path = "shared/components/ComboFormModal.rs"]
-mod stub_shared_components_ComboFormModal;
-#[path = "shared/components/CursorAuthModal.rs"]
-mod stub_shared_components_CursorAuthModal;
-#[path = "shared/components/DonateModal.rs"]
-mod stub_shared_components_DonateModal;
-#[path = "shared/components/Drawer.rs"]
-mod stub_shared_components_Drawer;
-#[path = "shared/components/EditConnectionModal.rs"]
-mod stub_shared_components_EditConnectionModal;
-#[path = "shared/components/Footer.rs"]
-mod stub_shared_components_Footer;
-#[path = "shared/components/GitLabAuthModal.rs"]
-mod stub_shared_components_GitLabAuthModal;
-#[path = "shared/components/Header.rs"]
-mod stub_shared_components_Header;
-#[path = "shared/components/HeaderLanguage.rs"]
-mod stub_shared_components_HeaderLanguage;
-#[path = "shared/components/HeaderMenu.rs"]
-mod stub_shared_components_HeaderMenu;
-#[path = "shared/components/IFlowCookieModal.rs"]
-mod stub_shared_components_IFlowCookieModal;
-#[path = "shared/components/Input.rs"]
-mod stub_shared_components_Input;
-#[path = "shared/components/KiroAuthModal.rs"]
-mod stub_shared_components_KiroAuthModal;
-#[path = "shared/components/KiroOAuthWrapper.rs"]
-mod stub_shared_components_KiroOAuthWrapper;
-#[path = "shared/components/KiroSocialOAuthModal.rs"]
-mod stub_shared_components_KiroSocialOAuthModal;
-#[path = "shared/components/LanguageSwitcher.rs"]
-mod stub_shared_components_LanguageSwitcher;
-#[path = "shared/components/Loading.rs"]
-mod stub_shared_components_Loading;
-#[path = "shared/components/ManualConfigModal.rs"]
-mod stub_shared_components_ManualConfigModal;
-#[path = "shared/components/McpMarketplaceModal.rs"]
-mod stub_shared_components_McpMarketplaceModal;
-#[path = "shared/components/Modal.rs"]
-mod stub_shared_components_Modal;
-#[path = "shared/components/ModelSelectModal.rs"]
-mod stub_shared_components_ModelSelectModal;
-#[path = "shared/components/NineRemoteButton.rs"]
-mod stub_shared_components_NineRemoteButton;
-#[path = "shared/components/NineRemotePromoModal.rs"]
-mod stub_shared_components_NineRemotePromoModal;
-#[path = "shared/components/NoAuthProxyCard.rs"]
-mod stub_shared_components_NoAuthProxyCard;
-#[path = "shared/components/OAuthModal.rs"]
-mod stub_shared_components_OAuthModal;
-#[path = "shared/components/Pagination.rs"]
-mod stub_shared_components_Pagination;
-#[path = "shared/components/PricingModal.rs"]
-mod stub_shared_components_PricingModal;
-#[path = "shared/components/ProviderIcon.rs"]
-mod stub_shared_components_ProviderIcon;
-#[path = "shared/components/ProviderInfoCard.rs"]
-mod stub_shared_components_ProviderInfoCard;
-#[path = "shared/components/RequestLogger.rs"]
-mod stub_shared_components_RequestLogger;
-#[path = "shared/components/SegmentedControl.rs"]
-mod stub_shared_components_SegmentedControl;
-#[path = "shared/components/Select.rs"]
-mod stub_shared_components_Select;
-#[path = "shared/components/Sidebar.rs"]
-mod stub_shared_components_Sidebar;
-#[path = "shared/components/SmartPolicyModal.rs"]
-mod stub_shared_components_SmartPolicyModal;
-#[path = "shared/components/ThemeProvider.rs"]
-mod stub_shared_components_ThemeProvider;
-#[path = "shared/components/ThemeToggle.rs"]
-mod stub_shared_components_ThemeToggle;
-#[path = "shared/components/Toggle.rs"]
-mod stub_shared_components_Toggle;
-#[path = "shared/components/Tooltip.rs"]
-mod stub_shared_components_Tooltip;
-#[path = "shared/components/UsageStats.rs"]
-mod stub_shared_components_UsageStats;
-#[path = "shared/components/XiaomiMimoAuthModal.rs"]
-mod stub_shared_components_XiaomiMimoAuthModal;
-#[path = "shared/components/ZedAuthModal.rs"]
-mod stub_shared_components_ZedAuthModal;
-#[path = "shared/components/index.rs"]
-mod stub_shared_components_index;
-#[path = "shared/components/layouts/AuthLayout.rs"]
-mod stub_shared_components_layouts_AuthLayout;
-#[path = "shared/components/layouts/DashboardLayout.rs"]
-mod stub_shared_components_layouts_DashboardLayout;
-#[path = "shared/components/layouts/index.rs"]
-mod stub_shared_components_layouts_index;
 #[path = "shared/constants/apiKeys.rs"]
 mod stub_shared_constants_apiKeys;
-#[path = "shared/constants/cliTools.rs"]
-mod stub_shared_constants_cliTools;
-#[path = "shared/constants/colors.rs"]
-mod stub_shared_constants_colors;
 #[path = "shared/constants/config.rs"]
 mod stub_shared_constants_config;
 #[path = "shared/constants/coworkPlugins.rs"]
 mod stub_shared_constants_coworkPlugins;
-#[path = "shared/constants/index.rs"]
-mod stub_shared_constants_index;
 #[path = "shared/constants/keyAccess.rs"]
 mod stub_shared_constants_keyAccess;
-#[path = "shared/constants/locales.rs"]
-mod stub_shared_constants_locales;
-#[path = "shared/constants/mitmToolHosts.rs"]
-mod stub_shared_constants_mitmToolHosts;
-#[path = "shared/constants/models.rs"]
-mod stub_shared_constants_models;
-#[path = "shared/constants/monaco.rs"]
-mod stub_shared_constants_monaco;
-#[path = "shared/constants/providers.rs"]
-mod stub_shared_constants_providers;
-#[path = "shared/constants/providersDisplay.rs"]
-mod stub_shared_constants_providersDisplay;
-#[path = "shared/constants/skills.rs"]
-mod stub_shared_constants_skills;
-#[path = "shared/constants/ttsProviders.rs"]
-mod stub_shared_constants_ttsProviders;
 #[path = "shared/hooks/index.rs"]
 mod stub_shared_hooks_index;
 #[path = "shared/hooks/useCopyToClipboard.rs"]
@@ -782,42 +650,12 @@ mod stub_shared_services_initializeApp;
 mod stub_shared_services_quotaAutoPing;
 #[path = "shared/services/quotaPingSchedule.rs"]
 mod stub_shared_services_quotaPingSchedule;
-#[path = "shared/utils/api.rs"]
-mod stub_shared_utils_api;
-#[path = "shared/utils/apiKey.rs"]
-mod stub_shared_utils_apiKey;
-#[path = "shared/utils/bulkAdd.rs"]
-mod stub_shared_utils_bulkAdd;
-#[path = "shared/utils/clineAuth.rs"]
-mod stub_shared_utils_clineAuth;
-#[path = "shared/utils/cn.rs"]
-mod stub_shared_utils_cn;
-#[path = "shared/utils/connectionStatus.rs"]
-mod stub_shared_utils_connectionStatus;
-#[path = "shared/utils/index.rs"]
-mod stub_shared_utils_index;
 #[path = "shared/utils/keyAccess.rs"]
 mod stub_shared_utils_keyAccess;
 #[path = "shared/utils/keyLimits.rs"]
 mod stub_shared_utils_keyLimits;
-#[path = "shared/utils/machine.rs"]
-mod stub_shared_utils_machine;
 #[path = "shared/utils/machineId.rs"]
 mod stub_shared_utils_machineId;
-#[path = "shared/utils/modelSearchFilter.rs"]
-mod stub_shared_utils_modelSearchFilter;
-#[path = "shared/utils/piModels.rs"]
-mod stub_shared_utils_piModels;
-#[path = "shared/utils/providerCustomModels.rs"]
-mod stub_shared_utils_providerCustomModels;
-#[path = "shared/utils/providerIcon.rs"]
-mod stub_shared_utils_providerIcon;
-#[path = "shared/utils/providerModelsFetcher.rs"]
-mod stub_shared_utils_providerModelsFetcher;
-#[path = "shared/utils/proxyPoolSelection.rs"]
-mod stub_shared_utils_proxyPoolSelection;
-#[path = "shared/utils/selectableModels.rs"]
-mod stub_shared_utils_selectableModels;
 #[path = "shared/utils/ssrfGuard.rs"]
 mod stub_shared_utils_ssrfGuard;
 #[path = "sse/utils/logger.rs"]

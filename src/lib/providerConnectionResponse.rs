@@ -7,9 +7,8 @@
 //! crate-root (sumber yang sama, lihat providerNormalization.rs header).
 //! `credential_form_of` menerima fungsi lookup eksplisit agar perilaku bisa
 //! diuji; varian `to_provider_connection_response_from_registry` memakai
-//! registry crate-root. Wiring koordinator: ganti lookup ke modul
-//! `src/shared/constants/providers.rs` saat modul itu terdaftar (perilaku
-//! identik — providers.js membangun tabel dari registry yang sama).
+//! registry crate-root sebagai satu-satunya sumber lookup (providers.js
+//! upstream membangun tabelnya dari registry yang sama).
 
 use serde_json::{Map, Value};
 
