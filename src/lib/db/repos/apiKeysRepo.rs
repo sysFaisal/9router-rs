@@ -271,6 +271,17 @@ fn limit_period_start_iso(reset: &str) -> Option<String> {
 }
 
 /// `getApiKeyPeriodUsage(key, reset, now)` → { cost, tokens }.
+///
+/// `SUM(cost)` dan `SUM(promptTokens + completionTokens)` bisa kembali REAL
+/// atau INTEGER tergantung driver/afinitas kolom, dan `Row::get::<i64>` panic
+/// ("mismatched types") bila nilainya REAL. Decode toleran: REAL dulu, lalu
+/// INTEGER, terakhir 0.
+fn agg_f64(row: &sqlx::sqlite::SqliteRow, name: &str) -> f64 {
+    row.try_get::<f64, _>(name)
+        .or_else(|_| row.try_get::<i64, _>(name).map(|v| v as f64))
+        .unwrap_or(0.0)
+}
+
 pub async fn get_api_key_period_usage(db: &DbPool, key: &str, reset: &str) -> Result<Value> {
     let start = limit_period_start_iso(reset);
     let (cost, tokens): (f64, i64) = match &start {
@@ -281,7 +292,7 @@ pub async fn get_api_key_period_usage(db: &DbPool, key: &str, reset: &str) -> Re
                 .fetch_optional(db)
                 .await?;
             match row {
-                Some(r) => (r.get::<f64, _>("cost"), r.get::<i64, _>("tokens")),
+                Some(r) => (agg_f64(&r, "cost"), agg_f64(&r, "tokens").round() as i64),
                 None => (0.0, 0),
             }
         }
@@ -291,7 +302,7 @@ pub async fn get_api_key_period_usage(db: &DbPool, key: &str, reset: &str) -> Re
                 .fetch_optional(db)
                 .await?;
             match row {
-                Some(r) => (r.get::<f64, _>("cost"), r.get::<i64, _>("tokens")),
+                Some(r) => (agg_f64(&r, "cost"), agg_f64(&r, "tokens").round() as i64),
                 None => (0.0, 0),
             }
         }
