@@ -22,11 +22,18 @@
 //! ganti helper fetch di file ini dengan `proxy_aware_fetch` dari
 //! `open-sse/utils/proxyFetch.rs`.
 //!
-//! ponytail (abort signal): `AbortSignal` JS tidak dibawa (konvensi port lain:
-//! pemanggil membatalkan lewat futurenya sendiri); cek abort di poll diganti
-//! `deadline` saja. Tidak ada panic keluar; credential/token (`__client`,
-//! `__session` JWT) tidak pernah masuk log/tracing maupun error text selain
-//! detail upstream yang sudah di-slice 200 char oleh asal.
+//! ponytail (abort signal): `AbortSignal` JS kini dibawa sebagai
+//! `Option<CancellationToken>` masuk `generate_media` (dari pemanggil
+//! media) dan dipoll di kepala `mint_session`/`resolve_clerk_session_id`,
+//! di-race dengan sleep pada loop `poll_result_url`, dan dipoll di kepala
+//! `download_binary` + `generate_image`/`generate_video`; `None` =
+//! perilaku lama. Abort menghasilkan error konstan values-free
+//! `"Request aborted"`. Fetch signed-url/PUT di dalam `generate_video`
+//! dan isi `resolve_image_bytes` tidak di-race (token tidak dipoll di
+//! dalamnya) — abort terlihat pada cek sebelum/sesudahnya.
+//! Tidak ada panic keluar; credential/token (`__client`, `__session` JWT)
+//! tidak pernah masuk log/tracing maupun error text selain detail
+//! upstream yang sudah di-slice 200 char oleh asal.
 
 #![allow(dead_code)]
 
@@ -395,6 +402,12 @@ fn uc_err_status(message: impl Into<String>, status: u16) -> UcWebError {
     }
 }
 
+/// `true` bila token abort klien sudah ter-cancel; `None` = tidak pernah
+/// abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
+}
+
 /// `String(header || "")` asal: `None`/non-string -> `""`.
 fn cookie_header_of(credentials: &JsonValue) -> String {
     credentials
@@ -412,7 +425,11 @@ async fn resolve_clerk_session_id(
     client: &reqwest::Client,
     client_jwt: &str,
     clerk_headers: &Headers,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<ClerkSessionResolved, UcWebError> {
+    if is_aborted(abort) {
+        return Err(uc_err("Request aborted"));
+    }
     if let Some(sid) = decode_jwt(client_jwt)
         .and_then(|claims| claims.get("sid").and_then(JsonValue::as_str).map(str::to_string))
         .filter(|s| !s.is_empty())
@@ -471,7 +488,11 @@ async fn resolve_clerk_session_id(
 async fn mint_session(
     client: &reqwest::Client,
     cookie_header: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<MintedSession, UcWebError> {
+    if is_aborted(abort) {
+        return Err(uc_err("Request aborted"));
+    }
     let jar = parse_cookie_jar(cookie_header);
     let client_cookie = cookie_jar_get(&jar, "__client").unwrap_or("");
     if client_cookie.is_empty() {
@@ -487,7 +508,7 @@ async fn mint_session(
     clerk_headers.set("Referer", &format!("{UC_ORIGIN}/"));
     clerk_headers.set("Accept", "application/json");
 
-    let resolved = resolve_clerk_session_id(client, client_cookie, &clerk_headers).await?;
+    let resolved = resolve_clerk_session_id(client, client_cookie, &clerk_headers, abort).await?;
     if resolved.sid.is_empty() {
         return Err(uc_err_status(
             "UC Clerk session not found — the __client cookie has no active session. Log in again via Login via Browser",
@@ -663,10 +684,21 @@ async fn poll_result_url(
     url: &str,
     interval_ms: u64,
     timeout_ms: u64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<(), UcWebError> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     while Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(interval_ms)).await;
+        if is_aborted(abort) {
+            return Err(uc_err("Request aborted"));
+        }
+        match abort {
+            Some(token) => tokio::select! {
+                biased;
+                _ = token.cancelled() => return Err(uc_err("Request aborted")),
+                _ = tokio::time::sleep(Duration::from_millis(interval_ms)) => {}
+            },
+            None => tokio::time::sleep(Duration::from_millis(interval_ms)).await,
+        }
         let status: u16 = match client
             .head(url)
             .header(reqwest::header::REFERER, format!("{UC_ORIGIN}/"))
@@ -697,7 +729,11 @@ pub struct DownloadedMedia {
 async fn download_binary(
     client: &reqwest::Client,
     url: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<DownloadedMedia, UcWebError> {
+    if is_aborted(abort) {
+        return Err(uc_err("Request aborted"));
+    }
     let res = client
         .get(url)
         .header(reqwest::header::REFERER, format!("{UC_ORIGIN}/"))
@@ -1026,8 +1062,9 @@ impl UcWebExecutor {
 
     /// `generateMedia({...})` asal.
     ///
-    /// ponytail (signal/log): `AbortSignal` tidak dibawa (konvensi port);
-    /// `log` JS diganti `tracing` dengan target `"UC-WEB"` persis asal
+    /// ponytail (signal/log): `AbortSignal` dibawa sebagai `abort`
+    /// (cek awal + diteruskan ke mint/poll/download); `log` JS diganti
+    /// `tracing` dengan target `"UC-WEB"` persis asal
     /// (`log?.warn?.("UC-WEB", ...)` / `log?.error?.(...)`).
     pub async fn generate_media(
         &self,
@@ -1047,7 +1084,7 @@ impl UcWebExecutor {
 
         let client = reqwest::Client::new();
         let cookie_header = cookie_header_of(credentials);
-        let minted = mint_session(&client, &cookie_header).await?;
+        let minted = mint_session(&client, &cookie_header, &abort).await?;
         // Clerk rotates `__client` per call; hand the new value back so the
         // caller can persist it (JS: `credentials.apiKey = nextCookieHeader`).
         let next_cookie_header = with_rotated_client(&cookie_header, &minted.rotated_client);
@@ -1059,9 +1096,9 @@ impl UcWebExecutor {
         let headers = auth_headers(&minted.jwt);
 
         if args.kind == "image" {
-            return self.generate_image(&client, &headers, args).await;
+            return self.generate_image(&client, &headers, args, abort.clone()).await;
         }
-        self.generate_video(&client, &headers, &minted.uid, args)
+        self.generate_video(&client, &headers, &minted.uid, args, abort.clone())
             .await
     }
 
@@ -1070,7 +1107,11 @@ impl UcWebExecutor {
         client: &reqwest::Client,
         headers: &Headers,
         args: &GenerateMediaArgs,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<Vec<GeneratedMedia>, UcWebError> {
+        if is_aborted(&abort) {
+            return Err(uc_err("Request aborted"));
+        }
         let image_model = args
             .model
             .as_deref()
@@ -1115,8 +1156,8 @@ impl UcWebExecutor {
         if result_url.is_empty() {
             return Err(uc_err("UC image response carried no result url"));
         }
-        poll_result_url(client, &result_url, POLL_INTERVAL_MS, POLL_TIMEOUT_MS).await?;
-        let media = download_binary(client, &result_url).await?;
+        poll_result_url(client, &result_url, POLL_INTERVAL_MS, POLL_TIMEOUT_MS, &abort).await?;
+        let media = download_binary(client, &result_url, &abort).await?;
         Ok(vec![to_generated(media)])
     }
 
@@ -1126,7 +1167,11 @@ impl UcWebExecutor {
         headers: &Headers,
         uid: &str,
         args: &GenerateMediaArgs,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<Vec<GeneratedMedia>, UcWebError> {
+        if is_aborted(&abort) {
+            return Err(uc_err("Request aborted"));
+        }
         let video_model = args
             .model
             .as_deref()
@@ -1165,6 +1210,9 @@ impl UcWebExecutor {
                     "Could not derive the account uid — re-paste the full Cookie header",
                     401,
                 ));
+            }
+            if is_aborted(&abort) {
+                return Err(uc_err("Request aborted"));
             }
             let Some(bytes) = resolve_image_bytes(client, input_ref).await? else {
                 return Err(uc_err("UC image-to-video could not decode the input image"));
@@ -1264,8 +1312,8 @@ impl UcWebExecutor {
             .filter(|n| n.is_finite() && *n > 0.0)
             .map(|n| (n * 1000.0) as u64)
             .unwrap_or(POLL_TIMEOUT_MS);
-        poll_result_url(client, &result_url, POLL_INTERVAL_MS, timeout_ms).await?;
-        let media = download_binary(client, &result_url).await?;
+        poll_result_url(client, &result_url, POLL_INTERVAL_MS, timeout_ms, &abort).await?;
+        let media = download_binary(client, &result_url, &abort).await?;
         Ok(vec![to_generated(media)])
     }
 }

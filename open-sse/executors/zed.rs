@@ -32,6 +32,17 @@
 //! return response`). LLM token tidak pernah masuk log; header di log hanya
 //! status/provider.
 //!
+//! ponytail (abort): `signal` JS kini dibawa sebagai
+//! `Option<CancellationToken>` dari `req.abort` (clone di trait
+//! `execute_streaming`/`execute_json`) dan dipoll di kepala
+//! `execute_with_abort`/`resolve_model_with_abort` serta kepala loop
+//! unfold `wrap_zed_stream_internal`; `None` = perilaku lama (jalur
+//! publik `execute`/`resolve_model`/`wrap_zed_completion_stream`
+//! mempertahankan signature dan mendelegasikan dengan `None`). Fetch
+//! katalog `resolve_zed_models` dan `zed_llm_fetch` tidak di-race —
+//! abort terlihat pada cek sebelum/sesudahnya, error konstan
+//! values-free `"Request aborted"`.
+//!
 //! Nama fungsi mengikuti mapping JS: `normalizeZedProvider ->
 //! normalize_zed_provider`, `buildProviderRequest -> build_provider_request`,
 //! `initProviderState -> init_provider_state`, `convertProviderEvent ->
@@ -53,6 +64,12 @@ use crate::open_sse_shared_zed_auth as zed_auth;
 use crate::open_sse_translator::{
     formats::FORMATS, init_state, TranslatorState,
 };
+
+/// `true` bila token abort klien sudah ter-cancel; `None` = tidak pernah
+/// abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
+}
 
 /// `ZED_PROVIDER` (zed.js): nilai wire field `provider` POST /completions.
 /// Bukan display name — `cloud.zed.dev` mencocokkan persis; nilai tak dikenal
@@ -275,7 +292,7 @@ pub fn wrap_zed_completion_stream(
     if !response.status().is_success() {
         return response;
     }
-    wrap_zed_stream_internal(response, provider, model)
+    wrap_zed_stream_internal(response, provider, model, None)
 }
 
 /// `ZedExecutor` (zed.js) — `BaseExecutor("zed")` dengan `execute` penuh.
@@ -304,6 +321,18 @@ impl ZedExecutor {
         model: &str,
         credentials: &JsonValue,
     ) -> (&'static str, Option<JsonValue>) {
+        self.resolve_model_with_abort(model, credentials, &None).await
+    }
+
+    async fn resolve_model_with_abort(
+        &self,
+        model: &str,
+        credentials: &JsonValue,
+        abort: &Option<tokio_util::sync::CancellationToken>,
+    ) -> (&'static str, Option<JsonValue>) {
+        if is_aborted(abort) {
+            return (normalize_zed_provider(None, model), None);
+        }
         let options = zed_auth::ZedFetchOptions {
             config: self.base.config.clone(),
             ..Default::default()
@@ -314,6 +343,9 @@ impl ZedExecutor {
                     .as_ref()
                     .and_then(|c| c.raw_by_id.get(model).cloned());
                 if raw.is_none() {
+                    if is_aborted(abort) {
+                        return (normalize_zed_provider(None, model), None);
+                    }
                     let mut refresh = options.clone();
                     refresh.force_refresh = true;
                     if let Ok(refreshed) = zed_auth::resolve_zed_models(credentials, &refresh).await {
@@ -351,7 +383,24 @@ impl ZedExecutor {
         stream: bool,
         credentials: &JsonValue,
     ) -> Result<(reqwest::Response, JsonValue), String> {
-        let (provider, _raw) = self.resolve_model(model, credentials).await;
+        self.execute_with_abort(model, body, stream, credentials, None).await
+    }
+
+    async fn execute_with_abort(
+        &self,
+        model: &str,
+        body: &JsonValue,
+        stream: bool,
+        credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
+    ) -> Result<(reqwest::Response, JsonValue), String> {
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
+        let (provider, _raw) = self.resolve_model_with_abort(model, credentials, &abort).await;
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let provider_request = build_provider_request(provider, model, body, stream, credentials);
         let thread_id = body
             .get("thread_id")
@@ -412,8 +461,11 @@ impl ZedExecutor {
         let response = zed_auth::zed_llm_fetch(credentials, "/completions", &options, &fetch_options)
             .await
             .map_err(|e| e.message)?;
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let wrapped = if response.status().is_success() {
-            wrap_zed_stream_internal(response, provider, model)
+            wrap_zed_stream_internal(response, provider, model, abort.clone())
         } else {
             response
         };
@@ -443,8 +495,12 @@ impl ZedExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
-        let (response, _payload) = self.execute(model, body, stream, credentials).await?;
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
+        let (response, _payload) = self.execute_with_abort(model, body, stream, credentials, abort).await?;
         Ok(response)
     }
 }
@@ -492,6 +548,7 @@ fn wrap_zed_stream_internal(
     response: reqwest::Response,
     provider: &str,
     model: &str,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> reqwest::Response {
     let status = response.status();
     let provider_owned = provider.to_string();
@@ -506,6 +563,7 @@ fn wrap_zed_stream_internal(
         String,
         bool,
         bool,
+        Option<tokio_util::sync::CancellationToken>,
     );
     let initial: State<_> = (
         Box::pin(response.bytes_stream()),
@@ -515,6 +573,7 @@ fn wrap_zed_stream_internal(
         model_owned,
         false,
         false,
+        abort,
     );
 
     fn process_line(
@@ -583,13 +642,21 @@ fn wrap_zed_stream_internal(
     }
 
     let stream = futures_util::stream::unfold(initial, move |state| async move {
-        let (mut upstream, mut buffer, mut translator_state, provider, model, mut done, finished) = state;
+        let (mut upstream, mut buffer, mut translator_state, provider, model, mut done, finished, abort) = state;
         if done {
             return None;
         }
         let mut out = String::new();
         let mut finished_now = finished;
         loop {
+            if is_aborted(&abort) {
+                done = true;
+                let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now, abort);
+                if out.is_empty() {
+                    return None;
+                }
+                return Some((Ok(axum::body::Bytes::from(out)), next));
+            }
             // Proses semua baris lengkap yang sudah terbuffer sebelum poll
             // upstream berikutnya (persis loop `while indexOf("\n")` asal).
             let mut progressed = false;
@@ -604,14 +671,14 @@ fn wrap_zed_stream_internal(
             }
             if finished_now {
                 done = true;
-                let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now);
+                let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now, abort);
                 if out.is_empty() {
                     return None;
                 }
                 return Some((Ok(axum::body::Bytes::from(out)), next));
             }
             if !out.is_empty() {
-                let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now);
+                let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now, abort);
                 return Some((Ok(axum::body::Bytes::from(out)), next));
             }
             let _ = progressed;
@@ -620,7 +687,7 @@ fn wrap_zed_stream_internal(
                     buffer.push_str(&String::from_utf8_lossy(&bytes));
                 }
                 Some(Err(e)) => {
-                    let next: State<_> = (upstream, buffer, translator_state, provider, model, true, finished_now);
+                    let next: State<_> = (upstream, buffer, translator_state, provider, model, true, finished_now, abort);
                     return Some((Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string())), next));
                 }
                 None => {
@@ -636,7 +703,7 @@ fn wrap_zed_stream_internal(
                         finished_now = true;
                     }
                     done = true;
-                    let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now);
+                    let next: State<_> = (upstream, buffer, translator_state, provider, model, done, finished_now, abort);
                     if out.is_empty() {
                         return None;
                     }
@@ -673,14 +740,14 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for ZedExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials).await
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone())).await
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials).await
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone())).await
     }
 }
 

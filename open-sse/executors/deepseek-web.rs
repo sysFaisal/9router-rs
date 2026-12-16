@@ -18,8 +18,17 @@
 //! Di port ini solver sinkron dipakai langsung (lihat
 //! `deepseek-web/pow-solver.rs`); batas difficulty membatasi persis asal.
 //!
-//! ponytail (stream/signal/log): `AbortSignal` tidak dibawa (konvensi
-//! port); `log` JS diganti `tracing` target `"DEEPSEEK-WEB"` persis asal.
+//! ponytail (stream/signal/log): `AbortSignal` JS kini dibawa sebagai
+//! `Option<CancellationToken>` dari `req.abort` (clone di trait
+//! `execute_streaming`/`execute_json`) dan dipoll di kepala loop
+//! stream/collect + titik masuk helper sesi/token (`None` = perilaku
+//! lama, mis. `test_connection`); abort klien menghasilkan error
+//! konstan `"Request aborted"` values-free. Deteksi substring
+//! `AbortError`/`aborted` di catch `execute` dipertahankan sebagai
+//! klasifikasi error upstream/network. Fetch challenge PoW di
+//! subfile `pow.rs` tidak di-race (read-only di wave ini) — abort
+//! terlihat pada cek sebelum/sesudahnya. `log` JS diganti `tracing`
+//! target `"DEEPSEEK-WEB"` persis asal.
 //! Streaming asal memakai `transformSSE` per-delta over `ReadableStream`;
 //! di port ini pola `perplexity-web.rs`/`muse-web.rs`: seluruh stream
 //! upstream dibaca, ditransformasikan, dan body SSE dibangun sebagai
@@ -128,6 +137,12 @@ fn now_ms() -> u128 {
 
 fn now_sec() -> i64 {
     (now_ms() / 1000) as i64
+}
+
+/// `true` bila token abort klien sudah ter-cancel; `None` = tidak pernah
+/// abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
 }
 
 fn cache_with<R>(
@@ -320,8 +335,15 @@ pub fn generate_fake_cookie() -> String {
     )
 }
 
-/// `solvePow(challenge, signal)` asal — `signal` dibuang (konvensi port).
-async fn solve_pow(challenge: &JsonValue) -> Result<String, String> {
+/// `solvePow(challenge, signal)` asal — `signal` kini dipoll di kepala
+/// (token dari `req.abort` jalur trait; `None` = perilaku lama).
+async fn solve_pow(
+    challenge: &JsonValue,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<String, String> {
+    if is_aborted(abort) {
+        return Err("Request aborted".to_string());
+    }
     let difficulty = challenge.get("difficulty").cloned().unwrap_or(JsonValue::Null);
     let expire_at = challenge.get("expire_at").cloned().unwrap_or(JsonValue::Null);
     let answer = powSolver::solve_deepseek_pow_async(
@@ -569,7 +591,11 @@ fn split_lines(buffer: &mut String) -> Vec<String> {
 /// sisa payload (termasuk search_results) tetap diolah sebelum finish
 /// di-emit; di build buffered ini drain berarti scheduler dijadwalkan
 /// dan finish hanya dieksekusi sekali lewat guard yang sama.
-pub async fn transform_sse(stream: reqwest::Response, model: &str) -> String {
+pub async fn transform_sse(
+    stream: reqwest::Response,
+    model: &str,
+    abort: Option<tokio_util::sync::CancellationToken>,
+) -> String {
     let stream_model = if model.is_empty() { "deepseek-web" } else { model };
     let id = format!("chatcmpl-{}-{}", now_ms(), short_random());
     let created = now_sec();
@@ -603,7 +629,11 @@ pub async fn transform_sse(stream: reqwest::Response, model: &str) -> String {
     let mut upstream = stream.bytes_stream();
     let mut buffer = String::new();
     let mut done_now = false;
-    while let Some(chunk) = upstream.next().await {
+    loop {
+        if is_aborted(&abort) {
+            break;
+        }
+        let Some(chunk) = upstream.next().await else { break };
         let chunk = match chunk {
             Ok(c) => c,
             Err(_) => break,
@@ -858,6 +888,7 @@ fn process_line_stream(proc: &mut Processor, line: &str) -> LineOutcome {
 pub async fn collect_sse_content(
     stream: reqwest::Response,
     model: &str,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<(String, String), String> {
     let stream_model = if model.is_empty() { "deepseek-web" } else { model };
     let thinking_model = is_thinking_model(stream_model);
@@ -869,7 +900,11 @@ pub async fn collect_sse_content(
     };
     let mut upstream = stream.bytes_stream();
     let mut buffer = String::new();
-    while let Some(chunk) = upstream.next().await {
+    loop {
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
+        let Some(chunk) = upstream.next().await else { break };
         let chunk = match chunk {
             Ok(c) => c,
             Err(_) => break,
@@ -1016,8 +1051,15 @@ fn strip_markdown_images(text: &str) -> String {
 
 // --- DeepSeek API calls ------------------------------------------------------
 
-/// `acquireAccessToken(userToken, signal, log)` asal — `signal` dibuang.
-pub async fn acquire_access_token(user_token: &str) -> Result<String, String> {
+/// `acquireAccessToken(userToken, signal, log)` asal — `signal` kini
+/// dipoll di kepala (token dari `req.abort`; `None` = perilaku lama).
+pub async fn acquire_access_token(
+    user_token: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<String, String> {
+    if is_aborted(abort) {
+        return Err("Request aborted".to_string());
+    }
     if let Some(cached) = cached_token(user_token) {
         return Ok(cached);
     }
@@ -1104,8 +1146,14 @@ fn parse_deepseek_error_payload(payload: &JsonValue) -> Option<(i64, String)> {
     }
 }
 
-/// `createSession(accessToken, signal)` asal.
-async fn create_session(access_token: &str) -> Result<String, String> {
+/// `createSession(accessToken, signal)` asal — `signal` dipoll di kepala.
+async fn create_session(
+    access_token: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<String, String> {
+    if is_aborted(abort) {
+        return Err("Request aborted".to_string());
+    }
     let client = reqwest::Client::new();
     let mut request = client.post(format!("{DEEPSEEK_API_BASE}/v0/chat_session/create"));
     for (k, v) in fake_headers() {
@@ -1153,8 +1201,16 @@ async fn delete_session_on_deepseek(access_token: &str, session_id: &str) {
         .await;
 }
 
-/// `getPowChallenge(accessToken, signal, targetPath)` asal.
-async fn get_pow_challenge(access_token: &str) -> Result<JsonValue, String> {
+/// `getPowChallenge(accessToken, signal, targetPath)` asal — `signal`
+/// dipoll di kepala; fetch internal `pow.rs` tidak di-race (titik putus
+/// wave ini, lihat catatan modul).
+async fn get_pow_challenge(
+    access_token: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<JsonValue, String> {
+    if is_aborted(abort) {
+        return Err("Request aborted".to_string());
+    }
     pow::request_deepseek_pow_challenge(&PowChallengeOptions {
         headers: fake_headers(),
         access_token: access_token.to_string(),
@@ -1309,16 +1365,30 @@ impl DeepSeekWebExecutor {
         let Some(user_token) = extract_user_token(credentials) else {
             return false;
         };
-        acquire_access_token(&user_token).await.map(|t| !t.is_empty()).unwrap_or(false)
+        acquire_access_token(&user_token, &None).await.map(|t| !t.is_empty()).unwrap_or(false)
     }
 
     /// `execute({ model, body, stream, credentials, signal, log })` asal.
+    /// Signature publik dipertahankan (delegasi tanpa token = perilaku
+    /// lama); jalur trait memakai `execute_with_abort` dengan
+    /// `Some(req.abort.clone())`.
     pub async fn execute(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+    ) -> ExecuteResultOut {
+        self.execute_with_abort(model, body, stream, credentials, None).await
+    }
+
+    async fn execute_with_abort(
+        &self,
+        model: &str,
+        body: &JsonValue,
+        stream: bool,
+        credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> ExecuteResultOut {
         let body_obj = body.clone();
         let requested_tools: Vec<JsonValue> = body_obj
@@ -1382,14 +1452,16 @@ impl DeepSeekWebExecutor {
                 stream,
                 has_tools.then_some(&requested_tools_for_inner),
                 &tool_system_prompt,
+                abort,
             )
             .await
         {
             Ok(out) => out,
             Err(e) => {
                 // mapping catch asal: AbortError -> 499, lain -> 502.
-                // signal tidak dibawa (konvensi port): abort hanya terlihat
-                // sebagai error network reqwest; pola nama dipertahankan.
+                // Abort klien kini datang dari token sebagai error konstan
+                // "Request aborted" (juga cocok substring `aborted`);
+                // deteksi substring upstream/network dipertahankan.
                 if e.contains("AbortError") || e.contains("aborted") {
                     result_out(
                         error_response(499, "Request cancelled", None),
@@ -1421,9 +1493,13 @@ impl DeepSeekWebExecutor {
         stream: bool,
         requested_tools: Option<&[JsonValue]>,
         tool_system_prompt: &str,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<ExecuteResultOut, String> {
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let t0 = now_ms();
-        let access_token = acquire_access_token(user_token).await?;
+        let access_token = acquire_access_token(user_token, &abort).await?;
         tracing::info!(target: "DEEPSEEK-WEB", "Token acquired in {}ms", now_ms() - t0);
 
         // Tool (agentic): replay seluruh trajectory incl. tool results;
@@ -1449,11 +1525,12 @@ impl DeepSeekWebExecutor {
                        prompt: String,
                        opts: ModelOptions,
                        ref_file_ids: JsonValue,
-                       tz_offset: i64|
+                       tz_offset: i64,
+                       abort: Option<tokio_util::sync::CancellationToken>|
          -> futures_util::future::BoxFuture<'static, Result<(reqwest::Response, Headers, JsonValue), String>> {
             Box::pin(async move {
-                let challenge = get_pow_challenge(&access_token).await?;
-                let pow_answer = solve_pow(&challenge).await?;
+                let challenge = get_pow_challenge(&access_token, &abort).await?;
+                let pow_answer = solve_pow(&challenge, &abort).await?;
                 let mut req_headers = Headers::new();
                 for (k, v) in fake_headers() {
                     req_headers.0.push((k, v));
@@ -1495,13 +1572,13 @@ impl DeepSeekWebExecutor {
             match cached_session(user_token) {
                 Some(id) => (id, true),
                 None => {
-                    let created = create_session(&access_token).await?;
+                    let created = create_session(&access_token, &abort).await?;
                     store_session(user_token, created.clone());
                     (created, false)
                 }
             }
         } else {
-            (create_session(&access_token).await?, false)
+            (create_session(&access_token, &abort).await?, false)
         };
         tracing::info!(
             target: "DEEPSEEK-WEB",
@@ -1519,6 +1596,7 @@ impl DeepSeekWebExecutor {
             opts.clone(),
             ref_file_ids.clone(),
             tz_offset,
+            abort.clone(),
         )
         .await?;
         tracing::info!(
@@ -1532,7 +1610,7 @@ impl DeepSeekWebExecutor {
         if !resp.status().is_success() && persist_session && reused_session {
             tracing::warn!(target: "DEEPSEEK-WEB", "Reused session failed — retrying with a fresh session");
             delete_session(user_token);
-            session_id = create_session(&access_token).await?;
+            session_id = create_session(&access_token, &abort).await?;
             store_session(user_token, session_id.clone());
             reused_session = false;
             let r = perform(
@@ -1542,6 +1620,7 @@ impl DeepSeekWebExecutor {
                 opts.clone(),
                 ref_file_ids.clone(),
                 tz_offset,
+                abort.clone(),
             )
             .await?;
             resp = r.0;
@@ -1657,7 +1736,7 @@ impl DeepSeekWebExecutor {
                 crate::open_sse_translator::deepseek_web_tool_binding::module_name();
             let _ = binding;
             let (mut content, reasoning_content) =
-                collect_sse_content(resp, client_model).await?;
+                collect_sse_content(resp, client_model, abort.clone()).await?;
             let id_seed = format!("call-{}", now_ms());
             let mut parsed =
                 crate::open_sse_translator::deepseek_web_tools::parse_deepseek_tool_calls(
@@ -1672,7 +1751,7 @@ impl DeepSeekWebExecutor {
                 tracing::warn!(target: "DEEPSEEK-WEB", "Malformed tool envelope — retrying once with nonce binding");
                 delete_session(user_token);
                 delete_session_on_deepseek(&access_token, &session_id).await;
-                session_id = create_session(&access_token).await?;
+                session_id = create_session(&access_token, &abort).await?;
                 if persist_session {
                     store_session(user_token, session_id.clone());
                 }
@@ -1686,6 +1765,7 @@ impl DeepSeekWebExecutor {
                     opts.clone(),
                     ref_file_ids.clone(),
                     tz_offset,
+                    abort.clone(),
                 )
                 .await?;
                 resp = r.0;
@@ -1700,7 +1780,7 @@ impl DeepSeekWebExecutor {
                         &request_payload,
                     ));
                 }
-                (content, _) = collect_sse_content(resp, client_model).await?;
+                (content, _) = collect_sse_content(resp, client_model, abort.clone()).await?;
                 let id_seed2 = format!("call-{}", now_ms());
                 parsed =
                     crate::open_sse_translator::deepseek_web_tools::parse_deepseek_tool_calls(
@@ -1734,7 +1814,11 @@ impl DeepSeekWebExecutor {
         }
 
         if stream {
-            let body_sse = transform_sse(resp, client_model).await;
+            let body_sse = transform_sse(resp, client_model, abort.clone()).await;
+            if is_aborted(&abort) {
+                cleanup(access_token.clone(), session_id.clone(), persist_session).await;
+                return Err("Request aborted".to_string());
+            }
             cleanup(access_token.clone(), session_id.clone(), persist_session).await;
             let mut builder = axum::http::Response::builder().status(200);
             for (k, v) in SSE_HEADERS_NO_BUFFER {
@@ -1749,7 +1833,7 @@ impl DeepSeekWebExecutor {
             ));
         }
 
-        let (content, reasoning_content) = collect_sse_content(resp, client_model).await?;
+        let (content, reasoning_content) = collect_sse_content(resp, client_model, abort).await?;
         cleanup(access_token.clone(), session_id.clone(), persist_session).await;
         let _ = reused_session;
         Ok(build_tool_aware_open_ai_result(
@@ -1776,7 +1860,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for DeepSeekWebExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         Ok(self
-            .execute(&req.model, &req.body, true, &req.credentials)
+            .execute_with_abort(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
             .response)
     }
@@ -1786,7 +1870,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for DeepSeekWebExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         Ok(self
-            .execute(&req.model, &req.body, false, &req.credentials)
+            .execute_with_abort(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
             .response)
     }

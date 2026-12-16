@@ -28,8 +28,14 @@
 //! persis (flag tetap false) agar tidak mengarang perilaku thinking yang
 //! tidak pernah aktif di JS.
 //!
-//! ponytail (`signal`/`log`): AbortSignal tidak dibawa (konvensi port);
-//! `log` JS diganti `tracing` target `"GROK-WEB"` persis asal. Regex asal
+//! ponytail (`signal`/`log`): AbortSignal JS kini dibawa sebagai
+//! `Option<CancellationToken>` dari `req.abort` (clone di trait) dan
+//! dipoll di kepala loop streaming/non-streaming jalur chat
+//! `execute_common` + kepala loop iterasi `generate_media`;
+//! `None` = perilaku lama. Loop framing sinkron
+//! (`GrokNdjsonReader::feed`, `strip_tool_call_markup`) tidak dipoll —
+//! abort terlihat pada cek loop pemanggilnya. `log` JS diganti
+//! `tracing` target `"GROK-WEB"` persis asal. Regex asal
 //! direplikasi manual (tanpa crate regex): `/^\d{1,2}:\d{1,2}$/` di
 //! `build_grok_video_payload`, `/\.mp4(\?|#|$)/i` dan pemangkasan
 //! `<tool_call>...</tool_call>` di non-streaming.
@@ -107,6 +113,12 @@ pub const MODEL_MAP: &[(&str, ModelInfo)] = &[
     ("grok-4.20", ModelInfo { grok_model: "grok-4-1-thinking-1129", model_mode: "MODEL_MODE_GROK_420", is_thinking: false }),
     ("grok-4.20-beta", ModelInfo { grok_model: "grok-4-1-thinking-1129", model_mode: "MODEL_MODE_GROK_420", is_thinking: false }),
 ];
+
+/// `true` bila token abort klien sudah ter-cancel; `None` = tidak pernah
+/// abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
+}
 
 fn model_map_get(model: &str) -> Option<ModelInfo> {
     MODEL_MAP.iter().find(|(k, _)| *k == model).map(|(_, v)| *v)
@@ -997,6 +1009,7 @@ type StreamingTuple = (
     String,
     u64,
     Option<ToolRegistry>,
+    Option<tokio_util::sync::CancellationToken>,
 );
 
 /// `buildStreamingResponse(eventStream, ...)` asal sebagai stream.
@@ -1012,6 +1025,7 @@ pub fn build_streaming_body(
     created: u64,
     is_thinking_model: bool,
     tool_registry: ToolRegistry,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> reqwest::Body {
     let upstream_stream: futures_util::stream::BoxStream<
         'static,
@@ -1028,6 +1042,7 @@ pub fn build_streaming_body(
         cid,
         created,
         Some(tool_registry),
+        abort,
     );
     let stream = futures_util::stream::unfold(init, |state| async move {
         let (
@@ -1041,6 +1056,7 @@ pub fn build_streaming_body(
             cid,
             created,
             tool_registry,
+            abort,
         ) = state;
         if finished {
             return None;
@@ -1058,11 +1074,21 @@ pub fn build_streaming_body(
             ));
         }
         loop {
+            if is_aborted(&abort) {
+                finished = true;
+                let next: StreamingTuple = (
+                    upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
+                );
+                if out.is_empty() {
+                    return None;
+                }
+                return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
+            }
             if extract.is_stopped() {
                 close_stream_frames(&mut out, &streaming, &cid, created, &model, tool_registry.as_ref());
                 finished = true;
                 let next: StreamingTuple = (
-                    upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry,
+                    upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
                 );
                 if out.is_empty() {
                     return None;
@@ -1088,7 +1114,7 @@ pub fn build_streaming_body(
                         close_stream_frames(&mut out, &streaming, &cid, created, &model, tool_registry.as_ref());
                         finished = true;
                         let next: StreamingTuple = (
-                            upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry,
+                            upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
                         );
                         return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
                     }
@@ -1106,7 +1132,7 @@ pub fn build_streaming_body(
                     out.push_str(SSE_DONE);
                     finished = true;
                     let next: StreamingTuple = (
-                        upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry,
+                        upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
                     );
                     return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
                 }
@@ -1131,7 +1157,7 @@ pub fn build_streaming_body(
                     close_stream_frames(&mut out, &streaming, &cid, created, &model, tool_registry.as_ref());
                     finished = true;
                     let next: StreamingTuple = (
-                        upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry,
+                        upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
                     );
                     if out.is_empty() {
                         return None;
@@ -1141,7 +1167,7 @@ pub fn build_streaming_body(
             }
             if !out.is_empty() {
                 let next: StreamingTuple = (
-                    upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry,
+                    upstream, reader, extract, streaming, started, finished, model, cid, created, tool_registry, abort,
                 );
                 return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
             }
@@ -1162,7 +1188,16 @@ pub async fn build_non_streaming_response(
     created: u64,
     is_thinking_model: bool,
     tool_registry: &ToolRegistry,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> reqwest::Response {
+    if is_aborted(abort) {
+        return json_response(
+            499,
+            &json!({
+                "error": { "message": "Request aborted", "type": "upstream_error", "code": "GROK_ERROR" }
+            }),
+        );
+    }
     let text = upstream
         .text()
         .await
@@ -1177,6 +1212,14 @@ pub async fn build_non_streaming_response(
     events.extend(reader.finish());
 
     for event in &events {
+        if is_aborted(abort) {
+            return json_response(
+                499,
+                &json!({
+                    "error": { "message": "Request aborted", "type": "upstream_error", "code": "GROK_ERROR" }
+                }),
+            );
+        }
         let chunks = extract.push_event(event);
         let mut stop = false;
         for chunk in &chunks {
@@ -1505,15 +1548,20 @@ impl GrokWebExecutor {
 
     /// `execute({ model, body, stream, credentials, signal, log })` asal —
     /// port 1:1, mengembalikan `reqwest::Response` (kontrak ChatExecutor).
-    /// `signal` tidak dibawa; `log` diganti tracing target `"GROK-WEB"`.
-    /// Cookie grok hanya masuk header Cookie, tidak pernah di-log.
+    /// `signal` kini dibawa sebagai `abort` dari `req.abort` (clone di
+    /// trait; `None` = perilaku lama); `log` diganti tracing target
+    /// `"GROK-WEB"`. Cookie grok hanya masuk header Cookie, tidak pernah di-log.
     pub async fn execute_common(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let chat_api = grok_chat_api();
         let messages = body.get("messages").and_then(JsonValue::as_array);
         let Some(messages) = messages.filter(|m| !m.is_empty()) else {
@@ -1641,6 +1689,7 @@ impl GrokWebExecutor {
                 created,
                 is_thinking,
                 tool_registry.clone(),
+                abort.clone(),
             );
             let mut builder = axum::http::Response::builder().status(200);
             for (k, v) in SSE_HEADERS_NO_BUFFER {
@@ -1658,6 +1707,7 @@ impl GrokWebExecutor {
                 created,
                 is_thinking,
                 &tool_registry,
+                &abort,
             )
             .await)
         }
@@ -1665,7 +1715,8 @@ impl GrokWebExecutor {
 
     /// `generateMedia({ prompt, kind, size, duration, n, credentials,
     /// signal, log })` asal — port 1:1. Semua kegagalan asal `throw Error`
-    /// menjadi `Err(String)` pesan verbatim. `signal` tidak dibawa.
+    /// menjadi `Err(String)` pesan verbatim. `signal` dibawa sebagai
+    /// `abort` (cek awal + kepala loop iterasi).
     ///
     /// ponytail (fail-closed): setiap fetch media lewat `grok_tls_fetch`
     /// yang selalu menolak dengan `GrokTlsUnavailableError`; asal
@@ -1709,6 +1760,9 @@ impl GrokWebExecutor {
         let chat_api = grok_chat_api();
         let mut results: Vec<GeneratedMedia> = Vec::new();
         for _i in 0..iterations {
+            if is_aborted(&abort) {
+                return Err("Request aborted".to_string());
+            }
             let request_id = uuid::Uuid::new_v4().to_string();
             let headers = build_media_headers(&request_id, &cookie_header);
             let payload = if args.kind == "video" {
@@ -1843,7 +1897,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GrokWebExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -1851,7 +1905,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GrokWebExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }
