@@ -21,7 +21,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
@@ -53,7 +53,7 @@ pub struct Catalog {
 }
 
 struct CatalogCache {
-    catalog: Catalog,
+    catalog: Arc<Catalog>,
     cached_mtime: Option<SystemTime>,
 }
 
@@ -61,7 +61,7 @@ fn cache() -> &'static Mutex<CatalogCache> {
     static CACHE: OnceLock<Mutex<CatalogCache>> = OnceLock::new();
     CACHE.get_or_init(|| {
         Mutex::new(CatalogCache {
-            catalog: Catalog::default(),
+            catalog: Arc::new(Catalog::default()),
             cached_mtime: None,
         })
     })
@@ -84,21 +84,24 @@ fn base_id(model: &str) -> String {
         .to_string()
 }
 
-fn load() -> Catalog {
+/// `load()` — parsed copy di-cache per mtime. Dikembalikan sebagai `Arc`
+/// supaya pemanggil hot path (`refine()` per model di `/api/models`,
+/// ribuan kali) tidak meng-clone seluruh map katalog setiap lookup.
+fn load() -> Arc<Catalog> {
     let mut guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     let mtime = match std::fs::metadata(catalog_file()).and_then(|m| m.modified()) {
         Ok(m) => m,
         Err(_) => {
-            guard.catalog = Catalog::default();
+            guard.catalog = Arc::new(Catalog::default());
             guard.cached_mtime = None;
-            return guard.catalog.clone();
+            return Arc::clone(&guard.catalog);
         }
     };
     if guard.cached_mtime == Some(mtime) {
-        return guard.catalog.clone();
+        return Arc::clone(&guard.catalog);
     }
     guard.cached_mtime = Some(mtime);
-    guard.catalog = match std::fs::read_to_string(catalog_file())
+    guard.catalog = Arc::new(match std::fs::read_to_string(catalog_file())
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
     {
@@ -120,19 +123,19 @@ fn load() -> Catalog {
                 .unwrap_or_default(),
         },
         None => Catalog::default(),
-    };
-    guard.catalog.clone()
+    });
+    Arc::clone(&guard.catalog)
 }
 
 /// Buckets katalog untuk test/pemakai langsung (parsed copy saat ini).
 pub fn loaded_catalog() -> (Map<String, Value>, Map<String, Value>, Map<String, Value>) {
     let c = load();
-    (c.models, c.providers, c.prices)
+    (c.models.clone(), c.providers.clone(), c.prices.clone())
 }
 
 /// `loaded_catalog_fn` — akses bucket katalog untuk `refine()` capabilities
 /// (models + providers; prices dibaca pemakai pricing).
-pub fn loaded_catalog_fn() -> Catalog {
+pub fn loaded_catalog_fn() -> Arc<Catalog> {
     load()
 }
 
