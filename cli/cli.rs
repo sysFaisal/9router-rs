@@ -73,7 +73,7 @@ pub mod build_mitm;
 pub mod build_tray_arm64;
 
 pub const APP_NAME: &str = "9road";
-pub const VERSION: &str = "0.1.0";
+pub const VERSION: &str = "0.5.123";
 pub const DEFAULT_PORT: u16 = 20228;
 pub const DEFAULT_HOST: &str = "0.0.0.0";
 

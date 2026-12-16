@@ -259,7 +259,7 @@ pub fn apply_kiro_thinking_override(body: &Value, override_: Option<&ThinkingOve
                 ThinkingOverride::Level(level) => level.clone(),
                 ThinkingOverride::Auto => "auto".to_string(),
                 ThinkingOverride::None => "none".to_string(),
-                ThinkingOverride::Budget(_) => unreachable!("budget handled above"),
+                ThinkingOverride::Budget(_) => "auto".to_string(),
             };
             let mut next = base;
             let existing = next

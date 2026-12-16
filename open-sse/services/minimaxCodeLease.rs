@@ -8,10 +8,12 @@
 //!
 //! ponytail: socket IPC sungguhan (`net.connect`/named pipe) diport sebagai
 //! seam [`LeaseTransport`] async; implementor default menjalankan koneksi
-//! unix socket sungguhan di Unix (`std::os::unix::net::UnixStream` lewat
-//! `tokio::net::UnixStream`) dan gagal fail-closed di platform lain. Codec
-//! frame, validasi capability (43 char, tanpa regex crate), resolusi
-//! endpoint/data-dir, dan lease cache single-flight persis asal.
+//! unix socket sungguhan di Unix (`tokio::net::UnixStream`) dan named pipe
+//! sungguhan di Windows (interprocess; path penuh `\\.\pipe\...` diteruskan
+//! ke `to_fs_name::<NamedPipe>()` tanpa strip prefix), gagal fail-closed
+//! hanya di platform lain. Codec frame, validasi capability (43 char,
+//! tanpa regex crate), resolusi endpoint/data-dir, dan lease cache
+//! single-flight persis asal.
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -335,8 +337,8 @@ pub trait LeaseTransport: Send + Sync {
     fn send_request(&self, endpoint: &LeaseEndpoint, request: &Value, timeout_ms: u64) -> SendFuture;
 }
 
-/// Transport default: Unix socket sungguhan di Unix; Windows named pipe
-/// tidak tersedia di binary ini (fail-closed BROKER_UNAVAILABLE).
+/// Transport default: Unix socket sungguhan di Unix, named pipe sungguhan
+/// di Windows (interprocess); platform lain fail-closed BROKER_UNAVAILABLE.
 #[derive(Debug, Default)]
 pub struct DefaultLeaseTransport;
 
@@ -348,6 +350,55 @@ impl LeaseTransport for DefaultLeaseTransport {
     }
 }
 
+/// Kirim frame lalu baca satu frame balasan; dipakai cabang unix dan
+/// windows. Write tidak diberi timeout dan loop read diberi timeout
+/// terpisah, persis cabang unix asal. Pesan error hanya memuat endpoint
+/// dan error koneksi — capability/payload frame tidak pernah masuk log.
+#[cfg(any(unix, windows))]
+async fn exchange<S>(
+    mut stream: S,
+    endpoint: &str,
+    frame: &[u8],
+    timeout_ms: u64,
+) -> Result<Value, AuthLeaseError>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    if stream.write_all(frame).await.is_err() {
+        return Err(AuthLeaseError::broker_unavailable(
+            "Broker closed the connection early.".to_string(),
+        ));
+    }
+    let send = async {
+        let mut decoder = FrameDecoder::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            let n = stream.read(&mut buf).await.map_err(|err| {
+                AuthLeaseError::broker_unavailable(format!(
+                    "Cannot reach auth broker at {}: {}. Is the MiniMax Code desktop app running?",
+                    endpoint, err
+                ))
+            })?;
+            if n == 0 {
+                return Err(AuthLeaseError::broker_unavailable(
+                    "Broker closed the connection early.".to_string(),
+                ));
+            }
+            let frames = decoder.push(&buf[..n])?;
+            if let Some(first) = frames.into_iter().next() {
+                return Ok(first);
+            }
+        }
+    };
+    match tokio::time::timeout(Duration::from_millis(timeout_ms), send).await {
+        Ok(result) => result,
+        Err(_) => Err(AuthLeaseError::broker_unavailable(format!(
+            "Broker did not respond within {timeout_ms}ms."
+        ))),
+    }
+}
+
 async fn send_request_default(
     endpoint: &LeaseEndpoint,
     request: &Value,
@@ -355,14 +406,13 @@ async fn send_request_default(
 ) -> Result<Value, AuthLeaseError> {
     #[cfg(unix)]
     {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let frame = encode_frame(request)?;
         let connect = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
             tokio::net::UnixStream::connect(&endpoint.endpoint),
         )
         .await;
-        let mut stream = match connect {
+        let stream = match connect {
             Ok(Ok(stream)) => stream,
             Ok(Err(err)) => {
                 return Err(AuthLeaseError::broker_unavailable(format!(
@@ -376,40 +426,50 @@ async fn send_request_default(
                 )));
             }
         };
-        if stream.write_all(&frame).await.is_err() {
-            return Err(AuthLeaseError::broker_unavailable(
-                "Broker closed the connection early.".to_string(),
-            ));
-        }
-        let send = async {
-            let mut decoder = FrameDecoder::new();
-            let mut buf = [0u8; 8192];
-            loop {
-                let n = stream.read(&mut buf).await.map_err(|err| {
-                    AuthLeaseError::broker_unavailable(format!(
-                        "Cannot reach auth broker at {}: {}. Is the MiniMax Code desktop app running?",
-                        endpoint.endpoint, err
-                    ))
-                })?;
-                if n == 0 {
-                    return Err(AuthLeaseError::broker_unavailable(
-                        "Broker closed the connection early.".to_string(),
-                    ));
-                }
-                let frames = decoder.push(&buf[..n])?;
-                if let Some(first) = frames.into_iter().next() {
-                    return Ok(first);
-                }
+        exchange(stream, &endpoint.endpoint, &frame, timeout_ms).await
+    }
+    #[cfg(windows)]
+    {
+        // prelude membawa trait `Stream::connect` dan `ToFsName` dalam scope.
+        use interprocess::local_socket::tokio::prelude::*;
+        use interprocess::local_socket::tokio::Stream as PipeStream;
+        use interprocess::os::windows::local_socket::NamedPipe;
+        let frame = encode_frame(request)?;
+        // Endpoint sudah path penuh `\\.\pipe\mcode-auth-lease-<hash>`;
+        // interprocess menerimanya apa adanya sebagai fs-name
+        // (docs `Name`: `r"\\.\pipe\example".to_fs_name::<NamedPipe>()`),
+        // tanpa strip prefix `\\.\pipe\`.
+        let name = match endpoint.endpoint.as_str().to_fs_name::<NamedPipe>() {
+            Ok(name) => name,
+            Err(err) => {
+                return Err(AuthLeaseError::broker_unavailable(format!(
+                    "Cannot reach auth broker at {}: {}. Is the MiniMax Code desktop app running?",
+                    endpoint.endpoint, err
+                )));
             }
         };
-        match tokio::time::timeout(Duration::from_millis(timeout_ms), send).await {
-            Ok(result) => result,
-            Err(_) => Err(AuthLeaseError::broker_unavailable(format!(
-                "Broker did not respond within {timeout_ms}ms."
-            ))),
-        }
+        let connect = tokio::time::timeout(
+            Duration::from_millis(timeout_ms),
+            PipeStream::connect(name),
+        )
+        .await;
+        let stream = match connect {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(err)) => {
+                return Err(AuthLeaseError::broker_unavailable(format!(
+                    "Cannot reach auth broker at {}: {}. Is the MiniMax Code desktop app running?",
+                    endpoint.endpoint, err
+                )));
+            }
+            Err(_) => {
+                return Err(AuthLeaseError::broker_unavailable(format!(
+                    "Broker did not respond within {timeout_ms}ms."
+                )));
+            }
+        };
+        exchange(stream, &endpoint.endpoint, &frame, timeout_ms).await
     }
-    #[cfg(not(unix))]
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = (endpoint, request, timeout_ms);
         Err(AuthLeaseError::broker_unavailable(format!(

@@ -7,26 +7,23 @@
 //! `rsaEncryptBase64`, `encryptUserInfo`, `md5Hex`, `toBodyBuffer`,
 //! `computeSigPath`) menjadi fn privat.
 //!
-//! **Batasan dependensi (penting, dibaca koordinator):** Cargo.toml repo ini
-//! tidak menyediakan crate MD5/AES/RSA (hanya `sha2`/`hmac`/`base64`), dan
-//! task ini melarang edit `Cargo.toml`. `zedAuth.rs` di repo yang sama
-//! menghadapi batasan serupa dan memilih fail-closed untuk RSA. Di sini
-//! ketiga primitif diimplementasikan lokal dari nol agar port tetap 1:1
-//! secara perilaku dan kompilasi tanpa dependency baru:
+//! **Batasan dependensi (penting, dibaca koordinator):** MD5/AES tetap
+//! diimplementasikan lokal dari nol dengan alasan yang sama seperti semula
+//! (Cargo.toml tidak menyediakan crate MD5/AES), agar port tetap 1:1 secara
+//! perilaku dan kompilasi tanpa dependency baru:
 //! - MD5 (RFC 1321) — tabel K dihitung saat runtime dari `sin` (konstanta
 //!   asal), persis definisi md5Hex asal.
 //! - AES-128-CBC (FIPS-197) enkripsi saja, PKCS#7 manual sama seperti
 //!   `pkcs7Pad` asal. S-box diturunkan dari invers GF(2^8) + affine transform,
 //!   bukan tabel hardcode — diverifikasi terhadap vektor openssl saat porting.
-//! - RSA PKCS#1 v1.5 public encrypt dengan modulus/exponent yang di-parse
-//!   dari PEM SPKI `QODER_RSA_PUBLIC_KEY`, aritmetika bignum word-based
-//!   (256 digit u32) + modexp kuadrat-ulang. Padding `0x02 || PS(nonzero
-//!   acak dari getrandom) || 0x00 || M` sama seperti Node `RSA_PKCS1_PADDING`.
-//!   ponytail: path RSA ini bukan constant-time dan tanpa blinding — cukup
-//!   untuk enkripsi public-key (tidak ada rahasia yang bocor via timing
-//!   karena kunci publik; pesan adalah AES key ephemeral per-request).
-//!   Upgrade path: hapus implementasi lokal ini dan pakai crate `rsa` bila
-//!   koordinator menambahkannya ke Cargo.toml.
+//! - RSA PKCS#1 v1.5 public encrypt kini memakai crate `rsa` (sudah ada di
+//!   Cargo.toml, dipakai SAML/Zed): public key di-parse dari PEM SPKI
+//!   `QODER_RSA_PUBLIC_KEY`, padding `0x02 || PS(nonzero acak dari CSPRNG
+//!   crate) || 0x00 || M` sama seperti Node `RSA_PKCS1_PADDING`. Tidak ada
+//!   lagi klaim non-constant-time hand-rolled: enkripsi public-key tetap
+//!   tidak membocorkan rahasia via timing, dan PS acak berasal dari CSPRNG
+//!   crate (`getrandom`-backed, pola `zedAuth.rs`). Plaintext (AES key
+//!   ephemeral) tidak pernah di-log; error values-free.
 //!
 //! Perbedaan yang dipaksa bahasa:
 //! - Body JS (`Buffer | Uint8Array | string`) menjadi `&[u8]`; string dari
@@ -304,264 +301,61 @@ fn aes_encrypt_cbc_base64(plaintext: &str, key_str: &str) -> Result<String, Stri
 
 // ---------------------------------------------------------------------------
 // RSA PKCS#1 v1.5 public encrypt — padanan `rsaEncryptBase64` asal.
-// Modulus/exponent di-parse dari PEM SPKI; bignum word u32 little-endian.
+// Crate `rsa`: parse PEM SPKI `QODER_RSA_PUBLIC_KEY`, encrypt dengan
+// `Pkcs1v15Encrypt`. Plaintext (AES key ephemeral) tidak pernah di-log;
+// semua error values-free (string tetap, tanpa material kunci/plaintext).
 // ---------------------------------------------------------------------------
 
-const RSA_WORDS: usize = 40; // 40*32 = 1280 bit > 1024-bit modulus
+/// RNG adapter for the `rsa` crate's `rand_core` (`CryptoRngCore`) over
+/// `getrandom` — pola yang sama dengan `zedAuth.rs` / `src/lib/oauth/providers/zed.rs`.
+struct GetRandomRng;
 
-#[derive(Clone, Copy)]
-struct BigUint {
-    limbs: [u32; RSA_WORDS],
-}
-
-impl BigUint {
-    fn zero() -> Self {
-        BigUint { limbs: [0; RSA_WORDS] }
+impl rand_core::RngCore for GetRandomRng {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        let _ = self.fill_bytes(&mut b);
+        u32::from_le_bytes(b)
     }
-
-    fn from_be_bytes(bytes: &[u8]) -> Self {
-        let mut r = BigUint::zero();
-        for &b in bytes {
-            r.mul256_add_byte(b);
-        }
-        r
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        let _ = self.fill_bytes(&mut b);
+        u64::from_le_bytes(b)
     }
-
-    /// `r = r * 256 + byte` (geser kiri 8 bit).
-    fn mul256_add_byte(&mut self, byte: u8) {
-        let mut carry = byte as u32;
-        for limb in self.limbs.iter_mut() {
-            let new_carry = *limb >> 24;
-            *limb = (*limb << 8) | carry;
-            carry = new_carry;
-        }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        let _ = getrandom::fill(dest);
     }
-
-    fn is_zero(&self) -> bool {
-        self.limbs.iter().all(|l| *l == 0)
-    }
-
-    fn bit_len(&self) -> usize {
-        for i in (0..RSA_WORDS).rev() {
-            if self.limbs[i] != 0 {
-                return i * 32 + (32 - self.limbs[i].leading_zeros() as usize);
-            }
-        }
-        0
-    }
-
-    fn bit(&self, i: usize) -> bool {
-        (self.limbs[i / 32] >> (i % 32)) & 1 == 1
-    }
-
-    fn cmp_big(&self, other: &BigUint) -> std::cmp::Ordering {
-        for i in (0..RSA_WORDS).rev() {
-            match self.limbs[i].cmp(&other.limbs[i]) {
-                std::cmp::Ordering::Equal => continue,
-                ord => return ord,
-            }
-        }
-        std::cmp::Ordering::Equal
-    }
-
-    fn sub_assign(&mut self, other: &BigUint) {
-        let mut borrow: i64 = 0;
-        for i in 0..RSA_WORDS {
-            let v = self.limbs[i] as i64 - other.limbs[i] as i64 - borrow;
-            if v < 0 {
-                self.limbs[i] = (v + (1i64 << 32)) as u32;
-                borrow = 1;
-            } else {
-                self.limbs[i] = v as u32;
-                borrow = 0;
-            }
-        }
-    }
-
-    fn shl1(&self) -> BigUint {
-        let mut r = BigUint::zero();
-        let mut prev = 0u32;
-        for i in 0..RSA_WORDS {
-            let cur = self.limbs[i];
-            r.limbs[i] = (cur << 1) | prev;
-            prev = cur >> 31;
-        }
-        r
-    }
-
-    fn add(&self, other: &BigUint) -> BigUint {
-        let mut r = BigUint::zero();
-        let mut carry: u64 = 0;
-        for i in 0..RSA_WORDS {
-            let v = self.limbs[i] as u64 + other.limbs[i] as u64 + carry;
-            r.limbs[i] = v as u32;
-            carry = v >> 32;
-        }
-        r
-    }
-
-    /// `self mod m` via long division bit-per-bit (input < 2*2048 bit).
-    fn rem(&self, m: &BigUint) -> BigUint {
-        // ponytail: division bit-per-bit cukup untuk modexp 1024-bit
-        // (1024 iterasi * 1024-bit compare/sub) — milidetik orde saja.
-        let mut r = BigUint::zero();
-        let nbits = self.bit_len();
-        for i in (0..nbits).rev() {
-            r = r.shl1();
-            if self.bit(i) {
-                r.limbs[0] |= 1;
-            }
-            if r.cmp_big(m) != std::cmp::Ordering::Less {
-                r.sub_assign(m);
-            }
-        }
-        r
-    }
-
-    fn mul_mod(&self, other: &BigUint, m: &BigUint) -> BigUint {
-        // (a*b) mod m: dobel-dan-tambah atas bit `other`, tiap langkah direduksi.
-        let mut result = BigUint::zero();
-        let mut cur = self.rem(m);
-        let nbits = other.bit_len();
-        for i in 0..nbits {
-            if other.bit(i) {
-                result = result.add(&cur).rem(m);
-            }
-            cur = cur.add(&cur).rem(m);
-        }
-        result
-    }
-
-    fn modpow(&self, exp: &BigUint, m: &BigUint) -> BigUint {
-        let mut result = {
-            let mut r = BigUint::zero();
-            r.limbs[0] = 1;
-            r
-        };
-        let base = self.rem(m);
-        let nbits = exp.bit_len();
-        let mut cur = base;
-        for i in 0..nbits {
-            if exp.bit(i) {
-                result = result.mul_mod(&cur, m);
-            }
-            if i + 1 < nbits {
-                cur = cur.mul_mod(&cur, m);
-            }
-        }
-        result
-    }
-
-    fn to_be_bytes(&self, len: usize) -> Vec<u8> {
-        let mut out = vec![0u8; len];
-        for (idx, byte) in out.iter_mut().enumerate() {
-            let bit_pos = (len - 1 - idx) * 8;
-            let word = bit_pos / 32;
-            let shift = bit_pos % 32;
-            if word < RSA_WORDS {
-                *byte = (self.limbs[word] >> shift) as u8;
-            }
-        }
-        out
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        getrandom::fill(dest).map_err(|_| {
+            rand_core::Error::new(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "getrandom failed",
+            ))
+        })
     }
 }
 
-/// Parse ASN.1 DER terbatas (SEQUENCE/INTEGER/BIT STRING) dari SPKI PEM asal.
-fn der_read_tlv(data: &[u8], pos: usize) -> Option<(u8, usize, usize)> {
-    // -> (tag, content_start, content_end)
-    let tag = *data.get(pos)?;
-    let mut i = pos + 1;
-    let mut len = *data.get(i)? as usize;
-    i += 1;
-    if len & 0x80 != 0 {
-        let nbytes = len & 0x7f;
-        if nbytes == 0 || nbytes > 4 {
-            return None;
-        }
-        len = 0;
-        for _ in 0..nbytes {
-            len = (len << 8) | *data.get(i)? as usize;
-            i += 1;
-        }
-    }
-    let end = i.checked_add(len)?;
-    if end > data.len() {
-        return None;
-    }
-    Some((tag, i, end))
-}
+impl rand_core::CryptoRng for GetRandomRng {}
 
-/// Parse RSA public key dari SPKI PEM (`QODER_RSA_PUBLIC_KEY` asal):
-/// `SEQUENCE { SEQUENCE { OID, NULL }, BIT STRING { SEQUENCE { INTEGER n, INTEGER e } } }`.
-fn rsa_parse_public_key(pem: &str) -> Option<(BigUint, BigUint)> {
-    let b64: String = pem
-        .lines()
-        .filter(|l| !l.starts_with("-----"))
-        .collect();
-    let der = STANDARD.decode(b64.as_bytes()).ok()?;
-    // SubjectPublicKeyInfo ::= SEQUENCE
-    let (_, body_start, _body_end) = der_read_tlv(&der, 0)?;
-    // Algoritma SEQUENCE dilewati; BIT STRING berikutnya.
-    let (_, _, alg_end) = der_read_tlv(&der, body_start)?;
-    let (tag, bits_start, bits_end) = der_read_tlv(&der, alg_end)?;
-    if tag != 0x03 {
-        return None;
+fn rsa_encrypt_base64_with_pubkey(
+    public_key: &rsa::RsaPublicKey,
+    data: &str,
+) -> Result<String, String> {
+    use rsa::traits::PublicKeyParts as _;
+    if data.len() > public_key.size().saturating_sub(11) {
+        return Err("data too long for RSA PKCS#1 v1.5".to_string());
     }
-    // Byte pertama BIT STRING adalah jumlah unused bits (0 untuk SPKI RSA).
-    let rsa_der = der.get(bits_start + 1..bits_end)?;
-    let (_, rsa_start, rsa_end) = der_read_tlv(rsa_der, 0)?;
-    let (tag_n, n_start, n_end) = der_read_tlv(rsa_der, rsa_start)?;
-    let (tag_e, e_start, e_end) = der_read_tlv(rsa_der, n_end)?;
-    if tag_n != 0x02 || tag_e != 0x02 || e_end != rsa_end {
-        return None;
-    }
-    Some((
-        BigUint::from_be_bytes(&rsa_der[n_start..n_end]),
-        BigUint::from_be_bytes(&rsa_der[e_start..e_end]),
-    ))
+    let mut rng = GetRandomRng;
+    let ct = public_key
+        .encrypt(&mut rng, rsa::Pkcs1v15Encrypt, data.as_bytes())
+        .map_err(|_| "RSA encryption failed".to_string())?;
+    Ok(STANDARD.encode(ct))
 }
 
 fn rsa_encrypt_base64(data: &str) -> Result<String, String> {
-    let (n, e) = rsa_parse_public_key(QODER_RSA_PUBLIC_KEY)
-        .ok_or_else(|| "failed to parse QODER_RSA_PUBLIC_KEY".to_string())?;
-    let k = (n.bit_len() + 7) / 8;
-    let msg = data.as_bytes();
-    if msg.len() > k.saturating_sub(11) {
-        return Err("data too long for RSA PKCS#1 v1.5".to_string());
-    }
-    // EM = 0x00 || 0x02 || PS (nonzero, acak) || 0x00 || M
-    let ps_len = k - msg.len() - 3;
-    let mut ps = vec![0u8; ps_len];
-    let mut filled = 0;
-    while filled < ps_len {
-        let mut buf = [0u8; 64];
-        if getrandom::fill(&mut buf).is_err() {
-            // ponytail: getrandom gagal praktis mustahil; isi deterministik
-            // (tetap nonzero) agar tidak pernah loop abadi — padding PS
-            // untuk public encrypt memang tidak butuh kerahasiaan.
-            for b in buf.iter_mut() {
-                *b = 0x5a;
-            }
-        }
-        for &b in buf.iter() {
-            if filled >= ps_len {
-                break;
-            }
-            if b != 0 {
-                ps[filled] = b;
-                filled += 1;
-            }
-        }
-    }
-    let mut em = Vec::with_capacity(k);
-    em.push(0x00);
-    em.push(0x02);
-    em.extend_from_slice(&ps);
-    em.push(0x00);
-    em.extend_from_slice(msg);
-    let m = BigUint::from_be_bytes(&em);
-    let c = m.modpow(&e, &n);
-    Ok(STANDARD.encode(c.to_be_bytes(k)))
+    use rsa::pkcs8::DecodePublicKey as _;
+    let public_key = rsa::RsaPublicKey::from_public_key_pem(QODER_RSA_PUBLIC_KEY)
+        .map_err(|_| "failed to parse QODER_RSA_PUBLIC_KEY".to_string())?;
+    rsa_encrypt_base64_with_pubkey(&public_key, data)
 }
 
 fn encrypt_user_info(user_info: &JsonValue) -> Result<(String, String), String> {
@@ -928,23 +722,33 @@ mod tests {
     }
 
     #[test]
-    fn rsa_fixed_em_matches_python_modexp() {
-        // EM tetap (PS=0xAA...) untuk m="1234567890abcdef" — vektor dari
-        // python modexp saat porting (lihat header modul). Memverifikasi
-        // parse SPKI + bignum + modexp sekaligus.
-        let (n, e) = rsa_parse_public_key(QODER_RSA_PUBLIC_KEY).expect("parse");
-        assert_eq!(n.bit_len(), 1024);
-        let msg: &[u8] = b"1234567890abcdef";
-        let k = 128;
-        let mut em = vec![0x00u8, 0x02];
-        em.extend(std::iter::repeat(0xaau8).take(k - msg.len() - 3));
-        em.push(0x00);
-        em.extend_from_slice(msg);
-        let c = BigUint::from_be_bytes(&em).modpow(&e, &n);
-        assert_eq!(
-            c.to_be_bytes(k).iter().map(|b| format!("{b:02x}")).collect::<String>(),
-            "889e5edabb1c0a634427351c00ec29581642009a0953c811724c8be7b1e0026093fedec1860564aa26d85468d2595991d8acf44687d7aa57566602608a5d33a9b0f26f23539d3f873126028e182607b3f234d66e90175779597f6a78ca0429e802515f0feff03d77cd2054ed750d258bbafac5cf19b40bf27ebf9c880e2af37a"
-        );
+    fn rsa_pkcs1v15_encrypt_decrypt_round_trip() {
+        use rsa::pkcs8::DecodePublicKey as _;
+        use rsa::traits::PublicKeyParts as _;
+        // Round-trip dengan keypair uji yang dipasangkan (private key QodER
+        // tidak ada di repo): membuktikan ciphertext hasil crate valid —
+        // padding PKCS#1 v1.5 + modexp benar — bukan menguji helper lama.
+        let msg = "1234567890abcdef";
+        let mut rng = GetRandomRng;
+        let private = rsa::RsaPrivateKey::new(&mut rng, 1024).expect("test keypair");
+        let public = rsa::RsaPublicKey::from(&private);
+        let b64 = rsa_encrypt_base64_with_pubkey(&public, msg).expect("encrypt");
+        let ct = STANDARD.decode(b64.as_bytes()).expect("base64");
+        assert_eq!(ct.len(), 128);
+        let pt = private.decrypt(rsa::Pkcs1v15Encrypt, &ct).expect("decrypt");
+        assert_eq!(pt, msg.as_bytes());
+
+        // SPKI QodER tetap ter-parse via crate (1024-bit) dan terenkripsi
+        // ke ciphertext seukuran modulus.
+        let qoder_pub =
+            rsa::RsaPublicKey::from_public_key_pem(QODER_RSA_PUBLIC_KEY).expect("parse QODER SPKI");
+        assert_eq!(qoder_pub.size(), 128);
+        let q_b64 = rsa_encrypt_base64(msg).expect("qoder encrypt");
+        assert_eq!(STANDARD.decode(q_b64.as_bytes()).expect("base64").len(), 128);
+
+        // Terlalu panjang: error lama dipertahankan, values-free.
+        let err = rsa_encrypt_base64_with_pubkey(&public, &"x".repeat(200)).unwrap_err();
+        assert_eq!(err, "data too long for RSA PKCS#1 v1.5");
     }
 
     #[test]

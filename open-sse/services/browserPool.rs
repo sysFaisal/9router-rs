@@ -623,8 +623,7 @@ impl CdpDispatcher {
             None => match rx.await {
                 Ok(result) => result,
                 Err(_) => Err(format!("CDP connection closed during {method}")),
-            },
-        }
+            },        }
     }
 }
 

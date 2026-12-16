@@ -760,7 +760,7 @@ fn digest_for_alg(alg_uri: &str, data: &[u8]) -> Result<Vec<u8>, String> {
         // SHA-1: paritas upstream node-saml/xml-crypto (lihat header SECURITY).
         // Lemah terhadap collision; IdP tetap harus dimigrasi ke SHA-256.
         "http://www.w3.org/2000/09/xmldsig#sha1" => Ok(sha1::Sha1::digest(data).to_vec()),
-        other => Err(format!("SAML: unsupported digest algorithm {other:?}")),
+        other => Err("SAML: unsupported digest algorithm".to_string()),
     }
 }
 

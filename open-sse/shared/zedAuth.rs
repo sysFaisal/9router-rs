@@ -163,13 +163,27 @@ pub fn decode_zed_private_key_verifier(verifier: Option<&str>) -> Result<String,
 }
 
 /// Hasil `createZedNativeAuthData` asal.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ZedNativeAuthData {
     pub auth_url: String,
     pub private_key_verifier: String,
     pub native_app_port: u64,
     pub system_id: String,
     pub public_key: String,
+}
+
+/// `Debug` manual: `private_key_verifier` memegang kunci privat dan
+/// tidak boleh tercetak bila struct ini ter-log suatu hari.
+impl std::fmt::Debug for ZedNativeAuthData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ZedNativeAuthData")
+            .field("auth_url", &self.auth_url)
+            .field("private_key_verifier", &"<redacted>")
+            .field("native_app_port", &self.native_app_port)
+            .field("system_id", &self.system_id)
+            .field("public_key", &self.public_key)
+            .finish()
+    }
 }
 
 /// RNG adapter for the `rsa` crate's `rand_core` (`CryptoRngCore`) over

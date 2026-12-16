@@ -359,7 +359,7 @@ async fn run_tinyfish(
         return f;
     }
     let TryFetch::Ok { status, content_type, body_text } = r else {
-        unreachable!()
+        return fail(502, "TinyFish fetch failed")
     };
     let upstream_ms = upstream_start.elapsed().as_millis() as u64;
     let (json_val, _) = read_json_or_text(&content_type, &body_text);
@@ -444,7 +444,7 @@ async fn run_firecrawl(
     if let Some(f) = ok_or_fail(&r) {
         return f;
     }
-    let TryFetch::Ok { status, content_type, body_text } = r else { unreachable!() };
+    let TryFetch::Ok { status, content_type, body_text } = r else { return fail(502, "Firecrawl fetch failed") };
     let upstream_ms = upstream_start.elapsed().as_millis() as u64;
     let (json_val, _) = read_json_or_text(&content_type, &body_text);
     if !(200..300).contains(&status) {
@@ -506,7 +506,7 @@ async fn run_jina(
     if let Some(f) = ok_or_fail(&r) {
         return f;
     }
-    let TryFetch::Ok { status, body_text, .. } = r else { unreachable!() };
+    let TryFetch::Ok { status, body_text, .. } = r else { return fail(502, "Jina fetch failed") };
     let upstream_ms = upstream_start.elapsed().as_millis() as u64;
     if !(200..300).contains(&status) {
         let sliced = js_slice_prefix(&body_text, 500);
@@ -561,7 +561,7 @@ async fn run_tavily(
     if let Some(f) = ok_or_fail(&r) {
         return f;
     }
-    let TryFetch::Ok { status, content_type, body_text } = r else { unreachable!() };
+    let TryFetch::Ok { status, content_type, body_text } = r else { return fail(502, "Tavily fetch failed") };
     let upstream_ms = upstream_start.elapsed().as_millis() as u64;
     let (json_val, _) = read_json_or_text(&content_type, &body_text);
     if !(200..300).contains(&status) {
@@ -621,7 +621,7 @@ async fn run_exa(
     if let Some(f) = ok_or_fail(&r) {
         return f;
     }
-    let TryFetch::Ok { status, content_type, body_text } = r else { unreachable!() };
+    let TryFetch::Ok { status, content_type, body_text } = r else { return fail(502, "Exa fetch failed") };
     let upstream_ms = upstream_start.elapsed().as_millis() as u64;
     let (json_val, _) = read_json_or_text(&content_type, &body_text);
     if !(200..300).contains(&status) {
@@ -682,7 +682,7 @@ async fn run_ollama(
     if let Some(f) = ok_or_fail(&r) {
         return f;
     }
-    let TryFetch::Ok { status, content_type, body_text } = r else { unreachable!() };
+    let TryFetch::Ok { status, content_type, body_text } = r else { return fail(502, "Ollama fetch failed") };
     let upstream_ms = upstream_start.elapsed().as_millis() as u64;
     let (json_val, response_text) = read_json_or_text(&content_type, &body_text);
     if !(200..300).contains(&status) {

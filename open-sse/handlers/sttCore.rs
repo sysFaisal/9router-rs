@@ -95,7 +95,11 @@ impl FormData {
     /// `formData.get(key)`: nilai pertama, `None` padanan `null` JS.
     pub fn get(&self, key: &str) -> Option<String> {
         if key == "file" {
-            return self.file.as_ref().map(|f| f.name.clone());
+            if let Some(f) = &self.file {
+                return Some(f.name.clone());
+            }
+            // Field "file" bertipe teks (tanpa filename): JS
+            // `formData.get("file")` mengembalikan string-nya.
         }
         self.fields
             .iter()
@@ -716,6 +720,7 @@ async fn transcribe_xai(
         body: Some(body),
         force_fresh_socket: false,
         strict_tls: false,
+        redirect_error: false,
     };
     let response = match proxy_aware_fetch(&cfg_base_url(cfg), &options, proxy_options).await {
         Ok(r) => r,

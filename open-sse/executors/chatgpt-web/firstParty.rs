@@ -1333,12 +1333,20 @@ pub async fn abort_chat_gpt_web_first_party_turn_on_page(
     page: Arc<CdpContextHandle>,
     request_id: &str,
 ) -> Result<(), String> {
-    page.evaluate_abort(
+    let abort_eval = page.evaluate_abort(
         ABORT_TURN_FN_SOURCE.to_string(),
         json!({"abortKey": FIRST_PARTY_ABORT_KEY, "requestId": request_id}),
-    )
-    .await
-    .map_err(|_| "ChatGPT Web first-party abort evaluate failed".to_string())?;
+    );
+    // Timeout keras: bila main thread page macet sebelum titik await
+    // berikutnya, evaluate abort tidak pernah kembali — tanpa batas
+    // ini race di browserSession menggantung selamanya dan
+    // turn_lock ikut tertahan. Kegagalan timeout diperlakukan sama
+    // seperti kegagalan evaluate lain (Err generik values-free);
+    // cleanup_force pemanggil tetap menjadi jaring pengaman.
+    tokio::time::timeout(std::time::Duration::from_secs(10), abort_eval)
+        .await
+        .map_err(|_| "ChatGPT Web first-party abort evaluate timed out".to_string())?
+        .map_err(|_| "ChatGPT Web first-party abort evaluate failed".to_string())?;
     Ok(())
 }
 

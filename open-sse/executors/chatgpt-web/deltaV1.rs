@@ -374,7 +374,7 @@ impl ChatGptWebDeltaV1Decoder {
                     map.insert(leaf.clone(), merged);
                     Ok(())
                 } else {
-                    unreachable!("operation validated by require_operation")
+                    Err("Unsupported ChatGPT Web delta operation".to_string())
                 }
             }
             JsonValue::Array(arr) => apply_to_array(arr, leaf, operation, value, ""),
@@ -419,7 +419,7 @@ impl ChatGptWebDeltaV1Decoder {
                 }
                 Ok(())
             }
-            _ => unreachable!("operation validated by require_operation"),
+            _ => Err("Unsupported ChatGPT Web delta operation".to_string()),
         }
     }
 }

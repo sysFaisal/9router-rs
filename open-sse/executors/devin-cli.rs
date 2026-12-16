@@ -16,6 +16,8 @@
 //!   credentials (key bocor menimpa stored creds -> `-32000 invalid api key`);
 //!   di port ini env tersebut bahkan dihapus dari env subprocess.
 //! - Binary discovery: `CLI_DEVIN_BIN` -> path installer platform -> PATH.
+//!   Binary node untuk MCP `clientTools`: env `CLI_DEVIN_NODE_BIN` -> PATH ->
+//!   literal `"node"` (lihat `resolve_node_binary`).
 //!
 //! Perbedaan yang dipaksa bahasa (ponytail, upgrade path dinyatakan):
 //! - Node `child_process.spawn` -> `tokio::process::Command`. Stream keluar
@@ -31,9 +33,6 @@
 //!   ([`scan_cwd_tags`]); semantik sama untuk tag yang valid.
 //! - Panjang string untuk estimasi token memakai unit UTF-16
 //!   (`encode_utf16().count()`), meniru `String.length` JS persis.
-//! - `process.execPath` asal (binary node yang menjalankan server) diganti
-//!   literal `"node"` untuk MCP `clientTools.command`; Rust tidak punya
-//!   padanan. Upgrade path bila perlu: env override / resolusi PATH node.
 //! - Windows `shell: true` asal (resolusi shell untuk `devin.exe`) diganti
 //!   wrap `cmd /C <bin> <args...>` di cfg(windows).
 //! - `execute_json` mendelegasikan ke jalur streaming: JS asal selalu
@@ -105,6 +104,88 @@ fn resolve_devin_bin() -> String {
 
     // 3. Fallback — rely on process.env.PATH
     if is_win { "devin.exe".to_string() } else { "devin".to_string() }
+}
+
+/// Resolusi binary node untuk `clientTools.command` (padanan
+/// `process.execPath` JS: binary node yang menjalankan server). Binary Rust
+/// tidak punya node, dan `current_exe()` adalah binary server ini — BUKAN
+/// node — sehingga tidak dipakai. Urutan: env `CLI_DEVIN_NODE_BIN` (bila
+/// menunjuk file yang ada, atau nama bare yang ter-resolve di PATH) > `node`
+/// di PATH > literal `"node"` (spawn oleh devin gagal jujur bila absen).
+/// SECURITY: override env adalah jalur operator lokal, sama kelasnya dengan
+/// `CLI_DEVIN_BIN`; nilai env tidak pernah di-log di sini.
+fn resolve_node_binary() -> String {
+    // Windows: `<base>.exe` lalu ekstensi PATHEXT, terakhir nama polos;
+    // nama ber-ekstensi dipakai apa adanya. Non-Windows: nama polos saja.
+    let expand = |base: &str| -> Vec<String> {
+        let mut names: Vec<String> = Vec::new();
+        if cfg!(windows) && Path::new(base).extension().is_none() {
+            names.push(format!("{base}.exe"));
+            if let Ok(pathext) = std::env::var("PATHEXT") {
+                for ext in pathext.split(';') {
+                    let ext = ext.trim();
+                    if ext.is_empty() {
+                        continue;
+                    }
+                    let name = if ext.starts_with('.') {
+                        format!("{base}{ext}")
+                    } else {
+                        format!("{base}.{ext}")
+                    };
+                    if !names.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                        names.push(name);
+                    }
+                }
+            }
+        }
+        names.push(base.to_string());
+        names
+    };
+    let path_lookup = |names: &[String]| -> Option<String> {
+        let path_var = std::env::var_os("PATH")?;
+        for dir in std::env::split_paths(&path_var) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate.to_string_lossy().into_owned());
+                }
+            }
+        }
+        None
+    };
+
+    // 1. Explicit override — hanya bila valid; nilai invalid diabaikan
+    //    diam-diam (tanpa log) dan resolusi lanjut ke PATH.
+    if let Ok(env_bin) = std::env::var("CLI_DEVIN_NODE_BIN") {
+        let trimmed = env_bin.trim();
+        if !trimmed.is_empty() {
+            let path = Path::new(trimmed);
+            if path.is_file() {
+                return trimmed.to_string();
+            }
+            // Nama bare (tanpa separator direktori) boleh ter-resolve via PATH.
+            let is_bare = path
+                .parent()
+                .map(|p| p.as_os_str().is_empty())
+                .unwrap_or(true);
+            if is_bare {
+                if let Some(found) = path_lookup(&expand(trimmed)) {
+                    return found;
+                }
+            }
+        }
+    }
+
+    // 2. `node` di PATH proses server.
+    if let Some(found) = path_lookup(&expand("node")) {
+        return found;
+    }
+
+    // 3. Fallback literal — biarkan spawn gagal dengan error aslinya.
+    "node".to_string()
 }
 
 // ─── ACP JSON-RPC helper ─────────────────────────────────────────────────────
@@ -295,9 +376,9 @@ fn build_client_tools_mcp(
         );
     }
     Ok(Some(json!({
-        // ponytail: JS memakai `process.execPath` (binary node server); Rust
-        // tidak punya padanan — "node" literal, upgrade path: env override.
-        "command": "node",
+        // JS: `process.execPath`. Resolusi env > PATH > "node" di
+        // `resolve_node_binary`; `current_exe()` bukan node, tidak dipakai.
+        "command": resolve_node_binary(),
         "args": [ensure_client_tools_script()?.to_string_lossy().into_owned()],
         "env": env,
     })))

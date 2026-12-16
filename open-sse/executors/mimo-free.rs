@@ -494,21 +494,38 @@ fn sanitize_log(message: &str) -> String {
     message.to_string()
 }
 
+/// `proxyOptions` untuk fetch mimo (asal: argumen `execute` JS, diteruskan
+/// ke `bootstrapJwt` dan `proxyAwareFetch`): `req.proxy_options` dari
+/// dispatch menang; bila `None` (pemanggil di luar dispatch yang membangun
+/// `ExecutorRequest::new` langsung) fallback ke jalur lama
+/// `credentials["proxyOptions"]`, lalu ke psd lewat helper bersama
+/// `proxy_options_from_credentials` (pola executor opencode). Nilai tidak
+/// pernah di-log — bisa memuat URL proxy berkredensial.
+fn resolve_proxy_options(
+    req: &crate::open_sse_handlers::chat_core::ExecutorRequest,
+) -> Option<ProxyOptions> {
+    if let Some(proxy_options) = &req.proxy_options {
+        return Some(proxy_options.clone());
+    }
+    let legacy = ProxyOptions::from_json(req.credentials.get("proxyOptions"));
+    if legacy.is_proxy_intended() || legacy.vercel_relay_url.is_some() {
+        return Some(legacy);
+    }
+    crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(&req.credentials))
+}
+
 impl crate::open_sse_handlers::chat_core::ChatExecutor for MimoFreeExecutor {
     async fn execute_streaming(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        // ponytail: ExecutorRequest kontrak trait tidak membawa proxyOptions;
-        // asal membaca args.proxyOptions (null default). Baca dari
-        // credentials["proxyOptions"] bila ada (key asal), selain itu None.
-        let proxy_options = ProxyOptions::from_json(req.credentials.get("proxyOptions"));
+        let proxy_options = resolve_proxy_options(&req);
         self.execute_with_jwt(
             &req.model,
             &req.body,
             true,
             &req.credentials,
-            Some(&proxy_options),
+            proxy_options.as_ref(),
         )
         .await
     }
@@ -517,13 +534,13 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MimoFreeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        let proxy_options = ProxyOptions::from_json(req.credentials.get("proxyOptions"));
+        let proxy_options = resolve_proxy_options(&req);
         self.execute_with_jwt(
             &req.model,
             &req.body,
             false,
             &req.credentials,
-            Some(&proxy_options),
+            proxy_options.as_ref(),
         )
         .await
     }
@@ -531,4 +548,60 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MimoFreeExecutor {
 
 pub fn module_name() -> &'static str {
     "open-sse/executors/mimo-free.js"
+}
+
+#[cfg(test)]
+mod proxy_options_tests {
+    use super::*;
+
+    fn req_with(credentials: JsonValue) -> crate::open_sse_handlers::chat_core::ExecutorRequest {
+        crate::open_sse_handlers::chat_core::ExecutorRequest::new(
+            "mimo-free".to_string(),
+            "mimo-x".to_string(),
+            JsonValue::Null,
+            credentials,
+            true,
+        )
+    }
+
+    #[test]
+    fn resolve_prefers_req_proxy_options_then_legacy_then_psd() {
+        // req.proxy_options (dari dispatch) menang atas semua fallback.
+        let mut req = req_with(json!({
+            "proxyOptions": { "enabled": true, "url": "http://127.0.0.1:1111" },
+            "providerSpecificData": { "connectionProxyEnabled": true, "connectionProxyUrl": "http://127.0.0.1:2222" },
+        }));
+        req.proxy_options = Some(ProxyOptions {
+            enabled: true,
+            connection_proxy_enabled: true,
+            url: Some("http://127.0.0.1:3333".to_string()),
+            ..Default::default()
+        });
+        assert_eq!(
+            resolve_proxy_options(&req).and_then(|p| p.url),
+            Some("http://127.0.0.1:3333".to_string())
+        );
+
+        // Tanpa req.proxy_options: credentials["proxyOptions"] lama.
+        let req = req_with(json!({
+            "proxyOptions": { "enabled": true, "url": "http://127.0.0.1:1111" },
+        }));
+        assert_eq!(
+            resolve_proxy_options(&req).and_then(|p| p.url),
+            Some("http://127.0.0.1:1111".to_string())
+        );
+
+        // Terakhir: psd per akun via helper bersama (url di connectionProxyUrl).
+        let req = req_with(json!({
+            "providerSpecificData": { "connectionProxyEnabled": true, "connectionProxyUrl": "http://127.0.0.1:2222" },
+        }));
+        assert_eq!(
+            resolve_proxy_options(&req).and_then(|p| p.raw_url().map(str::to_string)),
+            Some("http://127.0.0.1:2222".to_string())
+        );
+
+        // Tidak ada yang dimaksudkan -> None (resolusi env di proxyFetch).
+        let req = req_with(json!({}));
+        assert!(resolve_proxy_options(&req).is_none());
+    }
 }

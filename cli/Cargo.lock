@@ -844,7 +844,7 @@ dependencies = [
 
 [[package]]
 name = "road9-cli"
-version = "0.1.0"
+version = "0.5.123"
 dependencies = [
  "base64 0.22.1",
  "chrono",
