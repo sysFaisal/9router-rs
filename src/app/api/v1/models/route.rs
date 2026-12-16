@@ -7,8 +7,8 @@
 //! `open-sse/` dan di luar folder slice ini — di port inline hanya yang
 //! file-contained di asal: resolusi opencode zen + fetchCompatibleModelIds.
 //! Semua resolver lain jatuh ke katalog statis registry (= fallback asal).
-//! Upgrade path: daftarkan service resolvers begitu modulnya terport, dan
-//! ganti `model_caps` di bawah dengan `getCapabilitiesForModel` 1:1.
+//! `model_caps` di bawah memakai `getCapabilitiesForModel` dari library
+//! capabilities (urutan gabung: library dulu, field inline registry menimpa).
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -208,40 +208,94 @@ fn capabilities_from_service_kind(kind: Option<&str>) -> Option<Value> {
     }
 }
 
-/// Floor atas field model registry (`capabilities` inline > contextLength/
-/// contextWindow/maxOutput > supportsReasoning). ponytail: bukan
-/// getCapabilitiesForModel 1:1 — dipakai selama capabilities.js belum terport.
-fn model_caps(model_id: &str, static_model: Option<&Value>) -> Option<Value> {
-    let m = static_model?;
-    let inline = m.get("capabilities").cloned().filter(|v| !v.is_null());
-    let mut caps: Map<String, Value> = inline
-        .as_ref()
-        .and_then(Value::as_object)
+/// Serializer `Capabilities` perpustakaan -> JSON upstream: hanya field
+/// capability skalar dengan key upstream, field `None` dilewati (bukan
+/// `null`). Tidak ada field transport/oauth yang bisa bocor ke `/v1/models`
+/// karena struct ini hanya memuat capability.
+fn caps_to_json(caps: &crate::providers_capabilities::Capabilities) -> Value {
+    let mut m = Map::new();
+    m.insert("vision".into(), Value::Bool(caps.vision));
+    m.insert("pdf".into(), Value::Bool(caps.pdf));
+    m.insert("audioInput".into(), Value::Bool(caps.audio_input));
+    m.insert("videoInput".into(), Value::Bool(caps.video_input));
+    m.insert("imageOutput".into(), Value::Bool(caps.image_output));
+    m.insert("audioOutput".into(), Value::Bool(caps.audio_output));
+    m.insert("search".into(), Value::Bool(caps.search));
+    m.insert("tools".into(), Value::Bool(caps.tools));
+    m.insert("reasoning".into(), Value::Bool(caps.reasoning));
+    if let Some(s) = &caps.thinking_format {
+        m.insert("thinkingFormat".into(), Value::String(s.clone()));
+    }
+    m.insert("thinkingCanDisable".into(), Value::Bool(caps.thinking_can_disable));
+    if let Some(r) = caps.thinking_range {
+        m.insert("thinkingRange".into(), json!({ "min": r.min, "max": r.max }));
+    }
+    m.insert("thinkingEffortSupported".into(), Value::Bool(caps.thinking_effort_supported));
+    if let Some(s) = &caps.thinking_off_type {
+        m.insert("thinkingOffType".into(), Value::String(s.clone()));
+    }
+    if let Some(b) = caps.forced_tool_choice {
+        m.insert("forcedToolChoice".into(), Value::Bool(b));
+    }
+    if let Some(b) = caps.long_decode {
+        m.insert("longDecode".into(), Value::Bool(b));
+    }
+    m.insert("contextWindow".into(), json!(caps.context_window));
+    m.insert("maxOutput".into(), json!(caps.max_output));
+    Value::Object(m)
+}
+
+/// Capabilities satu model: `getCapabilitiesForModel(provider, model)` dari
+/// library dulu, lalu field `capabilities` inline registry menimpa (urutan
+/// gabung dipertahankan dari perilaku lama), dan floor lama
+/// (contextLength/contextWindow/maxOutput/supportsReasoning) hanya mengisi
+/// key yang belum ada. `None` hanya untuk model_id kosong — library selalu
+/// mengembalikan lantai default, seperti upstream `route.js:470,633`
+/// (static/list) dan `:65` (combo seat); omit-karena-kosong upstream hanya
+/// di caps live opencode (`route.js:97`), yang sudah ditangani resolvernya.
+fn model_caps(provider_id: &str, model_id: &str, static_model: Option<&Value>) -> Option<Value> {
+    if model_id.is_empty() {
+        return None;
+    }
+    let provider = if provider_id.is_empty() {
+        None
+    } else {
+        Some(provider_id)
+    };
+    let lib = crate::providers_capabilities::get_capabilities_for_model(provider, model_id);
+    let mut caps: Map<String, Value> = caps_to_json(&lib)
+        .as_object()
         .cloned()
         .unwrap_or_default();
-    if !caps.contains_key("contextWindow") {
-        if let Some(n) = m
-            .get("contextLength")
-            .and_then(Value::as_i64)
-            .or_else(|| m.get("contextWindow").and_then(Value::as_i64))
-        {
-            caps.insert("contextWindow".into(), json!(n));
+    if let Some(m) = static_model {
+        if let Some(inline) = m.get("capabilities").and_then(Value::as_object) {
+            for (k, v) in inline {
+                caps.insert(k.clone(), v.clone());
+            }
         }
-    }
-    if !caps.contains_key("maxOutput") {
-        if let Some(n) = m.get("maxOutput").and_then(Value::as_i64) {
-            caps.insert("maxOutput".into(), json!(n));
+        if !caps.contains_key("contextWindow") {
+            if let Some(n) = m
+                .get("contextLength")
+                .and_then(Value::as_i64)
+                .or_else(|| m.get("contextWindow").and_then(Value::as_i64))
+            {
+                caps.insert("contextWindow".into(), json!(n));
+            }
         }
-    }
-    if !caps.contains_key("reasoning") && m.get("supportsReasoning").and_then(Value::as_bool) == Some(true) {
-        caps.insert("reasoning".into(), Value::Bool(true));
+        if !caps.contains_key("maxOutput") {
+            if let Some(n) = m.get("maxOutput").and_then(Value::as_i64) {
+                caps.insert("maxOutput".into(), json!(n));
+            }
+        }
+        if !caps.contains_key("reasoning") && m.get("supportsReasoning").and_then(Value::as_bool) == Some(true) {
+            caps.insert("reasoning".into(), Value::Bool(true));
+        }
     }
     if caps.is_empty() {
         None
     } else {
         Some(Value::Object(caps))
     }
-    .filter(|_| !model_id.is_empty())
 }
 
 // ── combo seat capabilities/limits (baris 59-68 + 330-364 asal) ───────────
@@ -259,7 +313,7 @@ fn combo_seat_capabilities(seat: &str) -> Option<Value> {
     let static_m = static_models(&provider_id)
         .into_iter()
         .find(|m| m.get("id").and_then(Value::as_str) == Some(model.as_str()));
-    model_caps(&model, static_m.as_ref())
+    model_caps(&provider_id, &model, static_m.as_ref())
 }
 
 fn strip_thinking_suffix(model: &str) -> String {
@@ -330,8 +384,8 @@ fn combo_seat_limits(
 }
 
 /// `aggregateComboCapabilities` asal (any booleans kecuali tools/reasoning dari
-/// seat pertama, contextWindow min, maxOutput max). ponytail: seat caps memakai
-/// `model_caps` floor registry, bukan getCapabilitiesForModel.
+/// seat pertama, contextWindow min, maxOutput max). Seat caps memakai
+/// `model_caps` (library `getCapabilitiesForModel`, inline registry menimpa).
 fn aggregate_combo_capabilities(
     combo_models: &[Value],
     combo_by_name: &HashMap<String, Value>,
@@ -369,7 +423,7 @@ fn aggregate_combo_capabilities(
                 let sm = static_models(&pid)
                     .into_iter()
                     .find(|m| m.get("id").and_then(Value::as_str) == Some(mdl));
-                model_caps(mdl, sm.as_ref()).unwrap_or(Value::Object(Map::new()))
+                model_caps(&pid, mdl, sm.as_ref()).unwrap_or(Value::Object(Map::new()))
             }
             None => Value::Object(Map::new()),
         };
@@ -1017,7 +1071,7 @@ pub async fn build_models_list(
                     "object": "model",
                     "owned_by": static_alias,
                 });
-                if let Some(caps) = model_caps(mid, Some(&model)) {
+                if let Some(caps) = model_caps(def.id, mid, Some(&model)) {
                     entry["capabilities"] = caps;
                 }
                 models.push(entry);
@@ -1273,13 +1327,16 @@ pub async fn build_models_list(
                     .find(|m| m.get("id").and_then(Value::as_str) == Some(model_id.as_str()));
                 let live_caps = live_caps_by_id.get(model_id).cloned();
                 let service_caps = capabilities_from_service_kind(custom_kind.or(live_kind));
+                // Upstream (:633): library caps hanya untuk LLM (live/service
+                // caps di atas tetap menang untuk kind lain); tanpa ketiganya
+                // key `capabilities` tidak ditulis.
                 let caps = live_caps
                     .or(service_caps)
                     .or_else(|| {
                         if kind == LLM_KIND || allow_as_llm {
-                            model_caps(model_id, static_m)
+                            model_caps(provider_id, model_id, static_m)
                         } else {
-                            model_caps(model_id, static_m)
+                            None
                         }
                     });
                 if let Some(c) = &caps {
@@ -1289,7 +1346,7 @@ pub async fn build_models_list(
                     let mut ctxw = caps.as_ref().and_then(|c| caps_num(c, "contextWindow"));
                     let mut outw = caps.as_ref().and_then(|c| caps_num(c, "maxOutput"));
                     if ctxw.is_none() || outw.is_none() {
-                        if let Some(fb) = model_caps(model_id, static_m) {
+                        if let Some(fb) = model_caps(provider_id, model_id, static_m) {
                             if ctxw.is_none() {
                                 ctxw = caps_num(&fb, "contextWindow");
                             }
@@ -1412,5 +1469,58 @@ pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Re
             tracing::info!("Error fetching models: {e}");
             server_error(&e)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_to_json_emits_only_capability_scalars() {
+        // Dikenal dari library: claude-opus-4-8 = vision/pdf/reasoning/search.
+        let caps = crate::providers_capabilities::get_capabilities_for_model(
+            Some("anthropic"),
+            "claude-opus-4-8",
+        );
+        let v = caps_to_json(&caps);
+        let obj = v.as_object().expect("caps object");
+        for key in [
+            "vision",
+            "pdf",
+            "audioInput",
+            "videoInput",
+            "imageOutput",
+            "audioOutput",
+            "search",
+            "tools",
+            "reasoning",
+            "thinkingFormat",
+            "thinkingCanDisable",
+            "thinkingEffortSupported",
+            "contextWindow",
+            "maxOutput",
+        ] {
+            assert!(obj.contains_key(key), "missing {key}");
+        }
+        assert_eq!(obj["vision"], Value::Bool(true));
+        assert_eq!(obj["thinkingFormat"], json!("claude-adaptive"));
+        assert_eq!(obj["contextWindow"], json!(1_000_000));
+        // Tidak ada kebocoran field transport/oauth/sekret ke rute publik.
+        let text = v.to_string();
+        for leak in ["transport", "oauth", "clientSecret", "clientId", "tokenUrl"] {
+            assert!(!text.contains(leak), "leaked {leak}");
+        }
+    }
+
+    #[test]
+    fn caps_to_json_skips_none_fields() {
+        let v = caps_to_json(&crate::providers_capabilities::default_capabilities());
+        let obj = v.as_object().expect("caps object");
+        for key in ["thinkingFormat", "thinkingRange", "thinkingOffType", "forcedToolChoice", "longDecode"] {
+            assert!(!obj.contains_key(key), "should skip None {key}");
+        }
+        assert_eq!(obj["contextWindow"], json!(200_000));
+        assert_eq!(obj["maxOutput"], json!(64_000));
     }
 }

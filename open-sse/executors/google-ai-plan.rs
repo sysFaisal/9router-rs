@@ -30,12 +30,11 @@
 //!   [`FORBIDDEN_HEADERS`] sebelum `super.execute`; di kontrak trait tidak
 //!   ada `providerOverrides` — pembersihan dipertahankan sebagai helper
 //!   [`sanitize_provider_overrides`] untuk pemanggil yang membawa override.
-//! - `computeRetryDelay` asal butuh hook retry yang belum dipasangkan di
-//!   `execute_with` (lihat catatan `base.rs`): diport sebagai fungsi murni
-//!   [`compute_retry_delay`] (status + bodyText + attempt) agar semantik
-//!   provisioning-403 tetap teruji; pemanggilan otomatisnya menunggu hook
-//!   `computeRetryDelay` di base (ponytail di bawah). Registry
-//!   `transport.retry.403.attempts=4` tetap berlaku lewat loop base generik.
+//! - `computeRetryDelay` asal dipasangkan di [`GoogleAiPlanExecutor::new`]
+//!   lewat hook `with_compute_retry_delay` base: fungsi murni
+//!   [`compute_retry_delay`] (status + bodyText + attempt) dipetakan ke
+//!   `RetryDelayOutcome` base. Registry `transport.retry.403.attempts=4`
+//!   tetap berlaku lewat loop base generik (gate budget sebelum hook).
 //! - `refreshCredentials` asal memanggil `refreshGoogleAiPlanToken` lalu
 //!   menyatukan `providerSpecificData` lama di atas hasil; diport di
 //!   [`refresh_credentials`](GoogleAiPlanExecutor::refresh_credentials).
@@ -61,19 +60,16 @@
 //! Token tidak pernah masuk log/tracing/error text; error parse hanya
 //! memuat operator-facing message dan status.
 //!
-//! ponytail (koordinator): hook `computeRetryDelay` belum ada di
-//! `base::execute_with`; fungsi murni di file ini siap dipanggil saat hook
-//! itu masuk. Jangan sambungkan setengah jalan.
-
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt;
 use serde_json::{json, Map, Value as JsonValue};
 
-use super::base::{credential_str, BaseExecutor, ExecuteArgs, Headers};
+use super::base::{credential_str, BaseExecutor, ExecuteArgs, Headers, RetryDelayOutcome};
 use super::default_executor::registry_value_to_json;
 use super::open_sse_utils_sse_constants::SSE_HEADERS;
 
@@ -2165,11 +2161,8 @@ pub fn classify_quota(
 /// (status + bodyText + attempt 1-based). `Some(delay_ms)` = retry setelah
 /// delay; `None` = veto retry (asal `false`); `null` untuk status != 403
 /// direpresentasikan sebagai `RetryDelay::NotApplicable` agar pemanggil hook
-/// base dapat membedakan veto vs tidak relevan.
-///
-/// ponytail: hook `computeRetryDelay` belum dipasangkan di `execute_with`;
-/// fungsi ini hanya dipanggil oleh test/harness saat ini. Sambungkan saat
-/// base menerima hook retry.
+/// base dapat membedakan veto vs tidak relevan. Dipasangkan ke loop base
+/// lewat hook di [`GoogleAiPlanExecutor::new`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryDelay {
     /// Asal `null` (bukan 403).
@@ -2217,7 +2210,19 @@ impl GoogleAiPlanExecutor {
             .and_then(|d| d.transport())
             .map(registry_value_to_json);
         GoogleAiPlanExecutor {
-            base: BaseExecutor::new(GOOGLE_AI_PLAN_PROVIDER, config),
+            base: BaseExecutor::new(GOOGLE_AI_PLAN_PROVIDER, config)
+                .with_compute_retry_delay(Some(Arc::new(
+                    |status: u16,
+                     _headers: &reqwest::header::HeaderMap,
+                     body: &str,
+                     attempt: u32| {
+                        match compute_retry_delay(status, body, attempt) {
+                            RetryDelay::NotApplicable => RetryDelayOutcome::NotApplicable,
+                            RetryDelay::Veto => RetryDelayOutcome::Veto,
+                            RetryDelay::Delay(ms) => RetryDelayOutcome::Delay(ms),
+                        }
+                    },
+                ))),
         }
     }
 
@@ -2548,4 +2553,44 @@ pub fn sanitize_provider_overrides(overrides: Option<&JsonValue>) -> Option<Json
 
 pub fn module_name() -> &'static str {
     "open-sse/executors/google-ai-plan.js"
+}
+
+#[cfg(test)]
+mod compute_retry_delay_wiring_tests {
+    use super::*;
+
+    const PROPAGATION_BODY: &str =
+        "403 Forbidden: propagation of the new permission may take a few minutes";
+
+    #[test]
+    fn pure_fn_outcomes() {
+        assert_eq!(compute_retry_delay(500, PROPAGATION_BODY, 1), RetryDelay::NotApplicable);
+        assert_eq!(compute_retry_delay(403, "plain denied", 1), RetryDelay::Veto);
+        assert_eq!(compute_retry_delay(403, PROPAGATION_BODY, 1), RetryDelay::Delay(2000));
+        assert_eq!(compute_retry_delay(403, PROPAGATION_BODY, 4), RetryDelay::Delay(15000));
+        assert_eq!(compute_retry_delay(403, PROPAGATION_BODY, 5), RetryDelay::Veto);
+    }
+
+    #[test]
+    fn constructor_wires_hook_with_same_mapping() {
+        let executor = GoogleAiPlanExecutor::new();
+        let hook = executor
+            .base
+            .compute_retry_delay
+            .as_ref()
+            .expect("new() must install compute_retry_delay");
+        let headers = reqwest::header::HeaderMap::new();
+        assert_eq!(
+            hook(403, &headers, PROPAGATION_BODY, 1),
+            RetryDelayOutcome::Delay(2000)
+        );
+        assert_eq!(
+            hook(403, &headers, "plain denied", 1),
+            RetryDelayOutcome::Veto
+        );
+        assert_eq!(
+            hook(500, &headers, PROPAGATION_BODY, 1),
+            RetryDelayOutcome::NotApplicable
+        );
+    }
 }

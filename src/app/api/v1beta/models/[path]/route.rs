@@ -25,8 +25,14 @@ const GEMINI_NATIVE_BASE_URL: &str = "https://generativelanguage.googleapis.com/
 const GEMINI_NATIVE_MODEL_PATTERN_OK: fn(&str) -> bool = |m| {
     !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
 };
-// GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS — runtimeConfig asal.
-const GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS: u64 = 120_000;
+// GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS — runtimeConfig asal: env-or-45s
+// (`env_ms`), dibaca sekali via OnceLock karena const tidak bisa memanggil fn.
+fn gemini_native_tts_fetch_timeout_ms() -> u64 {
+    static TIMEOUT_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *TIMEOUT_MS.get_or_init(|| {
+        crate::open_sse_config_runtime_config::env_ms("GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS", 45_000)
+    })
+}
 
 fn cors_opt() -> Response {
     let mut resp = Response::new(axum::body::Body::empty());
@@ -281,7 +287,7 @@ async fn forward_gemini_native_request(
         }
 
         let fetch_result = req
-            .timeout(Duration::from_millis(GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS))
+            .timeout(Duration::from_millis(gemini_native_tts_fetch_timeout_ms()))
             .body(body_text.clone())
             .send()
             .await;

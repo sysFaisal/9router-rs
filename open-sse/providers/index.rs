@@ -176,6 +176,22 @@ pub fn build_providers_catalog() -> ProvidersCatalog {
             }
         }
         if !media_fields.is_empty() {
+            // Registry searxng.js asal mengimpor SEARXNG_URL (env runtimeConfig);
+            // const Rust tidak bisa membaca env, jadi override diterapkan di
+            // build katalog ini (padanan impor modul asal).
+            if entry.id == "searxng" {
+                if let Some(search_config) = media_fields
+                    .get_mut("searchConfig")
+                    .and_then(Value::as_object_mut)
+                {
+                    search_config.insert(
+                        "baseUrl".to_string(),
+                        Value::String(
+                            crate::open_sse_config_runtime_config::searxng_url(),
+                        ),
+                    );
+                }
+            }
             catalog
                 .provider_media
                 .insert(entry.id.to_string(), Value::Object(media_fields));
