@@ -128,6 +128,10 @@ struct ChatCtx {
     endpoint: String,
     saver: TokenSaverOptions,
     raw_headers: Option<Value>,
+    /// API key klien (Bearer/x-api-key) apa adanya. Dicatat ke usageHistory
+    /// supaya limit per-key (tokens/cost) terhitung; `None` bila request tanpa
+    /// key (mode lokal).
+    api_key: Option<String>,
     // Clone per panggilan combo (ctx asli tetap untuk single-model path);
     // `get_key_access_context` Rust sudah merge limit-denied ke dalam ctx.
     key_ctx: Option<KeyAccessContext>,
@@ -607,6 +611,7 @@ pub async fn handle_chat_with_db_and_raw_headers(
         endpoint: endpoint.to_string(),
         saver: saver.clone(),
         raw_headers: raw_headers.clone(),
+        api_key: api_key.clone(),
         key_ctx,
         panel_clean: false,
         abort: abort.clone(),
@@ -685,6 +690,7 @@ pub async fn handle_single_model_chat(
         endpoint: endpoint.to_string(),
         saver: saver.clone(),
         raw_headers: raw_headers.cloned(),
+        api_key: None,
         key_ctx: None,
         panel_clean: false,
         // ponytail: jalur publik tanpa handler axum — token segar tanpa
@@ -938,6 +944,10 @@ async fn handle_single_model_chat_ctx(
                         let model_c = model.clone();
                         let conn_c = conn_id.clone();
                         let endpoint_c = endpoint.to_string();
+                        // apiKey klien ikut dicatat: limit per-key (tokens/cost)
+                        // dihitung dari usageHistory WHERE apiKey = ?, jadi
+                        // mengirim None membuat limit tidak pernah tercapai.
+                        let api_key_c = ctx.api_key.clone();
                         let pending_guard = PendingStreamGuard {
                             model: model.clone(),
                             provider: provider.clone(),
@@ -954,7 +964,7 @@ async fn handle_single_model_chat_ctx(
                                     &model_c,
                                     usage.as_ref(),
                                     Some(&conn_c),
-                                    None,
+                                    api_key_c.as_deref(),
                                     Some(&endpoint_c),
                                 )
                                 .await;
