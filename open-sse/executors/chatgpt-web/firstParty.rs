@@ -665,9 +665,11 @@ const TURN_DRIVER_FN_TEMPLATE: &str = r##"async (__arg) => {
   }
   const abortStore = (root[abortKey] ??= {});
   const controller = new AbortController();
-  // ponytail: deadline in-page meniru race timeout JS di Node. Abort eksternal
-  // dari Rust masih bergantung evaluate CDP konkuren (W1); bila future Rust
-  // dibatalkan tokio, page dipensiunkan browserSession (cleanup_force).
+  // ponytail: deadline in-page meniru race timeout JS di Node dan tetap
+  // menjadi backstop. Abort eksternal dari Rust kini bisa menyela lewat
+  // evaluate CDP konkuren (dispatcher browserPool, evaluate_abort); bila
+  // future Rust dibatalkan tokio (timeout sesi), page dipensiunkan
+  // browserSession (cleanup_force).
   const timer = __arg.timeoutMs ? setTimeout(() => controller.abort(), __arg.timeoutMs) : null;
   abortStore[requestId] = {controller, timer};
   const requestStore = (root[requestKey] ??= {});
@@ -1317,19 +1319,26 @@ pub async fn execute_chat_gpt_web_first_party_turn_on_page_with_id(
 }
 
 /// `abortChatGptWebFirstPartyTurn(page, requestId)` asal via CDP.
-/// Seperti asal, kegagalan evaluate ditelan (fire-and-forget). Efektivitas
-/// abort bergantung evaluate W1 tidak menahan koneksi CDP selama
-/// `awaitPromise` turn yang berjalan.
+/// Abort nyata: `evaluate_abort` dispatcher browserPool mengirim frame
+/// pada WS yang sama tanpa menunggu turn in-flight selesai (lock writer
+/// hanya selama satu frame; respons di-route per `id`), lalu JS
+/// `window[ABORT_KEY]` memanggil `.abort()` pada controller turn —
+/// yang berjalan di page saat main thread mencapai titik `await`
+/// berikutnya pada driver. Tidak mengambil `page_turn_lock`: lock itu
+/// justru dipegang turn yang ingin dibatalkan. Kegagalan evaluate
+/// dikembalikan sebagai Err generik values-free (requestId tidak
+/// pernah di-echo). Deadline timer in-page pada driver tetap menjadi
+/// backstop bila abort eksternal tidak pernah masuk.
 pub async fn abort_chat_gpt_web_first_party_turn_on_page(
     page: Arc<CdpContextHandle>,
     request_id: &str,
 ) -> Result<(), String> {
-    let _ = eval_with_arg(
-        &page,
+    page.evaluate_abort(
         ABORT_TURN_FN_SOURCE.to_string(),
         json!({"abortKey": FIRST_PARTY_ABORT_KEY, "requestId": request_id}),
     )
-    .await;
+    .await
+    .map_err(|_| "ChatGPT Web first-party abort evaluate failed".to_string())?;
     Ok(())
 }
 
@@ -1345,7 +1354,10 @@ pub async fn execute_chat_gpt_web_first_party_turn(
     Err(FIRST_PARTY_PAGE_UNAVAILABLE.to_string())
 }
 
-/// `abortChatGptWebFirstPartyTurn(page, requestId)` asal — fail-closed.
+/// `abortChatGptWebFirstPartyTurn(page, requestId)` asal — fail-closed:
+/// tanpa page tidak ada tempat mengirim evaluate abort (berbeda dengan
+/// varian on-page di atas yang nyata). Benar secara konstruksi, bukan
+/// stub yang menunggu implementasi.
 pub async fn abort_chat_gpt_web_first_party_turn() -> Result<(), String> {
     Err(FIRST_PARTY_PAGE_UNAVAILABLE.to_string())
 }
@@ -1501,5 +1513,15 @@ mod tests {
         let driver = turn_driver_fn_source();
         assert!(driver.contains("setTimeout"), "in-page deadline: {driver}");
         assert!(driver.contains("{controller, timer}"));
+    }
+
+    #[tokio::test]
+    async fn page_less_abort_stays_fail_closed() {
+        // Varian page-less memang tidak punya page untuk evaluate abort;
+        // yang nyata adalah varian on-page (evaluate_abort dispatcher).
+        assert_eq!(
+            abort_chat_gpt_web_first_party_turn().await.unwrap_err(),
+            FIRST_PARTY_PAGE_UNAVAILABLE
+        );
     }
 }

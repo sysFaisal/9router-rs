@@ -17,7 +17,8 @@ use serde_json::{json, Value as JsonValue};
 
 use super::deltaV1::{parse_chat_gpt_web_encoded_item, ChatGptWebDeltaV1Decoder};
 use super::firstParty::{
-    execute_chat_gpt_web_first_party_turn_on_page, FIRST_PARTY_PAGE_UNAVAILABLE,
+    abort_chat_gpt_web_first_party_turn_on_page,
+    execute_chat_gpt_web_first_party_turn_on_page_with_id, FIRST_PARTY_PAGE_UNAVAILABLE,
 };
 use crate::open_sse_services_browser_pool::CdpContextHandle;
 
@@ -236,6 +237,9 @@ pub struct SubmitPromptRequest {
     pub attachments: Vec<JsonValue>,
     pub plugin_hints: Vec<String>,
     pub timeout_ms: Option<u64>,
+    /// `options.requestId` asal: identitas turn untuk abort eksternal.
+    /// `None` menghasilkan requestId segar per submit.
+    pub request_id: Option<String>,
 }
 
 /// `PlaywrightChatGptWebBrowserSession` asal — page-backed bila dibangun
@@ -335,23 +339,50 @@ impl PlaywrightChatGptWebBrowserSession {
             "selection": self.selection.clone().unwrap_or(JsonValue::Null),
             "pluginHints": request.plugin_hints,
         });
-        execute_chat_gpt_web_first_party_turn_on_page(page.clone(), &input, request.timeout_ms)
-            .await
+        let request_id = request
+            .request_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        execute_chat_gpt_web_first_party_turn_on_page_with_id(
+            page.clone(),
+            &input,
+            &request_id,
+            request.timeout_ms,
+        )
+        .await
     }
 }
 
 /// Request `runChatGptWebBrowserTurn` asal.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BrowserTurnRequest {
     pub prompt: String,
     pub attachments: Vec<JsonValue>,
     pub plugin_hints: Vec<String>,
     pub timeout_ms: Option<u64>,
+    /// Token pembatalan per-request klien (padanan `options.signal`
+    /// asal / `ExecutorRequest.abort`). `None` hanya untuk pemanggil
+    /// tanpa jalur klien; timeout in-page tetap menjadi backstop.
+    pub abort: Option<tokio_util::sync::CancellationToken>,
+}
+
+impl std::fmt::Debug for BrowserTurnRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BrowserTurnRequest")
+            .field("prompt", &self.prompt)
+            .field("attachments", &self.attachments)
+            .field("plugin_hints", &self.plugin_hints)
+            .field("timeout_ms", &self.timeout_ms)
+            .field("abort", &self.abort.as_ref().map(|t| t.is_cancelled()))
+            .finish()
+    }
 }
 
 /// `runChatGptWebBrowserTurn(session, request)` asal — race timeout +
-/// cleanup di finally. ponytail: cek `signal.aborted` asal tidak diport —
-/// port tidak membawa AbortSignal di request.
+/// cleanup di finally. Bila token pembatalan klien terpasang, race
+/// juga mendengarkan token: pada cancel maupun timeout, abort
+/// in-page dikirim ke turn yang sedang berjalan (requestId eksplisit
+/// yang sama dengan yang dipakai driver) sebelum page dipensiunkan.
 pub async fn run_chat_gpt_web_browser_turn(
     session: &PlaywrightChatGptWebBrowserSession,
     request: &BrowserTurnRequest,
@@ -362,6 +393,7 @@ pub async fn run_chat_gpt_web_browser_turn(
     if timeout_ms == 0 {
         return Err("ChatGPT Web browser turn requires a positive timeout".to_string());
     }
+    let request_id = uuid::Uuid::new_v4().to_string();
     let turn = async {
         session.start().await?;
         let direct_response = session
@@ -370,21 +402,61 @@ pub async fn run_chat_gpt_web_browser_turn(
                 attachments: request.attachments.clone(),
                 plugin_hints: request.plugin_hints.clone(),
                 timeout_ms: Some(timeout_ms),
+                request_id: Some(request_id.clone()),
             })
             .await?;
         parse_chat_gpt_web_direct_conversation(&direct_response)
     };
-    let result = match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), turn).await {
+    let result = match race_turn_with_abort(session, &request_id, turn, timeout_ms, request.abort.clone()).await {
         Ok(result) => result,
-        Err(_) => {
-            // Timeout tokio: turn in-page bisa belum berhenti — pensiunkan
-            // page paksa sebelum gagal, apa pun `close_page_on_cleanup`.
+        Err(()) => {
+            // Timeout tokio atau cancel klien: turn in-page bisa belum
+            // berhenti — pensiunkan page paksa sebelum gagal, apa pun
+            // `close_page_on_cleanup`. Abort evaluate (di
+            // race_turn_with_abort) sudah meminta driver berhenti di
+            // titik await berikutnya; close adalah jaring pengaman.
             session.cleanup_force().await;
             return Err("ChatGPT Web browser turn timed out".to_string());
         }
     };
     session.cleanup().await;
     result
+}
+
+/// Race satu turn melawan deadline tokio dan token pembatalan klien.
+/// Pada kalah race, kirim abort in-page ke requestId turn
+/// (`abort_chat_gpt_web_first_party_turn_on_page` asli via dispatcher
+/// CDP yang tidak lagi mengambil conn lock turn) lalu laporkan Err.
+/// Abort evaluate bersifat best-effort: kegagalannya tidak
+/// menggantikan pesan timeout pemanggil.
+async fn race_turn_with_abort<T>(
+    session: &PlaywrightChatGptWebBrowserSession,
+    request_id: &str,
+    turn: impl std::future::Future<Output = Result<T, String>>,
+    timeout_ms: u64,
+    abort: Option<tokio_util::sync::CancellationToken>,
+) -> Result<Result<T, String>, ()> {
+    tokio::pin!(turn);
+    let deadline = tokio::time::sleep(std::time::Duration::from_millis(timeout_ms));
+    tokio::pin!(deadline);
+    let aborted = async {
+        match &abort {
+            Some(token) => token.cancelled().await,
+            None => std::future::pending::<()>().await,
+        }
+    };
+    tokio::pin!(aborted);
+    let outcome = tokio::select! {
+        result = &mut turn => Ok(result),
+        _ = &mut deadline => Err(()),
+        _ = &mut aborted => Err(()),
+    };
+    if outcome.is_err() {
+        if let Some(page) = session.page.clone() {
+            let _ = abort_chat_gpt_web_first_party_turn_on_page(page, request_id).await;
+        }
+    }
+    outcome
 }
 
 pub fn module_name() -> &'static str {

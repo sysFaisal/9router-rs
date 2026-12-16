@@ -242,17 +242,17 @@ async fn send_codex_ping(
         b.insert("stream".into(), json!(true));
         Value::Object(b)
     };
-    let req = ExecutorRequest {
-        provider: "codex".to_string(),
-        model: cfg.ping_model.to_string(),
+    let req = ExecutorRequest::new(
+        "codex".to_string(),
+        cfg.ping_model.to_string(),
         body,
-        credentials: json!({
+        json!({
             "accessToken": connection.get("accessToken").cloned().unwrap_or(Value::Null),
             "connectionId": connection.get("id").cloned().unwrap_or(Value::Null),
             "providerSpecificData": connection.get("providerSpecificData").cloned().unwrap_or(Value::Null),
         }),
-        stream: true,
-    };
+        true,
+    );
     match executor.execute_streaming(req).await {
         Ok(response) => {
             if !response.status().is_success() {

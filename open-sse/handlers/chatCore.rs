@@ -118,6 +118,14 @@ pub type CredentialsRefreshedHook = std::sync::Arc<
 >;
 
 /// Satu panggilan upstream ke executor (mirror argumen `executor.execute()` JS).
+/// `abort` mirrors the upstream JS `AbortSignal`: executors may poll
+/// `req.abort.is_cancelled()` / `req.is_aborted()` or race
+/// `req.abort.cancelled().await` in `tokio::select!`. Cloning the request
+/// clones the token handle — all clones share one cancellation state, so
+/// cancelling the client request cancels every attempt sharing the token.
+/// ponytail: not every executor polls the token in its internal loops yet;
+/// dispatch-level checks in `handle_chat_core_with_abort` (pre-flight +
+/// refresh-backoff sleep) are wired — executor loop polling is a follow-up.
 #[derive(Debug, Clone)]
 pub struct ExecutorRequest {
     pub provider: String,
@@ -125,6 +133,38 @@ pub struct ExecutorRequest {
     pub body: JsonValue,
     pub credentials: JsonValue,
     pub stream: bool,
+    pub abort: tokio_util::sync::CancellationToken,
+}
+
+impl ExecutorRequest {
+    /// Build a request with a fresh (uncancelled) abort token.
+    pub fn new(
+        provider: String,
+        model: String,
+        body: JsonValue,
+        credentials: JsonValue,
+        stream: bool,
+    ) -> Self {
+        Self { provider, model, body, credentials, stream, abort: tokio_util::sync::CancellationToken::new() }
+    }
+
+    /// True once the owning client request has been aborted (disconnect).
+    pub fn is_aborted(&self) -> bool {
+        self.abort.is_cancelled()
+    }
+}
+
+impl Default for ExecutorRequest {
+    fn default() -> Self {
+        Self {
+            provider: String::new(),
+            model: String::new(),
+            body: JsonValue::Null,
+            credentials: JsonValue::Null,
+            stream: false,
+            abort: tokio_util::sync::CancellationToken::new(),
+        }
+    }
 }
 
 /// Batas dispatch executor. Lihat doc modul.
@@ -162,6 +202,9 @@ pub struct DefaultOpenAiCompatExecutor;
 
 impl DefaultOpenAiCompatExecutor {
     async fn post(&self, req: &ExecutorRequest) -> Result<reqwest::Response, String> {
+        if req.is_aborted() {
+            return Err("Request aborted".to_string());
+        }
         let url = build_upstream_url(&req.provider, &req.credentials)?;
         let headers = build_upstream_headers(&req.provider, &req.credentials, req.stream)?;
         let mut body = req.body.clone();
@@ -916,12 +959,45 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     executor: &E,
     provider: &str,
     model: &str,
+    body: JsonValue,
+    credentials: JsonValue,
+    endpoint: &str,
+    saver: TokenSaverOptions,
+    on_credentials_refreshed: Option<CredentialsRefreshedHook>,
+) -> Result<Response> {
+    handle_chat_core_with_abort(
+        executor,
+        provider,
+        model,
+        body,
+        credentials,
+        endpoint,
+        saver,
+        on_credentials_refreshed,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+}
+
+/// `handle_chat_core` dengan token abort milik klien: token yang sama
+/// dipakai ulang untuk attempt refresh-retry di bawah (dan, oleh pemanggil
+/// di `src/sse/handlers/chat.rs`, untuk semua attempt akun/model), jadi
+/// disconnect klien membatalkan seluruh rangkaian attempt.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_chat_core_with_abort<E: ChatExecutor>(
+    executor: &E,
+    provider: &str,
+    model: &str,
     mut body: JsonValue,
     mut credentials: JsonValue,
     endpoint: &str,
     saver: TokenSaverOptions,
     on_credentials_refreshed: Option<CredentialsRefreshedHook>,
+    abort: tokio_util::sync::CancellationToken,
 ) -> Result<Response> {
+    if abort.is_cancelled() {
+        return Err(anyhow!("Request aborted"));
+    }
     init_translators();
     let source_format = detect_format(endpoint, &body);
     let (target_format, runtime_transport) = resolve_target_format(provider, model, source_format, &credentials);
@@ -1150,13 +1226,19 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     if !xf.is_empty() {
         tracing::info!("[SAVERS] {}", xf.join(" · "));
     }
-    let req = ExecutorRequest {
-        provider: provider.to_string(),
-        model: model.to_string(),
-        body: translated,
-        credentials: credentials.clone(),
+    // ponytail: token yang sama untuk attempt awal + retry refresh di bawah
+    // (clone handle, state berbagi) — cancel klien membatalkan keduanya.
+    let mut req = ExecutorRequest::new(
+        provider.to_string(),
+        model.to_string(),
+        translated,
+        credentials.clone(),
         stream,
-    };
+    );
+    req.abort = abort.clone();
+    if req.is_aborted() {
+        return Err(anyhow!("Request aborted"));
+    }
     let retry_req = req.clone();
     let mut resp = if stream {
         executor.execute_streaming(req).await
@@ -1176,8 +1258,14 @@ pub async fn handle_chat_core<E: ChatExecutor>(
     if matches!(resp.status().as_u16(), 401 | 403) && !executor.no_auth() {
         let mut refreshed: Option<JsonValue> = None;
         for attempt in 0..3u64 {
+            if abort.is_cancelled() {
+                return Err(anyhow!("Request aborted"));
+            }
             if attempt > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(attempt * 1000)).await;
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(attempt * 1000)) => {}
+                    _ = abort.cancelled() => return Err(anyhow!("Request aborted")),
+                }
             }
             let Some(result) = executor.refresh_credentials(&credentials).await else {
                 continue;
@@ -1519,6 +1607,24 @@ mod format_checks {
             Some(vec![FORMATS::OPENAI])
         );
         assert_eq!(model_supported_formats("openai", "gpt-5.5"), None);
+    }
+
+    // Token abort: constructor membuat token segar; clone berbagi state
+    // yang sama (cancel satu clone terlihat di clone lain).
+    #[test]
+    fn executor_request_abort_token_shared_by_clone() {
+        let req = ExecutorRequest::new(
+            "openai".to_string(),
+            "gpt-x".to_string(),
+            JsonValue::Null,
+            JsonValue::Null,
+            false,
+        );
+        assert!(!req.is_aborted());
+        let cloned = req.clone();
+        req.abort.cancel();
+        assert!(cloned.is_aborted());
+        assert!(ExecutorRequest::default().abort.is_cancelled() == false);
     }
 
     // Gate forced-SSE-to-JSON (chatCore.js:530) + pemetaan outcome -> Response

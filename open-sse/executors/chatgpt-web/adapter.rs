@@ -729,11 +729,15 @@ fn rebuild_response(status: u16, headers: &[(&str, &str)], body: String) -> reqw
 
 /// Input `executeChatGptWebCleanRoom(input)` asal.
 #[derive(Debug, Clone)]
+/// Input clean room (`executeChatGptWebCleanRoom`). `abort` adalah
+/// token pembatalan per-request klien (`ExecutorRequest.abort` dari
+/// `ChatExecutor`); `None` hanya untuk pemanggil tanpa jalur klien.
 pub struct CleanRoomInput {
     pub model: String,
     pub body: JsonValue,
     pub stream: bool,
     pub credentials: JsonValue,
+    pub abort: Option<tokio_util::sync::CancellationToken>,
 }
 
 /// Nilai attachment untuk sesi browser, persis field hasil
@@ -797,6 +801,7 @@ pub async fn execute_chat_gpt_web_clean_room(input: &CleanRoomInput) -> Result<r
             attachments: attachment_values,
             plugin_hints,
             timeout_ms: None,
+            abort: input.abort.clone(),
         },
     )
     .await?;
