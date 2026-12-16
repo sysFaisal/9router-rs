@@ -736,6 +736,36 @@ pub struct CleanRoomInput {
     pub credentials: JsonValue,
 }
 
+/// Nilai attachment untuk sesi browser, persis field hasil
+/// `resolveChatGptWebAttachments` asal (`attachments.js:222-239`): `data`
+/// adalah byte mentah (`Buffer` asal; di sini array angka JSON via
+/// `to_value(Vec<u8>)`, yang dibaca `attachmentBytes(...data)` in-page
+/// firstParty sebagai `Uint8Array`). `size` diambil dari panjang `data`
+/// aktual agar selalu konsisten dengan byte yang dikirim.
+fn attachment_values(attachments: &[ResolvedAttachment]) -> Vec<JsonValue> {
+    attachments
+        .iter()
+        .map(|a| match a {
+            ResolvedAttachment::Image { name, mime_type, width, height, data, .. } => json!({
+                "kind": "image",
+                "name": name,
+                "mimeType": mime_type,
+                "size": data.len(),
+                "data": serde_json::to_value(data).unwrap_or(JsonValue::Null),
+                "width": width,
+                "height": height,
+            }),
+            ResolvedAttachment::File { name, mime_type, data, .. } => json!({
+                "kind": "file",
+                "name": name,
+                "mimeType": mime_type,
+                "size": data.len(),
+                "data": serde_json::to_value(data).unwrap_or(JsonValue::Null),
+            }),
+        })
+        .collect()
+}
+
 /// `executeChatGptWebCleanRoom(input)` asal — HTTP-less browser path; sesi
 /// dibuat `create_default_session` setelah validasi/preparasi persis asal.
 pub async fn execute_chat_gpt_web_clean_room(input: &CleanRoomInput) -> Result<reqwest::Response, String> {
@@ -759,17 +789,7 @@ pub async fn execute_chat_gpt_web_clean_room(input: &CleanRoomInput) -> Result<r
     })
     .await?;
     let plugin_hints = resolve_chat_gpt_web_plugin_hints(provider_data.get("pluginHints"));
-    let attachment_values: Vec<JsonValue> = attachments
-        .iter()
-        .map(|a| match a {
-            ResolvedAttachment::Image { name, mime_type, size, width, height, .. } => {
-                json!({"kind": "image", "name": name, "mimeType": mime_type, "size": size, "width": width, "height": height})
-            }
-            ResolvedAttachment::File { name, mime_type, size, .. } => {
-                json!({"kind": "file", "name": name, "mimeType": mime_type, "size": size})
-            }
-        })
-        .collect();
+    let attachment_values = attachment_values(&attachments);
     let result = run_chat_gpt_web_browser_turn(
         &session,
         &BrowserTurnRequest {

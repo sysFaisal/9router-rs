@@ -731,15 +731,58 @@ impl BaseExecutor {
     }
 }
 
+/// Header yang basi setelah body dibaca ulang sebagai teks: panjang/encoding
+/// asli tidak lagi cocok dengan body hasil rebuild.
+fn is_stripped_header(name: &str) -> bool {
+    name.eq_ignore_ascii_case("content-length") || name.eq_ignore_ascii_case("content-encoding")
+}
+
 fn headers_vec(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
     headers
         .iter()
+        .filter(|(k, _)| !is_stripped_header(k.as_str()))
         .filter_map(|(k, v)| {
             v.to_str()
                 .ok()
                 .map(|vs| (k.as_str().to_string(), vs.to_string()))
         })
         .collect()
+}
+
+/// Batas body yang di-cache untuk dibaca ulang (`readBodyOnce` asal tak
+/// terbatas; di sini dibaca chunk per chunk maksimal 65536+1 byte).
+pub(crate) const MAX_CACHED_BODY_BYTES: usize = 65_536;
+
+/// Baca body maksimal `MAX_CACHED_BODY_BYTES` byte lewat `chunk()`;
+/// kelebihan byte pertama menandai truncated dan menghentikan pembacaan.
+/// Mengembalikan teks terpotong pada batas untuk input UTF-8 tak valid
+/// di tengah (lossy hanya untuk sisa yang disimpan).
+async fn read_body_capped(mut response: reqwest::Response) -> String {
+    let mut bytes: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                let remaining = (MAX_CACHED_BODY_BYTES + 1).saturating_sub(bytes.len());
+                if remaining == 0 {
+                    truncated = true;
+                    break;
+                }
+                if chunk.len() > remaining {
+                    bytes.extend_from_slice(&chunk[..remaining]);
+                    truncated = true;
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => break,
+        }
+    }
+    if truncated || bytes.len() > MAX_CACHED_BODY_BYTES {
+        bytes.truncate(MAX_CACHED_BODY_BYTES);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// Baca body response sekali dan bangun ulang response darinya
@@ -756,7 +799,7 @@ pub(crate) async fn read_response_body_cached(
 ) -> (String, reqwest::Response) {
     let status = response.status().as_u16();
     let headers = headers_vec(response.headers());
-    let text = response.text().await.unwrap_or_default();
+    let text = read_body_capped(response).await;
     let rebuilt = json_response_rebuilt(status, &headers, text.clone());
     (text, rebuilt)
 }
@@ -768,7 +811,9 @@ pub(crate) fn json_response_rebuilt(
 ) -> reqwest::Response {
     let mut builder = axum::http::Response::builder().status(status);
     for (k, v) in headers {
-        builder = builder.header(k, v);
+        if !is_stripped_header(k) {
+            builder = builder.header(k, v);
+        }
     }
     let http_response = builder.body(text).expect("valid rebuilt response");
     reqwest::Response::from(http_response)
@@ -802,6 +847,25 @@ mod needs_refresh_tests {
 mod compute_retry_delay_tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn rebuilt_response_strips_stale_length_and_encoding_headers() {
+        let rebuilt = json_response_rebuilt(
+            200,
+            &[
+                ("content-length".to_string(), "999".to_string()),
+                ("Content-Encoding".to_string(), "gzip".to_string()),
+                ("content-type".to_string(), "application/json".to_string()),
+            ],
+            "{}".to_string(),
+        );
+        assert!(rebuilt.headers().get("content-length").is_none());
+        assert!(rebuilt.headers().get("content-encoding").is_none());
+        assert_eq!(
+            rebuilt.headers().get("content-type").and_then(|v| v.to_str().ok()),
+            Some("application/json")
+        );
+    }
 
     fn fake_response(status: u16, body: &str) -> reqwest::Response {
         json_response_rebuilt(

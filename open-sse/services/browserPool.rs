@@ -622,10 +622,11 @@ impl CdpContextHandle {
 
     /// Inti `Runtime.evaluate` untuk page seam: `awaitPromise` +
     /// `returnByValue` + `userGesture` pada sesi target utama.
-    /// Error `exceptionDetails` disanitasi: deskripsi exception
-    /// dipotong 500 karakter dan expression/arg TIDAK PERNAH
-    /// disertakan — deskripsi bisa memuat teks skrip halaman dan
-    /// nilai localStorage. Error transport generik tanpa nilai.
+    /// Error `exceptionDetails` SELALU generik konstan: deskripsi
+    /// exception dikendalikan halaman (bisa memuat nilai prompt,
+    /// localStorage, atau materi sesi) dan string error mengalir ke
+    /// respons API klien — truncation bukan sanitasi. Expression/arg
+    /// juga tidak pernah disertakan. Error transport generik tanpa nilai.
     async fn evaluate_inner(&self, expression: &str) -> Result<Value, String> {
         let mut conn = self.conn.lock().await;
         let res = conn
@@ -641,15 +642,8 @@ impl CdpContextHandle {
             )
             .await
             .map_err(|_| "Runtime.evaluate failed".to_string())?;
-        if let Some(exc) = res.get("exceptionDetails") {
-            let description = exc
-                .get("exception")
-                .and_then(|e| e.get("description"))
-                .and_then(Value::as_str)
-                .or_else(|| exc.get("text").and_then(Value::as_str))
-                .unwrap_or("unknown page exception");
-            let truncated: String = description.chars().take(500).collect();
-            return Err(format!("Runtime.evaluate failed: {truncated}"));
+        if res.get("exceptionDetails").is_some() {
+            return Err("Runtime.evaluate failed".to_string());
         }
         Ok(res
             .get("result")

@@ -4,15 +4,19 @@
 //! tentang struktur halaman ada di sini; script mengembalikan nilai yang bisa
 //! diserialisasi JSON dan tidak pernah throw (error dilaporkan di payload).
 //!
-//! ponytail (fail-closed browser): konstanta selector/hint dan constructor
-//! script (`fill_input_script`/`attach_file_script`/`fetch_as_base64_script`)
+//! Konstanta selector/hint dan constructor script
+//! (`fill_input_script`/`attach_file_script`/`fetch_as_base64_script`)
 //! adalah fungsi murni string — diport 1:1, termasuk interpolasi `q()` =
-//! `JSON.stringify` JS. Script-script ini HANYA bisa jalan di dalam halaman
-//! via Playwright (`page.evaluate(...)`); di port ini tidak ada browser, jadi
-//! titik panggilnya di `muse-web.rs` fail-closed (lihat
-//! `super::super::MUSE_WEB_BROWSER_UNAVAILABLE_MESSAGE`). Upgrade path: saat
-//! port `services/browserPool` masuk, executor memanggil script ini lewat
-//! `page.evaluate` persis seperti asal.
+//! `JSON.stringify` JS. Executor (`muse-web.rs`) menjalankan script ini
+//! di halaman nyata lewat seam pool CDP
+//! (`CdpContextHandle::evaluate`/`evaluate_with_arg`), persis titik
+//! `page.evaluate` asal.
+//!
+//! Tambahan port (bukan asal): `SUBMIT_ENTER` (fallback Enter sintetis
+//! untuk `page.keyboard.press`, lihat ponytail header `muse-web.rs`),
+//! `SEED_COOKIES_FN` + `cookie_assignment` (reseed cookie hasil rotasi
+//! via `document.cookie`, padanan `context.addCookies` asal lewat seam
+//! evaluate yang tersedia).
 //!
 //! Nama mengikuti mapping JS: `fillInputScript -> fill_input_script`,
 //! `attachFileScript -> attach_file_script`, `fetchAsBase64Script ->
@@ -109,6 +113,36 @@ pub const CLICK_SEND: fn() -> String = || {
 pub const INPUT_EMPTY: fn() -> String = || {
     format!("!(document.querySelector({}) || {{ value: '' }}).value", q(INPUT))
 };
+
+/// `SUBMIT_ENTER` (tambahan port) — fallback Enter sintetis bila tombol
+/// send tak ditemukan. Asal memakai `page.keyboard.press("Enter")`
+/// (trusted input); seam pool tidak mengekspos `Input.dispatchKeyEvent`,
+/// jadi event keyboard sintetis di-dispatch ke textarea — handler yang
+/// memeriksa `isTrusted` bisa mengabaikannya.
+pub const SUBMIT_ENTER: fn() -> String = || {
+    format!(
+        "(() => {{\n  const ta = document.querySelector({});\n  if (!ta) return false;\n  ta.dispatchEvent(new KeyboardEvent('keydown', {{ key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }}));\n  return true;\n}})()",
+        q(INPUT)
+    )
+};
+
+/// Sumber fungsi `evaluate_with_arg` untuk re-seed cookie hasil rotasi:
+/// `(cookies) => ...` menugaskan `document.cookie` per string assignment
+/// yang dibangun [`cookie_assignment`].
+pub const SEED_COOKIES_FN: &str =
+    "(cookies) => { for (const c of cookies) document.cookie = c; return cookies.length; }";
+
+/// Satu string assignment `document.cookie` untuk pasangan cookie;
+/// flag-nya mencerminkan `session::to_muse_cookies`: host-only untuk
+/// `__Host-`, sisanya `.muse.ai`; Path=/, Secure, SameSite=Lax.
+pub fn cookie_assignment(name: &str, value: &str) -> String {
+    let domain = if name.starts_with("__Host-") {
+        "muse.ai"
+    } else {
+        ".muse.ai"
+    };
+    format!("{name}={value}; Path=/; Domain={domain}; Secure; SameSite=Lax")
+}
 
 /// `attachFileScript(b64, mime, filename)` asal — tempel file ke file input
 /// halaman lewat DataTransfer.

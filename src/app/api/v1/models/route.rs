@@ -208,6 +208,30 @@ fn capabilities_from_service_kind(kind: Option<&str>) -> Option<Value> {
     }
 }
 
+/// 18 scalar capability keys yang boleh keluar di `/v1/models` — satu-satunya
+/// allowlist, dipakai `caps_to_json` (implisit via field struct) dan merge
+/// inline `model_caps`. Key lain (transport/oauth/secret-shaped) tidak pernah lolos.
+pub const CAPABILITY_KEYS: [&str; 18] = [
+    "vision",
+    "pdf",
+    "audioInput",
+    "videoInput",
+    "imageOutput",
+    "audioOutput",
+    "search",
+    "tools",
+    "reasoning",
+    "thinkingFormat",
+    "thinkingCanDisable",
+    "thinkingRange",
+    "thinkingEffortSupported",
+    "thinkingOffType",
+    "forcedToolChoice",
+    "longDecode",
+    "contextWindow",
+    "maxOutput",
+];
+
 /// Serializer `Capabilities` perpustakaan -> JSON upstream: hanya field
 /// capability skalar dengan key upstream, field `None` dilewati (bukan
 /// `null`). Tidak ada field transport/oauth yang bisa bocor ke `/v1/models`
@@ -242,6 +266,7 @@ fn caps_to_json(caps: &crate::providers_capabilities::Capabilities) -> Value {
     }
     m.insert("contextWindow".into(), json!(caps.context_window));
     m.insert("maxOutput".into(), json!(caps.max_output));
+    m.retain(|k, _| CAPABILITY_KEYS.contains(&k.as_str()));
     Value::Object(m)
 }
 
@@ -270,7 +295,9 @@ fn model_caps(provider_id: &str, model_id: &str, static_model: Option<&Value>) -
     if let Some(m) = static_model {
         if let Some(inline) = m.get("capabilities").and_then(Value::as_object) {
             for (k, v) in inline {
-                caps.insert(k.clone(), v.clone());
+                if CAPABILITY_KEYS.contains(&k.as_str()) {
+                    caps.insert(k.clone(), v.clone());
+                }
             }
         }
         if !caps.contains_key("contextWindow") {
@@ -1511,6 +1538,30 @@ mod tests {
         for leak in ["transport", "oauth", "clientSecret", "clientId", "tokenUrl"] {
             assert!(!text.contains(leak), "leaked {leak}");
         }
+    }
+
+    #[test]
+    fn model_caps_inline_merge_drops_non_allowlisted_keys() {
+        assert_eq!(CAPABILITY_KEYS.len(), 18);
+        let v = model_caps(
+            "anthropic",
+            "claude-opus-4-8",
+            Some(&json!({
+                "capabilities": {
+                    "vision": false,
+                    "transport": "http",
+                    "oauth": {"clientSecret": "x"},
+                    "tokenUrl": "https://evil.invalid/token"
+                }
+            })),
+        )
+        .expect("caps present");
+        let obj = v.as_object().expect("caps object");
+        assert_eq!(obj["vision"], Value::Bool(false));
+        for leak in ["transport", "oauth", "tokenUrl"] {
+            assert!(!obj.contains_key(leak), "leaked {leak} in {v}");
+        }
+        assert!(obj.keys().all(|k| CAPABILITY_KEYS.contains(&k.as_str())));
     }
 
     #[test]

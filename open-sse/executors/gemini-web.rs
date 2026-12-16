@@ -4,34 +4,36 @@
 //! Gemini web interface memakai browser cookies + Playwright automation.
 //! Auth: cookie-based (`__Secure-1PSID` + `__Secure-1PSIDTS`).
 //!
-//! ponytail (browser fail-closed — inti slice ini): `services/browserPool.js`
-//! / `gemini-web/browserLease.js` launch (`acquireGeminiBrowser`) BELUM
-//! terport — subfile `gemini-web/browserLease.rs` sudah fail-closed di
-//! satu titik dengan pesan terklasifikasi `is_missing_browser_executable`.
-//! Semua jalur sesudah akuisisi browser (mode/thinking selection, typing,
-//! DOM capture, tool-mode response, image gen) berhenti di titik yang
-//! sama, mengikuti urutan asal: validasi tools/cookies/prompt (400/401
-//! persis asal) -> `acquire_gemini_browser` -> 503 actionable persis
-//! cabang `isMissingBrowserExecutable` asal. Tidak ada sukses palsu.
-//! Upgrade path: saat browserPool diport, ganti panggilan
-//! `acquire_gemini_browser` dengan launch nyata dan jalankan langkah
-//! modeSelection/domCapture/imageGen apa adanya.
+//! Browser nyata lewat `browserLease` + `browserPool` CDP: urutan asal
+//! dipertahankan — validasi tools/cookies/prompt (400/401 persis asal)
+//! -> bug `hasTools` 500 -> `acquire_gemini_browser` -> seed cookie ->
+//! goto `/app` -> composer -> mode/thinking selection terverifikasi ->
+//! ketik prompt + kirim -> poll DOM reply -> respons. Binary absen
+//! terpetakan ke 503 actionable persis cabang `isMissingBrowserExecutable`
+//! asal. `release_gemini_browser` selalu dipanggil sesudah turn
+//! (jalur sukses maupun error); tidak ada sukses palsu — balasan tanpa
+//! teks berakhir sebagai error jujur.
 //!
 //! ponytail (bug `hasTools` baris 596 asal): cabang `if (hasTools)` di
 //! asal mereferensikan variabel tak terdefinisi (`hasTools` tidak pernah
 //! dideklarasikan di `execute` — ReferenceError bila tercapai) setelah
 //! prompt terkirim; tools non-kosong sudah ditolak 400 di awal `execute`,
 //! tetapi `tools: []` lolos dan tetap mencapai referensi itu. Di port ini
-//! cabang tersebut direplikasi sebagai jalur fail-closed eksplisit:
-//! `tools` kosong tidak pernah mencapai akuisisi browser (direplikasi
-//! sebagai error 500 `hasTools is not defined` — pesan ReferenceError
-//! asal — karena tanpa browser jalur itu tidak dapat dijalankan jujur di
-//! build ini). Lihat catatan di `execute`.
+//! cabang tersebut direplikasi eksplisit sebagai error 500
+//! `hasTools is not defined` (pesan ReferenceError asal) sebelum akuisisi
+//! browser (paritas status/pesan; titik jujurnya di port CDP ini).
 //!
-//! ponytail (stream): streaming asal bersifat pseudo-streaming (tunggu
-//! balasan penuh lalu kirim satu chunk). Di build fail-closed ini stream
-//! tidak pernah mencapai konten — body hanya pernah berisi frame error
-//! (mapping catch asal dipertahankan 1:1 untuk jalur error).
+//! ponytail (stream): streaming asal bersifat pseudo-streaming. Di sini
+//! delta reply dikumpulkan selama polling lalu body SSE disusun sekali
+//! di akhir (konten sama, timing tidak live). Quota watcher jaringan
+//! asal (respons batchexecute) tidak punya padanan pada seam evaluate
+//! CDP — session tertolak tetap terlaporkan sebagai composer timeout.
+//! Gap lain: `modeSelection`/`domCapture`/`imageGen` submodul tetap
+//! stub tanpa-kaca-halaman (file lain, di luar slice ini); padanan
+//! sadar-halaman di file ini memakai konstanta/descriptor mereka
+//! (`READ_REPLY_STATE`, `READ_IMAGE_STATE`, descriptor mode).
+//! ponytail (context): asal memakai context baru per request; lease
+//! me-reuse satu context pool, cookie di-seed ulang tiap turn.
 //!
 //! Nama mengikuti mapping JS: `buildGeminiPrompt -> build_gemini_prompt`,
 //! `buildGeminiToolPrompt -> build_gemini_tool_prompt`,
@@ -48,12 +50,15 @@
 
 #![allow(dead_code)]
 
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Map, Value as JsonValue};
 
 use super::base::{BaseExecutor, Headers};
 use super::browser_executable_check::is_missing_browser_executable;
 use super::chatgpt_web_tools::{build_tool_mode_response, ToolModeMeta};
 use super::open_sse_utils_sse_constants::{SSE_DONE, SSE_HEADERS_NO_BUFFER};
+use crate::open_sse_services_browser_pool::{parse_cookie_string, CdpContextHandle};
 use crate::open_sse_utils_gemini_cookies::normalize_gemini_cookie_input;
 
 pub use super::browser_executable_check::is_missing_browser_executable as isMissingBrowserExecutable;
@@ -73,10 +78,12 @@ pub mod domCapture;
 #[path = "gemini-web/imageGen.rs"]
 pub mod imageGen;
 
-use capabilities::requests_thinking_budget;
+use capabilities::{requests_thinking_budget, GEMINI_WEB_UNSUPPORTED_CONTROL_CODE};
 
 /// `GEMINI_URL` asal (internal).
 const GEMINI_URL: &str = "https://gemini.google.com/app";
+/// URL app asal (dipakai `page.goto`).
+pub const GEMINI_APP_URL: &str = GEMINI_URL;
 /// `DEFAULT_MODEL_ID` asal — fallback label respons bila model tidak diminta.
 pub const DEFAULT_MODEL_ID: &str = "gemini-2.5-pro";
 
@@ -91,8 +98,14 @@ pub const BROWSER_UNAVAILABLE_MESSAGE: &str =
 /// `formatChatCompletion(content, model, finishReason = "stop")` asal.
 pub fn format_chat_completion(content: &str, model: &str, finish_reason: &str) -> JsonValue {
     let mut message = Map::new();
-    message.insert("role".to_string(), JsonValue::String("assistant".to_string()));
-    message.insert("content".to_string(), JsonValue::String(content.to_string()));
+    message.insert(
+        "role".to_string(),
+        JsonValue::String("assistant".to_string()),
+    );
+    message.insert(
+        "content".to_string(),
+        JsonValue::String(content.to_string()),
+    );
     let mut choice = Map::new();
     choice.insert("index".to_string(), JsonValue::Number(0.into()));
     choice.insert("message".to_string(), JsonValue::Object(message));
@@ -115,7 +128,10 @@ pub fn format_chat_completion(content: &str, model: &str, finish_reason: &str) -
         JsonValue::Number(((now_ms() / 1000) as u64).into()),
     );
     root.insert("model".to_string(), JsonValue::String(model.to_string()));
-    root.insert("choices".to_string(), JsonValue::Array(vec![JsonValue::Object(choice)]));
+    root.insert(
+        "choices".to_string(),
+        JsonValue::Array(vec![JsonValue::Object(choice)]),
+    );
     let mut usage = Map::new();
     usage.insert("prompt_tokens".to_string(), JsonValue::Number(0.into()));
     usage.insert("completion_tokens".to_string(), JsonValue::Number(0.into()));
@@ -128,14 +144,19 @@ pub fn format_chat_completion(content: &str, model: &str, finish_reason: &str) -
 pub fn format_stream_chunk(content: &str, model: &str, finish_reason: Option<&str>) -> JsonValue {
     let mut delta = Map::new();
     if !content.is_empty() {
-        delta.insert("content".to_string(), JsonValue::String(content.to_string()));
+        delta.insert(
+            "content".to_string(),
+            JsonValue::String(content.to_string()),
+        );
     }
     let mut choice = Map::new();
     choice.insert("index".to_string(), JsonValue::Number(0.into()));
     choice.insert("delta".to_string(), JsonValue::Object(delta));
     choice.insert(
         "finish_reason".to_string(),
-        finish_reason.map(|f| JsonValue::String(f.to_string())).unwrap_or(JsonValue::Null),
+        finish_reason
+            .map(|f| JsonValue::String(f.to_string()))
+            .unwrap_or(JsonValue::Null),
     );
     let mut root = Map::new();
     root.insert(
@@ -151,7 +172,10 @@ pub fn format_stream_chunk(content: &str, model: &str, finish_reason: Option<&st
         JsonValue::Number(((now_ms() / 1000) as u64).into()),
     );
     root.insert("model".to_string(), JsonValue::String(model.to_string()));
-    root.insert("choices".to_string(), JsonValue::Array(vec![JsonValue::Object(choice)]));
+    root.insert(
+        "choices".to_string(),
+        JsonValue::Array(vec![JsonValue::Object(choice)]),
+    );
     JsonValue::Object(root)
 }
 
@@ -167,18 +191,23 @@ fn content_string(message: &JsonValue) -> Option<&str> {
 }
 
 fn role_str(message: &JsonValue) -> &str {
-    message.get("role").and_then(JsonValue::as_str).unwrap_or("")
+    message
+        .get("role")
+        .and_then(JsonValue::as_str)
+        .unwrap_or("")
 }
 
 /// `buildGeminiPrompt(messages)` asal.
 pub fn build_gemini_prompt(messages: &[JsonValue]) -> String {
     let text_messages: Vec<&JsonValue> = messages
         .iter()
-        .filter(|m| content_string(m).map(|c| !c.trim().is_empty()).unwrap_or(false))
+        .filter(|m| {
+            content_string(m)
+                .map(|c| !c.trim().is_empty())
+                .unwrap_or(false)
+        })
         .collect();
-    let last_user_idx = text_messages
-        .iter()
-        .rposition(|m| role_str(m) == "user");
+    let last_user_idx = text_messages.iter().rposition(|m| role_str(m) == "user");
     let last_user_content = last_user_idx
         .and_then(|i| content_string(text_messages[i]))
         .unwrap_or("")
@@ -187,7 +216,9 @@ pub fn build_gemini_prompt(messages: &[JsonValue]) -> String {
     let prior_turns: Vec<&&JsonValue> = text_messages
         .iter()
         .enumerate()
-        .filter(|(i, m)| (*i as i64) < last_idx && (role_str(m) == "user" || role_str(m) == "assistant"))
+        .filter(|(i, m)| {
+            (*i as i64) < last_idx && (role_str(m) == "user" || role_str(m) == "assistant")
+        })
         .map(|(_, m)| m)
         .collect();
     let system_text = text_messages
@@ -205,7 +236,11 @@ pub fn build_gemini_prompt(messages: &[JsonValue]) -> String {
     let history_lines = prior_turns
         .iter()
         .map(|m| {
-            let label = if role_str(m) == "assistant" { "Assistant" } else { "User" };
+            let label = if role_str(m) == "assistant" {
+                "Assistant"
+            } else {
+                "User"
+            };
             format!("{label}: {}", content_string(m).unwrap_or(""))
         })
         .collect::<Vec<_>>()
@@ -276,7 +311,9 @@ pub fn build_gemini_tool_prompt(effective_messages: &[JsonValue]) -> String {
                     .and_then(JsonValue::as_str)
                     .map(|id| format!(" [{id}]"))
                     .unwrap_or_default();
-                prior.push(format!("Assistant requested tool{id_suffix}: {name}({args})"));
+                prior.push(format!(
+                    "Assistant requested tool{id_suffix}: {name}({args})"
+                ));
             }
         }
     }
@@ -399,7 +436,11 @@ pub fn resolve_gemini_web_cookie(credentials: &JsonValue) -> String {
 
 fn error_response(status: u16, error: JsonValue) -> reqwest::Response {
     let body = json!({ "error": error });
-    rebuild_response(status, &[("Content-Type", "application/json")], body.to_string())
+    rebuild_response(
+        status,
+        &[("Content-Type", "application/json")],
+        body.to_string(),
+    )
 }
 
 fn error_response_str(status: u16, message: &str) -> reqwest::Response {
@@ -485,11 +526,389 @@ fn empty_tools(body: &JsonValue, key: &str) -> bool {
     // non-null yang bukan array non-kosong juga ditolak.
     match body.get(key) {
         None | Some(JsonValue::Null) => true,
-        Some(v) => v
-            .as_array()
-            .map(|a| a.is_empty())
+        Some(v) => v.as_array().map(|a| a.is_empty()).unwrap_or(false),
+    }
+}
+
+/// Skrip isi composer (padanan `keyboard.insertText` asal): fokus,
+/// select-all, `execCommand('insertText')` agar event `input` menyala
+/// atomik (newline di prompt tidak men-submit duluan), fallback
+/// textContent + InputEvent. Argumen prompt di-embed JSON oleh pool —
+/// prompt tidak pernah di-log.
+const FILL_COMPOSER_FN: &str = r#"((text) => {
+  const el = document.querySelector(".ql-editor, [contenteditable='true']");
+  if (!el) return false;
+  el.focus();
+  try { document.execCommand('selectAll', false, null); } catch (e) {}
+  let ok = false;
+  try { ok = document.execCommand('insertText', false, text); } catch (e) {}
+  if (!ok) {
+    el.textContent = text;
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
+  }
+  return ((el.innerText || el.textContent || '').length > 0);
+})"#;
+
+/// Skrip kirim (padanan `keyboard.press("Enter")` asal): klik tombol
+/// Send yang aktif bila ada. ponytail: tanpa tombol Send yang cocok
+/// kami gagal jujur — keydown sintetis tidak dipercaya editor.
+const SEND_COMPOSER_FN: &str = r#"((_) => {
+  const btns = [...document.querySelectorAll('button[aria-label*="Send" i], [data-test-id*="send-button" i]')];
+  const btn = btns.find((b) => !b.disabled);
+  if (btn) { btn.click(); return true; }
+  return false;
+})"#;
+
+const TOGGLE_CLICK_FN: &str = r#"((arg) => {
+  const el = document.querySelector(arg.toggle);
+  if (!el) return false;
+  el.click();
+  return true;
+})"#;
+
+const INDICATOR_TEXT_FN: &str = r#"((arg) => {
+  const el = document.querySelector(arg.indicator);
+  if (!el) return null;
+  return el.textContent || el.innerText || "";
+})"#;
+
+/// `fetchImageAsBase64` asal verbatim (data:/canvas/fetch).
+/// Kegagalan -> `{ok:false}` tanpa detail (nilai tidak bocor ke error).
+const FETCH_IMAGE_FN: &str = r#"async (url) => {
+  if (url.startsWith("data:")) {
+    const r = await fetch(url);
+    const blob = await r.blob();
+    return { ok: true, mime: blob.type || "image/png", b64: url.slice(url.indexOf(",") + 1) };
+  }
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("img load failed"));
+      el.src = url;
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    canvas.getContext("2d").drawImage(img, 0, 0);
+    const dataUrl = canvas.toDataURL("image/png");
+    return { ok: true, mime: "image/png", b64: dataUrl.slice(dataUrl.indexOf(",") + 1) };
+  } catch (e) {}
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return { ok: false };
+    const blob = await response.blob();
+    const buf = new Uint8Array(await blob.arrayBuffer());
+    let s = "";
+    for (let i = 0; i < buf.length; i += 0x8000) {
+      s += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+    }
+    return { ok: true, mime: blob.type || "image/png", b64: btoa(s) };
+  } catch (e) { return { ok: false }; }
+}"#;
+
+fn generic_eval_failed() -> String {
+    "Gemini composer interaction failed".to_string()
+}
+
+/// Seed cookie sesi ke context (nilai tidak pernah di-log).
+async fn seed_gemini_cookies(handle: &CdpContextHandle, cookie: &str) -> Result<(), String> {
+    let seeds = parse_cookie_string(cookie, ".google.com");
+    handle
+        .add_cookies(&seeds)
+        .await
+        .map_err(|_| "failed to seed Gemini cookies".to_string())
+}
+
+/// Petakan error navigasi pool (string generik) ke bentuk klasifikasi
+/// cabang catch asal: timeout -> frasa `waitForSelector`.
+fn map_goto_error(err: String) -> String {
+    if err.contains("timed out") {
+        "waitForSelector: Gemini page navigation timed out".to_string()
+    } else {
+        "Gemini page navigation failed".to_string()
+    }
+}
+
+/// Kesiapan composer (a): poll `.ql-editor` sampai 10s seperti
+/// `waitForGeminiComposer` asal.
+async fn wait_for_composer(handle: &CdpContextHandle) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_millis(10_000);
+    loop {
+        let ready = handle
+            .evaluate(
+                "!!document.querySelector(\".ql-editor, [contenteditable='true']\")".to_string(),
+            )
+            .await
+            .map(|v| v == JsonValue::Bool(true))
+            .unwrap_or(false);
+        if ready {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("waitForSelector: Gemini composer did not appear within 10s".to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+}
+
+/// Isi prompt (b) lalu klik send (c), jeda 300ms seperti asal.
+async fn fill_composer_and_send(handle: &CdpContextHandle, text: &str) -> Result<(), String> {
+    let filled = handle
+        .evaluate_with_arg(
+            FILL_COMPOSER_FN.to_string(),
+            JsonValue::String(text.to_string()),
+        )
+        .await
+        .map_err(|_| generic_eval_failed())?;
+    if filled != JsonValue::Bool(true) {
+        return Err(generic_eval_failed());
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sent = handle
+        .evaluate_with_arg(SEND_COMPOSER_FN.to_string(), JsonValue::Null)
+        .await
+        .map_err(|_| generic_eval_failed())?;
+    if sent != JsonValue::Bool(true) {
+        return Err("Gemini send control not found".to_string());
+    }
+    Ok(())
+}
+
+/// Seleksi mode sadar-halaman (padanan `selectGeminiUiMode` asal):
+/// klik toggle lalu baca-balik indikator; hanya indikator cocok-pola
+/// yang terkonfirmasi. Kegagalan evaluasi tidak pernah menjadi pass.
+async fn select_mode_on_page(
+    handle: &CdpContextHandle,
+    descriptor: modeSelection::GeminiWebModelMode,
+    timeout_ms: u64,
+) -> modeSelection::ModeSelectionResult {
+    let fail = |reason: &'static str| modeSelection::ModeSelectionResult {
+        confirmed: false,
+        reason: Some(reason),
+        descriptor: Some(descriptor),
+    };
+    if descriptor.is_default {
+        return modeSelection::ModeSelectionResult {
+            confirmed: true,
+            reason: None,
+            descriptor: Some(descriptor),
+        };
+    }
+    let (Some(toggle), Some(indicator), Some(pattern)) = (
+        descriptor.toggle_selector,
+        descriptor.active_indicator_selector,
+        descriptor.indicator_pattern,
+    ) else {
+        return fail("control_not_found");
+    };
+    let clicked = handle
+        .evaluate_with_arg(TOGGLE_CLICK_FN.to_string(), json!({ "toggle": toggle }))
+        .await
+        .map(|v| v == JsonValue::Bool(true))
+        .unwrap_or(false);
+    if !clicked {
+        return fail("control_not_found");
+    }
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let mut saw_indicator = false;
+    loop {
+        let text = handle
+            .evaluate_with_arg(
+                INDICATOR_TEXT_FN.to_string(),
+                json!({ "indicator": indicator }),
+            )
+            .await
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string));
+        if let Some(text) = text {
+            saw_indicator = true;
+            if pattern.tests(&text) {
+                return modeSelection::ModeSelectionResult {
+                    confirmed: true,
+                    reason: None,
+                    descriptor: Some(descriptor),
+                };
+            }
+        }
+        if Instant::now() >= deadline {
+            return fail(if saw_indicator {
+                "indicator_mismatch"
+            } else {
+                "indicator_not_found"
+            });
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// `readReplyState(page)` asal lewat handle nyata; kegagalan evaluasi
+/// = state kosong (cabang catch asal: "tidak ada perubahan").
+async fn read_reply_state_on_page(handle: &CdpContextHandle) -> domCapture::ReplyState {
+    let value = handle
+        .evaluate(domCapture::READ_REPLY_STATE.to_string())
+        .await;
+    let Ok(value) = value else {
+        return domCapture::ReplyState::default();
+    };
+    domCapture::ReplyState {
+        count: value.get("count").and_then(JsonValue::as_u64).unwrap_or(0) as usize,
+        last_text: value
+            .get("lastText")
+            .and_then(JsonValue::as_str)
+            .unwrap_or("")
+            .to_string(),
+        generating: value
+            .get("generating")
+            .and_then(JsonValue::as_bool)
             .unwrap_or(false),
     }
+}
+
+/// `waitForGeminiReply` asal memakai state machine murni `ReplyPoll`
+/// submodul domCapture; delta dikumpulkan untuk jalur stream.
+async fn wait_for_reply_on_page(
+    handle: &CdpContextHandle,
+    base_count: usize,
+    base_text: &str,
+    deltas: &mut Vec<String>,
+) -> Result<String, String> {
+    let started = Instant::now();
+    let mut poll = domCapture::ReplyPoll::new();
+    loop {
+        tokio::time::sleep(Duration::from_millis(domCapture::POLL_INTERVAL_MS)).await;
+        let elapsed = started.elapsed().as_millis() as u64;
+        if elapsed > domCapture::REPLY_TIMEOUT_MS {
+            return Err("Gemini reply timed out".to_string());
+        }
+        if !poll.got_first && elapsed > domCapture::FIRST_TOKEN_TIMEOUT_MS {
+            return Err("no first token from Gemini".to_string());
+        }
+        let state = read_reply_state_on_page(handle).await;
+        match poll.step(&state, base_count, base_text) {
+            domCapture::ReplyPollStep::Done(text) => {
+                return if text.is_empty() {
+                    Err("Gemini reply timed out".to_string())
+                } else {
+                    Ok(text)
+                };
+            }
+            domCapture::ReplyPollStep::Delta(delta) => deltas.push(delta),
+            domCapture::ReplyPollStep::Waiting => {}
+        }
+    }
+}
+
+/// `readImageState(page)` asal lewat handle nyata.
+async fn read_image_state_on_page(handle: &CdpContextHandle) -> imageGen::ImageState {
+    let value = handle
+        .evaluate(imageGen::READ_IMAGE_STATE.to_string())
+        .await;
+    let Ok(value) = value else {
+        return imageGen::ImageState::default();
+    };
+    let images = value
+        .get("images")
+        .and_then(JsonValue::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let src = item.get("src")?.as_str()?.to_string();
+                    Some(imageGen::ImageStateItem {
+                        src,
+                        w: item.get("w").and_then(JsonValue::as_u64).unwrap_or(0),
+                        h: item.get("h").and_then(JsonValue::as_u64).unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    imageGen::ImageState {
+        count: value.get("count").and_then(JsonValue::as_u64).unwrap_or(0) as usize,
+        generating: value
+            .get("generating")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false),
+        images,
+    }
+}
+
+/// `waitForGeminiImage` asal: poll state, unduh b64 in-page saat siap.
+async fn wait_for_image_on_page(
+    handle: &CdpContextHandle,
+) -> Result<imageGen::GeneratedImage, String> {
+    let started = Instant::now();
+    let mut saw_activity = false;
+    loop {
+        let elapsed = started.elapsed().as_millis() as u64;
+        if elapsed > imageGen::IMAGE_TIMEOUT_MS {
+            return Err("Gemini image generation timed out".to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(imageGen::POLL_INTERVAL_MS)).await;
+        let state = read_image_state_on_page(handle).await;
+        if state.count > 0 || state.generating {
+            saw_activity = true;
+        }
+        if !saw_activity && started.elapsed().as_millis() as u64 > imageGen::FIRST_TOKEN_TIMEOUT_MS
+        {
+            return Err("no first sign of activity from Gemini".to_string());
+        }
+        let ready = imageGen::ready_images(&state);
+        if !ready.is_empty() && !state.generating {
+            let image = ready.last().expect("ready checked non-empty");
+            let fetched = handle
+                .evaluate_with_arg(
+                    FETCH_IMAGE_FN.to_string(),
+                    JsonValue::String(image.src.clone()),
+                )
+                .await
+                .map_err(|_| "failed to download generated image".to_string())?;
+            if fetched.get("ok").and_then(JsonValue::as_bool) != Some(true) {
+                return Err("failed to download generated image".to_string());
+            }
+            let b64 = fetched
+                .get("b64")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string();
+            if b64.is_empty() {
+                return Err("failed to download generated image".to_string());
+            }
+            return Ok(imageGen::GeneratedImage {
+                b64,
+                mime: fetched
+                    .get("mime")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("image/png")
+                    .to_string(),
+                width: image.w,
+                height: image.h,
+            });
+        }
+    }
+}
+
+/// Satu generasi gambar (iterasi `generateMedia` asal).
+async fn generate_one_image(
+    handle: &CdpContextHandle,
+    cookie: &str,
+    image_prompt: &str,
+) -> Result<GeneratedMedia, String> {
+    seed_gemini_cookies(handle, cookie).await?;
+    handle
+        .goto(GEMINI_APP_URL, 30_000)
+        .await
+        .map_err(map_goto_error)?;
+    wait_for_composer(handle).await?;
+    fill_composer_and_send(handle, image_prompt).await?;
+    let image = wait_for_image_on_page(handle).await?;
+    Ok(GeneratedMedia {
+        b64: image.b64,
+        mime: image.mime,
+        width: Some(image.width),
+        height: Some(image.height),
+    })
 }
 
 /// `GeminiWebExecutor extends BaseExecutor` asal.
@@ -531,24 +950,22 @@ impl GeminiWebExecutor {
 
     /// `execute({ model, body, stream, credentials, signal, log })` asal.
     ///
-    /// ponytail (browser fail-closed): urutan validasi awal persis asal
-    /// (tools 400 -> reasoning flag -> cookie 401 -> prompt 400), lalu
-    /// satu titik fail-closed `acquire_gemini_browser` (browserLease) —
-    /// pesan terklasifikasi missing-browser sehingga cabang error asal
-    /// menghasilkan 503 actionable yang sama. Langkah mode selection /
-    /// typing / DOM capture sesudahnya tidak pernah tercapai di build
-    /// ini; fungsi murninya tetap terport di submodul.
+    /// Urutan validasi awal persis asal (tools 400 -> reasoning flag ->
+    /// cookie 401 -> prompt 400 -> bug `hasTools` 500), lalu lease nyata
+    /// (`acquire_gemini_browser`) dan turn browser di
+    /// `execute_with_browser`; `release_gemini_browser` dipanggil pada
+    /// semua jalur sesudah akuisisi berhasil.
     ///
     /// ponytail (bug `hasTools` asal baris 596): di asal, `tools: []`
     /// (lolos validasi awal) mencapai `if (hasTools)` yang mereferensikan
     /// variabel tak terdefinisi — ReferenceError, tertangkap catch dan
     /// dipetakan (bukan missing-browser, bukan Timeout) ke
-    /// `errorResponse(500, rawMessage)`. Di build ini `tools: []`
+    /// `errorResponse(500, rawMessage)`. Di port ini `tools: []`
     /// direplikasi eksplisit dengan pesan yang sama (`hasTools is not
     /// defined`) -> 500 persis cabang catch asal, sebelum akuisisi
     /// browser (karena ReferenceError asal terjadi sesudah prompt
-    /// terkirim; tanpa browser, titik jujurnya adalah penolakan awal
-    /// dengan pesan yang sama — tidak pernah sukses palsu).
+    /// terkirim; titik jujurnya di port CDP ini adalah penolakan awal
+    /// dengan pesan/status yang sama).
     pub async fn execute(
         &self,
         model: &str,
@@ -566,10 +983,16 @@ impl GeminiWebExecutor {
         };
 
         if !empty_tools(body, "tools") {
-            return out(error_response_str(400, "Gemini Web does not support OpenAI function tools"));
+            return out(error_response_str(
+                400,
+                "Gemini Web does not support OpenAI function tools",
+            ));
         }
         if !empty_tools(body, "functions") {
-            return out(error_response_str(400, "Gemini Web does not support legacy function tools"));
+            return out(error_response_str(
+                400,
+                "Gemini Web does not support legacy function tools",
+            ));
         }
 
         let wants_extended_thinking = requests_thinking_budget(body.get("reasoning_effort"));
@@ -587,7 +1010,9 @@ impl GeminiWebExecutor {
         let prompt = build_gemini_prompt(&messages);
         let has_user_message = messages.iter().any(|m| {
             role_str(m) == "user"
-                && content_string(m).map(|c| !c.trim().is_empty()).unwrap_or(false)
+                && content_string(m)
+                    .map(|c| !c.trim().is_empty())
+                    .unwrap_or(false)
         });
         if prompt.is_empty() || !has_user_message {
             return out(error_response_str(400, "No user message found"));
@@ -595,48 +1020,210 @@ impl GeminiWebExecutor {
 
         // Bug asal `hasTools` (lihat header modul): `tools: []` mencapai
         // referensi tak terdefinisi -> ReferenceError -> catch -> 500.
-        let tools_field_present = matches!(body.get("tools"), Some(JsonValue::Array(a)) if a.is_empty());
+        let tools_field_present =
+            matches!(body.get("tools"), Some(JsonValue::Array(a)) if a.is_empty());
         if tools_field_present {
             return out(error_response_str(500, "hasTools is not defined"));
         }
 
-        let model_id = if model.is_empty() {
-            DEFAULT_MODEL_ID
-        } else {
+        let model_was_requested = !model.is_empty();
+        let model_id = if model_was_requested {
             model
+        } else {
+            DEFAULT_MODEL_ID
         };
-        let _ = (wants_extended_thinking, model_id, &prompt);
 
-        // Satu titik fail-closed browser (lihat header modul).
-        match browserLease::acquire_gemini_browser().await {
-            Ok(()) => unreachable!("browserLease fails closed in this build"),
+        // Slot nyata dari lease (validasi binary di dalamnya):
+        // missing-binary -> 503 actionable cabang catch asal.
+        let handle = match browserLease::acquire_gemini_browser().await {
+            Ok(handle) => handle,
             Err(message) => {
-                if is_missing_browser_executable(Some(&message)) {
-                    return out(error_response_str(503, BROWSER_UNAVAILABLE_MESSAGE));
-                }
-                if message.contains("waitForSelector")
-                    || message.contains("Timeout")
-                    || message.contains("actionability")
-                    || message.contains("interception")
-                {
-                    if stream {
-                        return out(self.stream_error_frame(&message));
-                    }
-                    return out(error_response_str(400, &message));
-                }
-                if stream {
-                    return out(self.stream_error_frame(&message));
-                }
-                out(error_response_str(500, &message))
+                return self.browser_error_out(&url, &transformed, &message, stream);
+            }
+        };
+        let result = self
+            .execute_with_browser(
+                &handle,
+                &url,
+                &transformed,
+                model_id,
+                model_was_requested,
+                &cookie,
+                &prompt,
+                wants_extended_thinking,
+                stream,
+            )
+            .await;
+        // Selalu release sesudah turn — sukses maupun error.
+        browserLease::release_gemini_browser();
+        result
+    }
+
+    /// Mapping cabang catch asal untuk error jalur browser.
+    fn browser_error_out(
+        &self,
+        url: &str,
+        transformed: &JsonValue,
+        message: &str,
+        stream: bool,
+    ) -> ExecuteResultOut {
+        let response = if is_missing_browser_executable(Some(message)) {
+            error_response_str(503, BROWSER_UNAVAILABLE_MESSAGE)
+        } else if message.contains("waitForSelector")
+            || message.contains("Timeout")
+            || message.contains("actionability")
+            || message.contains("interception")
+        {
+            if stream {
+                self.stream_error_frame(message)
+            } else {
+                error_response_str(400, message)
+            }
+        } else if stream {
+            self.stream_error_frame(message)
+        } else {
+            error_response_str(500, message)
+        };
+        ExecuteResultOut {
+            response,
+            url: url.to_string(),
+            headers: Headers::new(),
+            transformed_body: transformed.clone(),
+        }
+    }
+
+    /// Turn browser sesudah akuisisi: seed cookie -> goto -> composer ->
+    /// mode/thinking terverifikasi -> ketik+kirim -> poll reply.
+    /// Pemanggil wajib `release_gemini_browser` sesudah ini.
+    #[allow(clippy::too_many_arguments)]
+    async fn execute_with_browser(
+        &self,
+        handle: &CdpContextHandle,
+        url: &str,
+        transformed: &JsonValue,
+        model_id: &str,
+        model_was_requested: bool,
+        cookie: &str,
+        prompt: &str,
+        wants_extended_thinking: bool,
+        stream: bool,
+    ) -> ExecuteResultOut {
+        let out = |response: reqwest::Response| ExecuteResultOut {
+            response,
+            url: url.to_string(),
+            headers: Headers::new(),
+            transformed_body: transformed.clone(),
+        };
+        let fail = |message: &str| self.browser_error_out(url, transformed, message, stream);
+
+        if let Err(message) = seed_gemini_cookies(handle, cookie).await {
+            return fail(&message);
+        }
+        if let Err(err) = handle.goto(GEMINI_APP_URL, 30_000).await {
+            return fail(&map_goto_error(err));
+        }
+        if let Err(message) = wait_for_composer(handle).await {
+            return fail(&message);
+        }
+
+        // Mode UI terverifikasi sebelum mengetik (asal: hanya bila
+        // `model` diminta); tak terkonfirmasi -> 400 paritas.
+        if model_was_requested {
+            let selection = match modeSelection::resolve_gemini_model_mode(model_id) {
+                None => modeSelection::ModeSelectionResult {
+                    confirmed: false,
+                    reason: Some("unknown_model"),
+                    descriptor: None,
+                },
+                Some(descriptor) => select_mode_on_page(handle, descriptor, 5000).await,
+            };
+            if !selection.confirmed {
+                return out(error_response(
+                    400,
+                    json!({
+                        "message": modeSelection::describe_mode_selection_failure(
+                            model_id,
+                            selection.reason
+                        ),
+                        "type": "invalid_request_error",
+                        "code": GEMINI_WEB_UNSUPPORTED_CONTROL_CODE,
+                    }),
+                ));
             }
         }
+
+        if wants_extended_thinking {
+            let selection = select_mode_on_page(
+                handle,
+                modeSelection::GEMINI_WEB_EXTENDED_THINKING_MODE,
+                5000,
+            )
+            .await;
+            if !selection.confirmed {
+                return out(error_response(
+                    400,
+                    json!({
+                        "message": modeSelection::describe_mode_selection_failure(
+                            "Extended Thinking",
+                            selection.reason
+                        ),
+                        "type": "invalid_request_error",
+                        "code": GEMINI_WEB_UNSUPPORTED_CONTROL_CODE,
+                    }),
+                ));
+            }
+        }
+
+        if let Err(message) = fill_composer_and_send(handle, prompt).await {
+            return fail(&message);
+        }
+
+        // Base reply dibaca sesudah kirim, persis urutan asal.
+        let base = read_reply_state_on_page(handle).await;
+        let mut deltas: Vec<String> = Vec::new();
+        let reply =
+            match wait_for_reply_on_page(handle, base.count, &base.last_text, &mut deltas).await {
+                Ok(text) => text,
+                Err(message) => return fail(&message),
+            };
+
+        if stream {
+            let mut body = String::new();
+            let emit = |body: &mut String, chunk: JsonValue| {
+                body.push_str(&format!(
+                    "data: {}\n\n",
+                    serde_json::to_string(&chunk).unwrap_or_default()
+                ));
+            };
+            if deltas.is_empty() {
+                emit(&mut body, format_stream_chunk(&reply, model_id, None));
+            } else {
+                for delta in &deltas {
+                    emit(&mut body, format_stream_chunk(delta, model_id, None));
+                }
+            }
+            emit(&mut body, format_stream_chunk("", model_id, Some("stop")));
+            body.push_str(SSE_DONE);
+            let mut builder = axum::http::Response::builder().status(200);
+            for (k, v) in SSE_HEADERS_NO_BUFFER {
+                builder = builder.header(*k, *v);
+            }
+            let http_response = builder.body(body).expect("valid response builder");
+            return out(reqwest::Response::from(http_response));
+        }
+
+        out(rebuild_response(
+            200,
+            &[("Content-Type", "application/json")],
+            format_chat_completion(&reply, model_id, "stop").to_string(),
+        ))
     }
 
     fn stream_error_frame(&self, message: &str) -> reqwest::Response {
         // Cabang stream asal (error di-enqueue sebagai frame data
-        // `{ error: { message } }` lalu SSE_DONE) — karena jalur browser
-        // fail-closed sebelum polling dimulai, frame ini adalah
-        // keseluruhan body stream.
+        // `{ error: { message } }` lalu SSE_DONE). Di port ini error
+        // jalur browser terjadi sebelum body stream sukses disusun,
+        // jadi frame ini adalah keseluruhan body stream.
         let mut out = String::new();
         let frame = json!({ "error": { "message": message } });
         out.push_str(&format!(
@@ -654,10 +1241,12 @@ impl GeminiWebExecutor {
 
     /// `generateMedia({ prompt, n = 1, size, credentials, signal, log })` asal.
     ///
-    /// ponytail (browser fail-closed): urutan asal dipertahankan —
-    /// prompt kosong -> error; cookie kosong -> error; selain itu
-    /// `acquireGeminiBrowser` fail-closed (pesan terklasifikasi
-    /// missing-browser) sebelum iterasi pertama selesai.
+    /// Urutan asal dipertahankan — prompt kosong -> error; cookie kosong
+    /// -> error; lalu per gambar: acquire lease nyata -> seed cookie ->
+    /// goto -> composer -> ketik prompt gambar + kirim -> poll DOM
+    /// gambar -> unduh base64 in-page. Release selalu sesudah acquire
+    /// berhasil (termasuk jalur error); error akuisisi diteruskan apa
+    /// adanya agar klasifikasi missing-binary pemanggil tetap bekerja.
     pub async fn generate_media(
         &self,
         args: &GenerateMediaArgs,
@@ -670,10 +1259,15 @@ impl GeminiWebExecutor {
         if cookie.is_empty() {
             return Err("Missing Gemini cookies".to_string());
         }
-        let _image_prompt = imageGen::build_image_prompt(&args.prompt, args.size.as_deref());
-        let _ = args.n.max(1);
-        browserLease::acquire_gemini_browser().await?;
-        unreachable!("browserLease fails closed in this build")
+        let image_prompt = imageGen::build_image_prompt(&args.prompt, args.size.as_deref());
+        let mut results = Vec::new();
+        for _ in 0..args.n.max(1) {
+            let handle = browserLease::acquire_gemini_browser().await?;
+            let one = generate_one_image(&handle, &cookie, &image_prompt).await;
+            browserLease::release_gemini_browser();
+            results.push(one?);
+        }
+        Ok(results)
     }
 }
 
@@ -728,7 +1322,10 @@ mod tests {
         ];
         let p = build_gemini_prompt(&msgs);
         assert!(p.starts_with("System:\nS"), "{p}");
-        assert!(p.contains("Previous conversation:\nUser: u1\n\nAssistant: a1"), "{p}");
+        assert!(
+            p.contains("Previous conversation:\nUser: u1\n\nAssistant: a1"),
+            "{p}"
+        );
         assert!(p.contains("Current user message:\nu2"), "{p}");
     }
 
@@ -741,7 +1338,10 @@ mod tests {
             json!({"role": "tool", "tool_call_id": "c1", "content": "done"}),
         ];
         let p = build_gemini_tool_prompt(&msgs);
-        assert!(p.contains("Assistant requested tool [c1]: f({\"x\":1})"), "{p}");
+        assert!(
+            p.contains("Assistant requested tool [c1]: f({\"x\":1})"),
+            "{p}"
+        );
         assert!(p.contains("Tool result [c1]: done"), "{p}");
         assert!(p.ends_with("Current user message:\nask"), "{p}");
     }
@@ -751,7 +1351,9 @@ mod tests {
         let pairs = parse_cookies("__Secure-1PSID=abc; Path=/; __Secure-1PSIDTS=xyz; Secure");
         assert_eq!(pairs.len(), 2);
         assert_eq!(pairs[0].name, "__Secure-1PSID");
-        let c = resolve_gemini_web_cookie(&json!({"apiKey": "__Secure-1PSID=abc; __Secure-1PSIDTS=xyz"}));
+        let c = resolve_gemini_web_cookie(
+            &json!({"apiKey": "__Secure-1PSID=abc; __Secure-1PSIDTS=xyz"}),
+        );
         assert!(c.contains("__Secure-1PSID=abc"), "{c}");
         let c = resolve_gemini_web_cookie(&json!({
             "providerSpecificData": {"__Secure-1PSID": "p1", "__Secure-1PSIDTS": "p2"}
@@ -780,28 +1382,76 @@ mod tests {
         assert_eq!(out.response.status().as_u16(), 400);
         // cookie hilang -> 401
         let out = exec
-            .execute("m", &json!({"messages": [{"role": "user", "content": "hi"}]}), false, &json!({}))
+            .execute(
+                "m",
+                &json!({"messages": [{"role": "user", "content": "hi"}]}),
+                false,
+                &json!({}),
+            )
             .await;
         assert_eq!(out.response.status().as_u16(), 401);
         // tanpa user message -> 400
         let out = exec
-            .execute("m", &json!({"messages": [{"role": "system", "content": "s"}]}), false, &json!({"apiKey": "a=b"}))
+            .execute(
+                "m",
+                &json!({"messages": [{"role": "system", "content": "s"}]}),
+                false,
+                &json!({"apiKey": "a=b"}),
+            )
             .await;
         assert_eq!(out.response.status().as_u16(), 400);
     }
 
+    // Env proses-global: test yang memaksa missing-binary diserialisasi
+    // terhadap satu sama lain lewat guard ini.
+    static MISSING_BINARY_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn force_missing_binary() -> Option<std::ffi::OsString> {
+        let previous = std::env::var_os("NINEROUTER_BROWSER_BIN");
+        std::env::set_var(
+            "NINEROUTER_BROWSER_BIN",
+            "/nonexistent-9road/no-chrome-here",
+        );
+        previous
+    }
+
+    fn restore_binary_env(previous: Option<std::ffi::OsString>) {
+        match previous {
+            Some(v) => std::env::set_var("NINEROUTER_BROWSER_BIN", v),
+            None => std::env::remove_var("NINEROUTER_BROWSER_BIN"),
+        }
+    }
+
     #[tokio::test]
-    async fn execute_browser_fail_closed() {
+    async fn execute_missing_binary_actionable_503() {
+        let _guard = MISSING_BINARY_GUARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let previous = force_missing_binary();
         let exec = GeminiWebExecutor::new();
         let out = exec
-            .execute("gemini-3.1-pro", &json!({"messages": [{"role": "user", "content": "hi"}]}), false, &json!({"apiKey": "__Secure-1PSID=abc"}))
+            .execute(
+                "gemini-3.1-pro",
+                &json!({"messages": [{"role": "user", "content": "hi"}]}),
+                false,
+                &json!({"apiKey": "__Secure-1PSID=abc"}),
+            )
             .await;
+        restore_binary_env(previous);
         assert_eq!(out.response.status().as_u16(), 503);
         let text = out.response.text().await.unwrap();
-        assert!(text.contains("Gemini Web needs a Chrome/Chromium binary"), "{text}");
-        // tools: [] -> bug hasTools asal -> 500
+        assert!(
+            text.contains("Gemini Web needs a Chrome/Chromium binary"),
+            "{text}"
+        );
+        // tools: [] -> bug hasTools asal -> 500 (sebelum akuisisi browser)
         let out = exec
-            .execute("gemini-3.1-pro", &json!({"tools": [], "messages": [{"role": "user", "content": "hi"}]}), false, &json!({"apiKey": "__Secure-1PSID=abc"}))
+            .execute(
+                "gemini-3.1-pro",
+                &json!({"tools": [], "messages": [{"role": "user", "content": "hi"}]}),
+                false,
+                &json!({"apiKey": "__Secure-1PSID=abc"}),
+            )
             .await;
         assert_eq!(out.response.status().as_u16(), 500);
         let text = out.response.text().await.unwrap();
@@ -818,19 +1468,34 @@ mod tests {
         assert!(err.contains("prompt is required"), "{err}");
         let err = exec
             .generate_media(
-                &GenerateMediaArgs { prompt: "cat".into(), n: 1, size: None },
+                &GenerateMediaArgs {
+                    prompt: "cat".into(),
+                    n: 1,
+                    size: None,
+                },
                 &json!({}),
             )
             .await
             .unwrap_err();
         assert!(err.contains("Missing Gemini cookies"), "{err}");
-        let err = exec
+        // Binary absen dipaksa lewat env agar tidak bergantung pada
+        // Chrome terpasang di host test (dan tidak meluncurkan browser).
+        let _guard = MISSING_BINARY_GUARD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let previous = force_missing_binary();
+        let result = exec
             .generate_media(
-                &GenerateMediaArgs { prompt: "cat".into(), n: 1, size: None },
+                &GenerateMediaArgs {
+                    prompt: "cat".into(),
+                    n: 1,
+                    size: None,
+                },
                 &json!({"apiKey": "a=b"}),
             )
-            .await
-            .unwrap_err();
+            .await;
+        restore_binary_env(previous);
+        let err = result.unwrap_err();
         assert!(is_missing_browser_executable(Some(&err)), "{err}");
     }
 }
