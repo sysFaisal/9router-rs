@@ -500,6 +500,12 @@ impl BaseExecutor {
                 Some(delay_ms)
             };
 
+            // Fail-fast konversi header hanya jalur reqwest polos (paritas
+            // throw `buildHeaders` asal sebelum loop); jalur hook tidak
+            // memerlukannya dan tidak boleh gagal di sini.
+            if self.direct_fetch.is_none() {
+                headers.to_header_map()?;
+            }
             // `directFetch` hook subclass bila dipasang (mis. opencode TLS
             // impersonation); timeout wrapper di bawah tetap berlaku — drop
             // future-nya membatalkan request hook.
