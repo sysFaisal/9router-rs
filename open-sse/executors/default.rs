@@ -1102,7 +1102,7 @@ impl DefaultExecutor {
         body: &JsonValue,
         credentials: &JsonValue,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(model, body, true, credentials).await
+        self.execute_common(model, body, true, credentials, None).await
     }
 
     pub async fn execute_json_request(
@@ -1111,7 +1111,7 @@ impl DefaultExecutor {
         body: &JsonValue,
         credentials: &JsonValue,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(model, body, false, credentials).await
+        self.execute_common(model, body, false, credentials, None).await
     }
 
     async fn execute_common(
@@ -1120,6 +1120,7 @@ impl DefaultExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         // Model/stream selalu disisipkan di sini (mirror DefaultOpenAiCompatExecutor MVP):
         // body dari chatCore sudah membawa field ini dari client, tapi executor
@@ -1162,6 +1163,7 @@ impl DefaultExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -1194,14 +1196,28 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for DefaultExecutor {
     ) -> Result<reqwest::Response, String> {
         // `req.stream` dari chatCore sudah true pada jalur streaming; paksa
         // stream=true agar header Accept/body konsisten dengan asal.
-        self.execute_common(&req.model, &req.body, true, &req.credentials).await
+        self.execute_common(
+            &req.model,
+            &req.body,
+            true,
+            &req.credentials,
+            Some(req.abort.clone()),
+        )
+        .await
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials).await
+        self.execute_common(
+            &req.model,
+            &req.body,
+            false,
+            &req.credentials,
+            Some(req.abort.clone()),
+        )
+        .await
     }
 }
 

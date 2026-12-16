@@ -1,13 +1,10 @@
 //! Port dari 9router `open-sse/executors/gemini-web/imageGen.js` (119 baris).
 //!
-//! `buildImagePrompt` murni dipertahankan. Jalur DOM Playwright
-//! (`readImageState`/`fetchImageAsBase64`/`waitForGeminiImage`) fail-closed:
-//! tanpa padanan Playwright, hasil yang sama dengan cabang catch asal
-//! (state kosong) / error eksplisit — tidak pernah sukses palsu.
-//!
-//! ponytail: script `READ_IMAGE_STATE` + in-page fetch/canvas asal
-//! dipertahankan verbatim sebagai konstanta; saat browserPool diport,
-//! jalankan lewat `page.evaluate` apa adanya.
+//! `buildImagePrompt` dan filter `ready_images` murni dipertahankan,
+//! script `READ_IMAGE_STATE` verbatim. Baca state / tunggu gambar di
+//! halaman nyata (`read_image_state_on_page`/`wait_for_image_on_page`,
+//! termasuk in-page fetch) hidup di executor induk (`gemini-web.rs`)
+//! lewat `CdpContextHandle`.
 
 #![allow(dead_code)]
 
@@ -72,12 +69,6 @@ pub fn build_image_prompt(prompt: &str, size: Option<&str>) -> String {
     format!("Generate an image{hints}: {prompt}")
 }
 
-/// `readImageState(page)` asal — fail-closed: fallback catch asal.
-pub async fn read_image_state() -> ImageState {
-    // ponytail: page.evaluate belum tersedia.
-    ImageState::default()
-}
-
 /// Filter `ready` asal: `i.w >= MIN_IMAGE_EDGE`.
 pub fn ready_images(state: &ImageState) -> Vec<ImageStateItem> {
     state
@@ -88,12 +79,6 @@ pub fn ready_images(state: &ImageState) -> Vec<ImageStateItem> {
         })
         .cloned()
         .collect()
-}
-
-/// `waitForGeminiImage(page, {signal})` asal — fail-closed tanpa Playwright.
-pub async fn wait_for_gemini_image() -> Result<GeneratedImage, String> {
-    // ponytail: butuh page/DOM; executor berhenti di akuisisi browser.
-    Err("Request aborted".to_string())
 }
 
 pub fn module_name() -> &'static str {

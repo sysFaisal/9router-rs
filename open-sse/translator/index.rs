@@ -259,9 +259,8 @@ fn register_response_openai_claude() {
 }
 
 fn register_request_openai_responses() {
-    // ponytail: hanya pair yang sudah diport di slice ini yang didaftarkan
-    // di sini. Pair lain (claude/gemini/…) ditambahkan saat file pair-nya
-    // diport, mengikuti daftar import statis di akhir index.js asal.
+    // Semua 30 pair upstream (16 request + 14 response) terdaftar di
+    // `init_translators` di atas; helper ini hanya request openai-responses.
     crate::open_sse_translator::request::openai_responses::register_openai_responses_request();
 }
 

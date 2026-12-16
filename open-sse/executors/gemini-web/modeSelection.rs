@@ -1,10 +1,9 @@
 //! Port dari 9router `open-sse/executors/gemini-web/modeSelection.js` (140 baris).
 //!
-//! Map model -> UI mode + deskripsi kegagalan murni. Jalur Playwright
-//! (`selectGeminiUiMode`/`selectGeminiModel`/`selectGeminiExtendedThinking`)
-//! fail-closed: tanpa padanan Playwright, hasil selalu
-//! `{confirmed:false, reason:"control_not_found"}` untuk jalur browser
-//! (bukan `unknown_model`) — resolver murni tetap persis asal.
+//! Map model -> UI mode + deskripsi kegagalan murni. Seleksi mode di
+//! halaman (klik toggle + poll indikator) hidup di executor induk
+//! (`select_mode_on_page` di `gemini-web.rs`); file ini hanya memegang
+//! tabel descriptor, resolver, dan teks kegagalan murni.
 //!
 //! ponytail (selector set): `expectedIndicatorPattern` regex asal direplikasi
 //! sebagai pemadanan string manual (`contains_word`/`contains`) tanpa crate
@@ -155,55 +154,6 @@ pub fn resolve_gemini_model_mode(model_id: &str) -> Option<GeminiWebModelMode> {
         .map(|(_, v)| *v)
 }
 
-/// `selectGeminiUiMode(page, descriptor, timeoutMs)` asal — fail-closed:
-/// tanpa Playwright, toggle tidak pernah ditemukan.
-pub async fn select_gemini_ui_mode(
-    descriptor: GeminiWebModelMode,
-    _timeout_ms: u64,
-) -> ModeSelectionResult {
-    if descriptor.is_default {
-        return ModeSelectionResult {
-            confirmed: true,
-            reason: None,
-            descriptor: Some(descriptor),
-        };
-    }
-    if descriptor.toggle_selector.is_none()
-        || descriptor.active_indicator_selector.is_none()
-        || descriptor.indicator_pattern.is_none()
-    {
-        return ModeSelectionResult {
-            confirmed: false,
-            reason: Some("control_not_found"),
-            descriptor: Some(descriptor),
-        };
-    }
-    // ponytail: tidak ada padanan Playwright — `waitForSelector(toggle)`
-    // selalu null di build ini, persis cabang `control_not_found` asal.
-    ModeSelectionResult {
-        confirmed: false,
-        reason: Some("control_not_found"),
-        descriptor: Some(descriptor),
-    }
-}
-
-/// `selectGeminiModel(page, modelId, timeoutMs)` asal.
-pub async fn select_gemini_model(model_id: &str, timeout_ms: u64) -> ModeSelectionResult {
-    match resolve_gemini_model_mode(model_id) {
-        None => ModeSelectionResult {
-            confirmed: false,
-            reason: Some("unknown_model"),
-            descriptor: None,
-        },
-        Some(d) => select_gemini_ui_mode(d, timeout_ms).await,
-    }
-}
-
-/// `selectGeminiExtendedThinking(page, timeoutMs)` asal.
-pub async fn select_gemini_extended_thinking(timeout_ms: u64) -> ModeSelectionResult {
-    select_gemini_ui_mode(GEMINI_WEB_EXTENDED_THINKING_MODE, timeout_ms).await
-}
-
 fn reason_detail(reason: Option<&str>) -> &'static str {
     match reason {
         Some("unknown_model") => "it is not one of the advertised, selectable gweb models",
@@ -268,15 +218,19 @@ mod tests {
         assert!(s.contains("the switch could not be verified"), "{s}");
     }
 
-    #[tokio::test]
-    async fn selection_fail_closed() {
-        let r = select_gemini_model("gemini-3.1-pro", 5000).await;
-        assert!(r.confirmed);
-        let r = select_gemini_model("gemini-nope", 5000).await;
-        assert!(!r.confirmed && r.reason == Some("unknown_model"));
-        let r = select_gemini_model("gemini-3.7-flash", 5000).await;
-        assert!(!r.confirmed && r.reason == Some("control_not_found"));
-        let r = select_gemini_extended_thinking(5000).await;
-        assert!(!r.confirmed && r.reason == Some("control_not_found"));
+    #[test]
+    fn selection_fail_closed() {
+        // Fakta resolver/descriptor murni saja (seleksi halaman ada di induk):
+        // mode default terkonfirmasi apa adanya, model tak dikenal tak ter-resolve.
+        assert!(resolve_gemini_model_mode("gemini-3.1-pro").unwrap().is_default);
+        assert!(resolve_gemini_model_mode("gemini-nope").is_none());
+        let flash = resolve_gemini_model_mode("gemini-3.7-flash").unwrap();
+        assert!(!flash.is_default);
+        assert!(!GEMINI_WEB_EXTENDED_THINKING_MODE.is_default);
+        // `describe_*` murni memetakan alasan kegagalan seleksi halaman.
+        let s = describe_mode_selection_failure("gemini-nope", Some("unknown_model"));
+        assert!(s.contains("it is not one of the advertised"), "{s}");
+        let s = describe_mode_selection_failure("gemini-3.7-flash", Some("control_not_found"));
+        assert!(s.contains("was not found"), "{s}");
     }
 }

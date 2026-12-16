@@ -200,6 +200,10 @@ pub fn credential_str<'a>(credentials: &'a JsonValue, key: &str) -> Option<&'a s
 }
 
 /// Argumen `execute(...)` JS (`{ model, body, stream, credentials, ... }`).
+///
+/// `abort` adalah token klien (`ExecutorRequest.abort`): `Some` = connect
+/// dan jeda retry di [`BaseExecutor::execute_with`] di-race terhadap token;
+/// `None` = tidak ada polling abort (perilaku lama persis).
 pub struct ExecuteArgs<'a> {
     pub model: &'a str,
     pub body: &'a JsonValue,
@@ -207,6 +211,32 @@ pub struct ExecuteArgs<'a> {
     pub credentials: &'a JsonValue,
     /// `providerOverrides.headers` — menang atas header registry.
     pub provider_overrides: Option<&'a JsonValue>,
+    /// Token abort klien (`req.abort.clone()`); clone berbagi status cancel.
+    /// `None` = tidak ada polling di connect/retry sleep.
+    pub abort: Option<tokio_util::sync::CancellationToken>,
+}
+
+/// Jeda retry yang bisa diinterupsi token abort. `abort: None` = sleep polos
+/// (perilaku lama). Error abort konstan values-free: "Request aborted"
+/// (konvensi bedrock.rs/chatCore.rs; tanpa URL/token).
+async fn sleep_or_abort(
+    wait_ms: u64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
+    if wait_ms == 0 {
+        return Ok(());
+    }
+    match abort {
+        Some(token) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err("Request aborted".to_string()),
+            _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => Ok(()),
+        },
+        None => {
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            Ok(())
+        }
+    }
 }
 
 /// Future yang dikembalikan hook `directFetch` ([`DirectFetchFn`]).
@@ -442,11 +472,13 @@ impl BaseExecutor {
     /// di-supply subclass (JS method override).
     ///
     /// ponytail: hook subclass opsional di JS (`beforeUpstreamFetch`,
-    /// `beforeUpstreamRetry`, `proxyOptions`/`forceFreshSocket`, `signal`
-    /// abort) belum dipasangkan di slice ini — `DefaultExecutor` asal tidak
+    /// `beforeUpstreamRetry`, `proxyOptions`/`forceFreshSocket`) belum
+    /// dipasangkan di slice ini — `DefaultExecutor` asal tidak
     /// mendefinisikannya, jadi loop di sini setara untuk jalur yang dipakai
-    /// default. `directFetch` SUDAH didukung lewat hook
-    /// [`BaseExecutor::direct_fetch`] (dipakai executor opencode), dan
+    /// default. Abort SUDAH dipasangkan lewat [`ExecuteArgs::abort`]: bila
+    /// `Some`, connect dan setiap jeda retry di-race terhadap token; bila
+    /// `None` tidak ada polling (perilaku lama). `directFetch` SUDAH didukung
+    /// lewat hook [`BaseExecutor::direct_fetch`] (dipakai executor opencode), dan
     /// `computeRetryDelay` SUDAH dipasangkan lewat
     /// [`BaseExecutor::compute_retry_delay`] (sekarang dipakai
     /// google-ai-plan; executor lain belum memasangnya); tambahkan
@@ -464,6 +496,7 @@ impl BaseExecutor {
         G: Fn(&JsonValue, bool, &str, &str, &JsonValue) -> Result<Headers, String>,
         H: Fn(&str, &JsonValue, bool, &JsonValue) -> JsonValue,
     {
+        let abort_token = args.abort.clone();
         let fallback_count = self.get_fallback_count();
         let mut last_error: Option<String> = None;
         let mut last_status: u16 = 0;
@@ -565,7 +598,17 @@ impl BaseExecutor {
                 }
             };
 
-            match tokio::time::timeout(Duration::from_millis(timeout_ms), send_result).await {
+            // Token abort klien vs connect timeout (pola bedrock.rs): `Some`
+            // menang bila cancel duluan; `None` = timeout polos, perilaku lama.
+            let send_outcome = match &abort_token {
+                Some(token) => tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Err("Request aborted".to_string()),
+                    outcome = tokio::time::timeout(Duration::from_millis(timeout_ms), send_result) => outcome,
+                },
+                None => tokio::time::timeout(Duration::from_millis(timeout_ms), send_result).await,
+            };
+            match send_outcome {
                 Ok(Ok(mut response)) => {
                     let status = response.status().as_u16();
                     let content_type = response
@@ -613,9 +656,7 @@ impl BaseExecutor {
                                 RetryDelayOutcome::Delay(wait_ms) => {
                                     *retry_attempts_by_url.entry(url_index_usize).or_insert(0) += 1;
                                     tracing::debug!(target: "RETRY", "status {status} retry {}/{attempts} after {}s (computeRetryDelay)", used + 1, wait_ms as f64 / 1000.0);
-                                    if wait_ms > 0 {
-                                        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
-                                    }
+                                    sleep_or_abort(wait_ms, &abort_token).await?;
                                     continue;
                                 }
                                 RetryDelayOutcome::NotApplicable => {
@@ -631,9 +672,7 @@ impl BaseExecutor {
                             if status == 502 {
                                 let _ = wait_ms;
                             }
-                            if wait_ms > 0 {
-                                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
-                            }
+                            sleep_or_abort(wait_ms, &abort_token).await?;
                             continue;
                         }
                     }
@@ -671,9 +710,7 @@ impl BaseExecutor {
                     if let Some(wait_ms) =
                         try_retry(502, &format!("network \"{error}\""), &mut retry_attempts_by_url)
                     {
-                        if wait_ms > 0 {
-                            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
-                        }
+                        sleep_or_abort(wait_ms, &abort_token).await?;
                         continue;
                     }
                     if url_index_usize + 1 < fallback_count {
@@ -694,9 +731,7 @@ impl BaseExecutor {
                     if let Some(wait_ms) =
                         try_retry(502, &format!("network \"{error}\""), &mut retry_attempts_by_url)
                     {
-                        if wait_ms > 0 {
-                            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
-                        }
+                        sleep_or_abort(wait_ms, &abort_token).await?;
                         continue;
                     }
                     if url_index_usize + 1 < fallback_count {
@@ -906,6 +941,7 @@ mod compute_retry_delay_tests {
                 stream: false,
                 credentials: &credentials,
                 provider_overrides: None,
+                abort: None,
             })
             .await
     }

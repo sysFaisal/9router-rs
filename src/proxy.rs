@@ -1,5 +1,7 @@
-//! Fase 0 scaffold router. Later phases register real /api and /v1 handlers here.
-//! ponytail: skeleton only -- no auth/gateway/OAuth; unimplemented routes return 501 JSON.
+//! Router utama: registrasi route `/api` dan `/v1` (lihat `.route(`
+//! entries di bawah). Auth/gateway/OAuth hidup di handler/service
+//! yang diregistrasikan; route yang belum terimplementasi jatuh ke
+//! fallback 501 JSON di akhir registrasi.
 
 use std::path::Path;
 

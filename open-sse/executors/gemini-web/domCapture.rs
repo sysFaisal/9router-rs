@@ -1,14 +1,9 @@
 //! Port dari 9router `open-sse/executors/gemini-web/domCapture.js` (95 baris).
 //!
-//! Script DOM (`READ_REPLY_STATE`) dipertahankan verbatim. Fungsi async
-//! Playwright (`readReplyState`/`waitForGeminiReply`) fail-closed karena
-//! tidak ada padanan Playwright di Rust — executor gemini-web berhenti di
-//! akuisisi browser, jauh sebelum titik ini.
-//!
-//! ponytail: saat browserPool diport, jalankan `READ_REPLY_STATE` lewat
-//! `page.evaluate` dan terapkan loop poll `waitForGeminiReply` apa adanya
-//! (state machine direplikasi di `poll_reply_step` murni di bawah untuk
-//! menjaga semantik terverifikasi).
+//! Script DOM (`READ_REPLY_STATE`) dipertahankan verbatim, plus state
+//! machine poll murni `ReplyPoll`. Baca state / poll di halaman nyata
+//! (`read_reply_state_on_page`/`wait_for_reply_on_page`) hidup di
+//! executor induk (`gemini-web.rs`) lewat `CdpContextHandle`.
 
 #![allow(dead_code)]
 
@@ -53,14 +48,6 @@ impl Default for ReplyState {
             generating: false,
         }
     }
-}
-
-/// `readReplyState(page)` asal — fail-closed tanpa Playwright: page tidak
-/// pernah ada, jadi selalu fallback catch asal `{count:0,lastText:"",generating:false}`.
-pub async fn read_reply_state() -> ReplyState {
-    // ponytail: page.evaluate belum tersedia; cabang catch asal mengembalikan
-    // state kosong yang sama.
-    ReplyState::default()
 }
 
 /// State machine murni satu langkah `waitForGeminiReply` asal (tanpa IO),
@@ -132,12 +119,6 @@ impl ReplyPoll {
             None => ReplyPollStep::Waiting,
         }
     }
-}
-
-/// `waitForGeminiReply({page, ...})` asal — fail-closed tanpa Playwright.
-pub async fn wait_for_gemini_reply() -> Result<String, String> {
-    // ponytail: DOM poll butuh page; executor berhenti di akuisisi browser.
-    Err("Request aborted".to_string())
 }
 
 pub fn module_name() -> &'static str {

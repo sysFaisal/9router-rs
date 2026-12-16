@@ -1543,6 +1543,7 @@ impl AntigravityExecutor {
         stream: bool,
         credentials: &JsonValue,
         budget: &mut guard::Antigravity429RequestBudget,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<ExecuteResult, String> {
         let transformed_body = self.transform_request(model, body, stream, credentials);
         if let Some(local) = self.before_upstream_fetch(&transformed_body, credentials) {
@@ -1563,6 +1564,7 @@ impl AntigravityExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
+                    abort: abort.clone(),
                 },
                 {
                     let me2 = me.clone();
@@ -1598,7 +1600,15 @@ impl AntigravityExecutor {
             match Self::compute_retry_delay_from_parts(status, &headers_snapshot, &body_text, attempt).await {
                 RetryDecision::Delay(ms) => {
                     if ms > 0 {
-                        tokio::time::sleep(Duration::from_millis(ms)).await;
+                        match &abort {
+                            Some(token) => {
+                                tokio::select! {
+                                    _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
+                                    _ = token.cancelled() => return Err("Request aborted".to_string()),
+                                }
+                            }
+                            None => tokio::time::sleep(Duration::from_millis(ms)).await,
+                        }
                     }
                     let me3 = self.clone();
                     let again = self
@@ -1610,6 +1620,7 @@ impl AntigravityExecutor {
                                 stream,
                                 credentials,
                                 provider_overrides: None,
+                                abort: abort.clone(),
                             },
                             {
                                 let me4 = me3.clone();
@@ -1679,6 +1690,7 @@ impl AntigravityExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let mut working_body = body.clone();
         // Restore thought signatures (async store, kecuali dua default).
@@ -1780,7 +1792,7 @@ impl AntigravityExecutor {
 
         let mut budget = guard::Antigravity429RequestBudget::new();
         let mut result = self
-            .super_execute_once(model, &working_body, stream, credentials, &mut budget)
+            .super_execute_once(model, &working_body, stream, credentials, &mut budget, abort.clone())
             .await?;
 
         // Prompt-rejection retry sekali.
@@ -1804,7 +1816,7 @@ impl AntigravityExecutor {
                     working_body = moved;
                     budget.count = spent;
                     let mut result2 = self
-                        .super_execute_once(model, &working_body, stream, credentials, &mut budget)
+                        .super_execute_once(model, &working_body, stream, credentials, &mut budget, abort.clone())
                         .await?;
                     if result2.response.status().as_u16() == 429 {
                         let (bt2, rebuilt2) = read_response_body_cached(result2.response).await;
@@ -1879,6 +1891,7 @@ impl AntigravityExecutor {
         let hop_body_base = working_body.clone();
         let hop_credentials = credentials.clone();
         let hop_model = model.to_string();
+        let hop_abort = abort.clone();
         let budget_hop = budget;
         let next_hop: NextHop = {
             let me = me.clone();
@@ -1887,6 +1900,7 @@ impl AntigravityExecutor {
                 let body_base = hop_body_base.clone();
                 let creds = hop_credentials.clone();
                 let m = hop_model.clone();
+                let hop_abort = hop_abort.clone();
                 let budget_in = budget_hop;
                 Box::pin(async move {
                     let mut body = body_base;
@@ -1897,7 +1911,7 @@ impl AntigravityExecutor {
                         );
                     }
                     let mut b = budget_in;
-                    me.super_execute_once(&m, &body, stream, &creds, &mut b)
+                    me.super_execute_once(&m, &body, stream, &creds, &mut b, hop_abort)
                         .await
                         .ok()
                         .map(|r| r.response)
@@ -1920,7 +1934,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for AntigravityExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -1928,7 +1942,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for AntigravityExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

@@ -777,6 +777,7 @@ impl OpenCodeZenExecutor {
                     stream,
                     credentials: &prepared,
                     provider_overrides: None,
+                    abort: None,
                 },
                 {
                     let me = me.clone();

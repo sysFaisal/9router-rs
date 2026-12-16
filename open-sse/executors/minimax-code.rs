@@ -264,6 +264,7 @@ impl MinimaxCodeExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
+                    abort: None,
                 },
                 {
                     let me = me.clone();

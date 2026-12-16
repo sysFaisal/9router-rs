@@ -2,7 +2,8 @@
 //! (bagian OpenAI-compatible saja). JS name mapping:
 //! handleChatCore -> handle_chat_core, detectFormat -> detect_format,
 //! stripContinuityFields -> strip_continuity_fields,
-//! DefaultExecutor.buildUrl/buildHeaders -> build_upstream_url/build_upstream_headers.
+//! DefaultExecutor.buildUrl/buildHeaders -> `DefaultExecutor::build_url`/`build_headers`
+//! di `open-sse/executors/default.rs` (port lengkap).
 //!
 //! Kontrak executor untuk Agent E (koordinator sambungkan di sini):
 //! trait [`ChatExecutor`] adalah batas dispatch MVP. Agent E mengganti
@@ -17,7 +18,7 @@
 use anyhow::{anyhow, Result};
 use axum::{
     body::Body,
-    http::{header, HeaderValue, StatusCode},
+    http::{header, StatusCode},
     response::{IntoResponse, Response},
 };
 use futures_util::StreamExt;
@@ -212,143 +213,6 @@ pub trait ChatExecutor: Send + Sync {
     ) -> impl std::future::Future<Output = Option<JsonValue>> + Send + 'a {
         async move { None }
     }
-}
-
-/// DefaultExecutor MVP: OpenAI-compatible saja (registry transport + reqwest).
-/// ponytail: header hooks/quirks per-provider (claude cloaking, kimi, nous,
-/// json_schema fallback) belum diport — tambah saat provider non-standar masuk.
-pub struct DefaultOpenAiCompatExecutor;
-
-impl DefaultOpenAiCompatExecutor {
-    async fn post(&self, req: &ExecutorRequest) -> Result<reqwest::Response, String> {
-        if req.is_aborted() {
-            return Err("Request aborted".to_string());
-        }
-        let url = build_upstream_url(&req.provider, &req.credentials)?;
-        let headers = build_upstream_headers(&req.provider, &req.credentials, req.stream)?;
-        let mut body = req.body.clone();
-        if let Some(obj) = body.as_object_mut() {
-            obj.insert("model".to_string(), JsonValue::String(req.model.clone()));
-            obj.insert("stream".to_string(), JsonValue::Bool(req.stream));
-        }
-        reqwest::Client::new()
-            .post(&url)
-            .headers(headers)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| format!("upstream request failed: {e}"))
-    }
-}
-
-impl ChatExecutor for DefaultOpenAiCompatExecutor {
-    async fn execute_streaming(&self, req: ExecutorRequest) -> Result<reqwest::Response, String> {
-        self.post(&req).await
-    }
-    async fn execute_json(&self, req: ExecutorRequest) -> Result<reqwest::Response, String> {
-        self.post(&req).await
-    }
-}
-
-/// SSRF guard: baseUrl hanya dari registry statis, atau
-/// `providerSpecificData.baseUrl` milik provider `openai-compatible-*` yang
-/// sudah tersimpan tervalidasi polanya — tidak pernah dari body client.
-fn validated_compat_base(provider: &str, credentials: &JsonValue) -> Option<String> {
-    if !provider.starts_with("openai-compatible-") {
-        return None;
-    }
-    let raw = credentials
-        .get("providerSpecificData")
-        .and_then(|d| d.get("baseUrl"))
-        .and_then(JsonValue::as_str)?;
-    let raw = raw.trim();
-    if raw.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return None;
-    }
-    let host = raw
-        .strip_prefix("https://")
-        .or_else(|| raw.strip_prefix("http://"))?
-        .split('/').next().unwrap_or("");
-    if host.is_empty() || host.contains('@') || host.contains('\\') {
-        return None;
-    }
-    // ponytail: http hanya loopback; https untuk host publik apa pun dari
-    // node tersimpan (metadata dan user; bukan body client langsung).
-    if raw.starts_with("http://") && !host.starts_with("localhost") && !host.starts_with("127.0.0.1") {
-        return None;
-    }
-    Some(raw.trim_end_matches('/').to_string())
-}
-
-/// `DefaultExecutor.buildUrl` MVP (format openai): registry `transport.baseUrl`
-/// atau base openai-compatible tervalidasi; path `/chat/completions`.
-pub fn build_upstream_url(provider: &str, credentials: &JsonValue) -> Result<String, String> {
-    if let Some(base) = validated_compat_base(provider, credentials) {
-        return Ok(format!("{base}/chat/completions"));
-    }
-    let def = crate::registry::by_id(provider)
-        .ok_or_else(|| format!("unsupported provider for MVP executor: {provider}"))?;
-    let mut base = def
-        .transport_base_url()
-        .ok_or_else(|| format!("provider {provider} has no registry transport.baseUrl"))?
-        .to_string();
-    if let Some(account_id) = base.contains("{accountId}").then(|| {
-        credentials
-            .get("providerSpecificData")
-            .and_then(|d| d.get("accountId"))
-            .and_then(JsonValue::as_str)
-            .map(str::to_string)
-    }).flatten() {
-        base = base.replace("{accountId}", &account_id);
-    } else if base.contains("{accountId}") {
-        return Err(format!("{provider} requires accountId in providerSpecificData"));
-    }
-    let base = base.trim_end_matches('/').to_string();
-    if base.ends_with("/chat/completions") {
-        Ok(base)
-    } else {
-        Ok(format!("{base}/chat/completions"))
-    }
-}
-
-/// `DefaultExecutor.buildHeaders` MVP: Content-Type + registry
-/// `transport.headers` + Authorization Bearer (apiKey, fallback accessToken).
-pub fn build_upstream_headers(
-    provider: &str,
-    credentials: &JsonValue,
-    stream: bool,
-) -> Result<axum::http::HeaderMap, String> {
-    let mut headers = axum::http::HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    if let Some(def) = crate::registry::by_id(provider) {
-        if let Some(obj) = def.jget(&["transport", "headers"]).and_then(|v| v.as_obj()) {
-            for (k, v) in obj {
-                if let Some(s) = v.as_str() {
-                    if let (Ok(name), Ok(val)) = (
-                        axum::http::HeaderName::from_bytes(k.as_bytes()),
-                        HeaderValue::from_str(s),
-                    ) {
-                        headers.insert(name, val);
-                    }
-                }
-            }
-        }
-    }
-    let token = credentials
-        .get("apiKey")
-        .and_then(JsonValue::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| credentials.get("accessToken").and_then(JsonValue::as_str))
-        .unwrap_or("");
-    if !token.is_empty() {
-        let val = HeaderValue::from_str(&format!("Bearer {token}"))
-            .map_err(|e| format!("invalid credential header: {e}"))?;
-        headers.insert(header::AUTHORIZATION, val);
-    }
-    if stream && !headers.contains_key(header::ACCEPT) {
-        headers.insert(header::ACCEPT, HeaderValue::from_static("text/event-stream"));
-    }
-    Ok(headers)
 }
 
 /// Konversi `registry::Value` statis -> `serde_json::Value`

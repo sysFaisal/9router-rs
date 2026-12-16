@@ -1,13 +1,14 @@
 //! port dari 9router `open-sse/utils/cursorProtobuf.js` — 1:1.
 //!
 //! ponytail: dua batas bahasa yang dijaga eksplisit, bukan dibuat-buat:
-//! 1. `zlib.gzipSync`/`gunzipSync` asal butuh crate `flate2` yang TIDAK ada
-//!    di Cargo.toml (dependency baru dilarang). [`wrap_connect_rpc_frame`]
-//!    dengan `compress=true` dan [`gunzip`] mengembalikan error eksplisit
-//!    dengan pesan yang sama seperti cabang error asal; jalur tanpa
-//!    kompresi (yang dipakai `generateCursorBody`/`generateToolResultBody`
-//!    asal: `compress=false`) identik byte-per-byte. `parseConnectRPCFrame`
-//!    asal menelan error gunzip dan tetap mengembalikan payload mentah —
+//! 1. `zlib.gzipSync`/`gunzipSync` asal via crate `flate2` (ada di
+//!    Cargo.toml): [`gzip`]/[`gunzip`]; helper [`inflate`]/[`inflate_raw`]
+//!    memakai `flate2::read::ZlibDecoder`/`DeflateDecoder` untuk rantai
+//!    fallback `decompressPayload` di executor cursor. [`wrap_connect_rpc_frame`]
+//!    dengan `compress=true` memakai `gzip`; jalur tanpa kompresi (yang
+//!    dipakai `generateCursorBody`/`generateToolResultBody` asal:
+//!    `compress=false`) identik byte-per-byte. `parseConnectRPCFrame` asal
+//!    menelan error gunzip dan tetap mengembalikan payload mentah —
 //!    perilaku itu dipertahankan di [`parse_connect_rpc_frame`].
 //! 2. `process.platform`/`process.arch`/`process.version`/`process.cwd()`
 //!    asal pada `encodeMetadata` dipetakan ke `std::env::consts` + cwd
@@ -1157,6 +1158,24 @@ pub fn gzip(payload: &[u8]) -> Option<Vec<u8>> {
 pub fn gunzip(payload: &[u8]) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut dec = flate2::read::GzDecoder::new(payload);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+/// `zlib.inflateSync` asal via `flate2::read::ZlibDecoder`. Gagal -> `None`.
+pub fn inflate(data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut dec = flate2::read::ZlibDecoder::new(data);
+    let mut out = Vec::new();
+    dec.read_to_end(&mut out).ok()?;
+    Some(out)
+}
+
+/// `zlib.inflateRawSync` asal via `flate2::read::DeflateDecoder`. Gagal -> `None`.
+pub fn inflate_raw(data: &[u8]) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut dec = flate2::read::DeflateDecoder::new(data);
     let mut out = Vec::new();
     dec.read_to_end(&mut out).ok()?;
     Some(out)
