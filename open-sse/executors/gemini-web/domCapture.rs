@@ -151,9 +151,17 @@ mod tests {
     #[test]
     fn poll_state_machine() {
         let mut poll = ReplyPoll::new();
-        let st = ReplyState { count: 1, last_text: "Hi".into(), generating: true };
+        let st = ReplyState {
+            count: 1,
+            last_text: "Hi".into(),
+            generating: true,
+        };
         assert_eq!(poll.step(&st, 0, ""), ReplyPollStep::Waiting);
-        let st = ReplyState { count: 1, last_text: "Hi".into(), generating: false };
+        let st = ReplyState {
+            count: 1,
+            last_text: "Hi".into(),
+            generating: false,
+        };
         assert_eq!(poll.step(&st, 0, ""), ReplyPollStep::Delta("Hi".into()));
         for _ in 0..STABLE_POLLS_DONE {
             let _ = poll.step(&st, 0, "");

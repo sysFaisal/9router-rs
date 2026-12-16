@@ -235,6 +235,7 @@ pub struct SubmitPromptRequest {
     pub prompt: String,
     pub attachments: Vec<JsonValue>,
     pub plugin_hints: Vec<String>,
+    pub timeout_ms: Option<u64>,
 }
 
 /// `PlaywrightChatGptWebBrowserSession` asal — page-backed bila dibangun
@@ -310,6 +311,14 @@ impl PlaywrightChatGptWebBrowserSession {
         }
     }
 
+    /// Paksa pensiunkan page apa pun flag-nya — hanya untuk cabang timeout
+    /// tokio: turn in-page mungkin masih jalan dan page tidak aman dipakai ulang.
+    pub async fn cleanup_force(&self) {
+        if let Some(page) = &self.page {
+            page.close_page().await;
+        }
+    }
+
     /// `submitPrompt(request)` asal — jalan di page CDP sesi.
     pub async fn submit_prompt(&self, request: &SubmitPromptRequest) -> Result<String, String> {
         if self.selection.is_none() {
@@ -326,7 +335,8 @@ impl PlaywrightChatGptWebBrowserSession {
             "selection": self.selection.clone().unwrap_or(JsonValue::Null),
             "pluginHints": request.plugin_hints,
         });
-        execute_chat_gpt_web_first_party_turn_on_page(page.clone(), &input).await
+        execute_chat_gpt_web_first_party_turn_on_page(page.clone(), &input, request.timeout_ms)
+            .await
     }
 }
 
@@ -359,13 +369,19 @@ pub async fn run_chat_gpt_web_browser_turn(
                 prompt: prompt.clone(),
                 attachments: request.attachments.clone(),
                 plugin_hints: request.plugin_hints.clone(),
+                timeout_ms: Some(timeout_ms),
             })
             .await?;
         parse_chat_gpt_web_direct_conversation(&direct_response)
     };
     let result = match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), turn).await {
         Ok(result) => result,
-        Err(_) => Err("ChatGPT Web browser turn timed out".to_string()),
+        Err(_) => {
+            // Timeout tokio: turn in-page bisa belum berhenti — pensiunkan
+            // page paksa sebelum gagal, apa pun `close_page_on_cleanup`.
+            session.cleanup_force().await;
+            return Err("ChatGPT Web browser turn timed out".to_string());
+        }
     };
     session.cleanup().await;
     result

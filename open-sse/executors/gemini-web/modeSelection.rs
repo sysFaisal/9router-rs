@@ -51,7 +51,9 @@ impl IndicatorPattern {
                     None => false,
                 }
             }
-            IndicatorPattern::Thinking => lower.contains("thinking") || lower.contains("deep think"),
+            IndicatorPattern::Thinking => {
+                lower.contains("thinking") || lower.contains("deep think")
+            }
         }
     }
 }
@@ -147,7 +149,10 @@ pub struct ModeSelectionResult {
 
 /// `resolveGeminiModelMode(modelId)` asal.
 pub fn resolve_gemini_model_mode(model_id: &str) -> Option<GeminiWebModelMode> {
-    GEMINI_WEB_MODEL_MODES.iter().find(|(k, _)| *k == model_id).map(|(_, v)| *v)
+    GEMINI_WEB_MODEL_MODES
+        .iter()
+        .find(|(k, _)| *k == model_id)
+        .map(|(_, v)| *v)
 }
 
 /// `selectGeminiUiMode(page, descriptor, timeoutMs)` asal — fail-closed:
@@ -233,8 +238,15 @@ mod tests {
 
     #[test]
     fn resolve_models() {
-        assert!(resolve_gemini_model_mode("gemini-3.1-pro").unwrap().is_default);
-        assert_eq!(resolve_gemini_model_mode("gemini-3.7-flash").unwrap().id, "gemini-3.7-flash");
+        assert!(
+            resolve_gemini_model_mode("gemini-3.1-pro")
+                .unwrap()
+                .is_default
+        );
+        assert_eq!(
+            resolve_gemini_model_mode("gemini-3.7-flash").unwrap().id,
+            "gemini-3.7-flash"
+        );
         assert!(resolve_gemini_model_mode("gemini-unknown").is_none());
     }
 

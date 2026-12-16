@@ -13,9 +13,7 @@ pub const GEMINI_WEB_UNSUPPORTED_CONTROL_CODE: &str = "unsupported_control_for_p
 
 fn normalize_string(value: Option<&JsonValue>) -> Option<String> {
     match value {
-        Some(JsonValue::String(s)) if !s.trim().is_empty() => {
-            Some(s.trim().to_lowercase())
-        }
+        Some(JsonValue::String(s)) if !s.trim().is_empty() => Some(s.trim().to_lowercase()),
         _ => None,
     }
 }
@@ -49,7 +47,9 @@ pub struct UnsupportedControl {
 }
 
 /// `checkGeminiWebUnsupportedControls(body)` asal.
-pub fn check_gemini_web_unsupported_controls(body: Option<&JsonValue>) -> Option<UnsupportedControl> {
+pub fn check_gemini_web_unsupported_controls(
+    body: Option<&JsonValue>,
+) -> Option<UnsupportedControl> {
     let body = body?;
     if !body.is_object() {
         return None;
@@ -97,7 +97,9 @@ mod tests {
         assert!(is_forcing_tool_choice(Some(&json!("any"))));
         assert!(!is_forcing_tool_choice(Some(&json!("auto"))));
         assert!(!is_forcing_tool_choice(Some(&json!("none"))));
-        assert!(is_forcing_tool_choice(Some(&json!({"type": "function", "function": {"name": "f"}}))));
+        assert!(is_forcing_tool_choice(Some(
+            &json!({"type": "function", "function": {"name": "f"}})
+        )));
         assert!(is_forcing_tool_choice(Some(&json!({"type": "tool"}))));
         assert!(!is_forcing_tool_choice(Some(&json!({"type": "auto"}))));
         assert!(!is_forcing_tool_choice(None));
@@ -110,10 +112,15 @@ mod tests {
 
     #[test]
     fn unsupported_controls_order() {
-        let v = check_gemini_web_unsupported_controls(Some(&json!({"reasoning_effort": "high"}))).unwrap();
+        let v = check_gemini_web_unsupported_controls(Some(&json!({"reasoning_effort": "high"})))
+            .unwrap();
         assert_eq!(v.param, "reasoning_effort");
-        let v = check_gemini_web_unsupported_controls(Some(&json!({"tool_choice": "required"}))).unwrap();
+        let v = check_gemini_web_unsupported_controls(Some(&json!({"tool_choice": "required"})))
+            .unwrap();
         assert_eq!(v.param, "tool_choice");
-        assert!(check_gemini_web_unsupported_controls(Some(&json!({"reasoning_effort": "none", "tool_choice": "auto"}))).is_none());
+        assert!(check_gemini_web_unsupported_controls(Some(
+            &json!({"reasoning_effort": "none", "tool_choice": "auto"})
+        ))
+        .is_none());
     }
 }

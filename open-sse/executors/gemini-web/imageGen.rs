@@ -83,7 +83,9 @@ pub fn ready_images(state: &ImageState) -> Vec<ImageStateItem> {
     state
         .images
         .iter()
-        .filter(|i| i.w >= MIN_IMAGE_EDGE && !i.src.is_empty() && !i.src.contains("gstatic") && i.w > 0)
+        .filter(|i| {
+            i.w >= MIN_IMAGE_EDGE && !i.src.is_empty() && !i.src.contains("gstatic") && i.w > 0
+        })
         .cloned()
         .collect()
 }
@@ -104,7 +106,10 @@ mod tests {
 
     #[test]
     fn image_prompt() {
-        assert_eq!(build_image_prompt("a cat", None), "Generate an image: a cat");
+        assert_eq!(
+            build_image_prompt("a cat", None),
+            "Generate an image: a cat"
+        );
         assert_eq!(
             build_image_prompt("a cat", Some("16:9")),
             "Generate an image (aspect ratio 16:9): a cat"
@@ -117,9 +122,21 @@ mod tests {
             count: 1,
             generating: false,
             images: vec![
-                ImageStateItem { src: "blob:x".into(), w: 1024, h: 572 },
-                ImageStateItem { src: "https://gstatic.com/a.png".into(), w: 500, h: 500 },
-                ImageStateItem { src: "blob:y".into(), w: 50, h: 50 },
+                ImageStateItem {
+                    src: "blob:x".into(),
+                    w: 1024,
+                    h: 572,
+                },
+                ImageStateItem {
+                    src: "https://gstatic.com/a.png".into(),
+                    w: 500,
+                    h: 500,
+                },
+                ImageStateItem {
+                    src: "blob:y".into(),
+                    w: 50,
+                    h: 50,
+                },
             ],
         };
         let ready = ready_images(&st);

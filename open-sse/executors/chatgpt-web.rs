@@ -72,7 +72,6 @@ pub mod adapter;
 
 use adapter::{build_chat_gpt_web_open_ai_response, execute_chat_gpt_web_clean_room, read_storage_state};
 use chatHttp::{run_chat_gpt_web_http_turn, HttpTurnOptions};
-use imageGen::generate_chat_gpt_web_image;
 use imageGenHttp::{cookie_header, generate_chat_gpt_web_image_http, GenerateImageHttpOptions};
 
 /// `CHATGPT_WEB_URL` asal.
@@ -492,41 +491,12 @@ impl ChatGptWebExecutor {
         let Some(_connection_id) = connection_id else {
             return Err("ChatGPT Web image generation requires a connection ID".to_string());
         };
-        // ponytail: createDefaultSession (browserPool) belum terport —
-        // titik fail-closed sama dengan cleanRoom; tidak ada sukses palsu.
-        let _ = adapter::create_default_session(&adapter::DefaultSessionInput {
-            connection_id: _connection_id.to_string(),
-            storage_state: storage_state.clone(),
-            selection: adapter::Selection::Picker {
-                model_label: "GPT-5.6 Sol".to_string(),
-                effort_index: 0,
-            },
-            user_agent: Some(user_agent.to_string()),
-            locale: credentials
-                .get("providerSpecificData")
-                .and_then(|d| d.get("locale"))
-                .and_then(JsonValue::as_str)
-                .map(str::to_string),
-            timezone: credentials
-                .get("providerSpecificData")
-                .and_then(|d| d.get("timezone"))
-                .and_then(JsonValue::as_str)
-                .map(str::to_string),
-            chrome_executable_path: adapter::resolve_chat_gpt_web_chrome_executable(
-                credentials
-                    .get("providerSpecificData")
-                    .and_then(|d| d.get("chromeExecutablePath"))
-                    .and_then(JsonValue::as_str),
-            ),
-        })
-        .await?;
-        // `generateChatGptWebImage(page, {...})` — page tidak ada di build ini.
-        let (b64, mime) = generate_chat_gpt_web_image(&imageGen::GenerateImageOptions {
-            prompt: args.prompt.clone(),
-            size_hint: args.size.clone(),
-        })
-        .await?;
-        Ok(GeneratedMedia { b64, mime })
+        let _ = _connection_id;
+        // ponytail: jalur browser in-page belum terwire di executor ini.
+        // Fail-closed langsung — jangan buat sesi browser lalu dibuang.
+        // Upgrade: wire page CDP nyata ke `generate_chat_gpt_web_image`
+        // (`imageGen.rs`) dan kembalikan hasilnya di sini.
+        Err("ChatGPT Web image generation requires a browser session".to_string())
     }
 
     async fn generate_one_image_http(

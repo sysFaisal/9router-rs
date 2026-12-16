@@ -66,6 +66,9 @@ pub const MAX_DISCOVERY_ASSETS: usize = 512;
 pub const MODULE_DISCOVERY_TIMEOUT_MS: u64 = 15_000;
 /// `MODULE_DISCOVERY_POLL_MS` asal.
 pub const MODULE_DISCOVERY_POLL_MS: u64 = 250;
+/// `DEFAULT_TURN_TIMEOUT_MS` asal (`browserSession.js:13`) — deadline in-page
+/// driver saat pemanggil tidak memberi timeout eksplisit.
+pub const DEFAULT_TURN_TIMEOUT_MS: u64 = 180_000;
 /// Batas slice source aset yang dikembalikan fetch in-page via CDP.
 /// Asal fetch penuh sampai `MAX_ASSET_SOURCE_BYTES` (24MB) di Node; lewat
 /// CDP `returnByValue` teks penuh berisiko membengkak — discovery hanya
@@ -485,9 +488,28 @@ const ASSET_FETCH_FN_TEMPLATE: &str = r##"async (__arg) => {
     if (Number.isFinite(declared) && declared > __MAX_ASSET_BYTES__) {
       return {ok: false, status: response.status, text: "", error: "size"};
     }
-    const text = await response.text();
-    if (text.length > __MAX_ASSET_BYTES__) {
-      return {ok: false, status: response.status, text: "", error: "size"};
+    const reader = response.body?.getReader?.();
+    if (!reader) {
+      return {ok: false, status: response.status, text: "", error: "load"};
+    }
+    const decoder = new TextDecoder();
+    let text = "";
+    let total = 0;
+    try {
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > __MAX_ASSET_BYTES__) {
+          await reader.cancel().catch(() => {});
+          return {ok: false, status: response.status, text: "", error: "size"};
+        }
+        text += decoder.decode(value, {stream: true});
+      }
+      text += decoder.decode();
+    } finally {
+      try { reader.releaseLock(); } catch {}
     }
     if (!response.ok) {
       return {ok: false, status: response.status, text: "", error: "load"};
@@ -593,22 +615,31 @@ pub fn build_bridge_install_arg(asset_url: &str, contract: &FirstPartyModuleCont
     })
 }
 
-/// Abort turn asal: `store?.[requestId]?.abort()`. Store driver adalah
-/// plain object (persis asal); bentuk Map (`store.get`) juga ditoleransi.
+/// Abort turn asal: `store?.[requestId]?.abort()`. Store driver kini
+/// `{controller, timer}` (deadline in-page); unwrap ke controller-nya.
+/// Bentuk Map (`store.get`) dan controller polos lama juga ditoleransi.
 pub const ABORT_TURN_FN_SOURCE: &str = r##"(__arg) => {
   const root = globalThis;
   const store = root[__arg.abortKey];
-  const controller = store && typeof store.get === "function"
+  const entry = store && typeof store.get === "function"
     ? store.get(__arg.requestId)
     : store?.[__arg.requestId];
+  const controller = entry && typeof entry === "object" && "controller" in entry
+    ? entry.controller
+    : entry;
   controller?.abort();
 }"##;
 
-/// Cleanup request asal (`cleanupRequest`): hapus entri abort/request store.
+/// Cleanup request asal (`cleanupRequest`): clear timer deadline bila ada,
+/// lalu hapus entri abort/request store.
 pub const CLEANUP_REQUEST_FN_SOURCE: &str = r##"(__arg) => {
   const root = globalThis;
   const abortStore = root[__arg.abortKey];
   const requestStore = root[__arg.requestKey];
+  const entry = abortStore && typeof abortStore.get === "function"
+    ? abortStore.get(__arg.requestId)
+    : abortStore?.[__arg.requestId];
+  if (entry && typeof entry === "object" && entry.timer) clearTimeout(entry.timer);
   if (abortStore && typeof abortStore.delete === "function") abortStore.delete(__arg.requestId);
   else delete abortStore?.[__arg.requestId];
   if (requestStore && typeof requestStore.delete === "function") requestStore.delete(__arg.requestId);
@@ -634,7 +665,11 @@ const TURN_DRIVER_FN_TEMPLATE: &str = r##"async (__arg) => {
   }
   const abortStore = (root[abortKey] ??= {});
   const controller = new AbortController();
-  abortStore[requestId] = controller;
+  // ponytail: deadline in-page meniru race timeout JS di Node. Abort eksternal
+  // dari Rust masih bergantung evaluate CDP konkuren (W1); bila future Rust
+  // dibatalkan tokio, page dipensiunkan browserSession (cleanup_force).
+  const timer = __arg.timeoutMs ? setTimeout(() => controller.abort(), __arg.timeoutMs) : null;
+  abortStore[requestId] = {controller, timer};
   const requestStore = (root[requestKey] ??= {});
   const attachmentBytes = (data) => {
     if (Array.isArray(data)) return Uint8Array.from(data);
@@ -897,6 +932,7 @@ const TURN_DRIVER_FN_TEMPLATE: &str = r##"async (__arg) => {
     }
     return {text: chunks.join("")};
   } finally {
+    if (timer) clearTimeout(timer);
     delete abortStore?.[requestId];
     delete requestStore?.[requestId];
   }
@@ -925,9 +961,19 @@ pub fn turn_driver_fn_source() -> String {
         )
 }
 
-/// Arg driver turn persis kontrak tugas: `{input, requestId}`.
+/// Arg driver turn persis kontrak tugas: `{input, requestId}` (+ deadline
+/// in-page `timeoutMs`; `None`/0 memakai `DEFAULT_TURN_TIMEOUT_MS` asal).
 pub fn build_turn_driver_arg(input: &JsonValue, request_id: &str) -> JsonValue {
-    json!({"input": input, "requestId": request_id})
+    build_turn_driver_arg_with_timeout(input, request_id, None)
+}
+
+pub fn build_turn_driver_arg_with_timeout(
+    input: &JsonValue,
+    request_id: &str,
+    timeout_ms: Option<u64>,
+) -> JsonValue {
+    let effective = timeout_ms.filter(|v| *v > 0).unwrap_or(DEFAULT_TURN_TIMEOUT_MS);
+    json!({"input": input, "requestId": request_id, "timeoutMs": effective})
 }
 
 // Satu titik adaptasi ke signature W1 (`evaluate`/`evaluate_with_arg`).
@@ -1221,17 +1267,21 @@ pub async fn ensure_first_party_bridge_on_page(page: Arc<CdpContextHandle>) -> R
 pub async fn execute_chat_gpt_web_first_party_turn_on_page(
     page: Arc<CdpContextHandle>,
     input: &JsonValue,
+    timeout_ms: Option<u64>,
 ) -> Result<String, String> {
     let request_id = uuid::Uuid::new_v4().to_string();
-    execute_chat_gpt_web_first_party_turn_on_page_with_id(page, input, &request_id).await
+    execute_chat_gpt_web_first_party_turn_on_page_with_id(page, input, &request_id, timeout_ms)
+        .await
 }
 
 /// Varian dengan `requestId` eksplisit (padanan `options.requestId` asal)
-/// supaya pemanggil bisa memanggil abort di tengah turn.
+/// supaya pemanggil bisa memanggil abort di tengah turn. `timeout_ms`
+/// dipasang sebagai deadline in-page di driver (`None` = default asal).
 pub async fn execute_chat_gpt_web_first_party_turn_on_page_with_id(
     page: Arc<CdpContextHandle>,
     input: &JsonValue,
     request_id: &str,
+    timeout_ms: Option<u64>,
 ) -> Result<String, String> {
     // `runSerialized` asal: satu turn per page, kunci dipegang seluruh turn
     // (termasuk ensure + cleanup).
@@ -1242,7 +1292,7 @@ pub async fn execute_chat_gpt_web_first_party_turn_on_page_with_id(
         let value = eval_with_arg(
             &page,
             turn_driver_fn_source(),
-            build_turn_driver_arg(input, request_id),
+            build_turn_driver_arg_with_timeout(input, request_id, timeout_ms),
         )
         .await?;
         match value.get("text").and_then(JsonValue::as_str) {
@@ -1396,6 +1446,15 @@ mod tests {
         let input = json!({"prompt": "hi \"quoted\"\nsecret-prompt", "selection": {"kind": "free", "thinkEnabled": true}});
         let arg = build_turn_driver_arg(&input, "req-123");
         assert_eq!(arg["requestId"], "req-123");
+        assert_eq!(arg["timeoutMs"], json!(DEFAULT_TURN_TIMEOUT_MS));
+        assert_eq!(
+            build_turn_driver_arg_with_timeout(&input, "req-123", Some(5_000))["timeoutMs"],
+            json!(5_000)
+        );
+        assert_eq!(
+            build_turn_driver_arg_with_timeout(&input, "req-123", Some(0))["timeoutMs"],
+            json!(DEFAULT_TURN_TIMEOUT_MS)
+        );
         let serialized_input = serde_json::to_string(&input).unwrap();
         let serialized_arg = serde_json::to_string(&arg).unwrap();
         assert!(
@@ -1420,6 +1479,9 @@ mod tests {
         assert!(source.contains(&MAX_ASSET_SOURCE_BYTES.to_string()));
         assert!(source.contains("credentials"));
         assert!(source.contains("text.slice"));
+        assert!(source.contains("getReader"), "streamed capped read: {source}");
+        assert!(source.contains("reader.cancel"), "abort reader past cap: {source}");
+        assert!(source.contains("content-length"));
 
         let contract = FirstPartyModuleContract {
             finalize_requirements: "fin".to_string(),
@@ -1434,5 +1496,10 @@ mod tests {
         assert_eq!(arg["contract"]["buildSentinelHeaders"], "hb");
         assert!(BRIDGE_INSTALL_FN_SOURCE.contains("await import(assetUrl)"));
         assert!(ABORT_TURN_FN_SOURCE.contains(".abort()"));
+        assert!(ABORT_TURN_FN_SOURCE.contains("entry.controller"));
+        assert!(CLEANUP_REQUEST_FN_SOURCE.contains("clearTimeout"));
+        let driver = turn_driver_fn_source();
+        assert!(driver.contains("setTimeout"), "in-page deadline: {driver}");
+        assert!(driver.contains("{controller, timer}"));
     }
 }

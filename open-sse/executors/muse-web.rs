@@ -5,24 +5,39 @@
 //! balasan chat mengalir ke agent bubble, request image/video selesai sebagai
 //! attachment inline yang diunduh in-page sebagai base64.
 //!
-//! ponytail (browser fail-closed — inti slice ini): `services/browserPool.js`
-//! (`acquireBrowserContext`/`releaseBrowserContext`) BELUM diport dan tidak ada
-//! padanan Playwright di Rust. Semua jalur yang butuh browser DOM/Playwright
-//! (`waitForThreadReady`, `readChatState`, `denyApprovals`, `sendPrompt`,
-//! `attachImages`, `pollChat`, `waitForMedia`, `downloadMedia`, dan
-//! `generate_media`) berhenti di SATU titik fail-closed yang jelas:
-//! [`open_thread_page`] selalu mengembalikan
-//! [`MuseWebError`] `UpstreamError` dengan
-//! [`BROWSER_UNAVAILABLE_MESSAGE`] — bentuk pesan dan statusnya mengikuti
-//! cabang `isMissingBrowserExecutable` di asal (503 actionable, bukan 5xx
-//! retryable diam-diam, bukan sukses palsu). Klasifikasi missing-browser
-//! asal dipakai langsung: pesan fail-closed sengaja mengandung frasa yang
-//! terklasifikasi [`is_missing_browser_executable`] ("executable doesn't
-//! exist" dari Playwright), sehingga lapisan fallback/hilir melihatnya persis
-//! seperti kegagalan launch Chromium asli. Upgrade path: saat browserPool
-//! diport, ganti badan [`open_thread_page`] dengan akuisisi pool +
-//! `page.evaluate` script-script di `mod dom` (yang sudah diport 1:1 sebagai
-//! constructor string murni); jangan ubah titik fail-closed-nya di tempat lain.
+//! Wiring browser nyata lewat seam pool CDP (`services/browserPool.rs`):
+//! [`open_thread_page`] me-renew sesi via HTTP (`session::renew_session`),
+//! mengakuisisi context ter-pool yang di-seed cookie hasil rotasi,
+//! me-reseed cookie per request (fallback lepas + akuisisi ulang sekali
+//! bila seeding gagal — paritas `_openThreadPage` asal), navigasi ke
+//! thread baru, dan menunggu halaman siap. Script DOM di `mod dom`
+//! dijalankan lewat `CdpContextHandle::evaluate`/`evaluate_with_arg`
+//! persis titik `page.evaluate` asal (`waitForThreadReady`,
+//! `readChatState`, `denyApprovals`, `sendPrompt`, `attachImages`,
+//! `pollChat`, `waitForMedia`, `downloadMedia`).
+//!
+//! ponytail (context lifecycle): asal menutup page saja dan membiarkan
+//! context ter-pool tetap hidup untuk reuse; di port ini
+//! `release_browser_context` wajib di semua jalur keluar `execute`/
+//! `generate_media` (model pool per-proses: satu target per context,
+//! pelepasan menutup sesi page context sekaligus). Upgrade path: page
+//! terpisah per request di atas satu proses bersama bila pool W1
+//! berkembang ke model itu.
+//!
+//! ponytail (attachment): lampiran gambar memakai mekanisme asal sendiri
+//! — script `attach_file_script` (DataTransfer in-page) via evaluate —
+//! bukan padanan `page.setInputFiles`. Seam pool tidak mengekspos
+//! `DOM.setFileInputFiles`/kueri node backend, jadi trusted file
+//! injection belum bisa; bila UI React muse.ai mulai mengabaikan
+//! `change` sintetis, upgrade path-nya tambah primitif itu di
+//! browserPool (tulis file temp privat + `DOM.setFileInputFiles`).
+//!
+//! ponytail (Enter fallback): `sendPrompt` asal jatuh ke
+//! `page.keyboard.press("Enter")` (trusted input) bila tombol send tak
+//! ditemukan; di sini fallback-nya event `KeyboardEvent` sintetis
+//! (`dom::SUBMIT_ENTER`) via evaluate karena seam pool tidak
+//! mengekspos `Input.dispatchKeyEvent`. Upgrade path sama seperti
+//! attachment: primitif input trusted di browserPool.
 //!
 //! ponytail (`webCookieAuth`): `normalizeCookieHeaderInput` adalah kontrak
 //! `open-sse/utils/webCookieAuth.rs` (port worker grok-web, dideklarasikan
@@ -34,10 +49,12 @@
 //! ponytail (stream/signal/log): `AbortSignal` tidak dibawa (konvensi port:
 //! pemanggil membatalkan lewat futurenya sendiri); `log` JS diganti `tracing`
 //! target `"MUSE-WEB"` persis asal. Streaming asal memakai `ReadableStream`
-//! per-delta; di port ini (pola `perplexity-web.rs`) body SSE dibangun sebagai
-//! String penuh lalu dibungkus `reqwest::Response` — karena jalur browser
-//! fail-closed, stream hanya pernah berisi frame error (lihat catatan di
-//! `execute`).
+//! per-delta; di port ini (pola `perplexity-web.rs`) delta dikumpulkan
+//! selama `poll_chat` lalu body SSE dibangun sebagai String penuh dan
+//! dibungkus `reqwest::Response` — isi frame sama, waktu kirimnya di
+//! akhir polling, bukan inkremental per-delta. Bila polling gagal di
+//! tengah jalan, body stream hanya berisi frame error (delta yang sudah
+//! terpoll hilang) — paritas penuh butuh streaming response sejati.
 //!
 //! Nama mengikuti mapping JS: `formatChatCompletion -> format_chat_completion`,
 //! `formatStreamChunk -> format_stream_chunk`, `errorResponse -> error_response`,
@@ -57,14 +74,19 @@
 
 #![allow(dead_code)]
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde_json::{json, Map, Value as JsonValue};
 use sha2::{Digest, Sha256};
 
+use crate::open_sse_services_browser_pool::CdpContextHandle;
+
 use super::base::{BaseExecutor, Headers};
-use super::browser_executable_check::is_missing_browser_executable;
+use super::browser_executable_check::{
+    is_missing_browser_executable, resolve_system_chrome_executable,
+};
 use super::open_sse_utils_sse_constants::{SSE_DONE, SSE_HEADERS_NO_BUFFER};
 use super::open_sse_utils_web_cookie_auth::normalize_cookie_header_input;
 
@@ -140,16 +162,9 @@ pub const IMAGE_FETCH_USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36";
 
 /// Pesan actionable kegagalan launch browser — persis cabang
-/// `isMissingBrowserExecutable` di `execute` asal (503). Dipakai juga sebagai
-/// pesan fail-closed `open_thread_page` agar klasifikasi hilir sama.
+/// `isMissingBrowserExecutable` di `execute` asal (503): dipakai sebagai
+/// body respons bila error alur terklasifikasi missing-browser.
 pub const BROWSER_UNAVAILABLE_MESSAGE: &str = "Muse Web needs a Chrome/Chromium binary. Install Google Chrome, set NINEROUTER_BROWSER_BIN or CHROME_PATH to an existing Chrome, or run `npx playwright-core install chromium`.";
-
-/// Pesan internal titik fail-closed browser: mengandung frasa klasifikasi
-/// `is_missing_browser_executable` ("executable doesn't exist") sehingga
-/// pemetaan status di `execute` menghasilkan 503 actionable yang sama dengan
-/// kegagalan launch Chromium asli di asal.
-pub const BROWSER_POOL_FAIL_CLOSED_MESSAGE: &str =
-    "browser pool unavailable in this build: executable doesn't exist (services/browserPool is not ported yet)";
 
 /// `Date.now()` asal (ms).
 fn now_ms() -> u128 {
@@ -364,9 +379,8 @@ pub struct ResolvedImageRef {
 
 /// `resolveImageRef(ref)` asal — bagian murni (data URI) dan fetch gambar
 /// eksternal. Pemisahan ini 1:1 dengan asal (fetch network boleh gagal ->
-/// `None`); pemanggil browser (`attachImages`) fail-closed sebelum titik ini
-/// di port ini, jadi fungsi ini hanya dipakai harness/pemanggil non-browser
-/// masa depan. Catatan keamanan: URL gambar berasal dari prompt pemanggil
+/// `None`); pemanggil browser-nya [`attach_images`] di modul ini.
+/// Catatan keamanan: URL gambar berasal dari prompt pemanggil
 /// (sama seperti asal); fetch hanya menerima `http(s):` dan memeriksa
 /// content-type `image/*`.
 pub async fn resolve_image_ref(reference: &str) -> Option<ResolvedImageRef> {
@@ -435,29 +449,548 @@ pub fn session_pool_key(raw_cookie: &str) -> String {
     format!("muse-web:{}", &hex[..16])
 }
 
-/// ponytail fail-closed (browserPool): `_openThreadPage` asal memperbarui
-/// sesi lewat HTTP lalu mengakuisisi konteks browser dari pool. Renewal HTTP
-/// murni tersedia di `session::renew_session` (non-browser), tetapi langkah
-/// browser berikutnya TIDAK bisa jalan tanpa Playwright/browserPool — titik
-/// ini selalu gagal dengan pesan actionable yang terklasifikasi
-/// `is_missing_browser_executable`, persis cabang 503 di `execute` asal.
-/// Cookie yang sudah resolved TIDAK masuk log/error di titik ini.
-/// Upgrade path: implementasikan akuisisi pool di sini saat
-/// `services/browserPool` diport (key = [`session_pool_key`], domain
-/// `.muse.ai`, executable dari `resolve_system_chrome_executable`).
-pub async fn open_thread_page(
-    credentials: &JsonValue,
-) -> Result<(String, session::RenewedSession), MuseWebError> {
-    let _raw_cookie = resolve_muse_cookie(credentials)?;
-    // Langkah browserPool (acquireBrowserContext) fail-closed — lihat ponytail
-    // di header modul. Renewal HTTP sengaja TIDAK dijalankan sebelum titik
-    // ini: di asal renewal terjadi sebelum akuisisi browser, tetapi di port
-    // fail-closed menjalankannya hanya akan menghabiskan network call menuju
-    // kegagalan yang sudah pasti; pesan actionable-nya sama.
-    tracing::debug!(target: "MUSE-WEB", "browser pool unavailable; execute fails closed");
-    Err(MuseWebError::Upstream(MuseWebUpstreamError(
-        BROWSER_POOL_FAIL_CLOSED_MESSAGE.to_string(),
+/// Page browser ter-pool hasil [`open_thread_page`] (padanan
+/// `{ key, page }` asal). `key` adalah kunci pool bare
+/// (`muse-web:<sha256-16>`); pemanggil wajib melepaskannya lewat
+/// `release_browser_context` di semua jalur keluar.
+pub struct MuseWebPage {
+    pub key: String,
+    pub handle: Arc<CdpContextHandle>,
+}
+
+/// Petakan kegagalan `acquire_browser_context` ke error alur. String error
+/// pool values-free terhadap cookie/token; frasa missing-browser
+/// dipertahankan apa adanya supaya cabang 503 di `execute`
+/// terklasifikasi [`is_missing_browser_executable`], kegagalan lain
+/// diringkas generik tanpa detail internal.
+fn map_acquire_error(message: String) -> MuseWebError {
+    if is_missing_browser_executable(Some(&message)) {
+        MuseWebError::Upstream(MuseWebUpstreamError(message))
+    } else {
+        MuseWebError::Upstream(MuseWebUpstreamError(
+            "failed to acquire muse.ai browser context".to_string(),
+        ))
+    }
+}
+
+/// Petakan kegagalan `goto`: timeout navigasi menjadi
+/// [`MuseWebTimeoutError`] dengan pesan `waitForThreadReady` asal,
+/// kegagalan lain generik values-free.
+fn map_goto_error(message: String) -> MuseWebError {
+    if message.contains("timed out") {
+        MuseWebError::Timeout(MuseWebTimeoutError(
+            "muse.ai page did not become ready".to_string(),
+        ))
+    } else {
+        MuseWebError::Upstream(MuseWebUpstreamError(
+            "failed to navigate muse.ai thread page".to_string(),
+        ))
+    }
+}
+
+/// Re-seed cookie hasil rotasi ke context ter-pool (padanan
+/// `pooled.context.addCookies(toMuseCookies(session.cookieHeader))`
+/// asal): `acquire_browser_context` sudah men-seed context baru saat
+/// pembuatan lewat `Network.setCookies`; reseed per-request ini
+/// menyegarkan context reused yang jar-nya sudah basi karena rotasi.
+/// Di halaman `about:blank` penugasan `document.cookie` no-op tanpa
+/// error — tidak berbahaya karena pembuatan context baru sudah benar
+/// dan `goto` mengikuti sesudahnya. Nilai cookie tidak pernah di-log;
+/// detail error evaluate dibuang pemanggil (hanya boolean sukses).
+async fn reseed_rotated_cookies(key: &str, cookie_header: &str) -> Result<(), String> {
+    let assignments: Vec<JsonValue> = session::parse_cookie_pairs(cookie_header)
+        .iter()
+        .map(|p| JsonValue::String(dom::cookie_assignment(&p.name, &p.value)))
+        .collect();
+    if assignments.is_empty() {
+        return Ok(());
+    }
+    let handle = crate::open_sse_services_browser_pool::open_page_for_key(key, true).await?;
+    handle
+        .evaluate_with_arg(dom::SEED_COOKIES_FN.to_string(), JsonValue::Array(assignments))
+        .await
+        .map(|_| ())
+}
+
+/// `_openThreadPage(credentials)` asal — renew sesi lewat HTTP, akuisisi
+/// context browser ter-pool yang di-seed cookie hasil rotasi, navigasi
+/// ke thread baru yang siap. Reseed per-request menyusul akuisisi;
+/// bila seeding gagal context dilepas lalu akuisisi ulang sekali
+/// (paritas fallback asal). Semua kegagalan sesudah akuisisi melepas
+/// context sebelum error dikembalikan — tidak ada context yatim.
+pub async fn open_thread_page(credentials: &JsonValue) -> Result<MuseWebPage, MuseWebError> {
+    let raw_cookie = resolve_muse_cookie(credentials)?;
+    if raw_cookie.is_empty() {
+        return Err(MuseWebError::Auth(MuseWebAuthError(
+            "Missing muse.ai cookies".to_string(),
+        )));
+    }
+    let renewed =
+        session::renew_session(&raw_cookie, &session::RenewSessionOptions::default()).await?;
+    tracing::debug!(target: "MUSE-WEB", "session renewed");
+    let key = session_pool_key(&raw_cookie);
+    let launcher = crate::open_sse_services_browser_pool::default_browser_launcher();
+    let options = crate::open_sse_services_browser_pool::BrowserContextOptions {
+        cookie_domain: Some(".muse.ai".to_string()),
+        cookie_string: Some(renewed.cookie_header.clone()),
+        executable_path: resolve_system_chrome_executable()
+            .map(|p| p.to_string_lossy().into_owned()),
+        ..Default::default()
+    };
+    crate::open_sse_services_browser_pool::acquire_browser_context(&key, &options, &launcher)
+        .await
+        .map_err(map_acquire_error)?;
+    // Re-seed cookie hasil rotasi (fresh tiap request); bila gagal,
+    // lepas context lalu akuisisi ulang sekali — paritas fallback asal.
+    if reseed_rotated_cookies(&key, &renewed.cookie_header).await.is_err() {
+        crate::open_sse_services_browser_pool::release_browser_context(&key);
+        crate::open_sse_services_browser_pool::acquire_browser_context(&key, &options, &launcher)
+            .await
+            .map_err(map_acquire_error)?;
+    }
+    let handle = match crate::open_sse_services_browser_pool::open_page_for_key(&key, true).await {
+        Ok(handle) => handle,
+        Err(_) => {
+            crate::open_sse_services_browser_pool::release_browser_context(&key);
+            return Err(MuseWebError::Upstream(MuseWebUpstreamError(
+                "failed to open muse.ai browser page".to_string(),
+            )));
+        }
+    };
+    if let Err(message) = handle.goto(session::NEW_THREAD_URL, PAGE_READY_TIMEOUT_MS).await {
+        crate::open_sse_services_browser_pool::release_browser_context(&key);
+        return Err(map_goto_error(message));
+    }
+    if let Err(error) = wait_for_thread_ready(&handle).await {
+        crate::open_sse_services_browser_pool::release_browser_context(&key);
+        return Err(error);
+    }
+    Ok(MuseWebPage { key, handle })
+}
+
+/// `waitForThreadReady(page)` asal — poll `dom::PAGE_STATE` sampai siap
+/// atau deadline [`PAGE_READY_TIMEOUT_MS`]; error evaluate selama poll
+/// ditelan (halaman sedang navigasi). Timeout dengan hint login di
+/// kepala halaman menjadi auth error; selain itu timeout error asal.
+async fn wait_for_thread_ready(handle: &CdpContextHandle) -> Result<(), MuseWebError> {
+    let deadline = std::time::Instant::now() + Duration::from_millis(PAGE_READY_TIMEOUT_MS);
+    let mut head = String::new();
+    while std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if let Ok(state) = handle.evaluate(dom::PAGE_STATE()).await {
+            if let Some(h) = state.get("head").and_then(JsonValue::as_str) {
+                head = h.to_string();
+            }
+            if state.get("ready").and_then(JsonValue::as_bool) == Some(true) {
+                return Ok(());
+            }
+        }
+    }
+    let head_lower = head.to_lowercase();
+    if dom::LOGIN_HINTS.iter().any(|hint| head_lower.contains(hint)) {
+        return Err(MuseWebError::Auth(MuseWebAuthError(
+            "muse.ai redirected to login; cookies are no longer valid".to_string(),
+        )));
+    }
+    Err(MuseWebError::Timeout(MuseWebTimeoutError(
+        "muse.ai page did not become ready".to_string(),
     )))
+}
+
+/// Satu attachment inline (`{ tid, kind, src, w, h }` di `CHAT_STATE`).
+#[derive(Debug, Clone, Default)]
+struct ChatAttachment {
+    tid: String,
+    kind: String,
+    src: String,
+    w: u64,
+    h: u64,
+}
+
+/// Snapshot percakapan dari `dom::CHAT_STATE` (`readChatState` asal).
+#[derive(Debug, Clone, Default)]
+struct ChatState {
+    agent_count: u64,
+    last_text: String,
+    generating: bool,
+    approval: bool,
+    attachments: Vec<ChatAttachment>,
+    tail: String,
+}
+
+/// `readChatState(page)` asal — snapshot percakapan; hint kuota hanya
+/// dihitung bila reply yang sudah selesai menyebutnya (tail halaman
+/// juga memuat prompt + sidebar riwayat). Pesan error kuota generik
+/// tanpa cuplikan tail: cuplikan bisa memuat teks prompt pemanggil.
+async fn read_chat_state(handle: &CdpContextHandle) -> Result<ChatState, MuseWebError> {
+    let value = handle.evaluate(dom::CHAT_STATE()).await.map_err(|_| {
+        MuseWebError::Plain("failed to read muse.ai chat state".to_string())
+    })?;
+    let text_of = |key: &str| -> String {
+        value
+            .get(key)
+            .and_then(JsonValue::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    let attachments = value
+        .get("attachments")
+        .and_then(JsonValue::as_array)
+        .map(|atts| {
+            atts.iter()
+                .map(|a| ChatAttachment {
+                    tid: a.get("tid").and_then(JsonValue::as_str).unwrap_or_default().to_string(),
+                    kind: a
+                        .get("kind")
+                        .and_then(JsonValue::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    src: a.get("src").and_then(JsonValue::as_str).unwrap_or_default().to_string(),
+                    w: a.get("w").and_then(JsonValue::as_u64).unwrap_or(0),
+                    h: a.get("h").and_then(JsonValue::as_u64).unwrap_or(0),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let state = ChatState {
+        agent_count: value.get("agentCount").and_then(JsonValue::as_u64).unwrap_or(0),
+        last_text: text_of("lastText"),
+        generating: value.get("generating").and_then(JsonValue::as_bool).unwrap_or(false),
+        approval: value.get("approval").and_then(JsonValue::as_bool).unwrap_or(false),
+        attachments,
+        tail: text_of("tail"),
+    };
+    let low = state.tail.to_lowercase();
+    if let Some(hit) = dom::QUOTA_HINTS.iter().find(|hint| low.contains(**hint)) {
+        if !state.generating && state.last_text.to_lowercase().contains(hit) {
+            return Err(MuseWebError::Quota(MuseWebQuotaError(
+                "muse.ai reports the account is out of quota".to_string(),
+            )));
+        }
+    }
+    Ok(state)
+}
+
+/// `denyApprovals(page)` asal — klik Deny di semua approval card pending.
+async fn deny_approvals(handle: &CdpContextHandle) -> Result<(), MuseWebError> {
+    handle
+        .evaluate(dom::DENY_APPROVALS())
+        .await
+        .map(|_| ())
+        .map_err(|_| MuseWebError::Plain("failed to deny muse.ai approval".to_string()))
+}
+
+/// `sendPrompt(page, prompt)` asal — isi textarea via native setter,
+/// klik tombol send sampai "clicked" (deadline 5s), fallback Enter,
+/// lalu verifikasi input kosong. Teks prompt hanya lewat payload
+/// script in-page; tidak pernah di-log.
+async fn send_prompt(handle: &CdpContextHandle, prompt: &str) -> Result<(), MuseWebError> {
+    let res = handle
+        .evaluate(dom::fill_input_script(prompt))
+        .await
+        .map_err(|_| MuseWebError::Plain("failed to fill muse.ai chat input".to_string()))?;
+    if res.get("ok").and_then(JsonValue::as_bool) != Some(true) {
+        let err = res.get("err").and_then(JsonValue::as_str).unwrap_or("unknown");
+        return Err(MuseWebError::Upstream(MuseWebUpstreamError(format!(
+            "cannot fill muse.ai chat input: {err}"
+        ))));
+    }
+    let deadline = std::time::Instant::now() + Duration::from_millis(5_000);
+    while std::time::Instant::now() < deadline {
+        let clicked = handle.evaluate(dom::CLICK_SEND()).await.map_err(|_| {
+            MuseWebError::Plain("failed to send muse.ai prompt".to_string())
+        })?;
+        if clicked.as_str() == Some("clicked") {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    // Fallback Enter sintetis (lihat ponytail header modul), lalu
+    // verifikasi input sudah kosong seperti asal sesudah Enter.
+    let _ = handle.evaluate(dom::SUBMIT_ENTER()).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let empty = handle.evaluate(dom::INPUT_EMPTY()).await.map_err(|_| {
+        MuseWebError::Plain("failed to verify muse.ai prompt submission".to_string())
+    })?;
+    if empty.as_bool() != Some(true) {
+        return Err(MuseWebError::Upstream(MuseWebUpstreamError(
+            "send button not found and Enter did not submit".to_string(),
+        )));
+    }
+    Ok(())
+}
+
+/// `attachImages(page, images)` asal — resolve tiap referensi gambar
+/// lalu tempel via script DataTransfer in-page (`dom::attach_file_script`,
+/// mekanisme asal sendiri; bukan `setInputFiles` — lihat ponytail
+/// header modul). Semua referensi gagal resolve = error cepat;
+/// payload base64 hanya lewat script, tidak pernah di-log.
+async fn attach_images(
+    handle: &CdpContextHandle,
+    images: &[String],
+) -> Result<usize, MuseWebError> {
+    if images.is_empty() {
+        return Ok(0);
+    }
+    let mut attached = 0usize;
+    let mut failed = 0usize;
+    for (idx, reference) in images.iter().take(MAX_CHAT_IMAGES).enumerate() {
+        let Some(img) = resolve_image_ref(reference).await else {
+            failed += 1;
+            continue;
+        };
+        let ext = img
+            .mime
+            .split('/')
+            .nth(1)
+            .unwrap_or("png")
+            .replace("jpeg", "jpg");
+        let filename = format!("input_{idx}.{ext}");
+        let res = handle
+            .evaluate(dom::attach_file_script(&img.b64, &img.mime, &filename))
+            .await
+            .map_err(|_| MuseWebError::Plain("failed to attach image".to_string()))?;
+        if res.get("ok").and_then(JsonValue::as_bool) != Some(true) {
+            return Err(MuseWebError::Upstream(MuseWebUpstreamError(
+                "failed to attach image".to_string(),
+            )));
+        }
+        attached += 1;
+    }
+    if attached == 0 && failed > 0 {
+        return Err(MuseWebError::Upstream(MuseWebUpstreamError(format!(
+            "could not download any input image ({failed} failed - check the URLs)"
+        ))));
+    }
+    if attached > 0 {
+        tokio::time::sleep(Duration::from_millis(1_000)).await;
+    }
+    Ok(attached)
+}
+
+/// `pollChat({ page, base, onDelta })` asal — poll bubble agent sampai
+/// teks reply stabil; delta inkremental dikumpulkan ke `deltas`
+/// (pemanggil stream membangun body SSE sesudahnya). Selesai berbasis
+/// stabilitas teks: tombol stop bisa macet, jadi `STABLE_POLLS_FORCE`
+/// menyalakan selesai walau masih generating.
+async fn poll_chat(
+    handle: &CdpContextHandle,
+    base: &ChatState,
+    deltas: &mut Vec<String>,
+) -> Result<String, MuseWebError> {
+    let base_count = base.agent_count;
+    let base_text = base.last_text.clone();
+    let started = std::time::Instant::now();
+    let mut emitted = String::new();
+    let mut last: Option<String> = None;
+    let mut stable = 0u64;
+    let mut got_first = false;
+    loop {
+        let elapsed = started.elapsed().as_millis() as u64;
+        if elapsed > CHAT_TIMEOUT_MS {
+            return Err(MuseWebError::Timeout(MuseWebTimeoutError(
+                "assistant reply timed out".to_string(),
+            )));
+        }
+        if !got_first && elapsed > FIRST_TOKEN_TIMEOUT_MS {
+            return Err(MuseWebError::Timeout(MuseWebTimeoutError(
+                "no first token from assistant".to_string(),
+            )));
+        }
+        tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+        let st = read_chat_state(handle).await?;
+        if st.approval {
+            deny_approvals(handle).await?;
+            continue;
+        }
+        let text = st.last_text.clone();
+        let is_new = st.agent_count > base_count || (!text.is_empty() && text != base_text);
+        if !is_new || text.is_empty() {
+            if elapsed > STALL_AFTER_MS
+                && dom::STALL_HINTS.iter().any(|hint| st.tail.contains(hint))
+            {
+                return Err(MuseWebError::Timeout(MuseWebTimeoutError(
+                    "upstream workspace is stuck connecting".to_string(),
+                )));
+            }
+            continue;
+        }
+        got_first = true;
+        if last.as_deref() != Some(text.as_str()) {
+            let delta = if text.starts_with(&emitted) {
+                text[emitted.len()..].to_string()
+            } else {
+                text.clone()
+            };
+            if !delta.is_empty() {
+                emitted = text.clone();
+                deltas.push(delta);
+            }
+            last = Some(text);
+            stable = 0;
+        } else {
+            stable += 1;
+            if (!st.generating && stable >= STABLE_POLLS_DONE) || stable >= STABLE_POLLS_FORCE {
+                return Ok(emitted);
+            }
+        }
+    }
+}
+
+/// `waitForMedia({ page, base, kind, timeoutMs })` asal — tunggu media
+/// hasil generate mendarat sebagai attachment inline; fallback berurutan
+/// meminta agent melampirkan file di chat, lalu link media di bubble
+/// reply terakhir. Timeout lunak saat upstream masih terlihat bekerja
+/// (`OVERRUN_FACTOR`, paritas asal).
+async fn wait_for_media(
+    handle: &CdpContextHandle,
+    base: &ChatState,
+    kind: &str,
+    timeout_ms: u64,
+) -> Result<ChatAttachment, MuseWebError> {
+    let base_atts = base.attachments.len();
+    let mut base_count = base.agent_count;
+    let grace = if kind == "video" {
+        MEDIA_GRACE_VIDEO_MS
+    } else {
+        MEDIA_GRACE_IMAGE_MS
+    };
+    let started = std::time::Instant::now();
+    let mut text_done_at: Option<std::time::Instant> = None;
+    let mut denied = false;
+    let mut asked_to_attach = false;
+    let mut busy = false;
+    loop {
+        let elapsed = started.elapsed().as_millis() as u64;
+        if elapsed >= timeout_ms
+            && !(busy && (elapsed as f64) < timeout_ms as f64 * OVERRUN_FACTOR)
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(MEDIA_POLL_MS)).await;
+        let st = read_chat_state(handle).await?;
+        if st.approval {
+            deny_approvals(handle).await?;
+            denied = true;
+            text_done_at = None;
+            continue;
+        }
+        let new_atts: Vec<&ChatAttachment> = st.attachments.iter().skip(base_atts).collect();
+        if let Some(fresh) = new_atts
+            .iter()
+            .rev()
+            .find(|a| !a.src.is_empty() && a.kind == kind)
+        {
+            return Ok((*fresh).clone());
+        }
+        busy = st.generating || new_atts.iter().any(|a| a.tid.contains(kind));
+        // Node attachment untuk kind ini sudah di halaman tapi src-nya
+        // belum termuat — media masih finalisasi, lanjutkan menunggu.
+        if new_atts.iter().any(|a| a.tid.contains(kind)) {
+            text_done_at = None;
+            continue;
+        }
+        let text = &st.last_text;
+        if st.agent_count > base_count && !text.is_empty() && !st.generating {
+            match text_done_at {
+                None => text_done_at = Some(std::time::Instant::now()),
+                Some(at) if at.elapsed().as_millis() as u64 >= grace => {
+                    if !asked_to_attach {
+                        let ask = format!(
+                            "Please attach the final {kind} file here in the chat{}",
+                            if denied {
+                                " instead of uploading it."
+                            } else {
+                                ", as a single attachment."
+                            }
+                        );
+                        send_prompt(handle, &ask).await?;
+                        asked_to_attach = true;
+                        text_done_at = None;
+                        base_count = st.agent_count;
+                        continue;
+                    }
+                    let probe = handle
+                        .evaluate(dom::LAST_BUBBLE_MEDIA())
+                        .await
+                        .unwrap_or(JsonValue::Null);
+                    let links: Vec<String> = probe
+                        .get("links")
+                        .and_then(JsonValue::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(JsonValue::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if let Some(url) = pick_media_url(&links, kind) {
+                        return Ok(ChatAttachment {
+                            tid: String::new(),
+                            kind: kind.to_string(),
+                            src: url,
+                            w: 0,
+                            h: 0,
+                        });
+                    }
+                    return Err(MuseWebError::Upstream(MuseWebUpstreamError(
+                        "muse.ai replied with text only".to_string(),
+                    )));
+                }
+                Some(_) => {}
+            }
+        } else {
+            text_done_at = None;
+        }
+    }
+    if busy {
+        tracing::warn!(target: "MUSE-WEB", "media still generating after timeout; giving up");
+    }
+    Err(MuseWebError::Timeout(MuseWebTimeoutError(format!(
+        "{kind} generation timed out"
+    ))))
+}
+
+/// `downloadMedia(page, att, kind)` asal — fetch URL (termasuk `blob:`)
+/// di konteks halaman, kembalikan `(b64, mime)`. Base64 hasil unduhan
+/// hanya diteruskan ke pemanggil; tidak pernah di-log.
+async fn download_media(
+    handle: &CdpContextHandle,
+    att: &ChatAttachment,
+    kind: &str,
+) -> Result<(String, String), MuseWebError> {
+    let failed = || {
+        MuseWebError::Upstream(MuseWebUpstreamError(format!(
+            "failed to download generated {kind}"
+        )))
+    };
+    let res = handle
+        .evaluate(dom::fetch_as_base64_script(&att.src))
+        .await
+        .map_err(|_| failed())?;
+    if res.get("ok").and_then(JsonValue::as_bool) != Some(true) {
+        return Err(failed());
+    }
+    let b64 = res
+        .get("b64")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let mime_raw = res
+        .get("mime")
+        .and_then(JsonValue::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let mime = if mime_raw.is_empty() {
+        if kind == "video" {
+            "video/mp4".to_string()
+        } else {
+            "image/png".to_string()
+        }
+    } else {
+        mime_raw
+    };
+    Ok((b64, mime))
 }
 
 /// Argumen `generateMedia({...})` asal.
@@ -546,19 +1079,20 @@ impl MuseWebExecutor {
     /// Urutan persis asal: (1) tolak `tools`/`functions` non-kosong dengan 400
     /// (agent Hatch mengabaikan kontrak tool prompt-level — diverifikasi live
     /// di asal), (2) flatten pesan dan tolak prompt kosong dengan 400,
-    /// (3) fase setup browser — di port ini fail-closed di
-    /// [`open_thread_page`] sehingga stream/json TIDAK pernah berisi konten
-    /// assistant palsu: error dipetakan lewat cabang yang sama seperti asal
-    /// (missing-browser -> 503 actionable; selain itu `status_for_error`).
+    /// (3) alur browser nyata: [`open_thread_page`] -> snapshot base ->
+    /// [`attach_images`] -> [`send_prompt`] -> [`poll_chat`]; context pool
+    /// dilepas di semua jalur keluar. Error dipetakan lewat cabang yang
+    /// sama seperti asal (missing-browser -> 503 actionable; timeout
+    /// DOM/selector -> 400; selain itu `status_for_error`).
     /// Signal/log asal tidak dibawa (konvensi port).
-    pub fn execute(
+    pub async fn execute(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
     ) -> (reqwest::Response, String, Headers, JsonValue) {
-        let _model_id = if model.is_empty() { DEFAULT_MODEL_ID } else { model };
+        let model_id = if model.is_empty() { DEFAULT_MODEL_ID } else { model };
         let url = "https://muse.ai".to_string();
         let transformed = body.clone();
 
@@ -600,28 +1134,62 @@ impl MuseWebExecutor {
             );
         }
 
-        // (3) fase setup: fail-closed browser (lihat header modul). Karena
-        // `execute` di trait kontrak sinkron terhadap resolve cookie, jalur
-        // browser-nya tidak dijalankan di sini; cabang errornya direplikasi
-        // persis: pesan fail-closed terklasifikasi missing-browser -> 503.
-        let flow_result: Result<(), MuseWebError> = match resolve_muse_cookie(credentials) {
-            Ok(raw) => {
-                if raw.is_empty() {
-                    Err(MuseWebError::Auth(MuseWebAuthError(
-                        "Missing muse.ai cookies".to_string(),
-                    )))
+        // (3) Alur browser nyata (paritas execute asal): buka thread baru,
+        // snapshot base, tempel lampiran, kirim prompt, poll balasan
+        // sampai selesai. Context wajib dilepas di semua jalur keluar
+        // (sukses maupun error) supaya tidak ada context yatim di pool.
+        let flow_result: Result<reqwest::Response, MuseWebError> = async {
+            let page = open_thread_page(credentials).await?;
+            let inner = async {
+                let base = read_chat_state(&page.handle).await?;
+                attach_images(&page.handle, &flat.images).await?;
+                send_prompt(&page.handle, &flat.text).await?;
+                if stream {
+                    // ponytail: delta dikumpulkan selama poll lalu body SSE
+                    // dibangun penuh (lihat header modul).
+                    let mut deltas: Vec<String> = Vec::new();
+                    poll_chat(&page.handle, &base, &mut deltas).await?;
+                    let mut out = String::new();
+                    for delta in &deltas {
+                        let chunk = format_stream_chunk(delta, model_id, None);
+                        out.push_str(&format!(
+                            "data: {}\n\n",
+                            serde_json::to_string(&chunk).unwrap_or_default()
+                        ));
+                    }
+                    let final_chunk = format_stream_chunk("", model_id, Some("stop"));
+                    out.push_str(&format!(
+                        "data: {}\n\n",
+                        serde_json::to_string(&final_chunk).unwrap_or_default()
+                    ));
+                    out.push_str(SSE_DONE);
+                    let mut builder = axum::http::Response::builder().status(200);
+                    for (k, v) in SSE_HEADERS_NO_BUFFER {
+                        builder = builder.header(*k, *v);
+                    }
+                    let http_response = builder.body(out).expect("valid response builder");
+                    Ok(reqwest::Response::from(http_response))
                 } else {
-                    // resolve cookie OK; browser tidak tersedia di build ini.
-                    Err(MuseWebError::Upstream(MuseWebUpstreamError(
-                        BROWSER_POOL_FAIL_CLOSED_MESSAGE.to_string(),
-                    )))
+                    let text = poll_chat(&page.handle, &base, &mut Vec::new()).await?;
+                    let body_text =
+                        serde_json::to_string(&format_chat_completion(&text, model_id, "stop"))
+                            .unwrap_or_default();
+                    let http_response = axum::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "application/json")
+                        .body(body_text)
+                        .expect("valid response builder");
+                    Ok(reqwest::Response::from(http_response))
                 }
             }
-            Err(e) => Err(e),
-        };
+            .await;
+            crate::open_sse_services_browser_pool::release_browser_context(&page.key);
+            inner
+        }
+        .await;
 
         match flow_result {
-            Ok(()) => unreachable!("fail-closed browser path never succeeds in this build"),
+            Ok(response) => (response, url, Headers::new(), transformed),
             Err(error) => {
                 let message = error.to_string();
                 if is_missing_browser_executable(Some(&message)) {
@@ -632,17 +1200,17 @@ impl MuseWebExecutor {
                         transformed,
                     );
                 }
-                if matches!(error, MuseWebError::Timeout(_))
-                    || message.contains("waitForSelector")
-                    || message.contains("actionability")
-                {
+                // Paritas cabang TimeoutError Playwright di asal: hanya
+                // timeout DOM/selector yang terminal 400; MuseWebTimeoutError
+                // alur lewat status_for_error (504) seperti asal.
+                if message.contains("waitForSelector") || message.contains("actionability") {
                     return (error_response(400, &message), url, Headers::new(), transformed);
                 }
                 if stream {
                     // Cabang stream asal: error di-enqueue sebagai frame data
-                    // `{ error: { message } }` lalu SSE_DONE. Karena jalur
-                    // browser fail-closed sebelum polling dimulai, frame ini
-                    // adalah keseluruhan body stream (tanpa konten palsu).
+                    // `{ error: { message } }` lalu SSE_DONE. Di port ini body
+                    // stream dibangun penuh sesudah polling, jadi frame error
+                    // adalah keseluruhan body bila alur gagal.
                     let mut out = String::new();
                     let error_frame = json!({ "error": { "message": message } });
                     out.push_str(&format!(
@@ -674,13 +1242,12 @@ impl MuseWebExecutor {
 
     /// `generateMedia({...})` asal.
     ///
-    /// ponytail (browser fail-closed): media selalu membuka thread baru lewat
-    /// browser; tanpa browserPool titik ini selalu gagal dengan pesan
-    /// actionable yang sama bentuknya dengan kegagalan launch Chromium di
-    /// asal (terklasifikasi `is_missing_browser_executable`), sebelum prompt
-    /// kosong dicek? — Tidak: asal memeriksa `!prompt` PERTAMA. Urutan itu
-    /// dipertahankan: prompt kosong -> `MuseWebUpstreamError` "prompt is
-    /// required for media generation"; selain itu fail-closed browser.
+    /// Media selalu membuka thread baru lewat browser (paritas asal):
+    /// prompt kosong dicek PERTAMA -> `MuseWebUpstreamError` "prompt is
+    /// required for media generation"; selain itu tiap iterasi membuka
+    /// page, menempel lampiran input, mengirim prompt media, menunggu
+    /// attachment hasil, lalu mengunduhnya in-page sebagai base64.
+    /// Context pool dilepas di semua jalur keluar tiap iterasi.
     pub async fn generate_media(
         &self,
         args: &GenerateMediaArgs,
@@ -691,18 +1258,42 @@ impl MuseWebExecutor {
                 "prompt is required for media generation".to_string(),
             )));
         }
-        let _media_prompt = build_media_prompt(
+        let media_prompt = build_media_prompt(
             &args.prompt,
             &args.kind,
             args.size.as_deref(),
             args.duration.as_deref(),
             !args.images.is_empty(),
         );
-        // `_openThreadPage` fail-closed (loop `for i < max(1, n)` di asal
-        // berhenti di iterasi pertama).
-        let _ = n_at_least_one(args.n);
-        open_thread_page(credentials).await?;
-        unreachable!("open_thread_page fails closed in this build")
+        let timeout_ms = if args.kind == "video" {
+            VIDEO_TIMEOUT_MS
+        } else {
+            IMAGE_TIMEOUT_MS
+        };
+        let mut results: Vec<GeneratedMedia> = Vec::new();
+        for _ in 0..n_at_least_one(args.n) {
+            let page = open_thread_page(credentials).await?;
+            let inner = async {
+                let base = read_chat_state(&page.handle).await?;
+                if !args.images.is_empty() {
+                    attach_images(&page.handle, &args.images).await?;
+                }
+                send_prompt(&page.handle, &media_prompt).await?;
+                let att =
+                    wait_for_media(&page.handle, &base, &args.kind, timeout_ms).await?;
+                let (b64, mime) = download_media(&page.handle, &att, &args.kind).await?;
+                Ok(GeneratedMedia {
+                    b64,
+                    mime,
+                    width: if att.w > 0 { Some(att.w) } else { None },
+                    height: if att.h > 0 { Some(att.h) } else { None },
+                })
+            }
+            .await;
+            crate::open_sse_services_browser_pool::release_browser_context(&page.key);
+            results.push(inner?);
+        }
+        Ok(results)
     }
 }
 
@@ -715,14 +1306,14 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MuseWebExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        Ok(self.execute(&req.model, &req.body, true, &req.credentials).0)
+        Ok(self.execute(&req.model, &req.body, true, &req.credentials).await.0)
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        Ok(self.execute(&req.model, &req.body, false, &req.credentials).0)
+        Ok(self.execute(&req.model, &req.body, false, &req.credentials).await.0)
     }
 }
 

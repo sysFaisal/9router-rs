@@ -53,24 +53,40 @@ pub fn stream_first_chunk_timeout_ms() -> u64 {
 /// Default `SEARXNG_URL` (`runtimeConfig.js` asal / registry searxng).
 pub const SEARXNG_DEFAULT_URL: &str = "http://localhost:8888/search";
 
-/// `SEARXNG_URL` env-or-default (`envUrl` asal): trimmed, wajib scheme
-/// http/https dengan isi setelahnya; selain itu default. Siap dipakai di
+/// `envUrl(name, def)` asal (`runtimeConfig.js:42-45`): nilai trimmed
+/// non-kosong apa pun menang — tanpa syarat scheme; selain itu default.
+fn searxng_url_from(raw: Option<&str>) -> String {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(s) => s.to_string(),
+        None => SEARXNG_DEFAULT_URL.to_string(),
+    }
+}
+
+/// `SEARXNG_URL` env-or-default (`envUrl` asal). Siap dipakai di
 /// titik build katalog/pencarian — registry `searxng.rs` sendiri tetap
 /// const statis (`Value::Str(&'static str)`), jadi override env diterapkan
 /// di `build_providers_catalog`, bukan di file registry.
 pub fn searxng_url() -> String {
-    if let Ok(raw) = std::env::var("SEARXNG_URL") {
-        let trimmed = raw.trim();
-        let rest = trimmed
-            .strip_prefix("https://")
-            .or_else(|| trimmed.strip_prefix("http://"));
-        if let Some(rest) = rest {
-            if !rest.is_empty() {
-                return trimmed.to_string();
-            }
-        }
+    searxng_url_from(std::env::var("SEARXNG_URL").ok().as_deref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn searxng_url_honors_scheme_less_value() {
+        assert_eq!(
+            searxng_url_from(Some("searxng.internal:8888/search")),
+            "searxng.internal:8888/search"
+        );
+        assert_eq!(
+            searxng_url_from(Some("  http://localhost:9999/search  ")),
+            "http://localhost:9999/search"
+        );
+        assert_eq!(searxng_url_from(Some("   ")), SEARXNG_DEFAULT_URL);
+        assert_eq!(searxng_url_from(None), SEARXNG_DEFAULT_URL);
     }
-    SEARXNG_DEFAULT_URL.to_string()
 }
 
 /// `RESPONSES_JSON_IDLE_TIMEOUT_MS` (runtimeConfig.js asal, env-or-default 120s).
