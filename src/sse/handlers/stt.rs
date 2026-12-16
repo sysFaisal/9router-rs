@@ -1,7 +1,6 @@
 //! Port dari `src/sse/handlers/stt.js` (`handleStt`).
-//! ponytail: multipart diparse manual (axum tanpa feature multipart) —
-//! field teks + file pertama dipertahankan; `resolveConnectionProxyConfig`
-//! adalah stub — `build_proxy_options` membaca field legacy providerSpecificData
+//! ponytail: `resolveConnectionProxyConfig` adalah stub —
+//! `build_proxy_options` membaca field legacy providerSpecificData
 //! (pola quota recovery batch ini) dan mengembalikan `ProxyOptions::from_json`.
 //! ponytail: `get_provider_credentials` tidak mengembalikan `allRateLimited`.
 
@@ -12,8 +11,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use axum::{
-    body::Bytes,
-    extract::State,
+    body::{Body, Bytes},
+    extract::{DefaultBodyLimit, FromRequest, Multipart, Request, State},
     http::HeaderMap,
     response::{IntoResponse, Response},
     Json,
@@ -75,46 +74,42 @@ fn build_proxy_options(credentials: &Value) -> Option<ProxyOptions> {
     psd.map(|p| ProxyOptions::from_json(Some(p)))
 }
 
-/// Parse multipart manual: teks + file. `Err` padanan throw `request.formData()`.
-pub fn parse_multipart(content_type: &str, body: &[u8]) -> Result<FormData, String> {
-    let boundary = content_type.split("boundary=").nth(1).map(|s| s.trim().trim_matches('"').to_string())
-        .ok_or_else(|| "missing boundary".to_string())?;
-    let delim = format!("--{boundary}");
-    let text = String::from_utf8_lossy(body);
-    // Operasi pada bytes untuk file biner: pecah per delim di level byte.
-    let body_str = text.as_ref();
+/// Parse multipart dari bytes mentah lewat extractor `axum::extract::Multipart`
+/// (multer di bawahnya) atas request sintetik — aman biner, tanpa lossy pada isi
+/// berkas. Semantik parser lama dipertahankan: field teks masuk `fields`; berkas
+/// pertama (part ber-`filename`) menjadi `file` — juga di-push ke `fields` bila
+/// bernama `"file"`; berkas berikutnya jatuh ke `fields` sebagai teks lossy;
+/// content-type berkas default `"application/octet-stream"`.
+/// `Err` padanan throw `request.formData()`.
+pub async fn parse_multipart(content_type: &str, body: &[u8]) -> Result<FormData, String> {
+    let mut req = Request::builder()
+        .header(axum::http::header::CONTENT_TYPE, content_type)
+        .body(Body::from(Bytes::copy_from_slice(body)))
+        .map_err(|e| e.to_string())?;
+    // Parser lama tak membatasi ukuran di level ini (batas efektif tetap di
+    // extractor `Bytes` pemanggil); matikan limit default 2MB extractor agar setara.
+    DefaultBodyLimit::disable().apply(&mut req);
+    let mut multipart = <Multipart as FromRequest<()>>::from_request(req, &())
+        .await
+        .map_err(|_| "missing boundary".to_string())?;
     let mut form = FormData::default();
-    for part in body_str.split(&delim) {
-        let part = part.trim_start_matches(['\r', '\n']);
-        if part.is_empty() || part.starts_with("--") { continue; }
-        let Some(sep) = part.find("\r\n\r\n").or_else(|| part.find("\n\n")) else { continue };
-        let (headers, raw_value) = part.split_at(sep);
-        let value = raw_value.trim_start_matches(['\r', '\n']).trim_end_matches(['\r', '\n']);
-        let mut name: Option<String> = None;
-        let mut filename: Option<String> = None;
-        let mut ctype = "application/octet-stream".to_string();
-        for line in headers.lines() {
-            let lower = line.to_lowercase();
-            if lower.starts_with("content-disposition:") {
-                for seg in line.split(';') {
-                    let seg = seg.trim();
-                    if let Some(v) = seg.strip_prefix("name=") { name = Some(v.trim_matches('"').to_string()); }
-                    if let Some(v) = seg.strip_prefix("filename=") { filename = Some(v.trim_matches('"').to_string()); }
-                }
-            } else if lower.starts_with("content-type:") {
-                ctype = line.split(':').nth(1).map(|s| s.trim().to_string()).unwrap_or(ctype);
-            }
-        }
+    while let Some(field) = multipart.next_field().await.map_err(|e| e.to_string())? {
+        let name = field.name().map(|s| s.to_string());
+        let filename = field.file_name().map(|s| s.to_string());
+        let ctype = field.content_type().map(|s| s.to_string())
+            .unwrap_or_else(|| "application/octet-stream".to_string());
+        let bytes = field.bytes().await.map_err(|e| e.to_string())?;
         let Some(name) = name else { continue };
         if let Some(fname) = filename {
-            if form.file.is_none() && name == "file" {
-                form.fields.push((name.clone(), fname.clone()));
-                form.file = Some(SttFile::new(value.as_bytes().to_vec(), fname, ctype));
+            if form.file.is_none() {
+                if name == "file" {
+                    form.fields.push((name, fname.clone()));
+                }
+                form.file = Some(SttFile::new(bytes.to_vec(), fname, ctype));
                 continue;
             }
-            if form.file.is_none() { form.file = Some(SttFile::new(value.as_bytes().to_vec(), fname, ctype)); continue; }
         }
-        form.fields.push((name, value.to_string()));
+        form.fields.push((name, String::from_utf8_lossy(&bytes).into_owned()));
     }
     Ok(form)
 }
@@ -167,7 +162,7 @@ async fn call_stt_core(
 
 pub async fn handle_stt_with_db(db: &DbPool, headers: &HeaderMap, raw_body: &[u8], cancelled: Arc<AtomicBool>) -> Response {
     let content_type = headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    let form_data = match parse_multipart(&content_type, raw_body) {
+    let form_data = match parse_multipart(&content_type, raw_body).await {
         Ok(f) => f,
         Err(_) => return err_axum(400, "Invalid multipart form data"),
     };
@@ -278,4 +273,79 @@ pub async fn handle_stt_with_db(db: &DbPool, headers: &HeaderMap, raw_body: &[u8
 
 pub async fn handle_stt(State(state): State<crate::AppState>, headers: HeaderMap, body: Bytes) -> Response {
     handle_stt_with_db(&state.db, &headers, &body, Arc::new(AtomicBool::new(false))).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CT: &str = "multipart/form-data; boundary=TESTBOUNDARY";
+
+    fn body(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (headers, content) in parts {
+            out.extend_from_slice(b"--TESTBOUNDARY\r\n");
+            out.extend_from_slice(headers.as_bytes());
+            out.extend_from_slice(b"\r\n\r\n");
+            out.extend_from_slice(content);
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"--TESTBOUNDARY--\r\n");
+        out
+    }
+
+    #[tokio::test]
+    async fn binary_file_bytes_preserved_and_text_field_read() {
+        let payload: Vec<u8> = (0u8..=255).collect();
+        let b = body(&[
+            ("Content-Disposition: form-data; name=\"model\"", b"whisper-1"),
+            (
+                "Content-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\nContent-Type: audio/wav",
+                &payload,
+            ),
+        ]);
+        let form = parse_multipart(CT, &b).await.expect("parse");
+        assert_eq!(form.get("model").as_deref(), Some("whisper-1"));
+        let f = form.file().expect("file");
+        assert_eq!(f.bytes, payload);
+        assert_eq!(f.name, "a.bin");
+        assert_eq!(f.mime_type, "audio/wav");
+        // Semantik lama: berkas pertama bernama "file" juga masuk `fields`.
+        assert_eq!(
+            form.fields,
+            vec![
+                ("model".to_string(), "whisper-1".to_string()),
+                ("file".to_string(), "a.bin".to_string()),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn first_file_any_name_wins_second_file_falls_to_fields() {
+        let b = body(&[
+            ("Content-Disposition: form-data; name=\"upload\"; filename=\"x.wav\"", b"abc"),
+            ("Content-Disposition: form-data; name=\"file\"; filename=\"y.wav\"", b"def"),
+        ]);
+        let form = parse_multipart(CT, &b).await.expect("parse");
+        let f = form.file().expect("file");
+        assert_eq!(f.bytes, b"abc");
+        assert_eq!(f.name, "x.wav");
+        // Tanpa Content-Type part: default lama.
+        assert_eq!(f.mime_type, "application/octet-stream");
+        assert_eq!(form.fields, vec![("file".to_string(), "def".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn file_field_without_filename_is_text_not_file() {
+        let b = body(&[("Content-Disposition: form-data; name=\"file\"", b"hello")]);
+        let form = parse_multipart(CT, &b).await.expect("parse");
+        assert!(form.file().is_none());
+        assert_eq!(form.get("file").as_deref(), Some("hello"));
+    }
+
+    #[tokio::test]
+    async fn missing_boundary_is_err() {
+        assert!(parse_multipart("multipart/form-data", b"x").await.is_err());
+        assert!(parse_multipart("", b"x").await.is_err());
+    }
 }

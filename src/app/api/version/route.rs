@@ -1,7 +1,7 @@
 //! Port dari 9router `src/app/api/version/route.js` (1:1).
 
 
-//! ponytail: currentVersion JS dari package.json 9router ("0.6.2"). Rust memakai env!("CARGO_PKG_VERSION") (0.1.0) — mismatch tercatat; koordinator selaraskan versi rilis saat wiring final. Cache npm latest 1 jam sama asal.
+//! `currentVersion` JS dari package.json 9router; Rust memakai env!("CARGO_PKG_VERSION") — versi Cargo.toml diparitaskan ke package.json upstream, jadi paritasnya terjaga. Cache npm latest 1 jam sama asal.
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::json;

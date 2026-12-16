@@ -6,7 +6,7 @@
 //!
 //! Perbedaan yang dipaksa bahasa:
 //! - `APP_VERSION` asal dibaca dari `../../package.json`; di sini memakai
-//!   `crate::db::version::APP_VERSION` (nilai sama, 0.6.2 — konstanta yang
+//!   `crate::db::version::APP_VERSION` (nilai sama dari CARGO_PKG_VERSION — konstanta yang
 //!   sudah ada untuk keperluan yang sama).
 //! - `token` JS menerima non-string (ditolak jadi ""); di Rust `Option<&str>`.
 //! - Header dikembalikan sebagai `crate::open_sse_executors::base::Headers`

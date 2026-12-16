@@ -87,7 +87,7 @@ pub const TLS_CERT_ERRORS: &[&str] = &[
 
 // --- options ---
 
-/// `options` fetch asal (`{method, headers, body, signal, forceFreshSocket, strictTls}`).
+/// `options` fetch asal (`{method, headers, body, signal, forceFreshSocket, strictTls, redirect}`).
 /// `signal`/abort tidak dibawa: pemanggil membatalkan lewat futurenya sendiri.
 #[derive(Debug, Clone, Default)]
 pub struct ProxyAwareFetchOptions {
@@ -96,6 +96,12 @@ pub struct ProxyAwareFetchOptions {
     pub body: Option<Vec<u8>>,
     pub force_fresh_socket: bool,
     pub strict_tls: bool,
+    /// Padanan JS `redirect: "error"`: client dibangun dengan redirect
+    /// `Policy::none` untuk request ini, dan respons 3xx dengan `Location`
+    /// ditolak dengan [`REDIRECT_ERROR_MESSAGE`] (tanpa URL) alih-alih
+    /// diikuti — body bertanda tidak pernah di-replay ke origin lain.
+    /// `false` (default) = perilaku lama persis (reqwest mengikuti redirect).
+    pub redirect_error: bool,
 }
 
 impl ProxyAwareFetchOptions {
@@ -107,6 +113,22 @@ impl ProxyAwareFetchOptions {
             ..Default::default()
         }
     }
+
+    /// Builder tipis: setel `redirect_error` (padanan `redirect: "error"`).
+    pub fn with_redirect_error(mut self, redirect_error: bool) -> Self {
+        self.redirect_error = redirect_error;
+        self
+    }
+}
+
+/// Error konstan untuk redirect yang ditolak (`redirect_error`): values-free
+/// gaya pesan `[ProxyFetch]` lain di file ini — tanpa URL, host, atau status.
+pub const REDIRECT_ERROR_MESSAGE: &str = "[ProxyFetch] Upstream redirect refused (redirect=error)";
+
+/// Klasifikasi murni redirect-yang-ditolak: status 3xx DAN header `Location`
+/// ada. Tanpa `Location`, respons 3xx bukan redirect yang bisa diikuti.
+pub fn is_redirect_with_location(status: u16, has_location: bool) -> bool {
+    (300..=399).contains(&status) && has_location
 }
 
 /// `proxyOptions` asal (field camelCase dibaca lewat [`ProxyOptions::from_json`]).
@@ -398,16 +420,29 @@ pub fn get_or_create_client(
     insecure: bool,
     fresh: bool,
 ) -> Result<reqwest::Client, String> {
+    get_or_create_client_inner(proxy_url, insecure, fresh, false)
+}
+
+/// Varian internal dengan `redirect_error`: client `Policy::none` adalah
+/// entri cache terpisah (kunci menyertakan flag) agar client biasa tidak
+/// pernah ikut kehilangan perilaku mengikuti redirect.
+fn get_or_create_client_inner(
+    proxy_url: Option<&str>,
+    insecure: bool,
+    fresh: bool,
+    redirect_error: bool,
+) -> Result<reqwest::Client, String> {
     let keep_alive_ms = if fresh {
         FRESH_RETRY_KEEPALIVE_TIMEOUT_MS
     } else {
         resolve_keep_alive_timeout_ms()
     };
     let key = format!(
-        "{}::{}::{}::{}",
+        "{}::{}::{}::{}::{}",
         proxy_url.unwrap_or("direct"),
         if insecure { "insecure" } else { "secure" },
         if fresh { "fresh" } else { "pooled" },
+        if redirect_error { "noredirect" } else { "redirect" },
         keep_alive_ms
     );
     if let Ok(guard) = client_cache().lock() {
@@ -417,6 +452,9 @@ pub fn get_or_create_client(
     }
     let mut builder = reqwest::Client::builder()
         .pool_idle_timeout(Duration::from_millis(keep_alive_ms));
+    if redirect_error {
+        builder = builder.redirect(reqwest::redirect::Policy::none());
+    }
     match proxy_url {
         Some(url) => {
             let proxy = reqwest::Proxy::all(url)
@@ -465,10 +503,21 @@ async fn send_with_client(
     if let Some(body) = &options.body {
         request = request.body(body.clone());
     }
-    request
+    let response = request
         .send()
         .await
-        .map_err(|e| format!("upstream request failed: {e}"))
+        .map_err(|e| format!("upstream request failed: {e}"))?;
+    // redirect:"error": 3xx+Location tidak pernah diteruskan ke pemanggil
+    // (apalagi diikuti) — error konstan tanpa URL/status.
+    if options.redirect_error
+        && is_redirect_with_location(
+            response.status().as_u16(),
+            response.headers().contains_key(reqwest::header::LOCATION),
+        )
+    {
+        return Err(REDIRECT_ERROR_MESSAGE.to_string());
+    }
+    Ok(response)
 }
 
 /// Jalur TLS-fallback + stale-replay asal (`fetchWithTlsFallback`):
@@ -480,14 +529,24 @@ async fn fetch_with_tls_fallback(
     force_fresh_socket: bool,
     strict_tls: bool,
 ) -> Result<reqwest::Response, String> {
-    let client = get_or_create_client(proxy_url, false, force_fresh_socket)?;
+    let client = get_or_create_client_inner(
+        proxy_url,
+        false,
+        force_fresh_socket,
+        options.redirect_error,
+    )?;
     match send_with_client(&client, url, options).await {
         Ok(response) => Ok(response),
         Err(err) => {
             if !strict_tls && !strict_ssl_env() && is_tls_cert_error(&err) {
                 // ponytail: fallback insecure in-memory untuk MITM corporate/antivirus (asal persis).
                 tracing::warn!(target: "PROXY", "TLS cert verification failed, retrying with insecure TLS: {}", safe_target_host(url));
-                let insecure_client = get_or_create_client(proxy_url, true, force_fresh_socket)?;
+                let insecure_client = get_or_create_client_inner(
+                    proxy_url,
+                    true,
+                    force_fresh_socket,
+                    options.redirect_error,
+                )?;
                 return send_with_client(&insecure_client, url, options).await;
             }
             if !force_fresh_socket && is_fresh_socket_replay_enabled() && is_stale_socket_error(&err) {
@@ -520,7 +579,7 @@ async fn fetch_via_vercel_relay(
         headers,
         ..options.clone()
     };
-    let client = get_or_create_client(None, false, false)?;
+    let client = get_or_create_client_inner(None, false, false, options.redirect_error)?;
     send_with_client(&client, relay_url, &relay_options).await
 }
 
@@ -551,6 +610,11 @@ pub async fn proxy_aware_fetch(
         match fetch_with_tls_fallback(url, options, Some(proxy), force_fresh_socket, strict_tls).await {
             Ok(response) => return Ok(response),
             Err(proxy_error) => {
+                // Redirect ditolak: jangan wrap strict, jangan fallback
+                // direct — request (body bertanda) tidak di-replay.
+                if proxy_error == REDIRECT_ERROR_MESSAGE {
+                    return Err(proxy_error);
+                }
                 if strict_proxy {
                     return Err(format!(
                         "[ProxyFetch] Proxy required but failed (strictProxy=true): {proxy_error}"
@@ -582,4 +646,33 @@ pub async fn patched_fetch(
 
 pub fn module_name() -> &'static str {
     "open-sse/utils/proxyFetch.js"
+}
+
+#[cfg(test)]
+mod redirect_error_tests {
+    use super::*;
+
+    #[test]
+    fn redirect_error_classification_is_3xx_with_location_only() {
+        assert!(is_redirect_with_location(301, true));
+        assert!(is_redirect_with_location(302, true));
+        assert!(is_redirect_with_location(303, true));
+        assert!(is_redirect_with_location(307, true));
+        assert!(is_redirect_with_location(308, true));
+        assert!(!is_redirect_with_location(301, false));
+        assert!(!is_redirect_with_location(200, true));
+        assert!(!is_redirect_with_location(404, true));
+        assert!(!is_redirect_with_location(500, true));
+    }
+
+    #[test]
+    fn redirect_error_defaults_off_and_new_builder_set_it() {
+        assert!(!ProxyAwareFetchOptions::default().redirect_error);
+        assert!(!ProxyAwareFetchOptions::new(Headers::new(), None).redirect_error);
+        let opts = ProxyAwareFetchOptions::new(Headers::new(), None).with_redirect_error(true);
+        assert!(opts.redirect_error);
+        // Pesan konstan values-free: tanpa URL/host apa pun.
+        assert!(!REDIRECT_ERROR_MESSAGE.contains("://"));
+        assert!(!REDIRECT_ERROR_MESSAGE.contains("amazonaws"));
+    }
 }

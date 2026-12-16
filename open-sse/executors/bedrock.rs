@@ -12,13 +12,14 @@
 //!
 //! Perbedaan yang dipaksa bahasa / belum diport:
 //! - `proxyAwareFetch` -> `crate::open_sse_utils_proxy_fetch::proxy_aware_fetch`
-//!   dengan `ProxyAwareFetchOptions` (method/headers/body). Opsi JS
-//!   `redirect: "error"` (Bedrock tidak pernah redirect) tidak punya padanan
-//!   di `ProxyAwareFetchOptions`; reqwest plugin di belakangnya mengikuti
-//!   redirect — ponytail: teruskan opsi redirect ke proxyFetch bila tersedia.
-//! - `AbortSignal.any([signal, connectCtrl])` -> `signal` JS tidak ada di
-//!   `ExecutorRequest` kontrak trait; connect timeout memakai
-//!   `tokio::time::timeout` atas future fetch (pola `BaseExecutor`).
+//!   dengan `ProxyAwareFetchOptions` (method/headers/body) dan
+//!   `redirect_error: true` (padanan JS `redirect: "error"`: Bedrock tidak
+//!   pernah redirect, jadi proxyFetch menolak 3xx+Location tanpa mengikuti
+//!   atau mengulang body bertanda) serta `proxyOptions` dari
+//!   `ExecutorRequest` (argumen ketiga `proxyAwareFetch` asal).
+//! - `AbortSignal.any([signal, connectCtrl])` -> token `req.abort` di-race
+//!   dengan connect timeout atas future fetch; cancel klien membatalkan
+//!   fetch yang sedang connect.
 //! - `log` (`console`/logger JS) -> `tracing` dengan target `"BEDROCK"` dan
 //!   pesan yang sama; secret tidak pernah di-log.
 //! - `response.clone()`/ReadableStream tee -> body upstream dibaca sebagai
@@ -210,6 +211,8 @@ impl BedrockExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: &tokio_util::sync::CancellationToken,
+        proxy_options: Option<&crate::open_sse_utils_proxy_fetch::ProxyOptions>,
     ) -> Result<reqwest::Response, String> {
         let resolved = resolve_aws_credentials(credentials, &env_lookup)?;
         let url = self.build_url(model, stream, 0, credentials)?;
@@ -249,22 +252,25 @@ impl BedrockExecutor {
             method: Some("POST".to_string()),
             headers,
             body: Some(payload.into_bytes()),
+            // JS `redirect: "error"` — Bedrock tidak pernah redirect.
+            redirect_error: true,
             ..Default::default()
         };
         let fetch_future = crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
             &url,
             &options,
-            None,
+            proxy_options,
         );
-        let response = match tokio::time::timeout(
-            Duration::from_millis(timeout_ms),
-            fetch_future,
-        )
-        .await
-        {
-            Ok(Ok(response)) => response,
-            Ok(Err(e)) => return Err(e),
-            Err(_) => return Err("Bedrock fetch connect timeout".to_string()),
+        // `AbortSignal.any([signal, connectCtrl])` asal: token klien vs
+        // connect timeout, mana yang selesai duluan menang.
+        let response = tokio::select! {
+            biased;
+            _ = abort.cancelled() => return Err("Request aborted".to_string()),
+            result = tokio::time::timeout(Duration::from_millis(timeout_ms), fetch_future) => match result {
+                Ok(Ok(response)) => response,
+                Ok(Err(e)) => return Err(e),
+                Err(_) => return Err("Bedrock fetch connect timeout".to_string()),
+            },
         };
 
         // Error dan panggilan non-streaming sudah JSON yang dipahami
@@ -769,16 +775,30 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for BedrockExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
-            .await
+        self.execute_common(
+            &req.model,
+            &req.body,
+            true,
+            &req.credentials,
+            &req.abort,
+            req.proxy_options.as_ref(),
+        )
+        .await
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
-            .await
+        self.execute_common(
+            &req.model,
+            &req.body,
+            false,
+            &req.credentials,
+            &req.abort,
+            req.proxy_options.as_ref(),
+        )
+        .await
     }
 }
 

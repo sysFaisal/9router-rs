@@ -429,13 +429,17 @@ fn remove_field(body: &mut Value, key: &str) {
 
 fn get_gemini_generation_config(body: &mut Value) -> &mut Map<String, Value> {
     fn ensure_gc(obj: &mut Map<String, Value>) -> &mut Map<String, Value> {
+        // Default lokal: generationConfig object kosong bila slot absen/
+        // bukan object. Dua langkah tanpa loop agar borrow tidak
+        // tumpang-tindih: pertama pastikan slot adalah Object
+        // (tulis ulang bila perlu), lalu ambil mutably — tidak bisa
+        // gagal karena baru saja ditulis sebagai Object di atas.
         if !matches!(obj.get("generationConfig"), Some(Value::Object(_))) {
             obj.insert("generationConfig".to_string(), Value::Object(Map::new()));
         }
-        match obj.get_mut("generationConfig") {
-            Some(Value::Object(gc)) => gc,
-            _ => unreachable!(),
-        }
+        obj.get_mut("generationConfig")
+            .and_then(Value::as_object_mut)
+            .expect("generationConfig just ensured to be an Object")
     }
     if body.get("request").is_some_and(|v| v.is_object()) {
         let req = body.get_mut("request").unwrap();

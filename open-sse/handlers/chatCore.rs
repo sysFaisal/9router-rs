@@ -126,6 +126,11 @@ pub type CredentialsRefreshedHook = std::sync::Arc<
 /// ponytail: not every executor polls the token in its internal loops yet;
 /// dispatch-level checks in `handle_chat_core_with_abort` (pre-flight +
 /// refresh-backoff sleep) are wired — executor loop polling is a follow-up.
+/// `proxy_options` mirrors the upstream JS `proxyOptions` execute argument
+/// (built in chatCore.js from `credentials.providerSpecificData`):
+/// executors that fetch via `proxy_aware_fetch` forward it as-is instead of
+/// re-reading credential keys. SECURITY: it may carry a credentialed proxy
+/// URL — never log it or put it in error messages.
 #[derive(Debug, Clone)]
 pub struct ExecutorRequest {
     pub provider: String,
@@ -134,10 +139,15 @@ pub struct ExecutorRequest {
     pub credentials: JsonValue,
     pub stream: bool,
     pub abort: tokio_util::sync::CancellationToken,
+    /// Resolved connection-proxy options for this attempt; `None` = no
+    /// intended connection proxy (env proxy resolution inside proxyFetch
+    /// still applies). Filled by dispatch (see `handle_chat_core_with_abort`).
+    pub proxy_options: Option<crate::open_sse_utils_proxy_fetch::ProxyOptions>,
 }
 
 impl ExecutorRequest {
-    /// Build a request with a fresh (uncancelled) abort token.
+    /// Build a request with a fresh (uncancelled) abort token and no
+    /// resolved proxy options (`proxy_options: None`).
     pub fn new(
         provider: String,
         model: String,
@@ -145,7 +155,15 @@ impl ExecutorRequest {
         credentials: JsonValue,
         stream: bool,
     ) -> Self {
-        Self { provider, model, body, credentials, stream, abort: tokio_util::sync::CancellationToken::new() }
+        Self {
+            provider,
+            model,
+            body,
+            credentials,
+            stream,
+            abort: tokio_util::sync::CancellationToken::new(),
+            proxy_options: None,
+        }
     }
 
     /// True once the owning client request has been aborted (disconnect).
@@ -163,6 +181,7 @@ impl Default for ExecutorRequest {
             credentials: JsonValue::Null,
             stream: false,
             abort: tokio_util::sync::CancellationToken::new(),
+            proxy_options: None,
         }
     }
 }
@@ -1236,6 +1255,15 @@ pub async fn handle_chat_core_with_abort<E: ChatExecutor>(
         stream,
     );
     req.abort = abort.clone();
+    // proxyOptions asal (chatCore.js:359-368): dibangun dari
+    // `credentials.providerSpecificData` per akun. Titik alami yang sama
+    // dengan `abort` di atas; resolusinya memakai helper bersama yang sudah
+    // ada (`proxy_options_from_credentials`, pola executor opencode/default),
+    // bukan resolusi baru. `None` = tidak ada proxy dimaksudkan — resolusi
+    // env di dalam proxyFetch tetap berlaku. Clone untuk retry di bawah
+    // membawa nilai yang sama, persis objek asal yang dipakai ulang.
+    req.proxy_options =
+        crate::open_sse_services_token_refresh::proxy_options_from_credentials(Some(&credentials));
     if req.is_aborted() {
         return Err(anyhow!("Request aborted"));
     }
@@ -1625,6 +1653,29 @@ mod format_checks {
         req.abort.cancel();
         assert!(cloned.is_aborted());
         assert!(ExecutorRequest::default().abort.is_cancelled() == false);
+    }
+
+    // proxy_options: ::new()/Default mengisi None; clone membawa nilai yang
+    // sudah di-resolve dispatch (pola field `abort`).
+    #[test]
+    fn executor_request_proxy_options_none_by_default_and_cloned() {
+        let mut req = ExecutorRequest::new(
+            "openai".to_string(),
+            "gpt-x".to_string(),
+            JsonValue::Null,
+            JsonValue::Null,
+            false,
+        );
+        assert!(req.proxy_options.is_none());
+        assert!(ExecutorRequest::default().proxy_options.is_none());
+        req.proxy_options = Some(crate::open_sse_utils_proxy_fetch::ProxyOptions {
+            enabled: true,
+            connection_proxy_enabled: true,
+            url: Some("http://127.0.0.1:7890".to_string()),
+            ..Default::default()
+        });
+        let cloned = req.clone();
+        assert!(cloned.proxy_options.as_ref().is_some_and(|p| p.is_enabled()));
     }
 
     // Gate forced-SSE-to-JSON (chatCore.js:530) + pemetaan outcome -> Response

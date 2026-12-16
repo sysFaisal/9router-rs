@@ -637,7 +637,7 @@ pub async fn poll_for_token(
                     ProviderId::Muse => crate::oauth::providers::muse::post_exchange(&raw.data).await,
                     ProviderId::Nous => crate::oauth::providers::nous::post_exchange(&raw.data).await,
                     ProviderId::Opendesign => crate::oauth::providers::opendesign::post_exchange(&raw.data).await,
-                    _ => unreachable!(),
+                    _ => Err(anyhow!("provider has no post_exchange")),
                 };
                 match post_result {
                     Ok(v) => extra = Some(v),

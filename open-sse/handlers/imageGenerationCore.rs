@@ -461,25 +461,21 @@ pub async fn handle_image_generation_core(
             ));
         }
     };
-    match &parsed {
+    let parsed_json = match parsed {
         ParsedOutcome::Sse { content_type, headers: h, body: b } => {
             return ImageGenerationResult {
                 success: true,
                 status: 200,
                 headers: {
-                    let mut v = vec![("Content-Type".to_string(), content_type.clone())];
-                    v.extend(h.iter().cloned());
+                    let mut v = vec![("Content-Type".to_string(), content_type)];
+                    v.extend(h);
                     v
                 },
-                body: b.clone(),
+                body: b,
                 error: None,
             }
         }
-        ParsedOutcome::Json(_) => {}
-    }
-    let parsed_json = match parsed {
         ParsedOutcome::Json(v) => v,
-        _ => unreachable!(),
     };
 
     if let Some(cb) = options.on_request_success {

@@ -175,6 +175,11 @@ fn base64_encode(input: &str) -> String {
     STANDARD.encode(input.as_bytes())
 }
 
+fn base64url_encode(input: &str) -> String {
+    use base64::{engine::general_purpose::URL_SAFE, Engine as _};
+    URL_SAFE.encode(input.as_bytes())
+}
+
 /// Representasi proxy yang aman untuk error text: kredensial (raw URL
 /// maupun userinfo, password mentah/encoded/decoded/base64) ditukar
 /// dengan normalized key / `***` — pola
@@ -217,8 +222,15 @@ fn sanitize(text: &str, proxy_url: &str) -> String {
                 password_raw.to_string(),
                 password_decoded.clone(),
                 percent_encode(&password_decoded),
+                percent_encode(&percent_encode(&password_decoded)),
                 base64_encode(ui),
                 base64_encode(&decoded_userinfo),
+                base64_encode(password_raw),
+                base64_encode(&password_decoded),
+                base64url_encode(ui),
+                base64url_encode(&decoded_userinfo),
+                base64url_encode(password_raw),
+                base64url_encode(&password_decoded),
             ];
             variants.sort_by(|a, b| b.len().cmp(&a.len()));
             variants.dedup();

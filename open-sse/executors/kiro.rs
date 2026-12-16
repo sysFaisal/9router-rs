@@ -1085,25 +1085,20 @@ impl IntegrityAttempt {
     fn diagnostics_json(&self) -> Option<JsonValue> {
         // JS `.filter(Boolean)` atas diagnostics attempts: ellipsis/short_final
         // selalu punya diagnostics. Complete tidak pernah masuk attempts
-        // (attempts hanya dibangun dari kegagalan), jadi None aman.
+        // (attempts hanya dibangun dari kegagalan), jadi None.
         match self {
             IntegrityAttempt::Complete { .. } => None,
             IntegrityAttempt::TerminalStopPartial { .. } => Some(
                 json!({ "terminal_provenance": "integrity_buffer_exceeded" }),
             ),
-            a => {
-                let d = match a {
-                    IntegrityAttempt::TerminalStop { diagnostics, .. } => diagnostics,
-                    IntegrityAttempt::TerminalStopPartial { .. } => unreachable!(),
-                    IntegrityAttempt::UpstreamError { diagnostics, .. } => diagnostics,
-                    IntegrityAttempt::InvalidTool { diagnostics, .. } => diagnostics,
-                    IntegrityAttempt::Ellipsis { diagnostics, .. } => diagnostics,
-                    IntegrityAttempt::ShortFinal { diagnostics, .. } => diagnostics,
-                    IntegrityAttempt::MissingTerminal { diagnostics, .. } => diagnostics,
-                    IntegrityAttempt::RetryableStop { diagnostics, .. } => diagnostics,
-                    IntegrityAttempt::Complete { .. } => unreachable!(),
-                };
-                Some(d.to_json())
+            IntegrityAttempt::TerminalStop { diagnostics, .. }
+            | IntegrityAttempt::UpstreamError { diagnostics, .. }
+            | IntegrityAttempt::InvalidTool { diagnostics, .. }
+            | IntegrityAttempt::Ellipsis { diagnostics, .. }
+            | IntegrityAttempt::ShortFinal { diagnostics, .. }
+            | IntegrityAttempt::MissingTerminal { diagnostics, .. }
+            | IntegrityAttempt::RetryableStop { diagnostics, .. } => {
+                Some(diagnostics.to_json())
             }
         }
     }

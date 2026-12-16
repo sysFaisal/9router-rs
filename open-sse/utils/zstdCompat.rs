@@ -1,20 +1,12 @@
-//! Port dari 9router `open-sse/utils/zstdCompat.js` (8 baris).
+//! Port dari 9router `open-sse/utils/zstdCompat.js`.
 //!
-//! JS asal memilih value berdasarkan runtime: `zlib.createZstdDecompress`
-//! hanya ada dari Node 22.15; mengiklankan zstd di runtime yang tidak bisa
-//! inflate memberi body mentah (issue #5539).
-//!
-//! ponytail (jujur soal dukungan): crate `reqwest` di repo ini dibangun
-//! TANPA feature kompresi apa pun (`default-features = false`, features
-//! `json/stream/socks/rustls-tls` — verifikasi `cargo tree -i reqwest`),
-//! jadi tidak ada satu pun dari gzip/deflate/br/zstd yang di-decode reqwest
-//! secara otomatis; nilai ini hanya teks header `Accept-Encoding` yang
-//! dikirim executor ke upstream. Agar tidak berbohong, `ACCEPT_ENCODING`
-//! di slice ini adalah cabang "tanpa zstd" asal persis juga:
-//! `"gzip, deflate, br"`. Upgrade path: bila reqwest kelak diaktifkan
-//! dengan feature `zstd` (butuh crate baru di Cargo.toml — di luar scope
-//! slice ini), ganti nilai ini menjadi `"gzip, deflate, br, zstd"` persis
-//! cabang pertama asal, dan cek lagi di sini.
+//! Upstream memilih berdasarkan kemampuan runtime Node: bila
+//! `zlib.createZstdDecompress` ada (Node >= 22.15) ia mengiklankan
+//! `"gzip, deflate, br, zstd"`, selain itu `"gzip, deflate, br"` —
+//! mengiklankan zstd tanpa decoder memberi body mentah (issue #5539).
+//! Cabang setara di port ini adalah himpunan yang benar-benar bisa
+//! didekode reqwest: feature `gzip`/`deflate`/`br` aktif di Cargo.toml
+//! dan tidak ada decoder zstd, jadi zstd tidak diiklankan.
 //!
 //! Mapping nama: `ACCEPT_ENCODING` tetap nama asal.
 
