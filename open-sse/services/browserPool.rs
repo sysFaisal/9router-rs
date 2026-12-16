@@ -19,9 +19,12 @@
 //! bersama dengan banyak context Playwright seperti asal. Upgrade path:
 //! pertahankan satu proses per (headless/headed) dan buat target/context
 //! CDP di atasnya. Nilai cookie tidak pernah di-log (hanya jumlah).
+//! Private 0700 profile dirs per launch, shared pending completion for
+//! concurrent acquires of the same key, and a lazy 60s evictor started on
+//! first acquire. Still no production caller yet.
 
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -229,8 +232,35 @@ impl BrowserPoolStatus {
     }
 }
 
+#[derive(Clone)]
+struct PendingCompletion {
+    state: Arc<Mutex<Option<Result<String, String>>>>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl PendingCompletion {
+    fn new() -> Self {
+        PendingCompletion {
+            state: Arc::new(Mutex::new(None)),
+            notify: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+}
+
 struct PendingContext {
     created_at: Instant,
+    completion: PendingCompletion,
+}
+
+fn settle_pending(key: &str, completion: &PendingCompletion, result: Result<String, String>) {
+    {
+        let mut s = completion.state.lock().unwrap();
+        if s.is_none() {
+            *s = Some(result.clone());
+        }
+    }
+    completion.notify.notify_waiters();
+    let _ = pool_state().lock().unwrap().pending_contexts.remove(key);
 }
 
 struct PoolState {
@@ -317,22 +347,72 @@ pub fn reset_browser_pool_metrics_for_test() {
 /// `shutdownPool(reason)` asal (subset state Rust): bump generation,
 /// metrics, clear maps/timers-equivalent, stop virtual display seam.
 pub fn shutdown_pool(reason: &str) {
-    {
+    let drained = {
         let mut guard = pool_state().lock().unwrap();
         guard.generation += 1;
         guard.metrics.shutdowns += 1;
         guard.metrics.last_shutdown_reason = Some(reason.to_string());
         guard.pending_contexts.clear();
-        guard.contexts.clear();
+        let drained = std::mem::take(&mut guard.contexts);
         guard.launching_headless = false;
         guard.launching_headed = false;
         guard.engine = None;
         guard.last_activity = Some(Instant::now());
-    }
+        drained
+    };
+    drop(drained);
     // Shared Obscura server is owned by obscura.js and reused across
     // acquires, so closing the pool's CDP connection is enough — never
     // kill the server here.
     crate::open_sse_services_virtual_display::stop_virtual_display();
+}
+
+/// Evict idle contexts/pending entries; handles drop outside the pool lock.
+pub fn evict_idle_contexts() -> usize {
+    let (stale_contexts, stale_pending) = eviction_candidates(Instant::now());
+    let (removed_contexts, pending_completions): (
+        Vec<PooledContext>,
+        Vec<(String, PendingCompletion)>,
+    ) = {
+        let mut guard = pool_state().lock().unwrap();
+        let mut removed: Vec<PooledContext> = Vec::new();
+        for key in &stale_contexts {
+            if let Some(ctx) = guard.contexts.remove(key) {
+                removed.push(ctx);
+            }
+        }
+        guard.metrics.contexts_released += removed.len() as u64;
+        let mut pend: Vec<(String, PendingCompletion)> = Vec::new();
+        for key in &stale_pending {
+            if let Some(pending) = guard.pending_contexts.remove(key) {
+                pend.push((key.clone(), pending.completion));
+            }
+        }
+        (removed, pend)
+    };
+    let count = removed_contexts.len();
+    drop(removed_contexts);
+    for (key, completion) in &pending_completions {
+        settle_pending(
+            key,
+            completion,
+            Err("pool evicted pending context (idle timeout)".to_string()),
+        );
+    }
+    count
+}
+
+static EVICTOR_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn ensure_evictor() {
+    if !EVICTOR_STARTED.swap(true, Ordering::SeqCst) {
+        tokio::spawn(async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                evict_idle_contexts();
+            }
+        });
+    }
 }
 
 /// `readPageResponseBody(response)` asal (headers map + body bytes).
@@ -415,8 +495,9 @@ impl CdpContextHandle {
     }
 
     /// Konkret `Network.setCookies` per [`CookieSeed`] (versi trait menelan
-    /// error): name/value/domain/path selalu; `expires` hanya bila >= 0;
-    /// httpOnly/secure selalu; `sameSite` hanya nilai dikenal CDP.
+    /// error): name/value/domain/path selalu; `expires` hanya bila > 0
+    /// (expires=0 would fail the whole batch); httpOnly/secure selalu;
+    /// `sameSite` hanya nilai dikenal CDP.
     pub async fn add_cookies(&self, cookies: &[CookieSeed]) -> Result<(), String> {
         if cookies.is_empty() {
             return Ok(());
@@ -429,7 +510,7 @@ impl CdpContextHandle {
                 obj.insert("value".to_string(), Value::String(c.value.clone()));
                 obj.insert("domain".to_string(), Value::String(c.domain.clone()));
                 obj.insert("path".to_string(), Value::String(c.path.clone()));
-                if c.expires >= 0 {
+                if c.expires > 0 {
                     obj.insert("expires".to_string(), serde_json::json!(c.expires));
                 }
                 obj.insert("httpOnly".to_string(), Value::Bool(c.http_only));
@@ -595,6 +676,45 @@ pub(crate) fn cdp_spawn_args(
 
 static PROFILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn profile_seed(counter: u64) -> u64 {
+    use std::io::Read;
+    let mut buf = [0u8; 8];
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        if file.read_exact(&mut buf).is_ok() {
+            return u64::from_le_bytes(buf) ^ counter;
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    nanos ^ ((std::process::id() as u64) << 32) ^ PROFILE_COUNTER.load(Ordering::SeqCst)
+}
+
+fn create_private_profile_dir() -> Result<PathBuf, String> {
+    for _attempt in 0..16 {
+        let counter = PROFILE_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let seed = profile_seed(counter);
+        let path = std::env::temp_dir().join(format!(
+            "9road-browserpool-{}-{counter}-{seed:016x}",
+            std::process::id()
+        ));
+        #[cfg(unix)]
+        let result = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&path)
+        };
+        #[cfg(not(unix))]
+        let result = std::fs::create_dir(&path);
+        match result {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("Failed to create browser profile dir: {e}")),
+        }
+    }
+    Err("Failed to create browser profile dir: exhausted retries".to_string())
+}
+
 /// Origin (`scheme://host[:port]`) dari URL via `url::Url` origin
 /// ascii_serialization, untuk guard init-script localStorage.
 /// `None` bila parse gagal atau origin opaque (`"null"`, mis. `about:blank`).
@@ -698,13 +818,8 @@ impl BrowserLauncher for CdpBrowserLauncher {
                     }
                 },
             };
-            let counter = PROFILE_COUNTER.fetch_add(1, Ordering::SeqCst);
-            let profile_dir = std::env::temp_dir()
-                .join(format!("9road-browserpool-{}-{counter}", std::process::id()));
-            std::fs::create_dir_all(&profile_dir)
-                .map_err(|e| format!("Failed to create browser profile dir: {e}"))?;
+            let profile_dir = create_private_profile_dir()?;
             let active_port_file = profile_dir.join("DevToolsActivePort");
-            let _ = std::fs::remove_file(&active_port_file);
             let is_root = std::fs::read_to_string("/proc/self/status")
                 .map(|s| effective_uid_zero(&s))
                 .unwrap_or(false);
@@ -731,7 +846,7 @@ impl BrowserLauncher for CdpBrowserLauncher {
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
-                .kill_on_drop(false);
+                .kill_on_drop(true);
             if let Some(d) = display {
                 command.env("DISPLAY", d);
             }
@@ -867,9 +982,11 @@ pub async fn acquire_browser_context(
                 .to_string(),
         );
     }
+    ensure_evictor();
     let headless = options.headless();
     let key_owned = pool_key(headless, key);
 
+    let completion: PendingCompletion;
     {
         let mut guard = pool_state().lock().unwrap();
         if let Some(existing) = guard.contexts.get_mut(&key_owned) {
@@ -878,14 +995,28 @@ pub async fn acquire_browser_context(
             guard.metrics.contexts_reused += 1;
             return Ok(key_owned);
         }
-        if guard.pending_contexts.contains_key(&key_owned) {
-            // Dedup concurrent creations: pemanggil pertama menyelesaikan.
-            return Ok(key_owned);
+        if let Some(pending) = guard.pending_contexts.get(&key_owned) {
+            // Dedup concurrent creations: pemanggil pertama menyelesaikan;
+            // waiters share its completion instead of returning a key whose
+            // context may not exist yet.
+            let pending_completion = pending.completion.clone();
+            drop(guard);
+            loop {
+                let notified = pending_completion.notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if let Some(r) = pending_completion.state.lock().unwrap().clone() {
+                    return r;
+                }
+                notified.await;
+            }
         }
+        completion = PendingCompletion::new();
         guard.pending_contexts.insert(
             key_owned.clone(),
             PendingContext {
                 created_at: Instant::now(),
+                completion: completion.clone(),
             },
         );
     }
@@ -939,30 +1070,55 @@ pub async fn acquire_browser_context(
                         .as_deref()
                         .or(options.warmup_url.as_deref())
                         .and_then(origin_of);
-                    let mut entries_map: HashMap<String, String> = options
-                        .local_storage
-                        .clone()
-                        .unwrap_or_default();
-                    if let (Some(state), Some(expected)) =
-                        (&options.storage_state, &expected_origin)
-                    {
+                    let options_entries: HashMap<String, String> =
+                        options.local_storage.clone().unwrap_or_default();
+                    // Asal melempar di `new URL("")` bila origin kosong/
+                    // invalid; cerminkan sebagai kegagalan context, before
+                    // seeding any origin (cookies already seeded above).
+                    if !options_entries.is_empty() && expected_origin.is_none() {
+                        Err::<(), String>("Invalid URL".to_string())?;
+                    }
+                    // Upstream: newContext storageState seeds all origins;
+                    // the init script localStorage runs at boot and
+                    // overwrites same keys for the expected origin.
+                    let mut grouped: BTreeMap<String, Vec<(String, String)>> =
+                        BTreeMap::new();
+                    if let Some(state) = &options.storage_state {
                         for (origin, name, value) in storage_state_local_storage(state) {
                             let normalized =
                                 origin_of(&origin).unwrap_or_else(|| origin.clone());
-                            if &normalized == expected {
-                                entries_map.insert(name, value);
-                            }
+                            grouped
+                                .entry(normalized)
+                                .or_default()
+                                .push((name, value));
                         }
                     }
-                    if !entries_map.is_empty() {
-                        // Asal melempar di `new URL("")` bila origin kosong/
-                        // invalid; cerminkan sebagai kegagalan context.
-                        let origin = expected_origin
-                            .ok_or_else(|| "Invalid URL".to_string())?;
-                        let mut entries: Vec<(String, String)> =
-                            entries_map.into_iter().collect();
-                        entries.sort();
-                        handle.seed_local_storage(&origin, &entries).await?;
+                    for (origin, storage_entries) in &grouped {
+                        let mut map: BTreeMap<String, String> = BTreeMap::new();
+                        for (k, v) in storage_entries {
+                            map.insert(k.clone(), v.clone());
+                        }
+                        if expected_origin.as_deref() == Some(origin.as_str()) {
+                            for (k, v) in &options_entries {
+                                map.insert(k.clone(), v.clone());
+                            }
+                        }
+                        if !map.is_empty() {
+                            let entries: Vec<(String, String)> =
+                                map.into_iter().collect();
+                            handle.seed_local_storage(origin, &entries).await?;
+                        }
+                    }
+                    if let Some(expected) = &expected_origin {
+                        if !grouped.contains_key(expected) && !options_entries.is_empty() {
+                            let mut map: BTreeMap<String, String> = BTreeMap::new();
+                            for (k, v) in &options_entries {
+                                map.insert(k.clone(), v.clone());
+                            }
+                            let entries: Vec<(String, String)> =
+                                map.into_iter().collect();
+                            handle.seed_local_storage(expected, &entries).await?;
+                        }
                     }
                     if let Some(url) = options.warmup_url.as_deref().filter(|u| !u.is_empty()) {
                         handle.navigate_warmup(url).await;
@@ -972,10 +1128,13 @@ pub async fn acquire_browser_context(
                 .await;
                 if let Err(err) = seeding {
                     handle.close_inner().await;
-                    let mut guard = pool_state().lock().unwrap();
-                    guard.pending_contexts.remove(&key_owned);
-                    guard.metrics.context_create_failures += 1;
-                    return Err(err);
+                    {
+                        let mut guard = pool_state().lock().unwrap();
+                        guard.metrics.context_create_failures += 1;
+                    }
+                    let result = Err(err);
+                    settle_pending(&key_owned, &completion, result.clone());
+                    return result;
                 }
             }
             let generation_changed = {
@@ -985,35 +1144,44 @@ pub async fn acquire_browser_context(
                 if let Some(handle) = &cdp_handle {
                     handle.close_inner().await;
                 }
-                let mut guard = pool_state().lock().unwrap();
-                guard.pending_contexts.remove(&key_owned);
-                guard.metrics.context_create_failures += 1;
-                return Err("Pool shut down during context creation".to_string());
+                {
+                    let mut guard = pool_state().lock().unwrap();
+                    guard.metrics.context_create_failures += 1;
+                }
+                let result = Err("Pool shut down during context creation".to_string());
+                settle_pending(&key_owned, &completion, result.clone());
+                return result;
             }
-            let mut guard = pool_state().lock().unwrap();
-            guard.pending_contexts.remove(&key_owned);
-            let is_stealth = headless
-                && (guard.engine.as_deref() == Some("obscura") || guard.cloak_launch_present);
-            guard.contexts.insert(
-                key_owned.clone(),
-                PooledContext {
-                    id: key_owned.clone(),
-                    last_used: Instant::now(),
-                    is_stealth,
-                    handle: cdp_handle
-                        .map(|h| Box::new(h) as Box<dyn BrowserContextHandle>),
-                },
-            );
-            guard.metrics.contexts_created += 1;
-            guard.last_activity = Some(Instant::now());
-            Ok(key_owned)
+            {
+                let mut guard = pool_state().lock().unwrap();
+                let is_stealth = headless
+                    && (guard.engine.as_deref() == Some("obscura") || guard.cloak_launch_present);
+                guard.contexts.insert(
+                    key_owned.clone(),
+                    PooledContext {
+                        id: key_owned.clone(),
+                        last_used: Instant::now(),
+                        is_stealth,
+                        handle: cdp_handle
+                            .map(|h| Box::new(h) as Box<dyn BrowserContextHandle>),
+                    },
+                );
+                guard.metrics.contexts_created += 1;
+                guard.last_activity = Some(Instant::now());
+            }
+            let result = Ok(key_owned.clone());
+            settle_pending(&key_owned, &completion, result.clone());
+            result
         }
         Err(err) => {
-            let mut guard = pool_state().lock().unwrap();
-            guard.pending_contexts.remove(&key_owned);
-            guard.metrics.browser_launch_failures += 1;
-            guard.metrics.context_create_failures += 1;
-            Err(err)
+            {
+                let mut guard = pool_state().lock().unwrap();
+                guard.metrics.browser_launch_failures += 1;
+                guard.metrics.context_create_failures += 1;
+            }
+            let result = Err(err);
+            settle_pending(&key_owned, &completion, result.clone());
+            result
         }
     }
 }
@@ -1027,10 +1195,11 @@ pub fn release_browser_context(key: &str) -> bool {
     let Some(resolved) = resolved else {
         return false;
     };
-    guard.contexts.remove(&resolved);
+    let ctx = guard.contexts.remove(&resolved);
     guard.metrics.contexts_released += 1;
     let empty = guard.contexts.is_empty();
     drop(guard);
+    drop(ctx);
     if empty {
         shutdown_pool("last-context-closed");
     }
