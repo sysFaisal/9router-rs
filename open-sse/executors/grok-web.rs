@@ -1044,7 +1044,7 @@ pub fn build_streaming_body(
         Some(tool_registry),
         abort,
     );
-    let stream = futures_util::stream::unfold(init, |state| async move {
+    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(init, |state| async move {
         let (
             mut upstream,
             mut reader,
@@ -1186,7 +1186,7 @@ pub fn build_streaming_body(
                 return Some((Ok::<_, String>(axum::body::Bytes::from(out.into_bytes())), next));
             }
         }
-    });
+    }));
     reqwest::Body::wrap_stream(stream)
 }
 

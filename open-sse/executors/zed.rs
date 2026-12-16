@@ -641,7 +641,7 @@ fn wrap_zed_stream_internal(
         }
     }
 
-    let stream = futures_util::stream::unfold(initial, move |state| async move {
+    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(initial, move |state| async move {
         let (mut upstream, mut buffer, mut translator_state, provider, model, mut done, finished, abort) = state;
         if done {
             return None;
@@ -729,7 +729,7 @@ fn wrap_zed_stream_internal(
                 }
             }
         }
-    });
+    }));
 
     let mut builder = axum::http::Response::builder()
         .status(status.as_u16())

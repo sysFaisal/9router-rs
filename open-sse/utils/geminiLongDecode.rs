@@ -431,7 +431,7 @@ pub fn continue_gemini_stream(
         hops: 1,
         done: false,
     };
-    let stream = futures_util::stream::unfold(state, |mut st| async move {
+    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(state, |mut st| async move {
         if st.done {
             return None;
         }
@@ -508,7 +508,7 @@ pub fn continue_gemini_stream(
                 }
             }
         }
-    });
+    }));
     let body = reqwest::Body::wrap_stream(stream);
     let mut builder = axum::http::Response::builder().status(status);
     for (k, v) in &headers {

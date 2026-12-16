@@ -117,11 +117,9 @@ async function handleDelete(row) {
           @keydown.enter="handleAdd"
         />
       </div>
-      <!-- ponytail: Add asal memanggil API (onAddCustomModel) -> disabled no-op; tidak ada fetch, tidak ada sukses palsu. -->
       <Button size="sm" icon="add" :disabled="adding || !newModel.trim()" @click="handleAdd">
         {{ adding ? "Adding..." : "Add" }}
       </Button>
-      <!-- ponytail: Import /models asal memanggil API -> disabled no-op visual. -->
       <Button size="sm" variant="secondary" icon="download" :disabled="importing || !canImport" @click="handleImport">
         {{ importing ? "Importing..." : "Import from /models" }}
       </Button>
@@ -162,7 +160,6 @@ async function handleDelete(row) {
               </span>
             </div>
             <div v-if="connections.length > 0" class="relative group/btn">
-              <!-- ponytail: test model asal memanggil API -> disabled no-op visual (asal hanya merender tombol test bila connections.length > 0). -->
               <button
                 type="button"
                 :disabled="testingModelId === row.id"
@@ -180,7 +177,6 @@ async function handleDelete(row) {
             </div>
           </div>
         </div>
-        <!-- ponytail: delete asal memanggil API (onDeleteCustomModel/onDeleteAlias) -> disabled no-op visual. -->
         <button type="button" class="p-1 hover:bg-red-50 rounded text-red-500" title="Remove model" @click="handleDelete(row)">
           <span class="material-symbols-outlined text-sm">delete</span>
         </button>

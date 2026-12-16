@@ -538,6 +538,50 @@ fn serve_spa_dir(dir: &str) -> Router<AppState> {
     )
 }
 
+/// Route gateway `/v1` + `/v1beta` di bawah `base` (`""` untuk `/v1/*`,
+/// `"/api"` untuk alias `/api/v1/*` — parity PUBLIC_PREFIXES di Next.js asal).
+fn gateway_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
+    let v1 = format!("{base}/v1");
+    let v1beta = format!("{base}/v1beta");
+    let catchall_base = v1.clone();
+    let bare_base = v1.clone();
+    router
+        .route(&format!("{v1}/api/chat"), axum::routing::post(v1_api::api_chat::route::post).options(v1_api::api_chat::route::options))
+        .route(&format!("{v1}/audio/speech"), axum::routing::post(v1_api::audio_speech::route::post).options(v1_api::audio_speech::route::options))
+        .route(&format!("{v1}/audio/transcriptions"), axum::routing::post(v1_api::audio_transcriptions::route::post).options(v1_api::audio_transcriptions::route::options))
+        .route(&format!("{v1}/audio/voices"), axum::routing::get(v1_api::audio_voices::route::get).options(v1_api::audio_voices::route::options))
+        .route(&format!("{v1}/chat/completions"), axum::routing::post(v1_api::chat_completions::route::post).options(v1_api::chat_completions::route::options))
+        .route(&format!("{v1}/embeddings"), axum::routing::post(v1_api::embeddings::route::post).options(v1_api::embeddings::route::options))
+        .route(&format!("{v1}/images/generations"), axum::routing::post(v1_api::images_generations::route::post).options(v1_api::images_generations::route::options))
+        .route(&format!("{v1}/messages"), axum::routing::post(v1_api::messages::route::post).options(v1_api::messages::route::options))
+        .route(&format!("{v1}/messages/count_tokens"), axum::routing::post(v1_api::messages_count_tokens::route::post).options(v1_api::messages_count_tokens::route::options))
+        .route(&format!("{v1}/responses"), axum::routing::post(v1_api::responses::route::post).options(v1_api::responses::route::options))
+        .route(&format!("{v1}/responses/compact"), axum::routing::post(v1_api::responses_compact::route::post).options(v1_api::responses_compact::route::options))
+        .route(&format!("{v1}/search"), axum::routing::post(v1_api::search::route::post).options(v1_api::search::route::options))
+        .route(&format!("{v1}/systemone"), axum::routing::post(v1_api::systemone::route::post).options(v1_api::systemone::route::options))
+        .route(&format!("{v1}/videos/edits"), axum::routing::post(v1_api::videos_edits::route::post).options(v1_api::videos_edits::route::options))
+        .route(&format!("{v1}/videos/extensions"), axum::routing::post(v1_api::videos_extensions::route::post).options(v1_api::videos_extensions::route::options))
+        .route(&format!("{v1}/videos/generations"), axum::routing::post(v1_api::videos_generations::route::post).options(v1_api::videos_generations::route::options))
+        .route(&format!("{v1}/videos/{{id}}"), axum::routing::get(v1_api::videos_id::route::get).options(v1_api::videos_id::route::options))
+        .route(&format!("{v1}/web/fetch"), axum::routing::post(v1_api::web_fetch::route::post).options(v1_api::web_fetch::route::options))
+        .route(&format!("{v1beta}/models"), axum::routing::get(v1beta_api::models::route::get).options(v1beta_api::models::route::options))
+        .route(&format!("{v1beta}/models/{{*path}}"), axum::routing::post(v1beta_api::models_path::route::post).options(v1beta_api::models_path::route::options))
+        .route(&format!("{v1}/models"), get(v1_models::route::get).options(v1_models::route::options))
+        .route(&format!("{v1}/models/info"), get(v1_models::info::route::get).options(v1_models::info::route::options))
+        .route(&format!("{v1}/models/{{*rest}}"), get(v1_models::catchall::route::get).options(v1_models::catchall::route::options))
+        .route(
+            &format!("{v1}/{{*path}}"),
+            any(move |AxumPath(path): AxumPath<String>| {
+                let base = catchall_base.clone();
+                async move { not_implemented("gateway", &format!("{base}/{path}")) }
+            }),
+        )
+        .route(&format!("{v1}"), any(move || {
+            let base = bare_base.clone();
+            async move { not_implemented("gateway", &base) }
+        }))
+}
+
 pub fn router(state: AppState) -> Router {
     // ponytail: static dir checked at startup; precompressed .br/.gz served directly via ServeDir/ServeFile.
     let frontend: Router<AppState> = if Path::new("crates/frontend/dist/index.html").exists() {
@@ -722,36 +766,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/version", axum::routing::get(version_api::route::get))
         .route("/api/version/shutdown", axum::routing::post(version_api::shutdown::route::post))
         .route("/api/version/update", axum::routing::post(version_api::update::route::post))
-        .route("/v1/api/chat", axum::routing::post(v1_api::api_chat::route::post).options(v1_api::api_chat::route::options))
-        .route("/v1/audio/speech", axum::routing::post(v1_api::audio_speech::route::post).options(v1_api::audio_speech::route::options))
-        .route("/v1/audio/transcriptions", axum::routing::post(v1_api::audio_transcriptions::route::post).options(v1_api::audio_transcriptions::route::options))
-        .route("/v1/audio/voices", axum::routing::get(v1_api::audio_voices::route::get).options(v1_api::audio_voices::route::options))
-        .route("/v1/chat/completions", axum::routing::post(v1_api::chat_completions::route::post).options(v1_api::chat_completions::route::options))
-        .route("/v1/embeddings", axum::routing::post(v1_api::embeddings::route::post).options(v1_api::embeddings::route::options))
-        .route("/v1/images/generations", axum::routing::post(v1_api::images_generations::route::post).options(v1_api::images_generations::route::options))
-        .route("/v1/messages", axum::routing::post(v1_api::messages::route::post).options(v1_api::messages::route::options))
-        .route("/v1/messages/count_tokens", axum::routing::post(v1_api::messages_count_tokens::route::post).options(v1_api::messages_count_tokens::route::options))
-        .route("/v1/responses", axum::routing::post(v1_api::responses::route::post).options(v1_api::responses::route::options))
-        .route("/v1/responses/compact", axum::routing::post(v1_api::responses_compact::route::post).options(v1_api::responses_compact::route::options))
-        .route("/v1/search", axum::routing::post(v1_api::search::route::post).options(v1_api::search::route::options))
-        .route("/v1/systemone", axum::routing::post(v1_api::systemone::route::post).options(v1_api::systemone::route::options))
-        .route("/v1/videos/edits", axum::routing::post(v1_api::videos_edits::route::post).options(v1_api::videos_edits::route::options))
-        .route("/v1/videos/extensions", axum::routing::post(v1_api::videos_extensions::route::post).options(v1_api::videos_extensions::route::options))
-        .route("/v1/videos/generations", axum::routing::post(v1_api::videos_generations::route::post).options(v1_api::videos_generations::route::options))
-        .route("/v1/videos/{id}", axum::routing::get(v1_api::videos_id::route::get).options(v1_api::videos_id::route::options))
-        .route("/v1/web/fetch", axum::routing::post(v1_api::web_fetch::route::post).options(v1_api::web_fetch::route::options))
-        .route("/v1beta/models", axum::routing::get(v1beta_api::models::route::get).options(v1beta_api::models::route::options))
-        .route("/v1beta/models/{*path}", axum::routing::post(v1beta_api::models_path::route::post).options(v1beta_api::models_path::route::options))
-        .route("/v1/models", get(v1_models::route::get).options(v1_models::route::options))
-        .route("/v1/models/info", get(v1_models::info::route::get).options(v1_models::info::route::options))
-        .route("/v1/models/{*rest}", get(v1_models::catchall::route::get).options(v1_models::catchall::route::options))
-        .route(
-            "/v1/{*path}",
-            any(|AxumPath(path): AxumPath<String>| async move {
-                not_implemented("gateway", &format!("/v1/{path}"))
-            }),
-        )
-        .route("/v1", any(|| async { not_implemented("gateway", "/v1") }))
+        .merge(gateway_routes(Router::new(), ""))
+        .merge(gateway_routes(Router::new(), "/api"))
         .route("/api", any(|| async {
             (
                 StatusCode::NOT_FOUND,
@@ -770,4 +786,69 @@ pub fn router(state: AppState) -> Router {
         .layer(tower_http::compression::CompressionLayer::new())
         .layer(middleware::from_fn(static_cache_headers))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod gateway_alias_tests {
+    use super::*;
+    use crate::{AppConfig, AppState};
+    use axum::body::Body;
+    use tower::ServiceExt;
+
+    fn test_app() -> Router {
+        let db = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_lazy("sqlite::memory:")
+            .expect("in-memory pool");
+        super::router(AppState {
+            db,
+            config: AppConfig {
+                port: 0,
+                data_dir: std::env::temp_dir().join("9road-test"),
+            },
+        })
+    }
+
+    async fn body_of(path: &str) -> (StatusCode, String) {
+        let res = test_app()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .method("POST")
+                    .header("content-type", "application/json")
+                    .extension(axum::extract::ConnectInfo(
+                        std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                    ))
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 64 * 1024).await.unwrap();
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    /// `/api/v1…` harus jatuh ke catchall gateway (501 not_implemented),
+    /// bukan fallback dashboard API (`404 not_found`).
+    #[tokio::test]
+    async fn api_v1_aliases_reach_gateway_catchall() {
+        let (v1_status, v1_body) = body_of("/v1/__unknown").await;
+        let (alias_status, alias_body) = body_of("/api/v1/__unknown").await;
+
+        assert!(v1_body.contains("gateway"), "catchall /v1: {v1_body}");
+        assert_eq!(alias_status, v1_status, "/api/v1 alias harus sama dengan /v1");
+        assert!(alias_body.contains("gateway"), "/api/v1 alias: {alias_body}");
+        // /v1beta: tidak ada catchall (sama dengan asal); yang penting route
+        // /v1beta/models/{*path} yang sama tersedia via alias /api/v1beta.
+        let (plain_beta_status, _) = body_of("/v1beta/models/__alias_probe").await;
+        let (beta_status, _) = body_of("/api/v1beta/models/__alias_probe").await;
+        assert_eq!(beta_status, plain_beta_status, "/api/v1beta alias harus sama dengan /v1beta");
+
+        // Dashboard API biasa tidak boleh tertangkap catchall gateway (guard 401/404).
+        let (_, plain_body) = body_of("/api/__unknown").await;
+        assert!(!plain_body.contains("gateway"), "fallback /api: {plain_body}");
+        let (_, similar_body) = body_of("/api/v1betaX/__unknown").await;
+        assert!(!similar_body.contains("gateway"), "/api/v1betaX bukan gateway: {similar_body}");
+    }
 }

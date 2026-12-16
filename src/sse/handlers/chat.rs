@@ -1078,54 +1078,22 @@ pub fn module_name() -> &'static str {
     "src/sse/handlers/chat.js"
 }
 
-/// `extractUsageFromResponse` lokal — mirror port di
-/// open-sse/handlers/chatCore/requestDetail.rs, tetapi modul itu tidak
-/// terdaftar di tree main.rs (chatCore lama tidak memakai file-file
-/// chatCore/*.rs itu), jadi jalur hidup ini memakai salinan lokal.
-/// ponytail: lompatkan ke modul requestDetail bila chatCore lama diganti.
+/// Ekstraksi usage lintas format (OpenAI Chat `prompt_tokens_details.cached_tokens`,
+/// DeepSeek `prompt_cache_hit_tokens`, Claude `message_start`/`message_delta`,
+/// OpenAI Responses `response.completed`, Gemini `usageMetadata`, Ollama) memakai
+/// implementasi kanonik tunggal `open-sse/utils/usageTracking.rs`.
 fn extract_usage_from_response(response_body: Option<&Value>) -> Option<Value> {
-    let response_body = response_body?;
-    if !response_body.is_object() { return None; }
-    let usage = response_body.get("usage")?;
-    if usage.is_null() { return None; }
-    let get = |k: &str| usage.get(k).cloned().filter(|v| !v.is_null());
-    let mut m = serde_json::Map::new();
-    if let Some(inp) = get("input_tokens") {
-        let cached = get("cached_tokens")
-            .or_else(|| usage.get("input_tokens_details").and_then(|d| d.get("cached_tokens")).cloned().filter(|v| !v.is_null()));
-        m.insert("prompt_tokens".into(), inp);
-        m.insert("completion_tokens".into(), get("output_tokens").unwrap_or(Value::Null));
-        m.insert("cached_tokens".into(), cached.unwrap_or(Value::Null));
-        m.insert("cache_creation_input_tokens".into(), get("cache_creation_input_tokens").unwrap_or(Value::Null));
-        return Some(Value::Object(m));
-    }
-    if usage.get("prompt_tokens").is_some_and(|v| !v.is_null()) {
-        m.insert("prompt_tokens".into(), get("prompt_tokens").unwrap_or(Value::Null));
-        m.insert("completion_tokens".into(), get("completion_tokens").unwrap_or(Value::Null));
-        m.insert("cached_tokens".into(), get("cached_tokens").unwrap_or(Value::Null));
-        m.insert("cache_creation_input_tokens".into(), get("cache_creation_input_tokens").unwrap_or(Value::Null));
-        return Some(Value::Object(m));
-    }
-    if let Some(md) = usage.get("usageMetadata") {
-        let md_get = |k: &str| md.get(k).cloned().filter(|v| !v.is_null());
-        m.insert("prompt_tokens".into(), md_get("promptTokenCount").unwrap_or(Value::Null));
-        m.insert("completion_tokens".into(), md_get("candidatesTokenCount").unwrap_or(Value::Null));
-        m.insert("cached_tokens".into(), md_get("cachedContentTokenCount").unwrap_or(Value::Null));
-        m.insert("thoughts_tokens".into(), md_get("thoughtsTokenCount").unwrap_or(Value::Null));
-        return Some(Value::Object(m));
-    }
-    if usage.get("prompt_eval_count").is_some() || usage.get("eval_count").is_some() {
-        m.insert("prompt_tokens".into(), get("prompt_eval_count").unwrap_or(Value::Null));
-        m.insert("completion_tokens".into(), get("eval_count").unwrap_or(Value::Null));
-        m.insert("total_tokens".into(), get("total_tokens").unwrap_or(Value::Null));
-        return Some(Value::Object(m));
-    }
-    Some(usage.clone())
+    crate::open_sse_utils_usage_tracking::extract_usage(response_body?)
 }
 
-/// `saveUsageStats` lokal — mirror port requestDetail.rs (lihat catatan di
-/// atas) yang memanggil `usageRepo::save_request_usage`, yang di ujungnya
-/// emit "update" ke stats emitter (sumber SSE /api/usage/stream).
+fn canonicalize_for_storage(tokens: &Value) -> Value {
+    crate::open_sse_utils_usage_tracking::canonicalize_usage(tokens)
+        .unwrap_or_else(|| tokens.clone())
+}
+
+/// `saveUsageStats` lokal — canonicalize usage lebih dulu agar cache_read /
+/// cache_creation (Claude) terlipat ke prompt_tokens konsisten dengan
+/// `usageRepo::calculate_cost_from_tokens`.
 async fn save_usage_stats_entry(
     db: &DbPool,
     provider: &str,
@@ -1137,16 +1105,11 @@ async fn save_usage_stats_entry(
 ) {
     let Some(tokens) = tokens else { return };
     if !tokens.is_object() { return; }
-    let tok = |keys: &[&str]| -> i64 {
-        keys.iter().find_map(|k| tokens.get(*k)).and_then(Value::as_i64).unwrap_or(0)
-    };
-    if tok(&["input_tokens", "prompt_tokens"]) == 0 && tok(&["output_tokens", "completion_tokens"]) == 0 { return; }
-    let normalized = json!({
-        "prompt_tokens": tok(&["prompt_tokens", "input_tokens"]),
-        "completion_tokens": tok(&["completion_tokens", "output_tokens"]),
-        "cached_tokens": tok(&["cached_tokens", "cache_read_input_tokens"]),
-        "cache_creation_input_tokens": tok(&["cache_creation_input_tokens", "cache_creation_tokens"]),
-    });
+    let normalized = canonicalize_for_storage(tokens);
+    let has_tokens = ["prompt_tokens", "completion_tokens", "cached_tokens"]
+        .iter()
+        .any(|k| normalized.get(*k).and_then(Value::as_f64).map(|n| n > 0.0).unwrap_or(false));
+    if !has_tokens { return; }
     let entry = json!({
         "provider": provider,
         "model": model,
@@ -1159,24 +1122,60 @@ async fn save_usage_stats_entry(
     let _ = crate::db::repos::usageRepo::save_request_usage(db, &entry, &json!({})).await;
 }
 
-/// Ambil usage dari `data:` terakhir stream yang berisi objek `usage`
-/// (chunk penutup OpenAI SSE), lalu tulis via `on_usage` — saveUsageStats
-/// adalah fire-and-forget di JS asal, hazardous bila sinkron menahan stream.
-fn extract_stream_usage(text: &str) -> Option<Value> {
-    let mut found: Option<Value> = None;
-    for line in text.lines() {
-        let Some(rest) = line.trim().strip_prefix("data:") else { continue };
+/// Scanner SSE inkremental untuk usage tracking tanpa batas ukuran stream:
+/// mem-parse hanya baris `data:` yang menyebut usage dan menggabungkannya
+/// lewat `merge_usage` (penting untuk Claude `message_start` + `message_delta`
+/// dan stream > 1 MB).
+#[derive(Default)]
+struct SseUsageTap {
+    pending: Vec<u8>,
+    usage: Option<Value>,
+}
+
+impl SseUsageTap {
+    fn feed_line(&mut self, raw_line: &[u8]) {
+        let line = String::from_utf8_lossy(raw_line);
+        let Some(rest) = line.trim().strip_prefix("data:") else { return };
         let payload = rest.trim();
-        if payload.is_empty() || payload == "[DONE]" { continue; }
+        if payload.is_empty() || payload == "[DONE]" { return; }
+        // Quick byte-level filter so content-only chunks never allocate JSON AST.
+        if !payload.contains("usage") && !payload.contains("prompt_eval_count") { return; }
         if let Ok(chunk) = serde_json::from_str::<Value>(payload) {
-            if chunk.get("usage").is_some_and(|u| !u.is_null()) {
-                if let Some(u) = extract_usage_from_response(Some(&chunk)) {
-                    found = Some(u);
-                }
+            if let Some(u) = extract_usage_from_response(Some(&chunk)) {
+                self.usage = crate::open_sse_utils_usage_tracking::merge_usage(
+                    self.usage.as_ref(),
+                    Some(&u),
+                );
             }
         }
     }
-    found
+
+    fn push_chunk(&mut self, chunk: &[u8]) {
+        const MAX_PENDING_LINE: usize = 2 * 1024 * 1024;
+        for &b in chunk {
+            if b == b'\n' {
+                let line = std::mem::take(&mut self.pending);
+                self.feed_line(&line);
+            } else if self.pending.len() < MAX_PENDING_LINE {
+                self.pending.push(b);
+            }
+        }
+    }
+
+    fn finish(mut self) -> Option<Value> {
+        if !self.pending.is_empty() {
+            let line = std::mem::take(&mut self.pending);
+            self.feed_line(&line);
+        }
+        self.usage
+    }
+}
+
+#[cfg(test)]
+fn extract_stream_usage(text: &str) -> Option<Value> {
+    let mut tap = SseUsageTap::default();
+    tap.push_chunk(text.as_bytes());
+    tap.finish()
 }
 
 /// Guard pending jalur stream: callback akhir `record_response_usage`
@@ -1231,30 +1230,28 @@ where
         .unwrap_or("")
         .to_string();
     if content_type.contains("text/event-stream") {
-        let buf: Vec<u8> = Vec::new();
+        let tap = SseUsageTap::default();
         let stream = axum::body::Body::into_data_stream(body);
         let mut tapped = futures_util::StreamExt::fuse(futures_util::stream::unfold(
-            (stream, buf, Some(on_usage), pending_guard),
-            |(mut s, mut buf, cb, mut guard)| async move {
-                const TAP_CAP: usize = 1 << 20;
+            (stream, Some(tap), Some(on_usage), pending_guard),
+            |(mut s, mut tap_opt, cb, mut guard)| async move {
                 match futures_util::StreamExt::next(&mut s).await {
                     Some(Ok(chunk)) => {
-                        if buf.len() < TAP_CAP {
-                            let room = TAP_CAP - buf.len();
-                            buf.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                        if let Some(t) = tap_opt.as_mut() {
+                            t.push_chunk(&chunk);
                         }
-                        Some((Ok::<_, axum::Error>(chunk), (s, buf, cb, guard)))
+                        Some((Ok::<_, axum::Error>(chunk), (s, tap_opt, cb, guard)))
                     }
                     other => {
                         if let Some(cb) = cb {
                             if let Some(g) = guard.as_mut() {
                                 g.disarm();
                             }
-                            let usage = extract_stream_usage(&String::from_utf8_lossy(&buf));
+                            let usage = tap_opt.take().and_then(SseUsageTap::finish);
                             cb(usage).await;
                         }
                         match other {
-                            Some(Err(e)) => Some((Err::<_, axum::Error>(e), (s, buf, None, guard))),
+                            Some(Err(e)) => Some((Err::<_, axum::Error>(e), (s, None, None, guard))),
                             _ => None,
                         }
                     }
@@ -1299,5 +1296,49 @@ mod tests {
         let extra = futures_util::StreamExt::next(&mut stream).await;
         assert!(extra.is_none());
         assert!(finished.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn stream_usage_extracts_cached_tokens_across_formats_and_over_1mb() {
+        // 1) OpenAI Chat Completions with prompt_tokens_details.cached_tokens past 1 MiB of chunks
+        let filler = format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"{}\"}}}}]}}\n\n", "a".repeat(2048));
+        let mut big_sse = filler.repeat(600); // > 1.2 MB
+        big_sse.push_str(
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1200,\"completion_tokens\":55,\"prompt_tokens_details\":{\"cached_tokens\":900}}}\n\ndata: [DONE]\n\n",
+        );
+        let u_openai = canonicalize_for_storage(&extract_stream_usage(&big_sse).unwrap());
+        assert_eq!(u_openai["cached_tokens"], 900);
+        assert_eq!(u_openai["prompt_tokens"], 1200);
+        assert_eq!(u_openai["completion_tokens"], 55);
+
+        // 2) DeepSeek prompt_cache_hit_tokens
+        let deepseek = "data: {\"usage\":{\"prompt_tokens\":500,\"completion_tokens\":10,\"prompt_cache_hit_tokens\":420}}\n\n";
+        let u_ds = canonicalize_for_storage(&extract_stream_usage(deepseek).unwrap());
+        assert_eq!(u_ds["cached_tokens"], 420);
+
+        // 3) Claude message_start + message_delta merge & cache folding
+        let claude_sse = concat!(
+            "event: message_start\n",
+            "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":50,\"output_tokens\":1,\"cache_read_input_tokens\":1000,\"cache_creation_input_tokens\":200}}}\n\n",
+            "event: message_delta\n",
+            "data: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":88}}\n\n",
+        );
+        let u_claude = canonicalize_for_storage(&extract_stream_usage(claude_sse).unwrap());
+        assert_eq!(u_claude["cached_tokens"], 1000);
+        assert_eq!(u_claude["cache_creation_input_tokens"], 200);
+        assert_eq!(u_claude["prompt_tokens"], 1250);
+        assert_eq!(u_claude["completion_tokens"], 88);
+
+        // 4) OpenAI Responses API response.completed
+        let responses_sse = "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":700,\"output_tokens\":33,\"input_tokens_details\":{\"cached_tokens\":650}}}}\n\n";
+        let u_resp = canonicalize_for_storage(&extract_stream_usage(responses_sse).unwrap());
+        assert_eq!(u_resp["cached_tokens"], 650);
+        assert_eq!(u_resp["prompt_tokens"], 700);
+
+        // 5) Gemini usageMetadata
+        let gemini_sse = "data: {\"candidates\":[],\"usageMetadata\":{\"promptTokenCount\":400,\"candidatesTokenCount\":25,\"cachedContentTokenCount\":320}}\n\n";
+        let u_gem = canonicalize_for_storage(&extract_stream_usage(gemini_sse).unwrap());
+        assert_eq!(u_gem["cached_tokens"], 320);
+        assert_eq!(u_gem["prompt_tokens"], 400);
     }
 }

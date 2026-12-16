@@ -321,7 +321,7 @@ impl BedrockExecutor {
             failed: false,
             finished: false,
         };
-        futures_util::stream::unfold(state, move |mut st| async move {
+        futures_util::StreamExt::fuse(futures_util::stream::unfold(state, move |mut st| async move {
             if st.finished {
                 return None;
             }
@@ -431,7 +431,7 @@ impl BedrockExecutor {
                     st,
                 ))
             }
-        })
+        }))
     }
 }
 

@@ -211,7 +211,7 @@ return [{
                 </div>
         </div>
               <div class="flex flex-wrap items-center gap-2">
-                <!-- ponytail: Apply/Reset nyata POST/DELETE /api/cli-tools/deepseek-tui-settings (seam 501 di backend; error server ditampilkan via message). -->
+                <!-- ponytail: Apply/Reset nyata POST/DELETE /api/cli-tools/deepseek-tui-settings (error server ditampilkan via message). -->
 
       <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
         <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>

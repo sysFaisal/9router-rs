@@ -1350,7 +1350,7 @@ pub fn to_gemini_sse_response(response: reqwest::Response, model: String) -> req
         false,
         false,
     );
-    let stream = futures_util::stream::unfold(init, |state| async move {
+    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(init, |state| async move {
         let (
             mut upstream_opt,
             mut reader,
@@ -1554,7 +1554,7 @@ pub fn to_gemini_sse_response(response: reqwest::Response, model: String) -> req
                 return Some((Ok::<_, String>(join_bytes(out)), next_state));
             }
         }
-    });
+    }));
     let body = reqwest::Body::wrap_stream(stream);
     let mut builder = axum::http::Response::builder().status(200);
     for (k, v) in SSE_HEADERS {

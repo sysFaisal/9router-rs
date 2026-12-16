@@ -329,7 +329,7 @@ where
     E: Send + 'static,
 {
     let state = (Box::pin(upstream), CodeBuddyStreamNormalizer::new(), false);
-    futures_util::stream::unfold(
+    futures_util::StreamExt::fuse(futures_util::stream::unfold(
         state,
         |(mut upstream, mut normalizer, flushed)| async move {
             if flushed {
@@ -361,7 +361,7 @@ where
                 }
             }
         },
-    )
+    ))
 }
 
 pub fn module_name() -> &'static str {

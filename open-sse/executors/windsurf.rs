@@ -1029,7 +1029,7 @@ impl WindsurfExecutor {
             finished: false,
             abort,
         };
-        let stream = futures_util::stream::unfold(state, |mut st: WsStreamState| async move {
+        let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(state, |mut st: WsStreamState| async move {
             if st.finished {
                 return None;
             }
@@ -1082,7 +1082,7 @@ impl WindsurfExecutor {
                     }
                 }
             }
-        });
+        }));
 
         let builder = axum::http::Response::builder()
             .status(200)

@@ -1376,7 +1376,7 @@ pub fn build_streaming_body(
         current_msg,
         abort,
     );
-    let stream = futures_util::stream::unfold(init, |state| async move {
+    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(init, |state| async move {
         let (
             mut upstream,
             mut reader,
@@ -1646,7 +1646,7 @@ pub fn build_streaming_body(
                 ));
             }
         }
-    });
+    }));
     reqwest::Body::wrap_stream(stream)
 }
 

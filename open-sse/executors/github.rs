@@ -409,7 +409,7 @@ impl GithubExecutor {
         // Buffer + decoder stream asal: tahan tail UTF-8 tak lengkap.
         let mut pending: Vec<u8> = Vec::new();
         let mut buffer = String::new();
-        let stream = futures_util::stream::unfold(
+        let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(
             (upstream, std::mem::take(&mut pending), std::mem::take(&mut buffer), state, stream_flag, false),
             |(mut upstream, mut pending, mut buffer, mut state, stream_flag, flushed)| async move {
                 if flushed {
@@ -494,7 +494,7 @@ impl GithubExecutor {
                     }
                 }
             },
-        );
+        ));
 
         let body = reqwest::Body::wrap_stream(stream);
         Ok(rebuild_stream_response(status, &resp_headers, body))
@@ -574,7 +574,7 @@ impl GithubExecutor {
 
         let mut pending: Vec<u8> = Vec::new();
         let mut buffer = String::new();
-        let stream = futures_util::stream::unfold(
+        let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(
             (upstream, std::mem::take(&mut pending), std::mem::take(&mut buffer), state, stream_flag, false),
             |(mut upstream, mut pending, mut buffer, mut state, stream_flag, flushed)| async move {
                 if flushed {
@@ -656,7 +656,7 @@ impl GithubExecutor {
                     }
                 }
             },
-        );
+        ));
 
         let body = reqwest::Body::wrap_stream(stream);
         Ok(rebuild_stream_response(status, &resp_headers, body))

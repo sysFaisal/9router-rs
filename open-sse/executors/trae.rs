@@ -835,7 +835,7 @@ impl TraeExecutor {
             pending_error,
             abort,
         };
-        let stream = futures_util::stream::unfold(state, |mut st: TraeStreamState| async move {
+        let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(state, |mut st: TraeStreamState| async move {
             if st.finished {
                 return None;
             }
@@ -946,7 +946,7 @@ impl TraeExecutor {
                     }
                 }
             }
-        });
+        }));
 
         let builder = axum::http::Response::builder()
             .status(200)

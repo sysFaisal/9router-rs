@@ -505,7 +505,7 @@ pub fn configure_tunnel_monitoring(db: &DbPool, settings: &Value) {
 
 // ── heavy startup ───────────────────────────────────────────────────────────
 
-fn settings_hooks(db: &DbPool) -> crate::stub_mitm_manager::SettingsHooks {
+pub fn settings_hooks(db: &DbPool) -> crate::stub_mitm_manager::SettingsHooks {
     let db_get = db.clone();
     let db_update = db.clone();
     crate::stub_mitm_manager::SettingsHooks {
