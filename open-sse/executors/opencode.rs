@@ -24,9 +24,9 @@
 //! - `setInterval` cleanup JS diganti pembersihan lazy pada akses store
 //!   (prune entri kedaluwarsa saat get/set) — semantik TTL sama tanpa
 //!   thread background.
-//! - `AbortSignal`/`sleep(ms, signal)` asal tidak punya padanan di
-//!   `ExecuteArgs` Rust; backoff memakai `tokio::time::sleep` tanpa cek
-//!   abort (tidak ada CancellationToken yang di-plumb di port ini).
+//! - `AbortSignal` asal diteruskan sebagai `CancellationToken`:
+//!   `ExecuteArgs.abort`, flag `signal_aborted` jalur TLS, dan race
+//!   backoff terhadap token (`Request aborted` bila batal).
 //! - Jalur TLS impersonation (`opencodeTlsFetch`) dipasang sebagai hook
 //!   `direct_fetch` pada clone `BaseExecutor` (lihat `execute_common`):
 //!   adapter proxyCapable mengembalikan error TLS/proxy apa adanya — bukan
@@ -1056,6 +1056,7 @@ impl OpenCodeExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         // `execute(args)` asal: siapkan kredensial sesi dulu, lalu
         // super.execute dengan directFetch = opencodeTlsFetch (adapter
@@ -1079,6 +1080,7 @@ impl OpenCodeExecutor {
         // selain itu `opencode_tls_fetch` dengan proxy ter-resolve (atau
         // "" untuk direct). Di-hoist sebelum loop agar hook yang sama
         // dipakai setiap attempt.
+        let fetch_abort = abort.clone();
         let mut base = self.inner.base.clone();
         base.direct_fetch = Some(Arc::new(
             move |url: String,
@@ -1086,6 +1088,7 @@ impl OpenCodeExecutor {
                   body: String,
                   credentials: JsonValue|
              -> DirectFetchFuture {
+                let signal_aborted = fetch_abort.as_ref().is_some_and(|t| t.is_cancelled());
                 Box::pin(async move {
                     let po = crate::open_sse_services_token_refresh::proxy_options_from_credentials(
                         Some(&credentials),
@@ -1136,9 +1139,7 @@ impl OpenCodeExecutor {
                                 method: Some("POST".to_string()),
                                 headers: Some(JsonValue::Object(headers_obj)),
                                 body: Some(body),
-                                // ponytail: no CancellationToken plumbed in port — upstream
-                                // merged AbortSignal; upgrade path: ExecutorRequest token.
-                                signal_aborted: false,
+                                signal_aborted,
                                 timeout_ms: None,
                                 proxy_url: proxy_url.clone(),
                             },
@@ -1185,7 +1186,7 @@ impl OpenCodeExecutor {
                         stream,
                         credentials: &prepared,
                         provider_overrides: None,
-                        abort: None,
+                        abort: abort.clone(),
                     },
                     {
                         let me = me.clone();
@@ -1230,9 +1231,7 @@ impl OpenCodeExecutor {
                     return Ok(rebuild_response(status, headers_snapshot, body_text));
                 }
                 Rejection::Overload => {
-                    // ponytail: no CancellationToken plumbed in port, so no
-                    // mid-backoff abort check (upstream merged AbortSignal);
-                    // upgrade path: ExecutorRequest token.
+                    // Backoff di-race terhadap token abort di bawah.
                     if attempt >= OPENCODE_OVERLOAD_ATTEMPTS {
                         return Ok(rebuild_response(status, headers_snapshot, body_text));
                     }
@@ -1242,7 +1241,14 @@ impl OpenCodeExecutor {
                         .min(OPENCODE_OVERLOAD_MAX_MS);
                     // `sleep(backoff + Math.random() * 250, signal)` asal.
                     let jitter_ms = (now_ms() % 251) as u64;
-                    tokio::time::sleep(Duration::from_millis(backoff + jitter_ms)).await;
+                    match &abort {
+                        Some(token) => tokio::select! {
+                            biased;
+                            _ = token.cancelled() => return Err("Request aborted".to_string()),
+                            _ = tokio::time::sleep(Duration::from_millis(backoff + jitter_ms)) => {},
+                        },
+                        None => tokio::time::sleep(Duration::from_millis(backoff + jitter_ms)).await,
+                    }
                     attempt += 1;
                 }
             }
@@ -1273,7 +1279,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for OpenCodeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -1281,7 +1287,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for OpenCodeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

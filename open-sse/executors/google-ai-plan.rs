@@ -2455,6 +2455,7 @@ impl GoogleAiPlanExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let me = self.clone();
         let result = self
@@ -2466,7 +2467,7 @@ impl GoogleAiPlanExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -2514,7 +2515,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GoogleAiPlanExecutor 
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -2522,7 +2523,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GoogleAiPlanExecutor 
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

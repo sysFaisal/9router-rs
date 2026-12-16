@@ -37,6 +37,7 @@ pub fn build_body_stub() -> JsonValue {
 pub async fn execute_via_executor(
     body: &JsonValue,
     credentials: &JsonValue,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<JsonValue, String> {
     let executor = crate::open_sse_executors::muse_web::MuseWebExecutor::new();
     let prompt = body.get("prompt").and_then(JsonValue::as_str).unwrap_or_default().to_string();
@@ -49,7 +50,7 @@ pub async fn execute_via_executor(
         images: Vec::new(),
     };
     let media = executor
-        .generate_media(&args, credentials)
+        .generate_media(&args, credentials, abort)
         .await
         .map_err(|e| format!("{e}"))?;
     let data: Vec<JsonValue> = media

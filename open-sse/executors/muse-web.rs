@@ -46,8 +46,15 @@
 //! saat koordinator meng-hoist deklarasinya ke `src/main.rs`, cukup ganti path
 //! import satu baris di bawah.
 //!
-//! ponytail (stream/signal/log): `AbortSignal` tidak dibawa (konvensi port:
-//! pemanggil membatalkan lewat futurenya sendiri); `log` JS diganti `tracing`
+//! ponytail (stream/signal/log): token abort `req.abort` dari trait
+//! `execute_*` di-thread ke poll internal (`wait_for_thread_ready`,
+//! `send_prompt`, `attach_images`, `poll_chat`, `wait_for_media`):
+//! cek kepala loop + race sleep vs cancelled, error konstan
+//! "Request aborted" (499 via `status_for_error`). `None` = perilaku
+//! lama persis; evaluate tunggal di luar loop tidak di-race. Jalur
+//! media: pemanggil `generate_media` di handler (image/video) belum
+//! punya token di rantainya — teruskan `Some(req.abort.clone())` dari
+//! titik itu bila tersedia (saat ini `None`). `log` JS diganti `tracing`
 //! target `"MUSE-WEB"` persis asal. Streaming asal memakai `ReadableStream`
 //! per-delta; di port ini (pola `perplexity-web.rs`) delta dikumpulkan
 //! selama `poll_chat` lalu body SSE dibangun sebagai String penuh dan
@@ -550,7 +557,10 @@ async fn reseed_rotated_cookies(key: &str, cookie_header: &str) -> Result<(), St
 /// bila seeding gagal context dilepas lalu akuisisi ulang sekali
 /// (paritas fallback asal). Semua kegagalan sesudah akuisisi melepas
 /// context sebelum error dikembalikan — tidak ada context yatim.
-pub async fn open_thread_page(credentials: &JsonValue) -> Result<MuseWebPage, MuseWebError> {
+pub async fn open_thread_page(
+    credentials: &JsonValue,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<MuseWebPage, MuseWebError> {
     let raw_cookie = resolve_muse_cookie(credentials)?;
     if raw_cookie.is_empty() {
         return Err(MuseWebError::Auth(MuseWebAuthError(
@@ -593,22 +603,51 @@ pub async fn open_thread_page(credentials: &JsonValue) -> Result<MuseWebPage, Mu
         crate::open_sse_services_browser_pool::release_browser_context(&key);
         return Err(map_goto_error(message));
     }
-    if let Err(error) = wait_for_thread_ready(&handle).await {
+    if let Err(error) = wait_for_thread_ready(&handle, abort).await {
         crate::open_sse_services_browser_pool::release_browser_context(&key);
         return Err(error);
     }
     Ok(MuseWebPage { key, handle })
 }
 
+/// Pesan abort konstan (values-free; tanpa URL/token/prompt) — memuat
+/// "aborted" supaya `status_for_error` memetakannya ke 499.
+const ERR_ABORTED: &str = "Request aborted";
+
+/// Jeda poll yang bisa diinterupsi token abort — pola `base.rs`
+/// `sleep_or_abort`. `abort: None` = sleep polos (perilaku lama).
+async fn sleep_or_abort(
+    wait_ms: u64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), MuseWebError> {
+    match abort {
+        Some(token) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(MuseWebError::Plain(ERR_ABORTED.to_string())),
+            _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => Ok(()),
+        },
+        None => {
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            Ok(())
+        }
+    }
+}
+
 /// `waitForThreadReady(page)` asal — poll `dom::PAGE_STATE` sampai siap
 /// atau deadline [`PAGE_READY_TIMEOUT_MS`]; error evaluate selama poll
 /// ditelan (halaman sedang navigasi). Timeout dengan hint login di
 /// kepala halaman menjadi auth error; selain itu timeout error asal.
-async fn wait_for_thread_ready(handle: &CdpContextHandle) -> Result<(), MuseWebError> {
+async fn wait_for_thread_ready(
+    handle: &CdpContextHandle,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), MuseWebError> {
     let deadline = std::time::Instant::now() + Duration::from_millis(PAGE_READY_TIMEOUT_MS);
     let mut head = String::new();
     while std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(MuseWebError::Plain(ERR_ABORTED.to_string()));
+        }
+        sleep_or_abort(250, abort).await?;
         if let Ok(state) = handle.evaluate(dom::PAGE_STATE()).await {
             if let Some(h) = state.get("head").and_then(JsonValue::as_str) {
                 head = h.to_string();
@@ -716,7 +755,11 @@ async fn deny_approvals(handle: &CdpContextHandle) -> Result<(), MuseWebError> {
 /// klik tombol send sampai "clicked" (deadline 5s), fallback Enter,
 /// lalu verifikasi input kosong. Teks prompt hanya lewat payload
 /// script in-page; tidak pernah di-log.
-async fn send_prompt(handle: &CdpContextHandle, prompt: &str) -> Result<(), MuseWebError> {
+async fn send_prompt(
+    handle: &CdpContextHandle,
+    prompt: &str,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), MuseWebError> {
     let res = handle
         .evaluate(dom::fill_input_script(prompt))
         .await
@@ -729,18 +772,21 @@ async fn send_prompt(handle: &CdpContextHandle, prompt: &str) -> Result<(), Muse
     }
     let deadline = std::time::Instant::now() + Duration::from_millis(5_000);
     while std::time::Instant::now() < deadline {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(MuseWebError::Plain(ERR_ABORTED.to_string()));
+        }
         let clicked = handle.evaluate(dom::CLICK_SEND()).await.map_err(|_| {
             MuseWebError::Plain("failed to send muse.ai prompt".to_string())
         })?;
         if clicked.as_str() == Some("clicked") {
             return Ok(());
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        sleep_or_abort(100, abort).await?;
     }
     // Fallback Enter sintetis (lihat ponytail header modul), lalu
     // verifikasi input sudah kosong seperti asal sesudah Enter.
     let _ = handle.evaluate(dom::SUBMIT_ENTER()).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    sleep_or_abort(500, abort).await?;
     let empty = handle.evaluate(dom::INPUT_EMPTY()).await.map_err(|_| {
         MuseWebError::Plain("failed to verify muse.ai prompt submission".to_string())
     })?;
@@ -760,6 +806,7 @@ async fn send_prompt(handle: &CdpContextHandle, prompt: &str) -> Result<(), Muse
 async fn attach_images(
     handle: &CdpContextHandle,
     images: &[String],
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<usize, MuseWebError> {
     if images.is_empty() {
         return Ok(0);
@@ -767,6 +814,9 @@ async fn attach_images(
     let mut attached = 0usize;
     let mut failed = 0usize;
     for (idx, reference) in images.iter().take(MAX_CHAT_IMAGES).enumerate() {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(MuseWebError::Plain(ERR_ABORTED.to_string()));
+        }
         let Some(img) = resolve_image_ref(reference).await else {
             failed += 1;
             continue;
@@ -795,7 +845,7 @@ async fn attach_images(
         ))));
     }
     if attached > 0 {
-        tokio::time::sleep(Duration::from_millis(1_000)).await;
+        sleep_or_abort(1_000, abort).await?;
     }
     Ok(attached)
 }
@@ -809,6 +859,7 @@ async fn poll_chat(
     handle: &CdpContextHandle,
     base: &ChatState,
     deltas: &mut Vec<String>,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<String, MuseWebError> {
     let base_count = base.agent_count;
     let base_text = base.last_text.clone();
@@ -818,6 +869,9 @@ async fn poll_chat(
     let mut stable = 0u64;
     let mut got_first = false;
     loop {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(MuseWebError::Plain(ERR_ABORTED.to_string()));
+        }
         let elapsed = started.elapsed().as_millis() as u64;
         if elapsed > CHAT_TIMEOUT_MS {
             return Err(MuseWebError::Timeout(MuseWebTimeoutError(
@@ -829,7 +883,7 @@ async fn poll_chat(
                 "no first token from assistant".to_string(),
             )));
         }
-        tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+        sleep_or_abort(POLL_INTERVAL_MS, abort).await?;
         let st = read_chat_state(handle).await?;
         if st.approval {
             deny_approvals(handle).await?;
@@ -879,6 +933,7 @@ async fn wait_for_media(
     base: &ChatState,
     kind: &str,
     timeout_ms: u64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<ChatAttachment, MuseWebError> {
     let base_atts = base.attachments.len();
     let mut base_count = base.agent_count;
@@ -893,13 +948,16 @@ async fn wait_for_media(
     let mut asked_to_attach = false;
     let mut busy = false;
     loop {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(MuseWebError::Plain(ERR_ABORTED.to_string()));
+        }
         let elapsed = started.elapsed().as_millis() as u64;
         if elapsed >= timeout_ms
             && !(busy && (elapsed as f64) < timeout_ms as f64 * OVERRUN_FACTOR)
         {
             break;
         }
-        tokio::time::sleep(Duration::from_millis(MEDIA_POLL_MS)).await;
+        sleep_or_abort(MEDIA_POLL_MS, abort).await?;
         let st = read_chat_state(handle).await?;
         if st.approval {
             deny_approvals(handle).await?;
@@ -936,7 +994,7 @@ async fn wait_for_media(
                                 ", as a single attachment."
                             }
                         );
-                        send_prompt(handle, &ask).await?;
+                        send_prompt(handle, &ask, abort).await?;
                         asked_to_attach = true;
                         text_done_at = None;
                         base_count = st.agent_count;
@@ -1116,13 +1174,15 @@ impl MuseWebExecutor {
     /// dilepas di semua jalur keluar. Error dipetakan lewat cabang yang
     /// sama seperti asal (missing-browser -> 503 actionable; timeout
     /// DOM/selector -> 400; selain itu `status_for_error`).
-    /// Signal/log asal tidak dibawa (konvensi port).
+    /// `abort` = `req.abort.clone()` dari trait `execute_*` (padanan
+    /// `signal` asal); di-thread ke poll internal, `None` = lama.
     pub async fn execute(
         &self,
         model: &str,
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> (reqwest::Response, String, Headers, JsonValue) {
         let model_id = if model.is_empty() { DEFAULT_MODEL_ID } else { model };
         let url = "https://muse.ai".to_string();
@@ -1171,16 +1231,16 @@ impl MuseWebExecutor {
         // sampai selesai. Context wajib dilepas di semua jalur keluar
         // (sukses maupun error) supaya tidak ada context yatim di pool.
         let flow_result: Result<reqwest::Response, MuseWebError> = async {
-            let page = open_thread_page(credentials).await?;
+            let page = open_thread_page(credentials, &abort).await?;
             let inner = async {
                 let base = read_chat_state(&page.handle).await?;
-                attach_images(&page.handle, &flat.images).await?;
-                send_prompt(&page.handle, &flat.text).await?;
+                attach_images(&page.handle, &flat.images, &abort).await?;
+                send_prompt(&page.handle, &flat.text, &abort).await?;
                 if stream {
                     // ponytail: delta dikumpulkan selama poll lalu body SSE
                     // dibangun penuh (lihat header modul).
                     let mut deltas: Vec<String> = Vec::new();
-                    poll_chat(&page.handle, &base, &mut deltas).await?;
+                    poll_chat(&page.handle, &base, &mut deltas, &abort).await?;
                     let mut out = String::new();
                     for delta in &deltas {
                         let chunk = format_stream_chunk(delta, model_id, None);
@@ -1202,7 +1262,7 @@ impl MuseWebExecutor {
                     let http_response = builder.body(out).expect("valid response builder");
                     Ok(reqwest::Response::from(http_response))
                 } else {
-                    let text = poll_chat(&page.handle, &base, &mut Vec::new()).await?;
+                    let text = poll_chat(&page.handle, &base, &mut Vec::new(), &abort).await?;
                     let body_text =
                         serde_json::to_string(&format_chat_completion(&text, model_id, "stop"))
                             .unwrap_or_default();
@@ -1284,6 +1344,7 @@ impl MuseWebExecutor {
         &self,
         args: &GenerateMediaArgs,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<Vec<GeneratedMedia>, MuseWebError> {
         if args.prompt.is_empty() {
             return Err(MuseWebError::Upstream(MuseWebUpstreamError(
@@ -1304,15 +1365,15 @@ impl MuseWebExecutor {
         };
         let mut results: Vec<GeneratedMedia> = Vec::new();
         for _ in 0..n_at_least_one(args.n) {
-            let page = open_thread_page(credentials).await?;
+            let page = open_thread_page(credentials, &abort).await?;
             let inner = async {
                 let base = read_chat_state(&page.handle).await?;
                 if !args.images.is_empty() {
-                    attach_images(&page.handle, &args.images).await?;
+                    attach_images(&page.handle, &args.images, &abort).await?;
                 }
-                send_prompt(&page.handle, &media_prompt).await?;
+                send_prompt(&page.handle, &media_prompt, &abort).await?;
                 let att =
-                    wait_for_media(&page.handle, &base, &args.kind, timeout_ms).await?;
+                    wait_for_media(&page.handle, &base, &args.kind, timeout_ms, &abort).await?;
                 let (b64, mime) = download_media(&page.handle, &att, &args.kind).await?;
                 Ok(GeneratedMedia {
                     b64,
@@ -1338,14 +1399,14 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MuseWebExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        Ok(self.execute(&req.model, &req.body, true, &req.credentials).await.0)
+        Ok(self.execute(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone())).await.0)
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        Ok(self.execute(&req.model, &req.body, false, &req.credentials).await.0)
+        Ok(self.execute(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone())).await.0)
     }
 }
 

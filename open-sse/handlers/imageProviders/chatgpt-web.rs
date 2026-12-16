@@ -41,6 +41,7 @@ pub async fn execute_via_executor(
     _model: &str,
     body: &JsonValue,
     credentials: &JsonValue,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<JsonValue, String> {
     let executor = crate::open_sse_executors::chatgpt_web::ChatGptWebExecutor::new();
     let prompt = body.get("prompt").and_then(JsonValue::as_str).unwrap_or_default().to_string();
@@ -49,7 +50,7 @@ pub async fn execute_via_executor(
         n: clamp_n_1_4(body),
         size: body.get("size").and_then(JsonValue::as_str).map(str::to_string),
     };
-    let media = executor.generate_media(&args, credentials).await?;
+    let media = executor.generate_media(&args, credentials, abort).await?;
     let media: Vec<(String, Option<String>)> =
         media.iter().map(|m| (m.b64.clone(), Some(m.mime.clone()))).collect();
     Ok(build_success_body(&media))
@@ -96,7 +97,7 @@ mod tests {
         // network; handler meneruskan error itu apa adanya (bukan pesan
         // seam lama). Kegagalan jalur browser executor juga datang lewat
         // jalur yang sama.
-        let err = execute_via_executor("chatgpt-web", &json!({}), &json!({}))
+        let err = execute_via_executor("chatgpt-web", &json!({}), &json!({}), None)
             .await
             .unwrap_err();
         assert_eq!(err, "prompt is required for image generation");

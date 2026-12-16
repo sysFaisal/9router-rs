@@ -359,6 +359,7 @@ impl ChatGptExecutor {
         model: &str,
         body: &JsonValue,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         if !plan_scope_ok(credentials) {
             return Ok(error_response(
@@ -382,7 +383,7 @@ impl ChatGptExecutor {
                     stream: true,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -430,7 +431,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for ChatGptExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, &req.credentials)
+        self.execute_common(&req.model, &req.body, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -439,7 +440,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for ChatGptExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         // Asal tidak membedakan: execute selalu stream=true.
-        self.execute_common(&req.model, &req.body, &req.credentials)
+        self.execute_common(&req.model, &req.body, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

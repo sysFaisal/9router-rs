@@ -29,10 +29,23 @@
 //! (`execute`/`execute_streaming`/`execute_common`).
 //!
 //! ponytail (perbedaan yang dipaksa bahasa/kontrak, upgrade path):
-//! - `signal`/`log` JS tidak ada di `ExecutorRequest` kontrak trait;
-//!   `proxyOptions` dibaca dari `credentials.proxyOptions` bila pemanggil
-//!   menyisipkannya, selain itu `None`. `log` -> `tracing` target `"KIRO"`.
-//!   Bila kontrak trait membawa `AbortToken`, sambungkan di sini.
+//! - `log` JS tidak ada di `ExecutorRequest` kontrak trait; `log` ->
+//!   `tracing` target `"KIRO"`. `proxyOptions` dibaca dari
+//!   `credentials.proxyOptions` bila pemanggil menyisipkannya, selain itu
+//!   `None`.
+//! - `signal` JS kini terhubung: `req.abort` (CancellationToken) di-thread
+//!   sebagai `Option<CancellationToken>` clone lewat `execute_common` ke
+//!   `execute_base_once` (kepala loop retry + semua jeda retry),
+//!   `execute_create_response` (jeda 429 1500ms), `attach_integrity_gate`/
+//!   `run_integrity_recovery`/`read_integrity_attempt` (kepala loop baca
+//!   EventStream), dan field `abort` [`KiroSseState`] (kepala `poll_next`
+//!   jalur stream langsung). Titik yang belum terjangkau: await
+//!   `proxy_aware_fetch` itu sendiri (hanya dibatasi timeout; di
+//!   `execute_base_once` timeout connect, di integrity gate timeout
+//!   ttft/stall), read upstream yang sedang Pending (`poll_next` tidak
+//!   mendaftarkan waker token — abort terlihat di poll/iterasi
+//!   berikutnya), dan unfold stream CreateResponse. Token `None`
+//!   (pemanggil non-req) = perilaku lama persis.
 //! - `AbortController` gate + `readWithTimeout` -> `tokio::select!` atas
 //!   watch-channel cancel + `tokio::time::timeout` per-read; heartbeat
 //!   pertama (`: kiro-validation`) disisipkan di depan payload buffer
@@ -1016,6 +1029,10 @@ struct KiroSseState<S> {
     max_tool_bytes: usize,
     max_raw_bytes: usize,
     diagnostics_slot: Arc<std::sync::Mutex<Option<JsonValue>>>,
+    /// Token abort klien (`req.abort`); `None` = tidak pernah abort.
+    /// Dicek per iterasi `poll_next`; tidak mendaftarkan waker (lihat
+    /// ponytail header modul).
+    abort: Option<tokio_util::sync::CancellationToken>,
     terminal_reported: bool,
 }
 
@@ -1245,6 +1262,36 @@ where
     Ok(reqwest::Response::from(http_response))
 }
 
+/// `true` bila token abort klien sudah ter-cancel; `None` = tidak pernah
+/// abort (perilaku lama persis).
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
+}
+
+/// Jeda retry yang bisa diinterupsi token abort — salinan identik
+/// `sleep_or_abort` base.rs:222 (privat di sana, tidak terlihat dari modul
+/// ini). `abort: None` = sleep polos. Error abort konstan values-free:
+/// "Request aborted" (tanpa URL/token/kredensial).
+async fn sleep_or_abort(
+    wait_ms: u64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
+    if wait_ms == 0 {
+        return Ok(());
+    }
+    match abort {
+        Some(token) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err("Request aborted".to_string()),
+            _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => Ok(()),
+        },
+        None => {
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            Ok(())
+        }
+    }
+}
+
 /// Baca body response error TERBATAS (padan `readResponsePrefix` asal:
 /// maks `max_bytes`, timeout per-read stall; cancel = drop future read).
 async fn read_response_prefix_bounded(
@@ -1341,6 +1388,7 @@ where
             max_tool_bytes: max_tool_bytes.unwrap_or(KIRO_REPAIR_BUFFER_MAX_BYTES / 2),
             max_raw_bytes: max_raw_bytes.unwrap_or(EVENTSTREAM_MAX_MESSAGE_BYTES),
             diagnostics_slot,
+            abort: None,
             terminal_reported: false,
         }
     }
@@ -2313,6 +2361,10 @@ where
             if this.finished {
                 return std::task::Poll::Ready(None);
             }
+            if is_aborted(&this.abort) {
+                this.finished = true;
+                return std::task::Poll::Ready(Some(Err("Request aborted".to_string())));
+            }
             match this.upstream.as_mut().poll_next(cx) {
                 std::task::Poll::Ready(Some(Ok(bytes))) => {
                     if bytes.is_empty() {
@@ -2629,15 +2681,22 @@ impl KiroExecutor {
     }
 
     /// `executeCreateResponse(args)` — port 1:1. Mengembalikan response
-    /// SSE hasil transform; `None` pada kegagalan jaringan (asal `null`).
-    /// ponytail: `signal` abort saat jeda 1500ms tidak ada di kontrak
-    /// trait; jeda tetap tidur penuh (JS memeriksa `signal.aborted`).
+    /// SSE hasil transform; `Ok(None)` pada kegagalan jaringan (asal
+    /// `null`); `Err("Request aborted")` bila token abort ter-cancel.
+    /// ponytail: jeda 429 1500ms kini di-race ke token abort lewat
+    /// `sleep_or_abort` (JS memeriksa `signal.aborted`); abort di tengah
+    /// fetch/unfold CreateResponse belum terjangkau (lihat ponytail
+    /// header modul).
     async fn execute_create_response(
         &self,
         model: &str,
         body: &JsonValue,
         credentials: &JsonValue,
-    ) -> Option<reqwest::Response> {
+        abort: Option<tokio_util::sync::CancellationToken>,
+    ) -> Result<Option<reqwest::Response>, String> {
+        if is_aborted(&abort) {
+            return Err("Request aborted".to_string());
+        }
         let region_owned;
         let region: &str = match psd_str(credentials, "region") {
             Some(r) => {
@@ -2677,14 +2736,14 @@ impl KiroExecutor {
             Ok(r) => r,
             Err(err) => {
                 tracing::error!(target: "KIRO", "CreateResponse network failure: {err}");
-                return None;
+                return Ok(None);
             }
         };
 
         // Kiro upstream strictly 1 concurrent: retry sekali setelah 1500ms.
         if response.status().as_u16() == 429 {
             tracing::warn!(target: "KIRO", "CreateResponse received 429, waiting 1500ms before retry...");
-            tokio::time::sleep(Duration::from_millis(1500)).await;
+            sleep_or_abort(1500, &abort).await?;
             match crate::open_sse_utils_proxy_fetch::proxy_aware_fetch(
                 &url,
                 &options,
@@ -2695,14 +2754,14 @@ impl KiroExecutor {
                 Ok(r) => response = r,
                 Err(err) => {
                     tracing::error!(target: "KIRO", "CreateResponse network failure: {err}");
-                    return None;
+                    return Ok(None);
                 }
             }
         }
 
         if !response.status().is_success() {
             tracing::warn!(target: "KIRO", "CreateResponse returned status {}", response.status());
-            return Some(response);
+            return Ok(Some(response));
         }
 
         // JS `transformCreateResponseStreamToSSE(response.body, model)`:
@@ -2794,7 +2853,7 @@ impl KiroExecutor {
                 }
             },
         );
-        sse_response_from_stream(status, body_stream).ok()
+        Ok(sse_response_from_stream(status, body_stream).ok())
     }
 
     /// Loop base 1:1 untuk kiro (lihat header modul soal `shouldRetry`).
@@ -2806,6 +2865,7 @@ impl KiroExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let fallback_count = self.base.get_fallback_count();
         let mut last_error: Option<String> = None;
@@ -2827,6 +2887,9 @@ impl KiroExecutor {
         };
         let mut url_index: i64 = 0;
         while url_index >= 0 && (url_index as usize) < fallback_count {
+            if is_aborted(&abort) {
+                return Err("Request aborted".to_string());
+            }
             let idx = url_index as usize;
             let url = self.build_url(model, stream, idx, credentials);
             let transformed_body = self.transform_request(model, body, stream, credentials);
@@ -2857,9 +2920,7 @@ impl KiroExecutor {
                     let used = *retry_attempts_by_url.get(&idx).unwrap_or(&0);
                     if attempts > 0 && used < attempts {
                         *retry_attempts_by_url.entry(idx).or_insert(used) += 1;
-                        if delay_ms > 0 {
-                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        }
+                        sleep_or_abort(delay_ms, &abort).await?;
                         url_index -= 1;
                         continue;
                     }
@@ -2914,9 +2975,7 @@ impl KiroExecutor {
                             force_fresh_socket_by_url.insert(idx, true);
                         }
                         tracing::debug!(target: "RETRY", "status {status} retry {}/{} after {}s", used + 1, attempts, delay_ms as f64 / 1000.0);
-                        if delay_ms > 0 {
-                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        }
+                        sleep_or_abort(delay_ms, &abort).await?;
                         url_index -= 1;
                         continue;
                     }
@@ -2937,9 +2996,7 @@ impl KiroExecutor {
                         *retry_attempts_by_url.entry(idx).or_insert(used) += 1;
                         force_fresh_socket_by_url.insert(idx, true);
                         tracing::debug!(target: "RETRY", "network \"{error}\" retry {}/{} after {}s", used + 1, attempts, delay_ms as f64 / 1000.0);
-                        if delay_ms > 0 {
-                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        }
+                        sleep_or_abort(delay_ms, &abort).await?;
                         url_index -= 1;
                         continue;
                     }
@@ -2960,9 +3017,7 @@ impl KiroExecutor {
                         *retry_attempts_by_url.entry(idx).or_insert(used) += 1;
                         force_fresh_socket_by_url.insert(idx, true);
                         tracing::debug!(target: "RETRY", "network \"{error}\" retry {}/{} after {}s", used + 1, attempts, delay_ms as f64 / 1000.0);
-                        if delay_ms > 0 {
-                            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
-                        }
+                        sleep_or_abort(delay_ms, &abort).await?;
                         url_index -= 1;
                         continue;
                     }
@@ -2987,6 +3042,7 @@ impl KiroExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let cr_mode = std::env::var("NINEROUTER_KIRO_CREATE_RESPONSE")
             .ok()
@@ -3003,12 +3059,12 @@ impl KiroExecutor {
         // apa adanya (dua cabang ok/non-ok identik).
         if cr_mode == "always" && has_conversation {
             tracing::debug!(target: "KIRO", "Using /v1/responses CreateResponse (direct mode)");
-            if let Some(resp) = self.execute_create_response(model, body, credentials).await {
+            if let Some(resp) = self.execute_create_response(model, body, credentials, abort.clone()).await? {
                 return Ok(resp);
             }
         }
 
-        let mut result = self.execute_base_once(model, body, stream, credentials).await?;
+        let mut result = self.execute_base_once(model, body, stream, credentials, abort.clone()).await?;
 
         // CreateResponse fallback pada 429 USER_REQUEST_RATE_EXCEEDED.
         if result.status().as_u16() == 429 && has_conversation && cr_mode != "off" {
@@ -3023,7 +3079,7 @@ impl KiroExecutor {
             };
             if is_rate_exceeded {
                 tracing::warn!(target: "KIRO", "generateAssistantResponse hit USER_REQUEST_RATE_EXCEEDED, falling back to /v1/responses CreateResponse");
-                match self.execute_create_response(model, body, credentials).await {
+                match self.execute_create_response(model, body, credentials, abort.clone()).await? {
                     Some(fallback) => return Ok(fallback),
                     None => {
                         // JS: fallback gagal -> response asli tetap dipakai
@@ -3046,10 +3102,11 @@ impl KiroExecutor {
                 let slot = Arc::new(std::sync::Mutex::new(None));
                 let status = result.status();
                 let upstream = result.bytes_stream();
-                let state = KiroSseState::new(upstream, model, None, None, slot);
+                let mut state = KiroSseState::new(upstream, model, None, None, slot);
+                state.abort = abort.clone();
                 return sse_response_from_stream(status, state);
             }
-            return self.attach_integrity_gate(result, model, body, credentials).await;
+            return self.attach_integrity_gate(result, model, body, credentials, abort.clone()).await;
         }
         Ok(result)
     }
@@ -3066,6 +3123,7 @@ impl KiroExecutor {
         model: &str,
         body: &JsonValue,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let max_bytes = env_positive_int(
             "KIRO_TOOL_CALL_REPAIR_BUFFER_MAX_BYTES",
@@ -3103,11 +3161,17 @@ impl KiroExecutor {
             credentials,
             opts,
             cancel_rx,
+            abort,
         );
         // ponytail: JS AbortController gate membatalkan read saat client
-        // cancel stream keluaran. Di sini stream keluaran adalah replay
-        // buffer; cancel upstream tidak punya sinyal — recovery tetap
-        // berjalan sampai selesai/timeout (batas: maxBytes + timeout).
+        // cancel stream keluaran; watch `cancel_tx` di sini tetap tidak
+        // pernah di-set (stream keluaran adalah replay buffer; cancel
+        // upstream tidak punya sinyal dari jalur itu). Token `req.abort`
+        // kini di-thread ke recovery: dicek di kepala loop
+        // `read_integrity_attempt` dan field `abort` KiroSseState-nya,
+        // serta kepala loop + jeda retry `execute_base_once` — tapi
+        // await fetch upstream itu sendiri tidak di-race (batas tetap:
+        // timeout ttft/stall + maxBytes).
         let _ = cancel_tx;
         let bytes = recovery.await;
         // JS `start` langsung enqueue heartbeat pertama, lalu interval 10s.
@@ -3133,9 +3197,10 @@ impl KiroExecutor {
         credentials: &JsonValue,
         options: IntegrityOptionsShared,
         cancel_rx: watch::Receiver<bool>,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Vec<u8> {
         let first = self
-            .read_recoverable_integrity_attempt(raw_response, model, &options, "initial", cancel_rx.clone())
+            .read_recoverable_integrity_attempt(raw_response, model, &options, "initial", cancel_rx.clone(), abort.clone())
             .await;
         match &first {
             IntegrityAttempt::Complete { bytes } => return bytes.clone(),
@@ -3168,7 +3233,7 @@ impl KiroExecutor {
         // Retry: BaseExecutor.prototype.execute.call(this, {...args, body:
         // repairBody, signal}) — loop base kiro tanpa transform/gate.
         let retry_result = self
-            .execute_base_once(model, &repair_body, true, credentials)
+            .execute_base_once(model, &repair_body, true, credentials, abort.clone())
             .await;
         let retry_response = match retry_result {
             Ok(resp) if resp.status().is_success() => resp,
@@ -3209,7 +3274,7 @@ impl KiroExecutor {
         };
 
         let second = self
-            .read_recoverable_integrity_attempt(retry_response, model, &options, "retry", cancel_rx)
+            .read_recoverable_integrity_attempt(retry_response, model, &options, "retry", cancel_rx, abort)
             .await;
         match &second {
             IntegrityAttempt::Complete { bytes } => return bytes.clone(),
@@ -3283,9 +3348,10 @@ impl KiroExecutor {
         options: &IntegrityOptionsShared,
         attempt: &str,
         cancel_rx: watch::Receiver<bool>,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> IntegrityAttempt {
         match self
-            .read_integrity_attempt(raw_response, model, options, attempt, cancel_rx)
+            .read_integrity_attempt(raw_response, model, options, attempt, cancel_rx, abort)
             .await
         {
             Ok(a) => a,
@@ -3320,18 +3386,20 @@ impl KiroExecutor {
         options: &IntegrityOptionsShared,
         attempt: &str,
         cancel_rx: watch::Receiver<bool>,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<IntegrityAttempt, String> {
         let slot = Arc::new(std::sync::Mutex::new(None));
         let max_tool_bytes = (options.max_bytes / 2).max(1);
         let upstream = raw_response.bytes_stream();
         let mut state = KiroSseState::new(upstream, model, Some(max_tool_bytes), None, slot.clone());
+        state.abort = abort.clone();
         let mut chunks: Vec<Vec<u8>> = Vec::new();
         let mut total_bytes = 0usize;
         let mut saw_chunk = false;
         let mut output = InspectState::default();
 
         loop {
-            if *cancel_rx.borrow() {
+            if *cancel_rx.borrow() || is_aborted(&abort) {
                 return Err("Request aborted".to_string());
             }
             let timeout_ms = if saw_chunk {
@@ -3608,7 +3676,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for KiroExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -3616,7 +3684,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for KiroExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

@@ -1677,7 +1677,11 @@ impl GrokWebExecutor {
         &self,
         args: &GenerateMediaArgs,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<Vec<GeneratedMedia>, String> {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err("Request aborted".to_string());
+        }
         if args.kind != "image" && args.kind != "video" {
             return Err("Grok Web supports image and video generation only".to_string());
         }

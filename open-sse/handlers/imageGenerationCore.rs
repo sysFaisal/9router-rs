@@ -83,6 +83,10 @@ impl ImageGenerationResult {
 pub struct ImageOptions<'a> {
     pub stream_to_client: bool,
     pub binary_output: bool,
+    /// Token abort klien (`request.signal` asal), clone berbagi status;
+    /// `None` = tanpa polling (pemanggil non-HTTP/test). SECURITY: token
+    /// tidak pernah masuk pesan error/log.
+    pub abort: Option<tokio_util::sync::CancellationToken>,
     pub on_credentials_refreshed: Option<&'a (dyn Fn(&JsonValue) + Send + Sync)>,
     pub on_request_success: Option<&'a (dyn Fn() + Send + Sync)>,
     pub on_usage: Option<&'a (dyn Fn(&JsonValue) + Send + Sync)>,
@@ -263,7 +267,7 @@ pub async fn handle_image_generation_core(
 
     // Executor-delegating adapters: skip manual URL/headers/body.
     if adapter.use_executor() {
-        match execute_via_executor_adapter(&adapter, model, body, credentials).await {
+        match execute_via_executor_adapter(&adapter, model, body, credentials, options.abort.clone()).await {
             Ok(response_body) => {
                 if let Some(cb) = options.on_request_success {
                     cb();
@@ -743,6 +747,7 @@ async fn execute_via_executor_adapter(
     model: &str,
     body: &JsonValue,
     credentials: &mut JsonValue,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<JsonValue, ExecutorDelegationError> {
     let map_err = |e: String| ExecutorDelegationError {
         message: e,
@@ -760,22 +765,22 @@ async fn execute_via_executor_adapter(
                 })
         }
         ImageAdapter::MuseWeb => {
-            crate::open_sse_handlers_image_providers_muse_web::execute_via_executor(body, credentials)
+            crate::open_sse_handlers_image_providers_muse_web::execute_via_executor(body, credentials, abort)
                 .await
                 .map_err(map_err)
         }
         ImageAdapter::ChatgptWeb => {
-            crate::open_sse_handlers_image_providers_chatgpt_web::execute_via_executor(model, body, credentials)
+            crate::open_sse_handlers_image_providers_chatgpt_web::execute_via_executor(model, body, credentials, abort)
                 .await
                 .map_err(map_err)
         }
         ImageAdapter::GeminiWeb => {
-            crate::open_sse_handlers_image_providers_gemini_web::execute_via_executor(model, body, credentials)
+            crate::open_sse_handlers_image_providers_gemini_web::execute_via_executor(model, body, credentials, abort)
                 .await
                 .map_err(map_err)
         }
         ImageAdapter::GrokWeb => {
-            crate::open_sse_handlers_image_providers_grok_web::execute_via_executor(body, credentials)
+            crate::open_sse_handlers_image_providers_grok_web::execute_via_executor(body, credentials, abort)
                 .await
                 .map_err(map_err)
         }
@@ -785,7 +790,7 @@ async fn execute_via_executor_adapter(
                 .map_err(map_err)
         }
         ImageAdapter::UcWeb => {
-            crate::open_sse_handlers_image_providers_uc_web::execute_via_executor(model, body, credentials)
+            crate::open_sse_handlers_image_providers_uc_web::execute_via_executor(model, body, credentials, abort)
                 .await
                 .map_err(map_err)
         }

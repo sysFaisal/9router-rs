@@ -122,7 +122,7 @@ pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_b
 
     if NO_AUTH_VIDEO_PROVIDERS.contains(&provider.as_str()) {
         let mut creds = Value::Null;
-        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, None, &mut creds, None, &VideoOptions { on_credentials_refreshed: None }).await;
+        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, None, &mut creds, None, &VideoOptions { on_credentials_refreshed: None, abort: Some(tokio_util::sync::CancellationToken::new()) }).await;
         if result.success { return raw_to_response(result.status, &result.headers, result.body); }
         return err_axum(if result.status == 0 { 502 } else { result.status }, result.error.as_deref().unwrap_or("Video generation failed"));
     }
@@ -158,7 +158,7 @@ pub async fn handle_video_create_with_db(db: &DbPool, headers: &HeaderMap, raw_b
             let db2 = db_cb.clone(); let id2 = conn_cb.clone();
             tokio::spawn(async move { let _ = update_provider_credentials(&db2, &id2, &Value::Object(payload)).await; });
         };
-        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, idempotency_key.as_deref(), &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed) }).await;
+        let result = handle_video_proxy_core(&provider, Some(action), None, Some(&forward_body), ct_opt, idempotency_key.as_deref(), &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed), abort: Some(tokio_util::sync::CancellationToken::new()) }).await;
         if result.success {
             clear_account_error(db, &conn_id, &credentials, model.as_deref()).await;
             tracing::info!("[VIDEO] {} | {action} accepted (connection {conn_id})", provider.to_uppercase());
@@ -202,7 +202,7 @@ pub async fn handle_video_get_with_db(db: &DbPool, headers: &HeaderMap, request_
         let db2 = db_cb.clone(); let id2 = conn_cb.clone();
         tokio::spawn(async move { let _ = update_provider_credentials(&db2, &id2, &Value::Object(payload)).await; });
     };
-    let result = handle_video_proxy_core(&provider, None, Some(request_id), None, None, None, &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed) }).await;
+    let result = handle_video_proxy_core(&provider, None, Some(request_id), None, None, None, &mut creds_mut, None, &VideoOptions { on_credentials_refreshed: Some(&on_refreshed), abort: Some(tokio_util::sync::CancellationToken::new()) }).await;
     if result.success {
         clear_account_error(db, &conn_id, &credentials, None).await;
         return with_connection_header(raw_to_response(result.status, &result.headers, result.body), &conn_id);

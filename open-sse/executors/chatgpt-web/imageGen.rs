@@ -22,6 +22,11 @@
 //! Fungsi page-less lama `generate_chat_gpt_web_image` dipertahankan
 //! fail-closed untuk kompatibilitas test/pemanggil lama. Jalur HTTP yang
 //! setara ada di `imageGenHttp.rs` (dipakai executor sebagai jalur utama).
+//! Token abort dipasang di poll (`poll_conversation_images`: cek kepala
+//! loop + race initial/interval sleep, error konstan "Request
+//! aborted"); pemanggil di `chatgpt-web.rs` belum meneruskan token
+//! (jalur `generate_media` executor tak punya token — titik putusnya
+//! di signature file itu), jadi kini selalu `None` = perilaku lama.
 
 #![allow(dead_code)]
 
@@ -58,6 +63,8 @@ const ERR_RUN_CONVERSATION: &str = "ChatGPT image conversation failed in page";
 const ERR_POLL: &str = "ChatGPT image conversation poll failed in page";
 /// Pesan generik kegagalan evaluate unduh (values-free).
 const ERR_DOWNLOAD: &str = "ChatGPT image download failed in page";
+/// Pesan abort konstan (values-free; tanpa token/URL/prompt).
+const ERR_ABORTED: &str = "Request aborted";
 
 /// Pola content-policy asal (direplikasi sebagai cek substring manual di
 /// `imageGenHttp.rs::content_policy_match`; dipertahankan di sini sebagai
@@ -593,6 +600,25 @@ async fn run_image_conversation(
     parse_image_conversation_ids(&value)
 }
 
+/// Jeda poll yang bisa diinterupsi token abort — pola `base.rs`
+/// `sleep_or_abort`. `abort: None` = sleep polos (perilaku lama).
+async fn sleep_or_abort(
+    wait_ms: u64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
+    match abort {
+        Some(token) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(ERR_ABORTED.to_string()),
+            _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => Ok(()),
+        },
+        None => {
+            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+            Ok(())
+        }
+    }
+}
+
 /// `pollConversationImages(page, accessToken, conversationId, initial, ...)`
 /// asal: tunggu awal, lalu poll tiap interval sampai id muncul, policy
 /// menolak, atau timeout asal.
@@ -601,12 +627,19 @@ async fn poll_conversation_images(
     access_token: &str,
     conversation_id: &str,
     initial: &ImageConversationIds,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<ImageConversationIds, String> {
     let started = std::time::Instant::now();
     let mut file_ids = initial.file_ids.clone();
     let mut sediment_ids = initial.sediment_ids.clone();
-    tokio::time::sleep(Duration::from_millis(POLL_INITIAL_WAIT_MS)).await;
+    if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+        return Err(ERR_ABORTED.to_string());
+    }
+    sleep_or_abort(POLL_INITIAL_WAIT_MS, abort).await?;
     while started.elapsed() <= Duration::from_millis(POLL_TIMEOUT_MS) {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(ERR_ABORTED.to_string());
+        }
         let arg = build_poll_conversation_arg(access_token, conversation_id);
         let polled = page
             .evaluate_with_arg(POLL_CONVERSATION_FN_SOURCE.to_string(), arg)
@@ -642,7 +675,7 @@ async fn poll_conversation_images(
                 .message);
             }
         }
-        tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS)).await;
+        sleep_or_abort(POLL_INTERVAL_MS, abort).await?;
     }
     Err(ChatGptWebImageError::new("ChatGPT image generation timed out", 504).message)
 }
@@ -689,6 +722,7 @@ async fn download_generated_image(
 pub async fn generate_chat_gpt_web_image_on_page(
     page: &Arc<CdpContextHandle>,
     options: &GenerateImageOptions,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<(String, String), String> {
     if options.prompt.trim().is_empty() {
         return Err("prompt is required for image generation".to_string());
@@ -712,7 +746,7 @@ pub async fn generate_chat_gpt_web_image_on_page(
     let ids = if !initial.file_ids.is_empty() || !initial.sediment_ids.is_empty() {
         initial.clone()
     } else {
-        poll_conversation_images(page, &access_token, &initial.conversation_id, &initial).await?
+        poll_conversation_images(page, &access_token, &initial.conversation_id, &initial, &abort).await?
     };
     download_generated_image(page, &access_token, &initial.conversation_id, &ids).await
 }

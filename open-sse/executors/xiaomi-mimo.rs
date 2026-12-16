@@ -244,6 +244,7 @@ impl XiaomiMimoExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let mut effective_body = body.clone();
         if let Some(obj) = effective_body.as_object_mut() {
@@ -261,7 +262,7 @@ impl XiaomiMimoExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -290,22 +291,23 @@ impl XiaomiMimoExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         if !is_account_route(model, Some(credentials)) {
-            return self.execute_dispatch(model, body, stream, credentials).await;
+            return self.execute_dispatch(model, body, stream, credentials, abort.clone()).await;
         }
         let proxy_options = ProxyOptions::from_json(credentials.get("proxyOptions"));
         let psd = credentials.get("providerSpecificData");
         let cookie = get_mimo_account_cookie(psd, Some(&proxy_options)).await;
         let Some(cookie) = cookie else {
-            return self.execute_dispatch(model, body, stream, credentials).await;
+            return self.execute_dispatch(model, body, stream, credentials, abort.clone()).await;
         };
         let mut with_cookie = credentials.clone();
         if let Some(obj) = with_cookie.as_object_mut() {
             obj.insert(COOKIE_KEY.to_string(), JsonValue::String(cookie));
         }
         let result = self
-            .execute_dispatch(model, body, stream, &with_cookie)
+            .execute_dispatch(model, body, stream, &with_cookie, abort.clone())
             .await?;
         if result.status().as_u16() == 401 {
             invalidate_mimo_account_cookie_cache();
@@ -314,7 +316,7 @@ impl XiaomiMimoExecutor {
                 if let Some(obj) = with_cookie.as_object_mut() {
                     obj.insert(COOKIE_KEY.to_string(), JsonValue::String(fresh));
                 }
-                return self.execute_dispatch(model, body, stream, &with_cookie).await;
+                return self.execute_dispatch(model, body, stream, &with_cookie, abort.clone()).await;
             }
         }
         Ok(result)
@@ -338,7 +340,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for XiaomiMimoExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -346,7 +348,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for XiaomiMimoExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

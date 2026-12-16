@@ -21,18 +21,21 @@
 //!   tidak bisa naik proxy); proxy strict yang ter-resolve ditunnel di
 //!   logika asal dan TIDAK dibuka diam-diam — pesan error asal
 //!   dipertahankan bila transport tidak bisa menunnel. Perbedaan sadar:
-//!   JS `signal`/`AbortController` tidak ada di Rust executor; timeout
-//!   headers stream memakai `HTTP2_TIMEOUT_MS`.
+//!   `signal` JS dipetakan dari `req.abort` dan dipoll terbatas di jalur
+//!   agent + legacy (lihat ponytail `execute_agent`); timeout headers
+//!   stream memakai `HTTP2_TIMEOUT_MS`.
 //! - Jalur agent di-buffer penuh per turn (events dikumpulkan via
 //!   [`AgentTurnState::feed`]) lalu di-render SSE/JSON; retry empty-turn
 //!   bekerja pada buffer yang sama (error ditahan saat retry tersedia,
 //!   persis `runWithRetry` asal). Upgrade path: stream chunk SSE langsung
 //!   saat event datang.
-//! - `ExecutorRequest` Rust tidak membawa `signal`/`log`/`proxyOptions`:
-//!   `proxyOptions` dibaca dari `credentials["proxyOptions"]` bila pemanggil
-//!   menaruhnya di sana (precedent `bedrock.rs`/`commandcode.rs`), `signal`
-//!   dan `log` menjadi no-op (abort/timeout JS digantikan timeout reqwest
-//!   biasa; log agent memakai `tracing` existing bila perlu).
+//! - `ExecutorRequest` Rust tidak membawa `signal`/`log`/`proxyOptions`
+//!   sebagai field JS: `proxyOptions` dibaca dari
+//!   `credentials["proxyOptions"]` bila pemanggil menaruhnya di sana
+//!   (precedent `bedrock.rs`/`commandcode.rs`), `signal` dipetakan dari
+//!   `req.abort` (`Option<CancellationToken>`, pola `antigravity.rs`),
+//!   dan `log` menjadi no-op (log agent memakai `tracing` existing
+//!   bila perlu).
 //! - gzip via `flate2` (rust_backend) di `cursorProtobuf::gzip/gunzip`.
 //! - `crate::open_sse_utils_sse` belum terdaftar di `src/main.rs` (hanya
 //!   `open_sse_utils_sse_constants` yang ada). File ini memakai
@@ -195,6 +198,12 @@ fn cursor_tail_only_threshold() -> usize {
 /// `process.env.CURSOR_EMPTY_TURN_RETRY_DELAY_MS` asal (default 400, floor, >=0).
 fn cursor_empty_turn_retry_delay_ms() -> u64 {
     env_js_number("CURSOR_EMPTY_TURN_RETRY_DELAY_MS", 400.0, |v| v >= 0.0) as u64
+}
+
+/// Token abort klien sudah ter-cancel? `None` (pemanggil internal/test
+/// tanpa token) = tidak pernah abort — perilaku lama persis.
+fn abort_cancelled(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().map_or(false, |token| token.is_cancelled())
 }
 
 fn concat_buffers(parts: &[Vec<u8>]) -> Vec<u8> {
@@ -1331,8 +1340,19 @@ impl CursorExecutor {
     /// auto-model -> buka sesi+tulis frame -> headers status -> consume
     /// (feed/write balik) -> retry empty-turn tail-only -> render
     /// SSE/JSON, persis JS. ponytail: turn di-buffer penuh (events
-    /// dikumpulkan) sebelum render; `signal`/abort JS tidak ada padanan
-    /// di Rust executor (timeout headers `HTTP2_TIMEOUT_MS`).
+    /// dikumpulkan) sebelum render. `signal` JS dipetakan dari
+    /// `req.abort` (clone `Option<CancellationToken>`, pola
+    /// `antigravity.rs::execute_common`) dan dipoll di: kepala loop
+    /// attempt, race buka sesi, race `read_chunk` loop consume utama +
+    /// loop drain body error, dan race sleep empty-turn (pola inline
+    /// `sleep_or_abort` base.rs — helper itu privat di base.rs, tidak
+    /// terlihat dari sini). Abort = `Err("Request aborted")` konstan
+    /// values-free; sesi di-drop. `abort: None` = tanpa polling,
+    /// perilaku lama persis. Belum terjangkau polling: await
+    /// `resolve_cursor_models` auto-model sebelum loop (cancel selama
+    /// itu baru terdeteksi di kepala attempt pertama) dan pemrosesan
+    /// sinkron satu batch `feed` per chunk. Timeout headers buka sesi
+    /// tetap `HTTP2_TIMEOUT_MS`.
     async fn execute_agent(
         &self,
         model: &str,
@@ -1340,6 +1360,7 @@ impl CursorExecutor {
         stream: bool,
         credentials: &JsonValue,
         proxy_options: Option<&ProxyOptions>,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let Some(agent_endpoint) = agent_endpoint() else {
             return Err("Cursor AgentService endpoint is not configured".to_string());
@@ -1401,6 +1422,9 @@ impl CursorExecutor {
         let mut working_messages: Vec<JsonValue> = original_messages.clone();
         let mut saw_content = false;
         loop {
+            if abort_cancelled(&abort) {
+                return Err("Request aborted".to_string());
+            }
             // openAgentSession(workingMessages): buka + tulis Run frame.
             let frame = build_agent_run_frame(
                 &working_messages,
@@ -1409,14 +1433,32 @@ impl CursorExecutor {
                 reasoning_effort.as_deref(),
             )
             .map_err(|e| format!("Cursor AgentService request failed: {e}"))?;
-            let mut session = Self::open_agent_stream(&url, &headers, &frame)
-                .await
-                .map_err(|e| format!("Cursor AgentService request failed: {e}"))?;
+            let open_result = match &abort {
+                Some(token) => tokio::select! {
+                    biased;
+                    _ = token.cancelled() => return Err("Request aborted".to_string()),
+                    result = Self::open_agent_stream(&url, &headers, &frame) => result,
+                },
+                None => Self::open_agent_stream(&url, &headers, &frame).await,
+            };
+            let mut session = open_result.map_err(|e| format!("Cursor AgentService request failed: {e}"))?;
             if session.status != 200 {
                 // JS: baca seluruh body error lalu Response JSON status tsb.
                 let mut error_text = String::new();
                 loop {
-                    match session.read_chunk().await {
+                    if abort_cancelled(&abort) {
+                        session.end();
+                        return Err("Request aborted".to_string());
+                    }
+                    let chunk_result = match &abort {
+                        Some(token) => tokio::select! {
+                            biased;
+                            _ = token.cancelled() => return Err("Request aborted".to_string()),
+                            result = session.read_chunk() => result,
+                        },
+                        None => session.read_chunk().await,
+                    };
+                    match chunk_result {
                         Ok(Some(chunk)) => error_text.push_str(&String::from_utf8_lossy(&chunk)),
                         Ok(None) => break,
                         Err(_) => break,
@@ -1435,7 +1477,19 @@ impl CursorExecutor {
             let mut turn_events: Vec<AgentEvent> = Vec::new();
             let mut stream_error: Option<String> = None;
             loop {
-                match session.read_chunk().await {
+                if abort_cancelled(&abort) {
+                    session.end();
+                    return Err("Request aborted".to_string());
+                }
+                let chunk_result = match &abort {
+                    Some(token) => tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return Err("Request aborted".to_string()),
+                        result = session.read_chunk() => result,
+                    },
+                    None => session.read_chunk().await,
+                };
+                match chunk_result {
                     Ok(Some(chunk)) => {
                         let out = state.feed(&chunk, false);
                         for w in &out.writes {
@@ -1494,7 +1548,21 @@ impl CursorExecutor {
                 // JS: sesi retry dibuka di dalam loop; headers != 200 ->
                 // error lama di-emit. Di sini percobaan berikut membuka
                 // sesi baru; status dicek di awal loop berikutnya.
-                tokio::time::sleep(std::time::Duration::from_millis(cursor_empty_turn_retry_delay_ms())).await;
+                // Inline pola `sleep_or_abort` base.rs (privat di sana):
+                // race sleep vs token; `None` = sleep polos, perilaku lama.
+                let retry_delay_ms = cursor_empty_turn_retry_delay_ms();
+                if retry_delay_ms > 0 {
+                    match &abort {
+                        Some(token) => tokio::select! {
+                            biased;
+                            _ = token.cancelled() => return Err("Request aborted".to_string()),
+                            _ = tokio::time::sleep(std::time::Duration::from_millis(retry_delay_ms)) => {}
+                        },
+                        None => {
+                            tokio::time::sleep(std::time::Duration::from_millis(retry_delay_ms)).await;
+                        }
+                    }
+                }
                 events = kept;
                 continue;
             }
@@ -1547,8 +1615,21 @@ impl CursorExecutor {
             return Ok(self.session_failure(body, "Cursor session expired", 401));
         }
         if is_agent_capable_request(body) {
-            return match self.execute_agent(model, body, req.stream, credentials, proxy_options.as_ref()).await {
+            return match self
+                .execute_agent(
+                    model,
+                    body,
+                    req.stream,
+                    credentials,
+                    proxy_options.as_ref(),
+                    Some(req.abort.clone()),
+                )
+                .await
+            {
                 Ok(resp) => Ok(resp),
+                // Abort klien bukan connection_error upstream: teruskan
+                // sebagai Err konstan (pola bedrock/antigravity), bukan 500.
+                Err(_) if req.abort.is_cancelled() => Err("Request aborted".to_string()),
                 Err(e) => Ok(json_body_response(
                     500,
                     &json!({ "error": { "message": e, "type": "connection_error", "code": "" } }),
@@ -1566,10 +1647,19 @@ impl CursorExecutor {
             .as_ref()
             .map(|o| o.enabled || o.connection_proxy_enabled || o.vercel_relay_url.is_some())
             .unwrap_or(false);
-        let transport_result: Result<(u16, Vec<u8>), String> = if should_force_fetch {
-            self.make_fetch_request(&url, &headers, &transformed_body, proxy_options.as_ref()).await
-        } else {
-            self.make_http2_request(&url, &headers, &transformed_body).await.map(|(s, _h, b)| (s, b))
+        let transport_future = async {
+            if should_force_fetch {
+                self.make_fetch_request(&url, &headers, &transformed_body, proxy_options.as_ref()).await
+            } else {
+                self.make_http2_request(&url, &headers, &transformed_body).await.map(|(s, _h, b)| (s, b))
+            }
+        };
+        // Token abort klien vs transport legacy (pola bedrock.rs):
+        // `biased` — cancel yang sudah ter-set menang atas hasil transport.
+        let transport_result: Result<(u16, Vec<u8>), String> = tokio::select! {
+            biased;
+            _ = req.abort.cancelled() => return Err("Request aborted".to_string()),
+            result = transport_future => result,
         };
 
         match transport_result {

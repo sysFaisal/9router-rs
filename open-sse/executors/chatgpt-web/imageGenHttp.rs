@@ -1,8 +1,14 @@
 //! Port dari 9router `open-sse/executors/chatgpt-web/imageGenHttp.js` (321 baris).
 //!
 //! Generasi gambar HTTP murni (picture_v2): sentinel -> prepare ->
-//! conversation SSE -> poll -> download. `AbortSignal` tidak dibawa
-//! (konvensi port); timeout per-fetch memakai `tokio::time::timeout`.
+//! conversation SSE -> poll -> download. Token abort (padanan
+//! `AbortSignal` asal) dipasang di poll (`poll_conversation_images`:
+//! cek kepala loop + race initial/interval sleep, error konstan
+//! "Request aborted"); pemanggil di `chatgpt-web.rs` belum
+//! meneruskan token (jalur `generate_media` executor tak punya
+//! token — titik putusnya di signature file itu), jadi kini selalu
+//! `None` = perilaku lama. Timeout per-fetch memakai
+//! `tokio::time::timeout`.
 
 #![allow(dead_code)]
 
@@ -28,6 +34,9 @@ pub const POLL_INTERVAL_MS: u64 = 5_000;
 pub const POLL_TIMEOUT_MS: u64 = 240_000;
 /// `DOWNLOAD_TIMEOUT_MS` asal.
 pub const DOWNLOAD_TIMEOUT_MS: u64 = 90_000;
+
+/// Pesan abort konstan (values-free; tanpa token/URL/prompt).
+const ERR_ABORTED: &str = "Request aborted";
 
 const DEFAULT_TIMEZONE: &str = "UTC";
 const DEFAULT_TZ_OFFSET_MIN: u64 = 0;
@@ -437,18 +446,44 @@ fn is_error_true(text: &str) -> bool {
     false
 }
 
+/// Jeda poll yang bisa diinterupsi token abort — pola `base.rs`
+/// `sleep_or_abort`. `abort: None` = sleep polos (perilaku lama).
+async fn sleep_or_abort(
+    wait_ms: u64,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
+    match abort {
+        Some(token) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(ERR_ABORTED.to_string()),
+            _ = tokio::time::sleep(std::time::Duration::from_millis(wait_ms)) => Ok(()),
+        },
+        None => {
+            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+            Ok(())
+        }
+    }
+}
+
 async fn poll_conversation_images(
     ctx: &ImageHttpContext,
     conversation_id: &str,
     initial: &ImageConversationIds,
+    abort: &Option<tokio_util::sync::CancellationToken>,
 ) -> Result<ImageConversationIds, String> {
     let started = std::time::Instant::now();
     let mut file_ids = initial.file_ids.clone();
     let mut sediment_ids = initial.sediment_ids.clone();
     let mut headers = auth_headers(&ctx.access_token, &ctx.user_agent, &ctx.cookie, &ctx.sentinel);
     headers.push(("Accept".to_string(), "application/json".to_string()));
-    tokio::time::sleep(std::time::Duration::from_millis(POLL_INITIAL_WAIT_MS)).await;
+    if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+        return Err(ERR_ABORTED.to_string());
+    }
+    sleep_or_abort(POLL_INITIAL_WAIT_MS, abort).await?;
     while started.elapsed() <= std::time::Duration::from_millis(POLL_TIMEOUT_MS) {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(ERR_ABORTED.to_string());
+        }
         let url = format!(
             "{}/backend-api/conversation/{}",
             ctx.base_url.trim_end_matches('/'),
@@ -459,12 +494,12 @@ async fn poll_conversation_images(
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 tracing::debug!(target: "CGPT-WEB-IMG", "conversation poll status {}, retrying", r.status().as_u16());
-                tokio::time::sleep(std::time::Duration::from_millis(POLL_INTERVAL_MS)).await;
+                sleep_or_abort(POLL_INTERVAL_MS, abort).await?;
                 continue;
             }
             Err(_) => {
                 tracing::debug!(target: "CGPT-WEB-IMG", "conversation poll status network, retrying");
-                tokio::time::sleep(std::time::Duration::from_millis(POLL_INTERVAL_MS)).await;
+                sleep_or_abort(POLL_INTERVAL_MS, abort).await?;
                 continue;
             }
         };
@@ -513,7 +548,7 @@ async fn poll_conversation_images(
             )
             .message);
         }
-        tokio::time::sleep(std::time::Duration::from_millis(POLL_INTERVAL_MS)).await;
+        sleep_or_abort(POLL_INTERVAL_MS, abort).await?;
     }
     Err(ChatGptWebImageError::new("ChatGPT image generation timed out", 504).message)
 }
@@ -622,6 +657,7 @@ pub struct GenerateImageHttpOptions {
 /// `generateChatGptWebImageHttp(options)` asal — `{b64, mime}`.
 pub async fn generate_chat_gpt_web_image_http(
     options: &GenerateImageHttpOptions,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<(String, String), String> {
     if options.access_token.is_empty() {
         return Err(
@@ -655,7 +691,7 @@ pub async fn generate_chat_gpt_web_image_http(
     let ids = if !initial.file_ids.is_empty() || !initial.sediment_ids.is_empty() {
         initial.clone()
     } else {
-        poll_conversation_images(&ctx, &initial.conversation_id, &initial).await?
+        poll_conversation_images(&ctx, &initial.conversation_id, &initial, &abort).await?
     };
     download_generated_image(&ctx, &initial.conversation_id, &ids).await
 }
