@@ -118,21 +118,39 @@ fn settings_runtime() -> Option<tokio::runtime::Runtime> {
         .ok()
 }
 
+/// Jalankan future DB dari konteks sync yang bisa berada di dalam runtime tokio
+/// (`get_tunnel_status`/`disable_tunnel` dipanggil handler axum async).
+/// `Runtime::block_on` yang nested panic ("Cannot start a runtime from within a
+/// runtime"), jadi: multi-thread → `block_in_place` + handle; current-thread
+/// (spawn_blocking lokal) → runtime sendiri di thread terpisah. Fail-closed
+/// `None` bila tidak bisa dijalankan (pemanggil memakai nilai kosong/ no-op).
+fn block_on_settings<F, T>(fut: F) -> Option<T>
+where
+    F: std::future::Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {
+            return Some(tokio::task::block_in_place(|| handle.block_on(fut)));
+        }
+    }
+    let rt = settings_runtime()?;
+    std::thread::spawn(move || rt.block_on(fut)).join().ok()
+}
+
 /// `getSettings()` — object settings (fail-closed kosong bila pool belum terpasang).
 pub fn get_settings() -> HashMap<String, Value> {
     let Some(pool) = settings_pool() else {
         return HashMap::new();
     };
-    let Some(runtime) = settings_runtime() else {
-        return HashMap::new();
-    };
-    runtime
-        .block_on(crate::db::repos::settingsRepo::get_settings(&pool))
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .collect()
+    block_on_settings(async move {
+        crate::db::repos::settingsRepo::get_settings(&pool).await
+    })
+    .and_then(|v| v.ok())
+    .and_then(|v| v.as_object().cloned())
+    .unwrap_or_default()
+    .into_iter()
+    .collect()
 }
 
 /// `updateSettings(patch)` — merge patch ke settings nyata.
@@ -140,11 +158,10 @@ pub fn update_settings(patch: &HashMap<String, Value>) {
     let Some(pool) = settings_pool() else {
         return;
     };
-    let Some(runtime) = settings_runtime() else {
-        return;
-    };
     let updates = Value::Object(patch.clone().into_iter().collect());
-    let _ = runtime.block_on(crate::db::repos::settingsRepo::update_settings(&pool, &updates));
+    let _ = block_on_settings(async move {
+        crate::db::repos::settingsRepo::update_settings(&pool, &updates).await
+    });
 }
 
 pub fn setting_bool(settings: &HashMap<String, Value>, key: &str) -> bool {
@@ -199,6 +216,20 @@ mod tests {
         patch.insert("tunnelEnabled".to_string(), Value::Bool(true));
         update_settings(&patch);
         assert!(get_settings().is_empty());
+    }
+
+    // Regresi panic "Cannot start a runtime from within a runtime": get_settings/
+    // update_settings dipanggil dari handler async (status/disable tunnel).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn block_on_settings_works_inside_multi_thread_runtime() {
+        assert_eq!(block_on_settings(async { 7u8 }), Some(7));
+        // Jalur produksi tidak boleh panic: pool kosong -> fail-closed, bukan crash.
+        assert!(get_settings().is_empty());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn block_on_settings_works_inside_current_thread_runtime() {
+        assert_eq!(block_on_settings(async { 9u8 }), Some(9));
     }
 
     #[test]
