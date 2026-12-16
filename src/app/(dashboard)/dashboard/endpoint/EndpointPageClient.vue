@@ -138,36 +138,62 @@ async function loadTunnelStatus() {
     pageError.value = pageError.value || apiErrorMessage(e);
   }
 }
-const accessOptions = ref([]);
-// ponytail: picker 9router = combo + model. Asal hanya memuat nama combo
-// (`/api/combos`), sehingga key tanpa combo punya daftar kosong dan model tak
-// bisa dipilih. Model diambil dari `/api/models` (kanonik `routedModel`, yang
-// memang dikirim klien sebagai `model`).
-async function loadAccessOptions() {
-  try {
-    const [comboData, modelData] = await Promise.all([
-      apiJson("/api/combos"),
-      apiJson("/api/models"),
-    ]);
-    const seen = new Set(accessOptions.value.map((o) => o.value));
-    const next = [];
-    const push = (value, label) => {
-      if (!value || seen.has(value)) return;
-      seen.add(value);
-      next.push({ value, label });
-    };
-    for (const c of Array.isArray(comboData?.combos) ? comboData.combos : []) {
-      push(typeof c?.name === "string" ? c.name : "", typeof c?.name === "string" ? c.name : "");
+// Katalog picker allowlist key: data yang sama dengan halaman Combo & Vision
+// Adapter (koneksi aktif nyata, alias, node compatible, model custom, caps),
+// supaya model yang terlihat di Combo juga terlihat di sini.
+const accessCombos = ref([]);
+const activeProviders = ref([]);
+const modelAliases = ref({});
+const providerNodes = ref([]);
+const customModels = ref([]);
+const modelCaps = ref({});
+async function loadAccessCatalog() {
+  const [comboRes, capsRes, provRes, aliasRes, nodesRes, customRes] = await Promise.allSettled([
+    apiJson("/api/combos"),
+    apiJson("/v1/models"),
+    apiJson("/api/providers"),
+    apiJson("/api/models/alias"),
+    apiJson("/api/provider-nodes"),
+    apiJson("/api/models/custom"),
+  ]);
+  if (comboRes.status === "fulfilled") {
+    accessCombos.value = Array.isArray(comboRes.value?.combos) ? comboRes.value.combos : [];
+  } else {
+    pageError.value = pageError.value || apiErrorMessage(comboRes.reason);
+  }
+  if (capsRes.status === "fulfilled") {
+    const items = Array.isArray(capsRes.value) ? capsRes.value : Array.isArray(capsRes.value?.data) ? capsRes.value.data : [];
+    const caps = {};
+    for (const item of items) {
+      const id = typeof item?.id === "string" ? item.id : "";
+      if (id && item.capabilities && typeof item.capabilities === "object") caps[id] = item.capabilities;
     }
-    for (const m of Array.isArray(modelData?.models) ? modelData.models : []) {
-      const id = typeof m?.routedModel === "string" ? m.routedModel : (typeof m?.fullModel === "string" ? m.fullModel : "");
-      const label = typeof m?.name === "string" && m.name ? `${id} (${m.name})` : id;
-      push(id, label);
-    }
-    accessOptions.value = [...accessOptions.value, ...next];
-  } catch (e) {
-    // Gagal total: pertahankan opsi yang sudah ada, tampilkan error server.
-    pageError.value = pageError.value || apiErrorMessage(e);
+    modelCaps.value = caps;
+  } else {
+    pageError.value = pageError.value || apiErrorMessage(capsRes.reason);
+  }
+  if (provRes.status === "fulfilled") {
+    activeProviders.value = Array.isArray(provRes.value?.connections)
+      ? provRes.value.connections.filter((c) => c && c.isActive !== false)
+      : [];
+  } else {
+    pageError.value = pageError.value || apiErrorMessage(provRes.reason);
+  }
+  if (aliasRes.status === "fulfilled") {
+    const a = aliasRes.value?.aliases;
+    modelAliases.value = a && typeof a === "object" && !Array.isArray(a) ? a : {};
+  } else {
+    pageError.value = pageError.value || apiErrorMessage(aliasRes.reason);
+  }
+  if (nodesRes.status === "fulfilled") {
+    providerNodes.value = Array.isArray(nodesRes.value?.nodes) ? nodesRes.value.nodes : [];
+  } else {
+    pageError.value = pageError.value || apiErrorMessage(nodesRes.reason);
+  }
+  if (customRes.status === "fulfilled") {
+    customModels.value = Array.isArray(customRes.value?.models) ? customRes.value.models : [];
+  } else {
+    pageError.value = pageError.value || apiErrorMessage(customRes.reason);
   }
 }
 async function loadSettings() {
@@ -202,7 +228,7 @@ async function handleTunnelDashboardAccessToggle(value) {
 onMounted(() => {
   void loadKeys();
   void loadSettings();
-  void loadAccessOptions();
+  void loadAccessCatalog();
   void loadTunnelStatus();
 });
 
@@ -1013,7 +1039,12 @@ watch(
             <KeyAccessControls
               inline
               :api-key="key"
-              :options="accessOptions"
+              :active-providers="activeProviders"
+              :model-aliases="modelAliases"
+              :provider-nodes="providerNodes"
+              :custom-models="customModels"
+              :model-caps="modelCaps"
+              :combos="accessCombos"
               @change="handleUpdateKeyAccess(key.id, $event)"
               @request-restrict="confirmState = { title: 'Restrict API Key', message: `Restrict API key &quot;${key.name}&quot;?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`, variant: 'danger', onConfirm: () => { confirmState = null; handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] }); } }"
             />
