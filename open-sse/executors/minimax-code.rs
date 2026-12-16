@@ -224,6 +224,7 @@ impl MinimaxCodeExecutor {
         body: &JsonValue,
         stream: bool,
         credentials_in: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let mut lease_credentials;
         let credentials: &JsonValue = if is_lease_connection(credentials_in) {
@@ -264,7 +265,7 @@ impl MinimaxCodeExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -320,14 +321,14 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MinimaxCodeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_with_normalize(&req.model, &req.body, true, &req.credentials).await
+        self.execute_with_normalize(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone())).await
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_with_normalize(&req.model, &req.body, false, &req.credentials).await
+        self.execute_with_normalize(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone())).await
     }
 }
 

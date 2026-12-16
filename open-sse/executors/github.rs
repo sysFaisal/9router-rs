@@ -36,8 +36,9 @@
 //!   `vertex.rs`); `proxyOptions` dari `ExecutorRequest` belum ada
 //!   field-nya di kontrak chatCore, jadi selalu `None` (direct/env proxy).
 //!   ponytail: sambungkan saat kontrak membawa proxyOptions.
-//! - `signal` (AbortSignal) tidak dibawa: pemanggil membatalkan lewat
-//!   futurenya sendiri (sama seperti `ProxyAwareFetchOptions` proxyFetch.rs).
+//! - `signal` (AbortSignal) dibawa sebagai token abort ke `ExecuteArgs`
+//!   cabang chat/completions; cabang messages/responses lewat
+//!   `proxy_aware_fetch` tanpa signal (pemanggil membatalkan lewat futurenya).
 //!
 //! Nama fungsi mengikuti mapping JS: `isClaudeModel -> is_claude_model`,
 //! `buildUrl -> build_url`, `buildHeaders -> build_headers`,
@@ -668,6 +669,7 @@ impl GithubExecutor {
         body: &JsonValue,
         stream_flag: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         // Claude models: Copilot's Anthropic-native /v1/messages shim.
         if is_claude_model(model) {
@@ -701,7 +703,7 @@ impl GithubExecutor {
                     stream: stream_flag,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -1057,7 +1059,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GithubExecutor {
     ) -> Result<reqwest::Response, String> {
         // `req.stream` dari chatCore sudah true pada jalur streaming; paksa
         // stream=true agar header Accept/body konsisten dengan asal.
-        self.execute_common(&req.model, &req.body, true, &req.credentials)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -1065,7 +1067,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GithubExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

@@ -159,6 +159,7 @@ impl CommandCodeExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let me = self.clone();
         let result = self
@@ -170,7 +171,7 @@ impl CommandCodeExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -201,11 +202,12 @@ impl CommandCodeExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let max_retries = 2u32;
         let mut attempt = 0u32;
         loop {
-            let response = self.execute_once(model, body, stream, credentials).await?;
+            let response = self.execute_once(model, body, stream, credentials, abort.clone()).await?;
             let ok = response.status().is_success();
             if !ok {
                 return Ok(response);
@@ -214,7 +216,14 @@ impl CommandCodeExecutor {
             let status = wrapped.status().as_u16();
             if attempt < max_retries && matches!(status, 502 | 503 | 504) {
                 tracing::debug!(target: "RETRY", "CommandCode upstream returned status {status}, retrying {}/{}...", attempt + 1, max_retries);
-                tokio::time::sleep(std::time::Duration::from_millis(1000 * (attempt as u64 + 1))).await;
+                match &abort {
+                    Some(token) => tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return Err("Request aborted".to_string()),
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(1000 * (attempt as u64 + 1))) => {},
+                    },
+                    None => tokio::time::sleep(std::time::Duration::from_millis(1000 * (attempt as u64 + 1))).await,
+                }
                 attempt += 1;
                 continue;
             }
@@ -492,7 +501,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for CommandCodeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_wrapped(&req.model, &req.body, true, &req.credentials)
+        self.execute_wrapped(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
     }
 
@@ -500,7 +509,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for CommandCodeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_wrapped(&req.model, &req.body, false, &req.credentials)
+        self.execute_wrapped(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
     }
 }

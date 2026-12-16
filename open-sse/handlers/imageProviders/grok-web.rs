@@ -41,6 +41,7 @@ pub fn normalize(response_body: JsonValue) -> JsonValue {
 pub async fn execute_via_executor(
     body: &JsonValue,
     credentials: &JsonValue,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<JsonValue, String> {
     let executor = crate::open_sse_executors::grok_web::GrokWebExecutor::new();
     let prompt = body.get("prompt").and_then(JsonValue::as_str).unwrap_or_default().to_string();
@@ -51,7 +52,7 @@ pub async fn execute_via_executor(
         duration: None,
         n: clamp_n_1_4(body),
     };
-    let media = executor.generate_media(&args, credentials).await?;
+    let media = executor.generate_media(&args, credentials, abort).await?;
     let data: Vec<JsonValue> = media
         .iter()
         .map(|m| {

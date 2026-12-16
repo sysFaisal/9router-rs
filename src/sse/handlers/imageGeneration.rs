@@ -100,6 +100,10 @@ pub struct ImageSingleArgs {
     pub api_key: Option<String>,
     pub endpoint: String,
     pub preferred_connection_id: Option<String>,
+    /// Token abort klien per request (`request.signal` asal): diteruskan ke
+    /// `ImageOptions.abort` agar poll loop executor media bisa berhenti saat
+    /// klien putus. `None` = tanpa polling (pemanggil non-HTTP/test).
+    pub abort: Option<tokio_util::sync::CancellationToken>,
 }
 
 pub async fn handle_single_model_image_inner(
@@ -114,7 +118,7 @@ pub async fn handle_single_model_image_inner(
     };
     if NO_AUTH_PROVIDERS.contains(&provider.as_str()) {
         let mut creds = Value::Null;
-        let options = ImageOptions { stream_to_client: args.wants_stream, binary_output: args.binary_output, on_credentials_refreshed: None, on_request_success: None, on_usage: None };
+        let options = ImageOptions { stream_to_client: args.wants_stream, binary_output: args.binary_output, abort: args.abort.clone(), on_credentials_refreshed: None, on_request_success: None, on_usage: None };
         let result = handle_image_generation_core(body, &provider, &model, &mut creds, &options).await;
         if result.success {
             return Ok(raw_to_response(result.status, &result.headers, result.body));
@@ -184,6 +188,7 @@ pub async fn handle_single_model_image_inner(
         let options = ImageOptions {
             stream_to_client: args.wants_stream,
             binary_output: args.binary_output,
+            abort: args.abort.clone(),
             on_credentials_refreshed: Some(&on_refreshed),
             on_request_success: Some(&on_success),
             on_usage: Some(&on_usage),
@@ -192,7 +197,7 @@ pub async fn handle_single_model_image_inner(
         // tanpa callback agar future combo Send. Credential refresh di-place
         // dibaca dari creds_mut setelah panggilan (seam fetch/search).
         let _ = (&on_refreshed, &on_success, &on_usage);
-        let plain_options = ImageOptions { stream_to_client: args.wants_stream, binary_output: args.binary_output, on_credentials_refreshed: None, on_request_success: None, on_usage: None };
+        let plain_options = ImageOptions { stream_to_client: args.wants_stream, binary_output: args.binary_output, abort: args.abort.clone(), on_credentials_refreshed: None, on_request_success: None, on_usage: None };
         let result = handle_image_generation_core(body, &provider, &model, &mut creds_mut, &plain_options).await;
         if creds_mut.get("accessToken") != refreshed.get("accessToken") || creds_mut.get("refreshToken") != refreshed.get("refreshToken") {
             let mut payload = serde_json::Map::new();
@@ -222,7 +227,7 @@ struct ImageComboHandler { db: DbPool, args: ImageSingleArgs }
 impl ComboModelHandler for ImageComboHandler {
     fn handle_single_model(&self, body: &Value, model_str: &str, _f: bool) -> Pin<Box<dyn Future<Output = Result<ComboResponse, String>> + Send + 'static>> {
         let db = self.db.clone(); let body = body.clone(); let m = model_str.to_string();
-        let args = ImageSingleArgs { wants_stream: self.args.wants_stream, binary_output: self.args.binary_output, api_key: self.args.api_key.clone(), endpoint: self.args.endpoint.clone(), preferred_connection_id: self.args.preferred_connection_id.clone() };
+        let args = ImageSingleArgs { wants_stream: self.args.wants_stream, binary_output: self.args.binary_output, api_key: self.args.api_key.clone(), endpoint: self.args.endpoint.clone(), preferred_connection_id: self.args.preferred_connection_id.clone(), abort: self.args.abort.clone() };
         Box::pin(async move {
             // ponytail: image core callbacks tidak Send+Sync sehingga future-nya
             // non-Send; jalankan di blocking thread dengan runtime current-thread.
@@ -262,7 +267,12 @@ pub async fn handle_image_generation_with_db(db: &DbPool, headers: &HeaderMap, r
     if body.get("prompt").map(|v| v.is_null()).unwrap_or(true) { return err_axum(400, "Missing required field: prompt"); }
     let mut key_ctx = match get_key_access_context(db, headers, None).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
     match enforce_key_access(db, key_ctx.as_mut(), &model_str).await { Ok(Some(d)) => return d.to_axum(), Ok(None) => {}, Err(_) => return err_axum(500, "Internal Server Error") }
-    let args = ImageSingleArgs { wants_stream, binary_output, api_key, endpoint: endpoint.to_string(), preferred_connection_id };
+    // Token abort per client request (pola chat.rs wire_disconnect):
+    // disimpan di args; executor media mem-poll token ini di loop-nya.
+    // Tanpa body-stream watcher di jalur non-streaming ini token tetap
+    // hidup sampai request usai — disconnect klien terdeteksi lewat
+    // future handlers yang di-drop axum saat socket mati.
+    let args = ImageSingleArgs { wants_stream, binary_output, api_key, endpoint: endpoint.to_string(), preferred_connection_id, abort: Some(tokio_util::sync::CancellationToken::new()) };
     let combo_models = match get_combo_models(db, &model_str).await { Ok(c) => c, Err(_) => return err_axum(500, "Internal Server Error") };
     if let Some(combo_models) = combo_models {
         let strategies = settings.get("comboStrategies").cloned().unwrap_or(json!({}));

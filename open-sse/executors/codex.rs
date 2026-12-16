@@ -13,8 +13,10 @@
 //! - `parseError`: 429 `usage_limit_reached` → `resetsAtMs`.
 //!
 //! ponytail (perbedaan dipaksa kontrak Rust, seam):
-//! - `ExecutorRequest` tidak membawa `signal`/`log`/`proxyOptions`/
-//!   `clientRequestedStreaming`/`availableAccountCount`; semua dibaca dari
+//! - `ExecutorRequest` tidak membawa `log`/`proxyOptions`/
+//!   `clientRequestedStreaming`/`availableAccountCount`; `signal` dibawa
+//!   sebagai token abort ke `ExecuteArgs` + race backoff, sedangkan
+//!   `prefetch_images` tetap `signal: None`. Sisanya dibaca dari
 //!   `credentials` JSON bila ada (`rawHeaders`, `connectionId`,
 //!   `availableAccountCount`), lain-lain no-op. `stream` dari req menentukan
 //!   `buffersJson` di peek.
@@ -1386,6 +1388,7 @@ impl CodexExecutor {
         stream: bool,
         credentials: &JsonValue,
         buffers_json: bool,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let img_count = body
             .get("input")
@@ -1423,7 +1426,7 @@ impl CodexExecutor {
         let single_account = account_count.is_some_and(|n| n <= 1.0);
         let mut attempt: u32 = 0;
         loop {
-            let result = self.execute_once(model, &body_owned, stream, credentials).await?;
+            let result = self.execute_once(model, &body_owned, stream, credentials, abort.clone()).await?;
             let (peek, rebuilt) = self.peek_sse_transient_error_pub(result, buffers_json).await;
             if let Some(timeout_msg) = &peek.timeout_error {
                 let err = crate::open_sse_utils_error::error_response(504, Some(timeout_msg), None);
@@ -1458,7 +1461,14 @@ impl CodexExecutor {
             tracing::debug!(target: "RETRY", "CODEX | SSE \"{matched}\" retry {attempt}/{attempts} after {}s", delay_ms as f64 / 1000.0);
             dbg_codex(&format!("SSE overloaded \"{matched}\" → retry {attempt}/{attempts} in {delay_ms}ms"));
             if delay_ms > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                match &abort {
+                    Some(token) => tokio::select! {
+                        biased;
+                        _ = token.cancelled() => return Err("Request aborted".to_string()),
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(delay_ms)) => {},
+                    },
+                    None => tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await,
+                }
             }
         }
     }
@@ -1469,6 +1479,7 @@ impl CodexExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         let me = self.clone();
         let result = self
@@ -1480,7 +1491,7 @@ impl CodexExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -1547,7 +1558,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for CodexExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials, false)
+        self.execute_common(&req.model, &req.body, true, &req.credentials, false, Some(req.abort.clone()))
             .await
     }
 
@@ -1556,7 +1567,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for CodexExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         // JS: buffersJson = (clientRequestedStreaming === false)
-        self.execute_common(&req.model, &req.body, false, &req.credentials, true)
+        self.execute_common(&req.model, &req.body, false, &req.credentials, true, Some(req.abort.clone()))
             .await
     }
 }

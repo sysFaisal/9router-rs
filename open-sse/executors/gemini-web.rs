@@ -34,6 +34,19 @@
 //! (`READ_REPLY_STATE`, `READ_IMAGE_STATE`, descriptor mode).
 //! ponytail (context): asal memakai context baru per request; lease
 //! me-reuse satu context pool, cookie di-seed ulang tiap turn.
+//! ponytail (abort): token klien (`req.abort`, clone di trait
+//! `execute_streaming`/`execute_json`) kini menginterupsi sleep poll
+//! helper sadar-halaman file ini (`wait_for_composer`,
+//! `fill_composer_and_send`, `select_mode_on_page`,
+//! `wait_for_reply_on_page`, `wait_for_image_on_page`) dengan error
+//! konstan values-free `Request aborted`; urutan poll DOM per loop
+//! tidak berubah (cek state dulu, lalu tunggu). Akuisisi
+//! `BrowserLeaseGuard` sengaja tidak di-race — abort hanya berlaku
+//! sesudah lease didapat, di titik poll turn. Jalur `generate_media`
+//! belum punya sumber token di file ini: pemanggilnya
+//! (`handlers/imageProviders/gemini-web.rs`) tidak meneruskan signal,
+//! jadi ia meneruskan `None` sampai wave pemanggil men-plumb-nya;
+//! signature publiknya tidak diubah di wave ini.
 //!
 //! Nama mengikuti mapping JS: `buildGeminiPrompt -> build_gemini_prompt`,
 //! `buildGeminiToolPrompt -> build_gemini_tool_prompt`,
@@ -630,11 +643,44 @@ fn map_goto_error(err: String) -> String {
     }
 }
 
+/// Error abort konstan values-free (SECURITY: tanpa URL page/token).
+const REQUEST_ABORTED: &str = "Request aborted";
+
+fn is_aborted(abort: &Option<tokio_util::sync::CancellationToken>) -> bool {
+    abort.as_ref().is_some_and(|t| t.is_cancelled())
+}
+
+/// Jeda poll yang bisa diinterupsi token abort (pola `sleep_or_abort`
+/// base.rs): token menang race atas sleep bila terpasang; `None` =
+/// sleep polos persis perilaku lama.
+async fn sleep_or_abort(
+    wait: Duration,
+    abort: &Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
+    match abort {
+        Some(token) => tokio::select! {
+            biased;
+            _ = token.cancelled() => Err(REQUEST_ABORTED.to_string()),
+            _ = tokio::time::sleep(wait) => Ok(()),
+        },
+        None => {
+            tokio::time::sleep(wait).await;
+            Ok(())
+        }
+    }
+}
+
 /// Kesiapan composer (a): poll `.ql-editor` sampai 10s seperti
 /// `waitForGeminiComposer` asal.
-async fn wait_for_composer(handle: &CdpContextHandle) -> Result<(), String> {
+async fn wait_for_composer(
+    handle: &CdpContextHandle,
+    abort: Option<tokio_util::sync::CancellationToken>,
+) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_millis(10_000);
     loop {
+        if is_aborted(&abort) {
+            return Err(REQUEST_ABORTED.to_string());
+        }
         let ready = handle
             .evaluate(
                 "!!document.querySelector(\".ql-editor, [contenteditable='true']\")".to_string(),
@@ -648,12 +694,16 @@ async fn wait_for_composer(handle: &CdpContextHandle) -> Result<(), String> {
         if Instant::now() >= deadline {
             return Err("waitForSelector: Gemini composer did not appear within 10s".to_string());
         }
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        sleep_or_abort(Duration::from_millis(400), &abort).await?;
     }
 }
 
 /// Isi prompt (b) lalu klik send (c), jeda 300ms seperti asal.
-async fn fill_composer_and_send(handle: &CdpContextHandle, text: &str) -> Result<(), String> {
+async fn fill_composer_and_send(
+    handle: &CdpContextHandle,
+    abort: Option<tokio_util::sync::CancellationToken>,
+    text: &str,
+) -> Result<(), String> {
     let filled = handle
         .evaluate_with_arg(
             FILL_COMPOSER_FN.to_string(),
@@ -664,7 +714,7 @@ async fn fill_composer_and_send(handle: &CdpContextHandle, text: &str) -> Result
     if filled != JsonValue::Bool(true) {
         return Err(generic_eval_failed());
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    sleep_or_abort(Duration::from_millis(300), &abort).await?;
     let sent = handle
         .evaluate_with_arg(SEND_COMPOSER_FN.to_string(), JsonValue::Null)
         .await
@@ -678,29 +728,32 @@ async fn fill_composer_and_send(handle: &CdpContextHandle, text: &str) -> Result
 /// Seleksi mode sadar-halaman (padanan `selectGeminiUiMode` asal):
 /// klik toggle lalu baca-balik indikator; hanya indikator cocok-pola
 /// yang terkonfirmasi. Kegagalan evaluasi tidak pernah menjadi pass.
+/// `Err("Request aborted")` hanya untuk cancel klien di loop poll;
+/// kegagalan seleksi lain tetap `Ok(confirmed: false, reason)`.
 async fn select_mode_on_page(
     handle: &CdpContextHandle,
+    abort: Option<tokio_util::sync::CancellationToken>,
     descriptor: modeSelection::GeminiWebModelMode,
     timeout_ms: u64,
-) -> modeSelection::ModeSelectionResult {
+) -> Result<modeSelection::ModeSelectionResult, String> {
     let fail = |reason: &'static str| modeSelection::ModeSelectionResult {
         confirmed: false,
         reason: Some(reason),
         descriptor: Some(descriptor),
     };
     if descriptor.is_default {
-        return modeSelection::ModeSelectionResult {
+        return Ok(modeSelection::ModeSelectionResult {
             confirmed: true,
             reason: None,
             descriptor: Some(descriptor),
-        };
+        });
     }
     let (Some(toggle), Some(indicator), Some(pattern)) = (
         descriptor.toggle_selector,
         descriptor.active_indicator_selector,
         descriptor.indicator_pattern,
     ) else {
-        return fail("control_not_found");
+        return Ok(fail("control_not_found"));
     };
     let clicked = handle
         .evaluate_with_arg(TOGGLE_CLICK_FN.to_string(), json!({ "toggle": toggle }))
@@ -708,11 +761,14 @@ async fn select_mode_on_page(
         .map(|v| v == JsonValue::Bool(true))
         .unwrap_or(false);
     if !clicked {
-        return fail("control_not_found");
+        return Ok(fail("control_not_found"));
     }
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     let mut saw_indicator = false;
     loop {
+        if is_aborted(&abort) {
+            return Err(REQUEST_ABORTED.to_string());
+        }
         let text = handle
             .evaluate_with_arg(
                 INDICATOR_TEXT_FN.to_string(),
@@ -724,21 +780,21 @@ async fn select_mode_on_page(
         if let Some(text) = text {
             saw_indicator = true;
             if pattern.tests(&text) {
-                return modeSelection::ModeSelectionResult {
+                return Ok(modeSelection::ModeSelectionResult {
                     confirmed: true,
                     reason: None,
                     descriptor: Some(descriptor),
-                };
+                });
             }
         }
         if Instant::now() >= deadline {
-            return fail(if saw_indicator {
+            return Ok(fail(if saw_indicator {
                 "indicator_mismatch"
             } else {
                 "indicator_not_found"
-            });
+            }));
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        sleep_or_abort(Duration::from_millis(250), &abort).await?;
     }
 }
 
@@ -769,6 +825,7 @@ async fn read_reply_state_on_page(handle: &CdpContextHandle) -> domCapture::Repl
 /// submodul domCapture; delta dikumpulkan untuk jalur stream.
 async fn wait_for_reply_on_page(
     handle: &CdpContextHandle,
+    abort: Option<tokio_util::sync::CancellationToken>,
     base_count: usize,
     base_text: &str,
     deltas: &mut Vec<String>,
@@ -776,7 +833,10 @@ async fn wait_for_reply_on_page(
     let started = Instant::now();
     let mut poll = domCapture::ReplyPoll::new();
     loop {
-        tokio::time::sleep(Duration::from_millis(domCapture::POLL_INTERVAL_MS)).await;
+        if is_aborted(&abort) {
+            return Err(REQUEST_ABORTED.to_string());
+        }
+        sleep_or_abort(Duration::from_millis(domCapture::POLL_INTERVAL_MS), &abort).await?;
         let elapsed = started.elapsed().as_millis() as u64;
         if elapsed > domCapture::REPLY_TIMEOUT_MS {
             return Err("Gemini reply timed out".to_string());
@@ -837,15 +897,19 @@ async fn read_image_state_on_page(handle: &CdpContextHandle) -> imageGen::ImageS
 /// `waitForGeminiImage` asal: poll state, unduh b64 in-page saat siap.
 async fn wait_for_image_on_page(
     handle: &CdpContextHandle,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<imageGen::GeneratedImage, String> {
     let started = Instant::now();
     let mut saw_activity = false;
     loop {
+        if is_aborted(&abort) {
+            return Err(REQUEST_ABORTED.to_string());
+        }
         let elapsed = started.elapsed().as_millis() as u64;
         if elapsed > imageGen::IMAGE_TIMEOUT_MS {
             return Err("Gemini image generation timed out".to_string());
         }
-        tokio::time::sleep(Duration::from_millis(imageGen::POLL_INTERVAL_MS)).await;
+        sleep_or_abort(Duration::from_millis(imageGen::POLL_INTERVAL_MS), &abort).await?;
         let state = read_image_state_on_page(handle).await;
         if state.count > 0 || state.generating {
             saw_activity = true;
@@ -892,6 +956,7 @@ async fn wait_for_image_on_page(
 /// Satu generasi gambar (iterasi `generateMedia` asal).
 async fn generate_one_image(
     handle: &CdpContextHandle,
+    abort: Option<tokio_util::sync::CancellationToken>,
     cookie: &str,
     image_prompt: &str,
 ) -> Result<GeneratedMedia, String> {
@@ -900,9 +965,9 @@ async fn generate_one_image(
         .goto(GEMINI_APP_URL, 30_000)
         .await
         .map_err(map_goto_error)?;
-    wait_for_composer(handle).await?;
-    fill_composer_and_send(handle, image_prompt).await?;
-    let image = wait_for_image_on_page(handle).await?;
+    wait_for_composer(handle, abort.clone()).await?;
+    fill_composer_and_send(handle, abort.clone(), image_prompt).await?;
+    let image = wait_for_image_on_page(handle, abort).await?;
     Ok(GeneratedMedia {
         b64: image.b64,
         mime: image.mime,
@@ -949,6 +1014,9 @@ impl GeminiWebExecutor {
     }
 
     /// `execute({ model, body, stream, credentials, signal, log })` asal.
+    /// `abort` adalah token per-request klien (`req.abort` clone dari
+    /// trait); ia hanya menginterupsi sleep poll sesudah lease didapat,
+    /// akuisisi lease tidak di-race terhadapnya.
     ///
     /// Urutan validasi awal persis asal (tools 400 -> reasoning flag ->
     /// cookie 401 -> prompt 400 -> bug `hasTools` 500), lalu lease nyata
@@ -972,6 +1040,7 @@ impl GeminiWebExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> ExecuteResultOut {
         let url = GEMINI_URL.to_string();
         let transformed = body.clone();
@@ -1054,6 +1123,7 @@ impl GeminiWebExecutor {
                 &prompt,
                 wants_extended_thinking,
                 stream,
+                abort,
             )
             .await;
         drop(guard);
@@ -1108,6 +1178,7 @@ impl GeminiWebExecutor {
         prompt: &str,
         wants_extended_thinking: bool,
         stream: bool,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> ExecuteResultOut {
         let out = |response: reqwest::Response| ExecuteResultOut {
             response,
@@ -1123,7 +1194,7 @@ impl GeminiWebExecutor {
         if let Err(err) = handle.goto(GEMINI_APP_URL, 30_000).await {
             return fail(&map_goto_error(err));
         }
-        if let Err(message) = wait_for_composer(handle).await {
+        if let Err(message) = wait_for_composer(handle, abort.clone()).await {
             return fail(&message);
         }
 
@@ -1131,12 +1202,18 @@ impl GeminiWebExecutor {
         // `model` diminta); tak terkonfirmasi -> 400 paritas.
         if model_was_requested {
             let selection = match modeSelection::resolve_gemini_model_mode(model_id) {
-                None => modeSelection::ModeSelectionResult {
+                None => Ok(modeSelection::ModeSelectionResult {
                     confirmed: false,
                     reason: Some("unknown_model"),
                     descriptor: None,
-                },
-                Some(descriptor) => select_mode_on_page(handle, descriptor, 5000).await,
+                }),
+                Some(descriptor) => {
+                    select_mode_on_page(handle, abort.clone(), descriptor, 5000).await
+                }
+            };
+            let selection = match selection {
+                Ok(selection) => selection,
+                Err(message) => return fail(&message),
             };
             if !selection.confirmed {
                 return out(error_response(
@@ -1154,12 +1231,17 @@ impl GeminiWebExecutor {
         }
 
         if wants_extended_thinking {
-            let selection = select_mode_on_page(
+            let selection = match select_mode_on_page(
                 handle,
+                abort.clone(),
                 modeSelection::GEMINI_WEB_EXTENDED_THINKING_MODE,
                 5000,
             )
-            .await;
+            .await
+            {
+                Ok(selection) => selection,
+                Err(message) => return fail(&message),
+            };
             if !selection.confirmed {
                 return out(error_response(
                     400,
@@ -1175,7 +1257,7 @@ impl GeminiWebExecutor {
             }
         }
 
-        if let Err(message) = fill_composer_and_send(handle, prompt).await {
+        if let Err(message) = fill_composer_and_send(handle, abort.clone(), prompt).await {
             return fail(&message);
         }
 
@@ -1183,7 +1265,7 @@ impl GeminiWebExecutor {
         let base = read_reply_state_on_page(handle).await;
         let mut deltas: Vec<String> = Vec::new();
         let reply =
-            match wait_for_reply_on_page(handle, base.count, &base.last_text, &mut deltas).await {
+            match wait_for_reply_on_page(handle, abort, base.count, &base.last_text, &mut deltas).await {
                 Ok(text) => text,
                 Err(message) => return fail(&message),
             };
@@ -1252,6 +1334,7 @@ impl GeminiWebExecutor {
         &self,
         args: &GenerateMediaArgs,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<Vec<GeneratedMedia>, String> {
         if args.prompt.is_empty() {
             return Err("prompt is required for image generation".to_string());
@@ -1264,7 +1347,7 @@ impl GeminiWebExecutor {
         let mut results = Vec::new();
         for _ in 0..args.n.max(1) {
             let (guard, handle) = browserLease::BrowserLeaseGuard::acquire().await?;
-            let one = generate_one_image(&handle, &cookie, &image_prompt).await;
+            let one = generate_one_image(&handle, abort.clone(), &cookie, &image_prompt).await;
             drop(guard);
             results.push(one?);
         }
@@ -1278,7 +1361,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GeminiWebExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         Ok(self
-            .execute(&req.model, &req.body, true, &req.credentials)
+            .execute(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone()))
             .await
             .response)
     }
@@ -1288,7 +1371,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for GeminiWebExecutor {
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
         Ok(self
-            .execute(&req.model, &req.body, false, &req.credentials)
+            .execute(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone()))
             .await
             .response)
     }
@@ -1378,7 +1461,7 @@ mod tests {
         let exec = GeminiWebExecutor::new();
         // tools non-kosong -> 400
         let out = exec
-            .execute("m", &json!({"tools": [{"type": "function"}], "messages": [{"role": "user", "content": "hi"}]}), false, &json!({"apiKey": "a=b"}))
+            .execute("m", &json!({"tools": [{"type": "function"}], "messages": [{"role": "user", "content": "hi"}]}), false, &json!({"apiKey": "a=b"}), None)
             .await;
         assert_eq!(out.response.status().as_u16(), 400);
         // cookie hilang -> 401
@@ -1388,6 +1471,7 @@ mod tests {
                 &json!({"messages": [{"role": "user", "content": "hi"}]}),
                 false,
                 &json!({}),
+                None,
             )
             .await;
         assert_eq!(out.response.status().as_u16(), 401);
@@ -1398,9 +1482,25 @@ mod tests {
                 &json!({"messages": [{"role": "system", "content": "s"}]}),
                 false,
                 &json!({"apiKey": "a=b"}),
+                None,
             )
             .await;
         assert_eq!(out.response.status().as_u16(), 400);
+    }
+
+    #[tokio::test]
+    async fn sleep_or_abort_honors_token() {
+        let token = tokio_util::sync::CancellationToken::new();
+        token.cancel();
+        assert!(is_aborted(&Some(token.clone())));
+        assert!(!is_aborted(&None));
+        let err = sleep_or_abort(std::time::Duration::from_secs(60), &Some(token))
+            .await
+            .unwrap_err();
+        assert_eq!(err, "Request aborted");
+        assert!(sleep_or_abort(std::time::Duration::from_millis(1), &None)
+            .await
+            .is_ok());
     }
 
     // Env proses-global: test yang memaksa missing-binary diserialisasi
@@ -1436,6 +1536,7 @@ mod tests {
                 &json!({"messages": [{"role": "user", "content": "hi"}]}),
                 false,
                 &json!({"apiKey": "__Secure-1PSID=abc"}),
+                None,
             )
             .await;
         restore_binary_env(previous);
@@ -1452,6 +1553,7 @@ mod tests {
                 &json!({"tools": [], "messages": [{"role": "user", "content": "hi"}]}),
                 false,
                 &json!({"apiKey": "__Secure-1PSID=abc"}),
+                None,
             )
             .await;
         assert_eq!(out.response.status().as_u16(), 500);
@@ -1463,7 +1565,7 @@ mod tests {
     async fn generate_media_validation() {
         let exec = GeminiWebExecutor::new();
         let err = exec
-            .generate_media(&GenerateMediaArgs::default(), &json!({}))
+            .generate_media(&GenerateMediaArgs::default(), &json!({}), None)
             .await
             .unwrap_err();
         assert!(err.contains("prompt is required"), "{err}");
@@ -1475,6 +1577,7 @@ mod tests {
                     size: None,
                 },
                 &json!({}),
+                None,
             )
             .await
             .unwrap_err();
@@ -1493,6 +1596,7 @@ mod tests {
                     size: None,
                 },
                 &json!({"apiKey": "a=b"}),
+                None,
             )
             .await;
         restore_binary_env(previous);

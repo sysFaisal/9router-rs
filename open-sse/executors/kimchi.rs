@@ -254,6 +254,7 @@ impl KimchiExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
         // Mirror DefaultExecutor::execute_common: sisipkan model/stream ke
         // body object sebelum dispatch (transformRequest kimchi berjalan
@@ -274,7 +275,7 @@ impl KimchiExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -299,14 +300,14 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for KimchiExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, true, &req.credentials).await
+        self.execute_common(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone())).await
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_common(&req.model, &req.body, false, &req.credentials).await
+        self.execute_common(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone())).await
     }
 }
 

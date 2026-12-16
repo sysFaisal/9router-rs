@@ -1033,7 +1033,11 @@ impl UcWebExecutor {
         &self,
         args: &GenerateMediaArgs,
         credentials: &mut JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<Vec<GeneratedMedia>, UcWebError> {
+        if abort.as_ref().is_some_and(|t| t.is_cancelled()) {
+            return Err(uc_err("Request aborted"));
+        }
         if args.kind != "image" && args.kind != "video" {
             return Err(uc_err("uc-web supports image and video generation only"));
         }

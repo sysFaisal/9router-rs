@@ -56,6 +56,7 @@ impl ClaudeExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<ExecuteResult, String> {
         // Mirror DefaultExecutor::execute_common: sisipkan model/stream ke body
         // object sebelum dispatch.
@@ -74,7 +75,7 @@ impl ClaudeExecutor {
                     stream,
                     credentials,
                     provider_overrides: None,
-                    abort: None,
+                    abort,
                 },
                 {
                     let me = me.clone();
@@ -101,8 +102,9 @@ impl ClaudeExecutor {
         body: &JsonValue,
         stream: bool,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
-        let mut result = self.super_execute(model, body, stream, credentials).await?;
+        let mut result = self.super_execute(model, body, stream, credentials, abort.clone()).await?;
 
         if result.response.status().as_u16() == http_status("BAD_REQUEST").unwrap_or(400) {
             // `buildThinkingRecoveryBody` asal membaca clone respons
@@ -126,7 +128,7 @@ impl ClaudeExecutor {
                     target: "THINKING",
                     "claude/{model} rejected restored thinking, resending without it"
                 );
-                result = self.super_execute(model, &recovery_body, stream, credentials).await?;
+                result = self.super_execute(model, &recovery_body, stream, credentials, abort).await?;
             } else {
                 result.response = rebuild_response(status, &headers, error_text);
             }
@@ -330,14 +332,14 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for ClaudeExecutor {
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_with_recovery(&req.model, &req.body, true, &req.credentials).await
+        self.execute_with_recovery(&req.model, &req.body, true, &req.credentials, Some(req.abort.clone())).await
     }
 
     async fn execute_json(
         &self,
         req: crate::open_sse_handlers::chat_core::ExecutorRequest,
     ) -> Result<reqwest::Response, String> {
-        self.execute_with_recovery(&req.model, &req.body, false, &req.credentials).await
+        self.execute_with_recovery(&req.model, &req.body, false, &req.credentials, Some(req.abort.clone())).await
     }
 }
 

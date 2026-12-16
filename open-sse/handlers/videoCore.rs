@@ -99,6 +99,9 @@ impl VideoProxyResult {
 #[derive(Default)]
 pub struct VideoOptions<'a> {
     pub on_credentials_refreshed: Option<&'a (dyn Fn(&JsonValue) + Send + Sync)>,
+    /// Token abort klien (clone berbagi status cancel); `None` = tanpa
+    /// polling executor (pemanggil non-HTTP/test).
+    pub abort: Option<tokio_util::sync::CancellationToken>,
 }
 
 /// `sanitizeSecrets(text, credentials)` asal — strip bearer tokens /
@@ -283,6 +286,7 @@ async fn execute_executor_driven_video(
         &parsed,
         &image_refs,
         credentials,
+        options.abort.clone(),
     )
     .await;
     let media_list = match media_result {
@@ -361,6 +365,7 @@ async fn generate_media_dispatch(
     parsed: &JsonValue,
     image_refs: &[String],
     credentials: &mut JsonValue,
+    abort: Option<tokio_util::sync::CancellationToken>,
 ) -> Result<Vec<ExecutorMedia>, (String, Option<u16>)> {
     let prompt = parsed.get("prompt").and_then(JsonValue::as_str).unwrap_or_default().to_string();
     let size = parsed.get("size").and_then(JsonValue::as_str).map(str::to_string);
@@ -383,7 +388,7 @@ async fn generate_media_dispatch(
                 images: image_refs.to_vec(),
             };
             executor
-                .generate_media(&args, credentials)
+                .generate_media(&args, credentials, abort)
                 .await
                 .map(|list| {
                     list.into_iter()
@@ -404,7 +409,7 @@ async fn generate_media_dispatch(
                 images: image_refs.to_vec(),
             };
             executor
-                .generate_media(&args, credentials)
+                .generate_media(&args, credentials, abort)
                 .await
                 .map(|list| list.into_iter().map(|m| ExecutorMedia { b64: m.b64, mime: m.mime, width: None, height: None }).collect())
                 .map_err(|e| (e.message.clone(), e.status))
@@ -443,7 +448,7 @@ async fn generate_media_dispatch(
                 n: 1,
             };
             executor
-                .generate_media(&args, credentials)
+                .generate_media(&args, credentials, abort)
                 .await
                 .map(|list| list.into_iter().map(|m| ExecutorMedia { b64: m.b64, mime: m.mime, width: None, height: None }).collect())
                 .map_err(|e| (e, None))

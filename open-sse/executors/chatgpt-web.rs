@@ -470,6 +470,7 @@ impl ChatGptWebExecutor {
         &self,
         args: &GenerateMediaArgs,
         credentials: &JsonValue,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<Vec<GeneratedMedia>, String> {
         if args.prompt.is_empty() {
             return Err("prompt is required for image generation".to_string());
@@ -479,7 +480,7 @@ impl ChatGptWebExecutor {
         let mut results = Vec::new();
         for _ in 0..args.n.max(1) {
             results.push(
-                self.generate_one_image(args, credentials, &storage_state, &user_agent)
+                self.generate_one_image(args, credentials, &storage_state, &user_agent, abort.clone())
                     .await?,
             );
         }
@@ -494,8 +495,9 @@ impl ChatGptWebExecutor {
         credentials: &JsonValue,
         storage_state: &JsonValue,
         user_agent: &str,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<GeneratedMedia, String> {
-        match self.generate_one_image_http(args, storage_state, user_agent).await {
+        match self.generate_one_image_http(args, storage_state, user_agent, abort.clone()).await {
             Ok(media) => return Ok(media),
             Err(message) => {
                 if !message.contains("TURNSTILE_REQUIRED") && !message.to_lowercase().contains("turnstile") {
@@ -557,6 +559,7 @@ impl ChatGptWebExecutor {
                     prompt: args.prompt.clone(),
                     size_hint: args.size.clone(),
                 },
+                abort.clone(),
             )
             .await?;
             Ok::<GeneratedMedia, String>(GeneratedMedia { b64, mime })
@@ -577,6 +580,7 @@ impl ChatGptWebExecutor {
         args: &GenerateMediaArgs,
         storage_state: &JsonValue,
         user_agent: &str,
+        abort: Option<tokio_util::sync::CancellationToken>,
     ) -> Result<GeneratedMedia, String> {
         let access_token = fetch_access_token(storage_state, user_agent)
             .await
@@ -588,7 +592,7 @@ impl ChatGptWebExecutor {
             user_agent: user_agent.to_string(),
             prompt: args.prompt.clone(),
             size_hint: args.size.clone(),
-        })
+        }, abort)
         .await?;
         Ok(GeneratedMedia { b64, mime })
     }
