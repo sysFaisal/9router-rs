@@ -3,17 +3,18 @@
 //!
 //! Cakupan file ini (worker token-refresh shared, lihat bawah):
 //! - `parseVertexSaJson`: parsing murni JSON, tanpa jaringan maupun JOSE — 1:1.
-//! - `refreshVertexToken`: JWT assertion RS256 (`jsonwebtoken` + `rsa`
-//!   PKCS8) + exchange jwt-bearer ke token endpoint, cache per
-//!   `client_email` (margin 5 menit) — 1:1, kunci privat tidak pernah
-//!   masuk log/error.
+//! - `refreshVertexToken`: JWT assertion RS256 di-sign manual dengan
+//!   crate `rsa` + `sha2` (RSASSA-PKCS1-v1_5 atas digest SHA-256 signing
+//!   input, kunci PKCS8 — fallback PKCS1) + exchange jwt-bearer ke token
+//!   endpoint, cache per `client_email` (margin 5 menit) — 1:1; private
+//!   key, assertion, dan access token tidak pernah masuk log/error.
 //! - `refreshGoogleToken` (form POST, tanpa signing) — 1:1 untuk jalur ADC.
 //!
 //! Fungsi lain di file asal (refreshXaiToken, refreshClaudeOAuthToken, dst.)
 //! BELUM terport — milik worker Fase 5 token-refresh. Jangan pakai file ini
 //! sebagai asal kebenaran untuk provider lain.
 //!
-//! ponytail: file ini TIDAK punya `refreshTokenByProvider` — dispatcher nyata
+//! Catatan cakupan: file ini TIDAK punya `refreshTokenByProvider` — dispatcher nyata
 //! ada di `crate::sse_services::token_refresh` (open-sse/index.rs). File ini
 //! hanya menyediakan jalur vertex/google slice ini PLUS helper
 //! [`proxy_from_psd`]/[`proxy_options_from_credentials`] (cermin helper src:
@@ -114,15 +115,52 @@ fn now_ms_rt() -> u64 {
         .unwrap_or(0)
 }
 
+/// Mint JWT assertion RS256 untuk Vertex (cermin `importPKCS8` +
+/// `SignJWT` jose di asal): header `{alg:RS256, typ:JWT}`, klaim
+/// `scope=cloud-platform`, `iss=client_email`,
+/// `aud=GOOGLE_TOKEN_URL`, `iat=now_s`, `exp=now_s+3600`. Signing manual
+/// RSASSA-PKCS1-v1_5 atas digest SHA-256 `header.payload` via crate
+/// `rsa`+`sha2` (pola sama dengan `src/lib/auth/saml.rs`). Kegagalan
+/// parse kunci/sign -> None; tidak ada key material yang terekspos.
+fn mint_vertex_jwt_rs256(client_email: &str, private_key_pem: &str, now_s: i64) -> Option<String> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use rsa::pkcs8::DecodePrivateKey as _;
+    use sha2::{Digest as _, Sha256};
+
+    // SA JSON menyimpan `\n` literal; asal `replace(/\\n/g, "\n")`.
+    let pem = private_key_pem.replace("\\n", "\n");
+    // PKCS8 (format SA Google) dulu, fallback PKCS1; `.ok()` menyamakan
+    // tipe error pkcs8/pkcs1 yang berbeda.
+    let key = rsa::RsaPrivateKey::from_pkcs8_pem(&pem).ok().or_else(|| {
+        use rsa::pkcs1::DecodeRsaPrivateKey as _;
+        rsa::RsaPrivateKey::from_pkcs1_pem(&pem).ok()
+    })?;
+    let header_json = serde_json::to_string(&serde_json::json!({"alg": "RS256", "typ": "JWT"})).ok()?;
+    let claims_json = serde_json::to_string(&serde_json::json!({
+        "scope": "https://www.googleapis.com/auth/cloud-platform",
+        "iss": client_email,
+        "aud": GOOGLE_TOKEN_URL,
+        "iat": now_s,
+        "exp": now_s + 3600,
+    }))
+    .ok()?;
+    let signing_input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(header_json.as_bytes()),
+        URL_SAFE_NO_PAD.encode(claims_json.as_bytes())
+    );
+    let hashed = Sha256::digest(signing_input.as_bytes());
+    let sig = key.sign(rsa::Pkcs1v15Sign::new::<Sha256>(), &hashed).ok()?;
+    Some(format!("{signing_input}.{}", URL_SAFE_NO_PAD.encode(&sig)))
+}
+
 /// `refreshVertexToken(saJson, log)` asal — port penuh: cache per
 /// `client_email` (sisa > 5 menit), JWT RS256 assertion
 /// (`scope=cloud-platform`, iss=client_email, aud=token endpoint,
 /// iat..iat+3600), POST jwt-bearer, cache hasil. Kegagalan apa pun
-/// -> None (asal `return null` setelah log error tanpa key material;
-/// body error token endpoint tidak di-log di sini demi keamanan —
-/// deviasi sadar dari asal yang me-log body, dicatat di laporan).
+/// -> None dengan log values-free (asal me-log body error token
+/// endpoint; di sini hanya status HTTP — deviasi sadar demi keamanan).
 pub async fn refresh_vertex_token(sa_json: &JsonValue, proxy_options: Option<&ProxyOptions>) -> Option<(String, u64)> {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     let client_email = sa_json.get("client_email").and_then(JsonValue::as_str)?;
     let private_key_pem = sa_json.get("private_key").and_then(JsonValue::as_str)?;
     if client_email.is_empty() || private_key_pem.is_empty() {
@@ -136,30 +174,11 @@ pub async fn refresh_vertex_token(sa_json: &JsonValue, proxy_options: Option<&Pr
         }
     }
     tracing::debug!(target: "TOKEN_REFRESH", "Vertex minting token for {client_email}");
-    // SA JSON menyimpan `\n` literal; asal `replace(/\\n/g, "\n")`.
-    let pem = private_key_pem.replace("\\n", "\n");
-    let key = match jsonwebtoken::EncodingKey::from_rsa_pem(pem.as_bytes()) {
-        Ok(k) => k,
-        Err(e) => {
-            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
-            return None;
-        }
-    };
     let now_s = (now_ms_rt() / 1000) as i64;
-    let header = jsonwebtoken::Header::new(jsonwebtoken::Algorithm::RS256);
-    let claims = serde_json::json!({
-        "scope": "https://www.googleapis.com/auth/cloud-platform",
-        "iss": client_email,
-        "aud": GOOGLE_TOKEN_URL,
-        "iat": now_s,
-        "exp": now_s + 3600,
-    });
-    let jwt = match jsonwebtoken::encode(&header, &claims, &key) {
-        Ok(j) => j,
-        Err(e) => {
-            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
-            return None;
-        }
+    let Some(jwt) = mint_vertex_jwt_rs256(client_email, private_key_pem, now_s) else {
+        // Values-free: private key/assertion tidak pernah masuk log/error.
+        tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: failed to sign JWT assertion");
+        return None;
     };
     fn form_encode_rt(value: &str) -> String {
         let mut out = String::with_capacity(value.len());
@@ -201,8 +220,8 @@ pub async fn refresh_vertex_token(sa_json: &JsonValue, proxy_options: Option<&Pr
     };
     let response = match response {
         Ok(r) => r,
-        Err(e) => {
-            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
+        Err(_) => {
+            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: token endpoint request failed");
             return None;
         }
     };
@@ -212,8 +231,8 @@ pub async fn refresh_vertex_token(sa_json: &JsonValue, proxy_options: Option<&Pr
     }
     let tokens: JsonValue = match response.json().await {
         Ok(v) => v,
-        Err(e) => {
-            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: {e}");
+        Err(_) => {
+            tracing::error!(target: "TOKEN_REFRESH", "Vertex token error: invalid token endpoint response");
             return None;
         }
     };
@@ -231,7 +250,6 @@ pub async fn refresh_vertex_token(sa_json: &JsonValue, proxy_options: Option<&Pr
         guard.insert(client_email.to_string(), (access_token.to_string(), expires_at));
     }
     tracing::info!(target: "TOKEN_REFRESH", "Vertex token minted for {client_email}");
-    let _ = URL_SAFE_NO_PAD;
     Some((access_token.to_string(), expires_at))
 }
 
@@ -326,4 +344,72 @@ pub async fn refresh_google_token(
 
 pub fn module_name() -> &'static str {
     "open-sse/services/tokenRefresh.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    use rsa::pkcs8::EncodePrivateKey as _;
+    use sha2::{Digest as _, Sha256};
+
+    /// RNG adapter untuk `rsa` di atas getrandom (pola `zed.rs`/`saml.rs`).
+    struct GetRandomRng;
+    impl rsa::rand_core::RngCore for GetRandomRng {
+        fn next_u32(&mut self) -> u32 {
+            let mut b = [0u8; 4];
+            let _ = self.fill_bytes(&mut b);
+            u32::from_le_bytes(b)
+        }
+        fn next_u64(&mut self) -> u64 {
+            let mut b = [0u8; 8];
+            let _ = self.fill_bytes(&mut b);
+            u64::from_le_bytes(b)
+        }
+        fn fill_bytes(&mut self, dest: &mut [u8]) {
+            let _ = getrandom::fill(dest);
+        }
+        fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rsa::rand_core::Error> {
+            getrandom::fill(dest).map_err(|_| {
+                rsa::rand_core::Error::new(std::io::Error::new(std::io::ErrorKind::Other, "getrandom failed"))
+            })
+        }
+    }
+    impl rsa::rand_core::CryptoRng for GetRandomRng {}
+
+    #[test]
+    fn vertex_jwt_rs256_signs_claims_and_verifies() {
+        let mut rng = GetRandomRng;
+        // 1024-bit hanya untuk kecepatan test; jalur nyata memakai kunci SA 2048-bit.
+        let private = rsa::RsaPrivateKey::new(&mut rng, 1024).unwrap();
+        let public = rsa::RsaPublicKey::from(&private);
+        let pem = private.to_pkcs8_pem(rsa::pkcs8::der::pem::LineEnding::LF).unwrap();
+        let jwt = mint_vertex_jwt_rs256("svc@proj.iam.gserviceaccount.com", pem.as_str(), 1_700_000_000).expect("sign");
+        let parts: Vec<&str> = jwt.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let header: JsonValue = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+        assert_eq!(header["alg"], "RS256");
+        assert_eq!(header["typ"], "JWT");
+        let claims: JsonValue = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(claims["iss"], "svc@proj.iam.gserviceaccount.com");
+        assert_eq!(claims["aud"], GOOGLE_TOKEN_URL);
+        assert_eq!(claims["scope"], "https://www.googleapis.com/auth/cloud-platform");
+        assert_eq!(claims["iat"], 1_700_000_000);
+        assert_eq!(claims["exp"], 1_700_000_000 + 3600);
+        // Signature lolos verifikasi public key (RSASSA-PKCS1-v1_5 + SHA-256).
+        let sig = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+        let hashed = Sha256::digest(format!("{}.{}", parts[0], parts[1]).as_bytes());
+        public
+            .verify(rsa::Pkcs1v15Sign::new::<Sha256>(), &hashed, &sig)
+            .unwrap();
+        // Payload yang diubah tidak boleh lolos verifikasi.
+        let tampered = Sha256::digest(format!("{}.{}", parts[0], URL_SAFE_NO_PAD.encode(b"{}")).as_bytes());
+        assert!(public.verify(rsa::Pkcs1v15Sign::new::<Sha256>(), &tampered, &sig).is_err());
+    }
+
+    #[test]
+    fn vertex_jwt_rejects_garbage_key() {
+        assert!(mint_vertex_jwt_rs256("a@b.c", "not a pem", 0).is_none());
+        assert!(mint_vertex_jwt_rs256("a@b.c", "", 0).is_none());
+    }
 }

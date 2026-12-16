@@ -3,13 +3,10 @@
 //! generation (type the prompt, wait for the rendered image, download
 //! in-page).
 //!
-//! ponytail (executor belum terport): executor `gemini-web` di tree Rust
-//! masih stub (`open-sse/executors/gemini-web.rs`, 5 baris) tanpa
-//! `generateMedia`, dan scope batch ini melarang edit `executors/`.
-//! Seam lokal fail-closed: [`execute_via_executor`] selalu menolak dengan
-//! pesan `Gemini Web executor not found` persis cabang `!executor` asal.
-//! Upgrade path: saat executor gemini-web terport dengan `generate_media`
-//! setara JS, hubungkan di sini — signature adapter tidak berubah.
+//! Delegasi nyata ke `GeminiWebExecutor::generate_media`
+//! (`open-sse/executors/gemini-web.rs`): [`execute_via_executor`] membangun
+//! args dari body, memanggil executor, dan meneruskan error-nya apa adanya
+//! (pesan executor values-free, tidak memuat cookie).
 
 #![allow(dead_code)]
 
@@ -19,9 +16,6 @@ use crate::open_sse_handlers_image_providers__base::{clamp_n_1_4, now_sec};
 
 /// `useExecutor: true` asal.
 pub const USE_EXECUTOR: bool = true;
-
-/// Pesan seam fail-closed (persis cabang `!executor` asal).
-pub const EXECUTOR_NOT_FOUND_MESSAGE: &str = "Gemini Web executor not found";
 
 /// `buildUrl: () => ""` stub asal.
 pub fn build_url_stub() -> &'static str {
@@ -38,17 +32,27 @@ pub fn build_body_stub() -> JsonValue {
     json!({})
 }
 
-/// `executeViaExecutor(model, body, credentials, log)` asal — seam
-/// fail-closed (lihat header modul).
+/// `executeViaExecutor(model, body, credentials, log)` asal.
+/// Signature `(model, body, credentials)` dipertahankan persis pemanggil
+/// `imageGenerationCore.rs` (adapter muse/grok memakai `(body, credentials)`
+/// karena pemanggilnya disesuaikan untuk mereka; `_model` tidak dipakai
+/// executor, sama seperti pola muse).
 pub async fn execute_via_executor(
     _model: &str,
     body: &JsonValue,
-    _credentials: &JsonValue,
+    credentials: &JsonValue,
 ) -> Result<JsonValue, String> {
-    // ponytail: executor gemini-web belum terport. Argumen JS:
-    // generateMedia({prompt, size, n: clamp(1,4), credentials, log}).
-    let _n = clamp_n_1_4(body);
-    Err(EXECUTOR_NOT_FOUND_MESSAGE.to_string())
+    let executor = crate::open_sse_executors::gemini_web::GeminiWebExecutor::new();
+    let prompt = body.get("prompt").and_then(JsonValue::as_str).unwrap_or_default().to_string();
+    let args = crate::open_sse_executors::gemini_web::GenerateMediaArgs {
+        prompt,
+        n: clamp_n_1_4(body),
+        size: body.get("size").and_then(JsonValue::as_str).map(str::to_string),
+    };
+    let media = executor.generate_media(&args, credentials).await?;
+    let media: Vec<(String, Option<String>)> =
+        media.iter().map(|m| (m.b64.clone(), Some(m.mime.clone()))).collect();
+    Ok(build_success_body(&media))
 }
 
 /// `normalize: (responseBody) => responseBody` asal.
@@ -56,7 +60,9 @@ pub fn normalize(response_body: JsonValue) -> JsonValue {
     response_body
 }
 
-/// Bentuk sukses asal — fungsi murni untuk test (lihat chatgpt-web.rs).
+/// Bentuk sukses asal (`created` epoch detik + `data[]` per media) —
+/// dipakai [`execute_via_executor`] atas hasil executor; fungsi murni
+/// agar bisa diuji tanpa network.
 pub fn build_success_body(media: &[(String, Option<String>)]) -> JsonValue {
     let data: Vec<JsonValue> = media
         .iter()
@@ -77,10 +83,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seam_message_and_clamp() {
-        assert_eq!(EXECUTOR_NOT_FOUND_MESSAGE, "Gemini Web executor not found");
+    fn clamp_n_1_4_bounds() {
         assert_eq!(clamp_n_1_4(&json!({"n": 0})), 1);
         assert_eq!(clamp_n_1_4(&json!({"n": 3})), 3);
+        assert_eq!(clamp_n_1_4(&json!({"n": 9})), 4);
+        assert_eq!(clamp_n_1_4(&json!({})), 1);
+    }
+
+    #[tokio::test]
+    async fn empty_prompt_delegates_to_executor_error() {
+        // Executor menolak prompt kosong sebelum menyentuh cookie/browser;
+        // handler meneruskan error itu apa adanya (bukan pesan seam lama).
+        let err = execute_via_executor("gemini-web", &json!({}), &json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(err, "prompt is required for image generation");
     }
 
     #[test]
