@@ -32,7 +32,7 @@ pub mod http_status {
 }
 
 /// `envMs(name, def)` (runtimeConfig.js asal): parse positif; selain itu default.
-fn env_ms(name: &str, def: u64) -> u64 {
+pub fn env_ms(name: &str, def: u64) -> u64 {
     match std::env::var(name) {
         Ok(raw) if !raw.is_empty() => raw
             .trim()
@@ -48,6 +48,29 @@ fn env_ms(name: &str, def: u64) -> u64 {
 /// `STREAM_FIRST_CHUNK_TIMEOUT_MS` (runtimeConfig.js asal, env-or-default 200s).
 pub fn stream_first_chunk_timeout_ms() -> u64 {
     env_ms("STREAM_FIRST_CHUNK_TIMEOUT_MS", 200 * 1000)
+}
+
+/// Default `SEARXNG_URL` (`runtimeConfig.js` asal / registry searxng).
+pub const SEARXNG_DEFAULT_URL: &str = "http://localhost:8888/search";
+
+/// `SEARXNG_URL` env-or-default (`envUrl` asal): trimmed, wajib scheme
+/// http/https dengan isi setelahnya; selain itu default. Siap dipakai di
+/// titik build katalog/pencarian — registry `searxng.rs` sendiri tetap
+/// const statis (`Value::Str(&'static str)`), jadi override env diterapkan
+/// di `build_providers_catalog`, bukan di file registry.
+pub fn searxng_url() -> String {
+    if let Ok(raw) = std::env::var("SEARXNG_URL") {
+        let trimmed = raw.trim();
+        let rest = trimmed
+            .strip_prefix("https://")
+            .or_else(|| trimmed.strip_prefix("http://"));
+        if let Some(rest) = rest {
+            if !rest.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    SEARXNG_DEFAULT_URL.to_string()
 }
 
 /// `RESPONSES_JSON_IDLE_TIMEOUT_MS` (runtimeConfig.js asal, env-or-default 120s).

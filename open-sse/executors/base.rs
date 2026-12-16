@@ -220,6 +220,25 @@ pub type DirectFetchFuture =
 pub type DirectFetchFn =
     Arc<dyn Fn(String, Headers, String, JsonValue) -> DirectFetchFuture + Send + Sync>;
 
+/// Hasil hook `computeRetryDelay` subclass (base.js `tryRetry`): `null` JS
+/// dipetakan ke [`RetryDelayOutcome::NotApplicable`], `false` ke
+/// [`RetryDelayOutcome::Veto`], angka ms ke [`RetryDelayOutcome::Delay`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetryDelayOutcome {
+    /// Bukan urusan hook ini — pakai jalur retry konfigurasi apa adanya.
+    NotApplicable,
+    /// Veto retry: jangan coba lagi URL ini, teruskan ke fallback/return.
+    Veto,
+    /// Retry URL yang sama setelah jeda sekian ms (menimpa delay konfigurasi).
+    Delay(u64),
+}
+
+/// Hook `computeRetryDelay(response, attempt, delayMs)` subclass: argumen
+/// `(status, headers, body_text_terpotong_64KB, attempt_1based)`.
+pub type ComputeRetryDelayFn = Arc<
+    dyn Fn(u16, &reqwest::header::HeaderMap, &str, u32) -> RetryDelayOutcome + Send + Sync,
+>;
+
 /// Hasil `execute` JS: `{ response, url, headers, transformedBody }`.
 pub struct ExecuteResult {
     pub response: reqwest::Response,
@@ -239,6 +258,9 @@ pub struct BaseExecutor {
     /// Hook `directFetch` subclass (`None` = jalur reqwest polos). Lihat
     /// [`DirectFetchFn`].
     pub direct_fetch: Option<DirectFetchFn>,
+    /// Hook `computeRetryDelay` subclass (`None` = veto/delay dinamis mati,
+    /// retry murni dari konfigurasi). Lihat [`ComputeRetryDelayFn`].
+    pub compute_retry_delay: Option<ComputeRetryDelayFn>,
 }
 
 impl BaseExecutor {
@@ -253,12 +275,19 @@ impl BaseExecutor {
             config,
             no_auth,
             direct_fetch: None,
+            compute_retry_delay: None,
         }
     }
 
     /// Pasang (atau lepas, dengan `None`) hook `directFetch` subclass.
     pub fn with_direct_fetch(mut self, f: Option<DirectFetchFn>) -> Self {
         self.direct_fetch = f;
+        self
+    }
+
+    /// Pasang (atau lepas, dengan `None`) hook `computeRetryDelay` subclass.
+    pub fn with_compute_retry_delay(mut self, f: Option<ComputeRetryDelayFn>) -> Self {
+        self.compute_retry_delay = f;
         self
     }
 
@@ -413,13 +442,16 @@ impl BaseExecutor {
     /// di-supply subclass (JS method override).
     ///
     /// ponytail: hook subclass opsional di JS (`beforeUpstreamFetch`,
-    /// `beforeUpstreamRetry`, `computeRetryDelay`, `proxyOptions`/
-    /// `forceFreshSocket`, `signal` abort) belum dipasangkan di slice ini —
-    /// `DefaultExecutor` asal tidak mendefinisikannya, jadi loop di sini
-    /// setara untuk jalur yang dipakai default. `directFetch` SUDAH
-    /// didukung lewat hook [`BaseExecutor::direct_fetch`] (dipakai executor
-    /// opencode); tambahkan parameter closure lain bila executor khusus
-    /// yang membutuhkannya masuk.
+    /// `beforeUpstreamRetry`, `proxyOptions`/`forceFreshSocket`, `signal`
+    /// abort) belum dipasangkan di slice ini — `DefaultExecutor` asal tidak
+    /// mendefinisikannya, jadi loop di sini setara untuk jalur yang dipakai
+    /// default. `directFetch` SUDAH didukung lewat hook
+    /// [`BaseExecutor::direct_fetch`] (dipakai executor opencode), dan
+    /// `computeRetryDelay` SUDAH dipasangkan lewat
+    /// [`BaseExecutor::compute_retry_delay`] (sekarang dipakai
+    /// google-ai-plan; executor lain belum memasangnya); tambahkan
+    /// parameter closure lain bila executor khusus yang membutuhkannya
+    /// masuk.
     pub async fn execute_with<F, G, H>(
         &self,
         args: ExecuteArgs<'_>,
@@ -452,7 +484,9 @@ impl BaseExecutor {
             }
         };
 
-        // `url_index` sebagai i64 agar `urlIndex--` di JS bisa -1 sesaat.
+        // JS memakai `for (urlIndex = 0; ...; urlIndex++)` + `urlIndex--;
+        // continue` pada retry (net: index sama); while-loop di sini tidak
+        // punya increment loop, jadi retry = `continue` pada index yang sama.
         let mut url_index: i64 = 0;
         while url_index >= 0 && (url_index as usize) < fallback_count {
             let url_index_usize = url_index as usize;
@@ -484,7 +518,7 @@ impl BaseExecutor {
             ));
 
             // Schedule retry via retryConfig[statusKey]. Returns Some(waitMs)
-            // when caller should `urlIndex--; continue`.
+            // when caller should retry the same URL (`continue`).
             let try_retry = |status_key: u16,
                              reason: &str,
                              retry_attempts_by_url: &mut HashMap<usize, u32>|
@@ -532,7 +566,7 @@ impl BaseExecutor {
             };
 
             match tokio::time::timeout(Duration::from_millis(timeout_ms), send_result).await {
-                Ok(Ok(response)) => {
+                Ok(Ok(mut response)) => {
                     let status = response.status().as_u16();
                     let content_type = response
                         .headers()
@@ -552,16 +586,56 @@ impl BaseExecutor {
                         fetch_t0.elapsed().as_millis()
                     ));
 
-                    if let Some(wait_ms) = try_retry(status, &format!("status {status}"), &mut retry_attempts_by_url) {
-                        // A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
-                        if status == 502 {
-                            let _ = wait_ms;
+                    // `computeRetryDelay` (hanya cabang status; tidak pernah
+                    // di jalur network/timeout): body hanya dibaca bila hook
+                    // terpasang DAN budget retry status ini tersisa
+                    // (mirror base.js:114 — jangan konsumsi body tanpa budget,
+                    // dan jangan pernah konsumsi 2xx/stream untuk hook).
+                    let mut retry_vetoed = false;
+                    if let Some(hook) = &self.compute_retry_delay {
+                        let (attempts, _) = retry_entry(status);
+                        let used = *retry_attempts_by_url.get(&url_index_usize).unwrap_or(&0);
+                        if status >= 400 && attempts > used {
+                            let (body_text, rebuilt) = read_response_body_cached(response).await;
+                            let hook_headers = rebuilt.headers().clone();
+                            // Hook hanya menerima 64K karakter pertama; body
+                            // rebuilt tetap utuh untuk fallback/return.
+                            let capped_len = body_text
+                                .char_indices()
+                                .nth(65_536)
+                                .map(|(i, _)| i)
+                                .unwrap_or(body_text.len());
+                            match hook(status, &hook_headers, &body_text[..capped_len], used + 1) {
+                                RetryDelayOutcome::Veto => {
+                                    retry_vetoed = true;
+                                    response = rebuilt;
+                                }
+                                RetryDelayOutcome::Delay(wait_ms) => {
+                                    *retry_attempts_by_url.entry(url_index_usize).or_insert(0) += 1;
+                                    tracing::debug!(target: "RETRY", "status {status} retry {}/{attempts} after {}s (computeRetryDelay)", used + 1, wait_ms as f64 / 1000.0);
+                                    if wait_ms > 0 {
+                                        tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                                    }
+                                    continue;
+                                }
+                                RetryDelayOutcome::NotApplicable => {
+                                    response = rebuilt;
+                                }
+                            }
                         }
-                        if wait_ms > 0 {
-                            tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                    }
+
+                    if !retry_vetoed {
+                        if let Some(wait_ms) = try_retry(status, &format!("status {status}"), &mut retry_attempts_by_url) {
+                            // A 502 from an edge is typically a poisoned keep-alive socket — retry fresh.
+                            if status == 502 {
+                                let _ = wait_ms;
+                            }
+                            if wait_ms > 0 {
+                                tokio::time::sleep(Duration::from_millis(wait_ms)).await;
+                            }
+                            continue;
                         }
-                        url_index -= 1;
-                        continue;
                     }
 
                     if self.should_retry(status, url_index_usize) {
@@ -600,7 +674,6 @@ impl BaseExecutor {
                         if wait_ms > 0 {
                             tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                         }
-                        url_index -= 1;
                         continue;
                     }
                     if url_index_usize + 1 < fallback_count {
@@ -624,7 +697,6 @@ impl BaseExecutor {
                         if wait_ms > 0 {
                             tokio::time::sleep(Duration::from_millis(wait_ms)).await;
                         }
-                        url_index -= 1;
                         continue;
                     }
                     if url_index_usize + 1 < fallback_count {
@@ -659,6 +731,49 @@ impl BaseExecutor {
     }
 }
 
+fn headers_vec(headers: &reqwest::header::HeaderMap) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .filter_map(|(k, v)| {
+            v.to_str()
+                .ok()
+                .map(|vs| (k.as_str().to_string(), vs.to_string()))
+        })
+        .collect()
+}
+
+/// Baca body response sekali dan bangun ulang response darinya
+/// (setara `readBodyOnce` asal). reqwest `Response` tidak `Clone` dan
+/// `text()` mengonsumsi receiver, jadi pemanggil wajib memakai hasil
+/// rebuild ini — response asli tidak bisa dibaca dua kali. Mengembalikan
+/// `(body_text, rebuilt_response)`; status/header dipertahankan.
+///
+/// ponytail: disalin dari `antigravity.rs` (interim; file itu tidak diubah
+/// di slice ini). Migrasikan antigravity ke helper ini saat file itu
+/// edit berikutnya menyentuh jalur yang sama.
+pub(crate) async fn read_response_body_cached(
+    response: reqwest::Response,
+) -> (String, reqwest::Response) {
+    let status = response.status().as_u16();
+    let headers = headers_vec(response.headers());
+    let text = response.text().await.unwrap_or_default();
+    let rebuilt = json_response_rebuilt(status, &headers, text.clone());
+    (text, rebuilt)
+}
+
+pub(crate) fn json_response_rebuilt(
+    status: u16,
+    headers: &[(String, String)],
+    text: String,
+) -> reqwest::Response {
+    let mut builder = axum::http::Response::builder().status(status);
+    for (k, v) in headers {
+        builder = builder.header(k, v);
+    }
+    let http_response = builder.body(text).expect("valid rebuilt response");
+    reqwest::Response::from(http_response)
+}
+
 /// `baseUrl.replace(/\/$/, "")` asal: buang SATU trailing slash terakhir.
 pub fn strip_one_trailing_slash(s: &str) -> &str {
     s.strip_suffix('/').unwrap_or(s)
@@ -680,5 +795,176 @@ mod needs_refresh_tests {
         let now = chrono::Utc::now().timestamp_millis();
         let fresh = json!({ "refreshToken": "r", "expiresAt": 9_999_999_999_999_i64, "lastRefreshAt": now });
         assert!(!executor.needs_refresh(&fresh));
+    }
+}
+
+#[cfg(test)]
+mod compute_retry_delay_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn fake_response(status: u16, body: &str) -> reqwest::Response {
+        json_response_rebuilt(
+            status,
+            &[
+                ("content-type".to_string(), "application/json".to_string()),
+                ("x-test-marker".to_string(), "yes".to_string()),
+            ],
+            body.to_string(),
+        )
+    }
+
+    fn test_executor(
+        direct: DirectFetchFn,
+        hook: Option<ComputeRetryDelayFn>,
+    ) -> BaseExecutor {
+        BaseExecutor::new(
+            "test-provider",
+            Some(json!({
+                "baseUrl": "https://example.invalid/v1",
+                "retry": {
+                    "500": {"attempts": 3, "delayMs": 0},
+                    "502": {"attempts": 1, "delayMs": 0}
+                }
+            })),
+        )
+        .with_direct_fetch(Some(direct))
+        .with_compute_retry_delay(hook)
+    }
+
+    async fn run(executor: &BaseExecutor) -> Result<ExecuteResult, String> {
+        let credentials = json!({});
+        let body = json!({ "model": "m", "messages": [] });
+        executor
+            .execute(ExecuteArgs {
+                model: "m",
+                body: &body,
+                stream: false,
+                credentials: &credentials,
+                provider_overrides: None,
+            })
+            .await
+    }
+
+    #[tokio::test]
+    async fn hook_delay_retries_same_url_then_succeeds() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let direct_calls = calls.clone();
+        let direct: DirectFetchFn = Arc::new(move |_url, _h, _b, _c| {
+            let n = direct_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if n == 0 {
+                    Ok(fake_response(500, "boom"))
+                } else {
+                    Ok(fake_response(200, "ok"))
+                }
+            })
+        });
+        let hook_calls = Arc::new(AtomicUsize::new(0));
+        let hook_seen = hook_calls.clone();
+        let hook: ComputeRetryDelayFn = Arc::new(move |status, _headers, _body, _attempt| {
+            hook_seen.fetch_add(1, Ordering::SeqCst);
+            if status == 500 {
+                RetryDelayOutcome::Delay(0)
+            } else {
+                RetryDelayOutcome::NotApplicable
+            }
+        });
+        let executor = test_executor(direct, Some(hook));
+        let result = run(&executor).await.expect("final 200");
+        assert_eq!(result.response.status().as_u16(), 200);
+        assert_eq!(result.response.text().await.unwrap_or_default(), "ok");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(hook_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn hook_veto_returns_immediately_preserving_status_body_and_headers() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let direct_calls = calls.clone();
+        let direct: DirectFetchFn = Arc::new(move |_url, _h, _b, _c| {
+            direct_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move { Ok(fake_response(500, "do-not-retry")) })
+        });
+        let hook: ComputeRetryDelayFn =
+            Arc::new(|_status, _headers, _body, _attempt| RetryDelayOutcome::Veto);
+        let executor = test_executor(direct, Some(hook));
+        let result = run(&executor).await.expect("vetoed response returned");
+        assert_eq!(result.response.status().as_u16(), 500);
+        assert_eq!(
+            result
+                .response
+                .headers()
+                .get("x-test-marker")
+                .and_then(|v| v.to_str().ok()),
+            Some("yes")
+        );
+        assert_eq!(result.response.text().await.unwrap_or_default(), "do-not-retry");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn hook_not_applicable_falls_back_to_configured_retry() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let direct_calls = calls.clone();
+        let direct: DirectFetchFn = Arc::new(move |_url, _h, _b, _c| {
+            let n = direct_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if n == 0 {
+                    Ok(fake_response(500, "boom"))
+                } else {
+                    Ok(fake_response(200, "ok"))
+                }
+            })
+        });
+        let hook: ComputeRetryDelayFn =
+            Arc::new(|_status, _headers, _body, _attempt| RetryDelayOutcome::NotApplicable);
+        let executor = test_executor(direct, Some(hook));
+        let result = run(&executor).await.expect("final 200 via configured retry");
+        assert_eq!(result.response.status().as_u16(), 200);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn hook_not_fired_without_retry_budget() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let direct_calls = calls.clone();
+        let direct: DirectFetchFn = Arc::new(move |_url, _h, _b, _c| {
+            direct_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move { Ok(fake_response(400, "bad-request")) })
+        });
+        let hook_calls = Arc::new(AtomicUsize::new(0));
+        let hook_seen = hook_calls.clone();
+        let hook: ComputeRetryDelayFn = Arc::new(move |_status, _headers, _body, _attempt| {
+            hook_seen.fetch_add(1, Ordering::SeqCst);
+            RetryDelayOutcome::Delay(0)
+        });
+        let executor = test_executor(direct, Some(hook));
+        let result = run(&executor).await.expect("400 returned untouched");
+        assert_eq!(result.response.status().as_u16(), 400);
+        assert_eq!(result.response.text().await.unwrap_or_default(), "bad-request");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(hook_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn hook_not_fired_on_network_errors() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let direct_calls = calls.clone();
+        let direct: DirectFetchFn = Arc::new(move |_url, _h, _b, _c| {
+            direct_calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move { Err("connection refused".to_string()) })
+        });
+        let hook_calls = Arc::new(AtomicUsize::new(0));
+        let hook_seen = hook_calls.clone();
+        let hook: ComputeRetryDelayFn = Arc::new(move |_status, _headers, _body, _attempt| {
+            hook_seen.fetch_add(1, Ordering::SeqCst);
+            RetryDelayOutcome::Delay(0)
+        });
+        let executor = test_executor(direct, Some(hook));
+        assert!(run(&executor).await.is_err());
+        // 502 configured attempts=1: initial call + one configured retry.
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert_eq!(hook_calls.load(Ordering::SeqCst), 0);
     }
 }

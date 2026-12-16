@@ -9,13 +9,14 @@
 //!
 //! Perbedaan yang dipaksa bahasa / belum diport (PLAN.md prinsip 5):
 //! - `proxyAwareFetch`, Claude TLS wire (`claudeTlsFetch`), Gemini long-decode
-//!   continuation, Claude identity/account bootstrap async, dan OAuth refresh
-//!   per-provider (Fase 5) belum diport. `refresh_credentials` mengembalikan
-//!   `None` untuk semua provider (selalu aman: pemanggil memperlakukan null
-//!   sebagai "tetap pakai kredensial lama").
-//! - `finalizeClaudeRequest`/`applyClaudeRequestHeaders` (claudeCloaking.js)
-//!   belum diport penuh; yang dipertahankan hanya pemangkasan billing header
-//!   untuk non-official anthropic-compatible, sisanya no-op.
+//!   continuation, dan OAuth refresh per-provider (Fase 5) belum diport.
+//!   `refresh_credentials` mengembalikan `None` untuk semua provider
+//!   (selalu aman: pemanggil memperlakukan null sebagai "tetap pakai
+//!   kredensial lama"). Claude account identity async dipasangkan di
+//!   `execute_common` (fail-open, lihat di sana).
+//! - `finalizeClaudeRequest`/`applyClaudeRequestHeaders` memakai library
+//!   `crate::open_sse_utils_claude_cloaking` apa adanya (official:
+//!   sanitize+identity+sign; non-official: strip billing).
 //! - `stripUnsupportedParams` diport ringkas (provider/model rules untuk
 //!   groq/mistral/cerebras/nvidia/openai/github/cloudflare-ai/opencode-go)
 //!   tanpa dependency capabilities (clamp volcengine-ark tidak diterapkan).
@@ -1081,11 +1082,16 @@ impl DefaultExecutor {
             self.strip_unsupported_params(model, &mut transformed);
         }
 
-        // Fingerprint work must happen on the final business body. Cloaking
-        // penuh belum diport; untuk slice ini hanya billing-strip untuk
-        // anthropic-compatible non-official (lihat finalize_claude_request).
+        // Fingerprint work must happen on the final business body; the
+        // claudeCloaking library owns sanitize/identity/sign for official
+        // Anthropic and billing-strip for non-official anthropic-compatible.
         let with_reasoning = self.inject_reasoning_content(model, &transformed);
-        finalize_claude_request(with_reasoning, &self.provider, self.config_format(), credentials)
+        crate::open_sse_utils_claude_cloaking::finalize_claude_request(
+            &with_reasoning,
+            &self.provider,
+            self.config_format().unwrap_or(""),
+            Some(credentials),
+        )
     }
 
     /// `execute(args)` default: bentuk JS (super.execute + Gemini long-decode)
@@ -1124,6 +1130,26 @@ impl DefaultExecutor {
         if let Some(obj) = effective_body.as_object_mut() {
             obj.insert("model".to_string(), JsonValue::String(model.to_string()));
             obj.insert("stream".to_string(), JsonValue::Bool(stream));
+        }
+
+        // Claude account identity (async) must be resolved before the sync
+        // transform/finalize reads the cache. Fail-open: the library returns
+        // `()` and no-ops/fails soft internally — never block or fail the
+        // request on identity lookup, and never log token/user_id.
+        if crate::open_sse_utils_claude_cloaking::needs_claude_identity(
+            &self.provider,
+            self.config_format().unwrap_or(""),
+            Some(credentials),
+        ) {
+            let proxy_options =
+                crate::open_sse_services_token_refresh::proxy_options_from_credentials(
+                    Some(credentials),
+                );
+            crate::open_sse_utils_claude_cloaking::ensure_claude_account_identity(
+                Some(credentials),
+                proxy_options.as_ref(),
+            )
+            .await;
         }
 
         let me = self.clone();
@@ -1295,73 +1321,78 @@ fn apply_deepseek_v4_pro_alias(provider: &str, model: &str, body: &JsonValue) ->
     next
 }
 
-/// `finalizeClaudeRequest` ringkas: hanya cabang non-official
-/// (`stripBillingHeader`) yang dipertahankan; sanitizer/identity/signing
-/// cloaking penuh belum diport (ponytail: tambahkan saat claudeCloaking.rs masuk).
-fn finalize_claude_request(
-    mut body: JsonValue,
-    provider: &str,
-    config_format: Option<&str>,
-    credentials: &JsonValue,
-) -> JsonValue {
-    if !body.is_object() || config_format != Some("claude") {
-        return body;
-    }
-    if provider != "claude" && !provider.starts_with("anthropic-compatible-") {
-        return body;
-    }
-    let base_url = credentials
-        .get("runtimeTransport")
-        .and_then(|rt| rt.get("baseUrl"))
-        .and_then(JsonValue::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            credentials
-                .get("providerSpecificData")
-                .and_then(|d| d.get("baseUrl"))
-                .and_then(JsonValue::as_str)
-                .filter(|s| !s.is_empty())
-        })
-        .or_else(|| credentials.get("baseUrl").and_then(JsonValue::as_str).filter(|s| !s.is_empty()))
-        .unwrap_or("");
-    let official = provider == "claude" || is_official_anthropic_base(base_url);
-    if !official {
-        strip_billing_header(&mut body);
-    }
-    body
-}
-
-fn is_billing_text(value: &JsonValue) -> bool {
-    value
-        .as_str()
-        .map(|s| s.starts_with("x-anthropic-billing-header:"))
-        .unwrap_or(false)
-}
-
-/// `stripBillingHeader(body)` in-place (JS mengembalikan salinan; efek sama).
-fn strip_billing_header(body: &mut JsonValue) {
-    let Some(obj) = body.as_object_mut() else { return };
-    match obj.get_mut("system") {
-        Some(JsonValue::Array(blocks)) => {
-            let before = blocks.len();
-            blocks.retain(|block| {
-                let text = block.get("text");
-                !text.map(is_billing_text).unwrap_or(false)
-            });
-            if blocks.len() != before && blocks.is_empty() {
-                obj.remove("system");
-            }
-        }
-        Some(system) if is_billing_text(system) => {
-            obj.remove("system");
-        }
-        _ => {}
-    }
-    if obj.get("x-anthropic-billing-header").map(is_billing_text).unwrap_or(false) {
-        obj.remove("x-anthropic-billing-header");
-    }
-}
-
 pub fn module_name() -> &'static str {
     "open-sse/executors/default.js"
+}
+
+#[cfg(test)]
+mod claude_finalize_tests {
+    use super::*;
+
+    fn billing_texts(body: &JsonValue) -> Vec<String> {
+        match body.get("system") {
+            Some(JsonValue::Array(blocks)) => blocks
+                .iter()
+                .filter_map(|b| b.get("text").and_then(JsonValue::as_str))
+                .filter(|t| t.starts_with("x-anthropic-billing-header:"))
+                .map(str::to_string)
+                .collect(),
+            Some(JsonValue::String(s)) if s.starts_with("x-anthropic-billing-header:") => {
+                vec![s.clone()]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn official_claude_transform_signs_billing_and_rebuilds_identity() {
+        let executor = DefaultExecutor::new("claude");
+        let body = json!({
+            "model": "claude-opus-4-8",
+            "system": [
+                {"type": "text", "text": "x-anthropic-billing-header: cc_version=0.0.0.000; cc_entrypoint=cli; cch=00000;"},
+                {"type": "text", "text": "You are helpful."}
+            ],
+            "messages": [{"role": "user", "content": "hello"}]
+        });
+        let credentials = json!({
+            "accessToken": "sk-ant-oat-test-token",
+            "connectionId": "conn-finalize-test"
+        });
+        let out = executor.transform_request("claude-opus-4-8", &body, false, &credentials);
+        let billing = billing_texts(&out);
+        assert_eq!(billing.len(), 1);
+        assert!(!billing[0].contains("cch=00000;"));
+        let user_id = out["metadata"]["user_id"].as_str().expect("user_id rebuilt");
+        let identity: JsonValue = serde_json::from_str(user_id).expect("user_id is JSON");
+        assert!(identity.get("device_id").is_some());
+        assert!(identity.get("account_uuid").is_some());
+        assert!(identity.get("session_id").is_some());
+    }
+
+    #[test]
+    fn non_official_anthropic_compatible_finalize_strips_billing() {
+        // Same library call transform_request makes, for a provider shape
+        // whose registry transport is not reachable in unit tests.
+        let body = json!({
+            "model": "claude-opus-4-8",
+            "system": [
+                {"type": "text", "text": "x-anthropic-billing-header: cc_version=0.0.0.000; cc_entrypoint=cli; cch=00000;"},
+                {"type": "text", "text": "You are helpful."}
+            ],
+            "messages": [{"role": "user", "content": "hello"}]
+        });
+        let credentials = json!({
+            "accessToken": "sk-ant-oat-test-token",
+            "providerSpecificData": {"baseUrl": "https://example.com/v1"}
+        });
+        let out = crate::open_sse_utils_claude_cloaking::finalize_claude_request(
+            &body,
+            "anthropic-compatible-custom",
+            "claude",
+            Some(&credentials),
+        );
+        assert!(billing_texts(&out).is_empty());
+        assert_eq!(out["system"][0]["text"], json!("You are helpful."));
+    }
 }

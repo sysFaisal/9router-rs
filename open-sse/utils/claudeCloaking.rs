@@ -2,12 +2,14 @@
 //!
 //! ponytail (jujur, jangan karang): tiga nilai dari
 //! `config/appConstants.js` asal (`CLAUDE_TOOL_SUFFIX`, `CC_DEFAULT_TOOLS`,
-//! `CLAUDE_SYSTEM_PROMPT`) dan dua helper dari `providers/shared.js` asal
-//! (`mapStainlessOs`/`mapStainlessArch`) belum terport di file config/shared
-//! worktree ini (hanya `ANTHROPIC_API_VERSION` yang ada di
+//! `CLAUDE_SYSTEM_PROMPT`) belum terport di file config worktree ini
+//! (hanya `ANTHROPIC_API_VERSION` yang ada di
 //! `open_sse_providers_shared`), jadi nilai persis asal ditulis sekali di
 //! sini dengan rujukan baris sumber — pola yang sama dengan
-//! `rtk/systemInject.rs` yang sudah ada di repo. Bila modul config/shared
+//! `rtk/systemInject.rs` yang sudah ada di repo. `mapStainlessOs`/
+//! `mapStainlessArch` asal sudah terport di `providers/shared.rs`
+//! (`map_stainless_os`/`map_stainless_arch`) dan diduplikasi di file ini
+//! (lokal, dipakai `apply_claude_fingerprint_headers`). Bila modul config
 //! terport penuh, konstanta lokal ini diganti impor satu baris.
 //! `ensureClaudeAccountIdentity` memakai `proxyAwareFetch` yang sudah
 //! terport (`crate::open_sse_utils_proxy_fetch`); `profileUrl` dibaca dari

@@ -9,7 +9,8 @@
 //!   slice ini membaca quirks lewat `crate::registry` bila ada, selain itu
 //!   menerima parameter/None dan mencatat deferral-nya.
 //! - `applyCloaking`/`resolveSessionId` (`utils/claudeCloaking.js`,
-//!   `utils/sessionManager.js`), `isValidClaudeSignature`
+//!   `utils/sessionManager.js`) sudah terport dan dipakai di
+//!   `prepare_claude_request`. `isValidClaudeSignature`
 //!   (`utils/claudeSignature.js`) — masih stub Fase 0; langkah yang bergantung
 //!   padanya dilewati eksplisit dengan komentar `ponytail:` per titik.
 //!   `restoreClaudeThinking`/`isKnownClaudeSignature`
@@ -1272,14 +1273,10 @@ pub struct ModelCaps {
     pub max_output: Option<u64>,
 }
 
-/// Parameter opsional `prepareClaudeRequest` asal yang bergantung file stub
-/// Fase 0 (`utils/claudeCloaking.js`, `utils/sessionManager.js`).
-///
-/// ponytail: cloaking (`applyCloaking`) + `resolveSessionId` masih stub Fase 0
-/// di luar scope — `session_id` diterima sebagai parameter (None = tidak ada
-/// sesi), dan langkah cloaking dilewati eksplisit di `prepare_claude_request`
-/// dengan komentar ponytail. Upgrade path: sambungkan kedua fungsi itu saat
-/// utils-nya diport.
+/// Parameter opsional `prepareClaudeRequest` asal. `session_id` adalah
+/// fallback sesi bila argumen `session_id` eksplisit kosong; bila keduanya
+/// kosong, `prepare_claude_request` me-resolve lewat
+/// `resolve_session_id` (`utils/sessionManager.js`).
 #[derive(Debug, Clone, Default)]
 pub struct PrepareClaudeParams {
     pub quirks: Option<ProviderQuirks>,
@@ -1290,15 +1287,16 @@ pub struct PrepareClaudeParams {
 /// `prepareClaudeRequest(body, provider, apiKey, connectionId, rawHeaders, sessionId)`
 /// (claude.js asal) — Prepare request for Claude format endpoints.
 ///
-/// Perbedaan yang dipaksa bahasa + deferral eksplisit (lihat komentar ponytail
-/// di tiap titik): registry quirks/caps sebagai parameter, cloaking dilewati.
+/// Perbedaan yang dipaksa bahasa: registry quirks/caps sebagai parameter.
+/// Cloaking OAuth (`applyCloaking` + `resolveSessionId`) dipasangkan di
+/// akhir fungsi ini dari library `claudeCloaking`/`sessionManager`.
 pub fn prepare_claude_request<'a>(
     body: &'a mut Value,
     provider: Option<&str>,
-    _api_key: Option<&str>,
+    api_key: Option<&str>,
     connection_id: Option<&str>,
-    _raw_headers: Option<&Value>,
-    _session_id: Option<&str>,
+    raw_headers: Option<&Value>,
+    session_id: Option<&str>,
     params: &PrepareClaudeParams,
 ) -> &'a mut Value {
     let quirks = params.quirks.clone().unwrap_or_default();
@@ -1738,15 +1736,36 @@ pub fn prepare_claude_request<'a>(
     // A tool loop's final tool results: cached now, so the next step reads them.
     mark_final_tool_results(body);
 
-    // Apply cloaking for OAuth tokens (billing header + fake user ID)
-    // session_id in user_id must match X-Claude-Code-Session-Id for fingerprint consistency
-    //
-    // ponytail: `applyCloaking` (`utils/claudeCloaking.js`) + `resolveSessionId`
-    // (`utils/sessionManager.js`) masih stub Fase 0 di luar scope slice ini —
-    // langkah cloaking dilewati eksplisit. Upgrade path: sambungkan kedua
-    // fungsi itu (dan parameter _api_key/_raw_headers/_session_id di atas)
-    // saat utils-nya diport; signature prepare_claude_request tidak berubah.
-    let _ = (_api_key, _raw_headers, _session_id, params.session_id.as_deref());
+    // Apply cloaking for OAuth tokens (billing header + fake user ID);
+    // session_id in user_id must match X-Claude-Code-Session-Id for
+    // fingerprint consistency. Mirror claude.js gating; `apply_cloaking`
+    // itself no-ops for non-OAuth keys, so this stays fail-open.
+    if body.is_object()
+        && (provider == Some("claude")
+            || provider.is_some_and(|p| p.starts_with("anthropic-compatible")))
+        && api_key.is_some()
+    {
+        let sid = session_id
+            .filter(|s| !s.is_empty())
+            .or_else(|| params.session_id.as_deref().filter(|s| !s.is_empty()))
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                crate::open_sse_utils_session_manager::resolve_session_id(
+                    &crate::open_sse_utils_session_manager::ResolveSessionIdentityOptions {
+                        headers: raw_headers.cloned(),
+                        body: Some(body.clone()),
+                        connection_id: connection_id.map(str::to_string),
+                        scope: "claude".to_string(),
+                        ..Default::default()
+                    },
+                )
+            });
+        *body = crate::open_sse_utils_claude_cloaking::apply_cloaking(
+            body,
+            api_key,
+            Some(sid.as_str()),
+        );
+    }
 
     body
 }
@@ -1784,4 +1803,108 @@ fn is_deepseek_model(model: Option<&str>) -> bool {
     let base = clean.rsplit('/').next().unwrap_or(clean);
     base.len() >= "deepseek-".len()
         && base[.. "deepseek-".len()].eq_ignore_ascii_case("deepseek-")
+}
+
+#[cfg(test)]
+mod cloaking_wiring_tests {
+    use super::*;
+
+    fn text_contains_billing(value: &Value) -> bool {
+        serde_json::to_string(value)
+            .unwrap_or_default()
+            .contains("x-anthropic-billing-header:")
+    }
+
+    #[test]
+    fn apply_cloaking_second_call_is_noop_and_preserves_user_id() {
+        let body = json!({
+            "model": "claude-opus-4-8",
+            "system": "be helpful",
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        let once = crate::open_sse_utils_claude_cloaking::apply_cloaking(
+            &body,
+            Some("sk-ant-oat-test"),
+            Some("11111111-1111-4111-8111-111111111111"),
+        );
+        let twice = crate::open_sse_utils_claude_cloaking::apply_cloaking(
+            &once,
+            Some("sk-ant-oat-test"),
+            Some("22222222-2222-4222-8222-222222222222"),
+        );
+        assert_eq!(once, twice);
+        assert_eq!(
+            once["system"][0]["text"]
+                .as_str()
+                .map(|t| t.starts_with("x-anthropic-billing-header:"))
+                .unwrap_or(false),
+            true
+        );
+
+        let with_user_id = json!({
+            "model": "claude-opus-4-8",
+            "messages": [{"role": "user", "content": "hi"}],
+            "metadata": {"user_id": "keep-me"}
+        });
+        let out = crate::open_sse_utils_claude_cloaking::apply_cloaking(
+            &with_user_id,
+            Some("sk-ant-oat-test"),
+            Some("33333333-3333-4333-8333-333333333333"),
+        );
+        assert_eq!(out["metadata"]["user_id"], json!("keep-me"));
+    }
+
+    #[test]
+    fn prepare_claude_request_cloaks_only_oauth_for_claude_providers() {
+        let params = PrepareClaudeParams::default();
+        let sid = "11111111-1111-4111-8111-111111111111";
+        let mut body = json!({
+            "model": "claude-opus-4-8",
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        prepare_claude_request(
+            &mut body,
+            Some("claude"),
+            Some("sk-ant-oat-test"),
+            None,
+            None,
+            Some(sid),
+            &params,
+        );
+        assert!(text_contains_billing(&body));
+        let user_id = body["metadata"]["user_id"].as_str().expect("fake user_id set");
+        let identity: Value = serde_json::from_str(user_id).expect("user_id is JSON");
+        assert_eq!(identity["session_id"], json!(sid));
+
+        let mut non_oauth = json!({
+            "model": "claude-opus-4-8",
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        prepare_claude_request(
+            &mut non_oauth,
+            Some("claude"),
+            Some("sk-ant-api-key"),
+            None,
+            None,
+            Some(sid),
+            &params,
+        );
+        assert!(!text_contains_billing(&non_oauth));
+        assert!(non_oauth["metadata"]["user_id"].is_null());
+
+        let mut wrong_provider = json!({
+            "model": "claude-opus-4-8",
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+        prepare_claude_request(
+            &mut wrong_provider,
+            Some("openai"),
+            Some("sk-ant-oat-test"),
+            None,
+            None,
+            Some(sid),
+            &params,
+        );
+        assert!(!text_contains_billing(&wrong_provider));
+    }
 }
