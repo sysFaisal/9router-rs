@@ -246,6 +246,8 @@ struct AllowSets {
     combos: std::collections::HashSet<String>,
     models: std::collections::HashSet<String>,
     providers: std::collections::HashSet<String>,
+    /// Entri `provider/*` (wildcard semua model provider itu).
+    provider_wildcards: std::collections::HashSet<String>,
 }
 
 /// `getKeyAccessContext(request)` asal.
@@ -302,6 +304,12 @@ async fn get_allow_sets(db: &DbPool, ctx: &mut KeyAccessContext) -> Result<Allow
             sets.combos.insert(key);
             continue;
         }
+        // `provider/*`: izinkan semua model provider itu (picker ModelSelectModal
+        // mengirim bentuk ini saat nama provider diklik).
+        if let Some(provider) = wildcard_provider(&entry) {
+            sets.provider_wildcards.insert(lower(&resolve_provider_id(&provider)));
+            continue;
+        }
         let info = get_model_info(db, &entry).await?;
         if let (Some(p), Some(m)) = (&info.provider, &info.model) {
             sets.models.insert(canonical_model(p, m));
@@ -314,11 +322,21 @@ async fn get_allow_sets(db: &DbPool, ctx: &mut KeyAccessContext) -> Result<Allow
     Ok(sets)
 }
 
+/// Entri allowlist `provider/*` → provider (alias atau id).
+fn wildcard_provider(entry: &str) -> Option<String> {
+    let prefix = entry.strip_suffix("/*")?;
+    if prefix.is_empty() {
+        return None;
+    }
+    Some(prefix.to_string())
+}
+
 async fn is_model_string_allowed(db: &DbPool, ctx: &mut KeyAccessContext, requested: &str) -> Result<bool> {
     let sets = get_allow_sets(db, ctx).await?;
     let info = get_model_info(db, requested).await?;
     match (&info.provider, &info.model) {
-        (Some(p), Some(m)) => Ok(sets.models.contains(&canonical_model(p, m))),
+        (Some(p), Some(m)) => Ok(sets.models.contains(&canonical_model(p, m))
+            || sets.provider_wildcards.contains(&lower(&resolve_provider_id(p)))),
         _ => Ok(sets.combos.contains(&lower(requested))),
     }
 }
@@ -386,7 +404,9 @@ pub async fn enforce_key_access_resolved(
         return Ok(Some(key_access_denied_response(ctx, &label)));
     };
     let sets = get_allow_sets(db, ctx).await?;
-    Ok(if sets.models.contains(&canonical_model(p, m)) {
+    Ok(if sets.models.contains(&canonical_model(p, m))
+        || sets.provider_wildcards.contains(&lower(&resolve_provider_id(p)))
+    {
         None
     } else {
         Some(key_access_denied_response(ctx, &label))
@@ -475,7 +495,9 @@ pub async fn filter_models_list_for_key(
             continue;
         }
         if let Some(model) = &info.model {
-            if sets.models.contains(&canonical_model(provider, model)) {
+            if sets.models.contains(&canonical_model(provider, model))
+                || sets.provider_wildcards.contains(&lower(&resolve_provider_id(provider)))
+            {
                 out.push(entry);
             }
         }
@@ -515,5 +537,12 @@ mod tests {
     fn compact_fmt() {
         assert_eq!(format_limit_amount("tokens", 1_200_000.0), "1.2M tokens");
         assert_eq!(format_limit_amount("usd", 3.2), "$3.20");
+    }
+
+    #[test]
+    fn wildcard_provider_entry() {
+        assert_eq!(wildcard_provider("openrouter/*").as_deref(), Some("openrouter"));
+        assert_eq!(wildcard_provider("/*"), None);
+        assert_eq!(wildcard_provider("openrouter/openrouter/free"), None);
     }
 }
