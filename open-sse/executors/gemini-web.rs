@@ -1034,9 +1034,11 @@ impl GeminiWebExecutor {
         };
 
         // Slot nyata dari lease (validasi binary di dalamnya):
-        // missing-binary -> 503 actionable cabang catch asal.
-        let handle = match browserLease::acquire_gemini_browser().await {
-            Ok(handle) => handle,
+        // missing-binary -> 503 actionable cabang catch asal. Guard
+        // men-serialkan turn (satu page bersama di lease) dan melepas
+        // lease saat drop — termasuk bila future dibatalkan.
+        let (guard, handle) = match browserLease::BrowserLeaseGuard::acquire().await {
+            Ok(pair) => pair,
             Err(message) => {
                 return self.browser_error_out(&url, &transformed, &message, stream);
             }
@@ -1054,8 +1056,7 @@ impl GeminiWebExecutor {
                 stream,
             )
             .await;
-        // Selalu release sesudah turn — sukses maupun error.
-        browserLease::release_gemini_browser();
+        drop(guard);
         result
     }
 
@@ -1262,9 +1263,9 @@ impl GeminiWebExecutor {
         let image_prompt = imageGen::build_image_prompt(&args.prompt, args.size.as_deref());
         let mut results = Vec::new();
         for _ in 0..args.n.max(1) {
-            let handle = browserLease::acquire_gemini_browser().await?;
+            let (guard, handle) = browserLease::BrowserLeaseGuard::acquire().await?;
             let one = generate_one_image(&handle, &cookie, &image_prompt).await;
-            browserLease::release_gemini_browser();
+            drop(guard);
             results.push(one?);
         }
         Ok(results)
