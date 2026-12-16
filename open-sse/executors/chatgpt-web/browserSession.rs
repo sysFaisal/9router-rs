@@ -1,20 +1,25 @@
 //! Port dari 9router `open-sse/executors/chatgpt-web/browserSession.js` (213 baris).
 //!
 //! Decoder SSE direktur `/f/conversation` (`parseChatGptWebDirectConversation`)
-//! dan guard murni diport 1:1. Kelas Playwright
-//! (`PlaywrightChatGptWebBrowserSession`) adalah seam fail-closed: konstruktor
-//! prompt/url/selection divalidasi persis asal, tetapi `start`/`submit_prompt`
-//! menolak dengan pesan page-unavailable — tidak ada sukses palsu.
+//! dan guard murni diport 1:1. Sesi page-backed (`new_with_page`) nyata:
+//! `start`/`submit_prompt` berjalan di `CdpContextHandle` dari pool.
+//! Konstruksi page-less (`new`, untuk test) tetap seam fail-closed —
+//! `start`/`submit_prompt` menolak dengan pesan page-unavailable.
 //!
 //! ponytail: `run_chat_gpt_web_browser_turn` menerapkan timeout race dengan
 //! `tokio::time::timeout` (JS `Promise.race` + timer).
 
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 use serde_json::{json, Value as JsonValue};
 
 use super::deltaV1::{parse_chat_gpt_web_encoded_item, ChatGptWebDeltaV1Decoder};
-use super::firstParty::{execute_chat_gpt_web_first_party_turn, FIRST_PARTY_PAGE_UNAVAILABLE};
+use super::firstParty::{
+    execute_chat_gpt_web_first_party_turn_on_page, FIRST_PARTY_PAGE_UNAVAILABLE,
+};
+use crate::open_sse_services_browser_pool::CdpContextHandle;
 
 /// `CHATGPT_WEB_ORIGIN` asal.
 pub const CHATGPT_WEB_ORIGIN: &str = "https://chatgpt.com";
@@ -232,18 +237,22 @@ pub struct SubmitPromptRequest {
     pub plugin_hints: Vec<String>,
 }
 
-/// `PlaywrightChatGptWebBrowserSession` asal — seam fail-closed.
-#[derive(Debug, Clone)]
+/// `PlaywrightChatGptWebBrowserSession` asal — page-backed bila dibangun
+/// lewat `new_with_page`; page-less (`new`) fail-closed untuk test.
+/// ponytail: `Debug` tidak di-derive — `CdpContextHandle` tidak Debug.
+#[derive(Clone)]
 pub struct PlaywrightChatGptWebBrowserSession {
+    pub page: Option<Arc<CdpContextHandle>>,
     pub page_url: String,
     pub selection: Option<JsonValue>,
     pub close_page_on_cleanup: bool,
 }
 
 impl PlaywrightChatGptWebBrowserSession {
-    /// `constructor(page, options)` asal (page tidak dibawa — tidak ada Playwright).
+    /// `constructor(page, options)` asal tanpa page (seam test fail-closed).
     pub fn new(page_url: Option<&str>, selection: Option<JsonValue>, close_page_on_cleanup: bool) -> Self {
         PlaywrightChatGptWebBrowserSession {
+            page: None,
             page_url: page_url
                 .unwrap_or("https://chatgpt.com/?temporary-chat=true")
                 .to_string(),
@@ -252,32 +261,72 @@ impl PlaywrightChatGptWebBrowserSession {
         }
     }
 
+    /// `constructor(page, options)` asal dengan page CDP nyata dari pool.
+    pub fn new_with_page(
+        page: Arc<CdpContextHandle>,
+        page_url: Option<&str>,
+        selection: Option<JsonValue>,
+        close_page_on_cleanup: bool,
+    ) -> Self {
+        let mut session = Self::new(page_url, selection, close_page_on_cleanup);
+        session.page = Some(page);
+        session
+    }
+
     /// `url()` asal.
     pub fn url(&self) -> &str {
         &self.page_url
     }
 
-    /// `start()` asal — fail-closed (validasi URL persis asal dulu).
+    /// `start()` asal: goto hanya bila page belum first-party, lalu
+    /// verifikasi ulang URL page saat ini first-party.
     pub async fn start(&self) -> Result<(), String> {
         require_first_party_url(&self.page_url)?;
-        // ponytail: tanpa Playwright, goto/warmup tidak tersedia.
-        Err(FIRST_PARTY_PAGE_UNAVAILABLE.to_string())
+        let Some(page) = &self.page else {
+            return Err(FIRST_PARTY_PAGE_UNAVAILABLE.to_string());
+        };
+        let current_is_first_party = page
+            .page_url()
+            .await
+            .map(|u| {
+                crate::open_sse_services_browser_pool::origin_of(&u).as_deref()
+                    == Some(CHATGPT_WEB_ORIGIN)
+            })
+            .unwrap_or(false);
+        if !current_is_first_party {
+            page.goto(&self.page_url, 30_000).await?;
+        }
+        let current = page.page_url().await?;
+        require_first_party_url(&current)?;
+        Ok(())
     }
 
-    /// `submitPrompt(request)` asal — fail-closed.
+    /// Cleanup `start()` asal: tutup page hanya bila `closePageOnCleanup`.
+    pub async fn cleanup(&self) {
+        if self.close_page_on_cleanup {
+            if let Some(page) = &self.page {
+                page.close_page().await;
+            }
+        }
+    }
+
+    /// `submitPrompt(request)` asal — jalan di page CDP sesi.
     pub async fn submit_prompt(&self, request: &SubmitPromptRequest) -> Result<String, String> {
         if self.selection.is_none() {
             return Err("ChatGPT Web direct request requires a model selection".to_string());
         }
         require_first_party_url(&self.page_url)?;
-        require_prompt(&request.prompt)?;
+        let prompt = require_prompt(&request.prompt)?;
+        let Some(page) = &self.page else {
+            return Err(FIRST_PARTY_PAGE_UNAVAILABLE.to_string());
+        };
         let input = json!({
-            "prompt": request.prompt,
+            "prompt": prompt,
             "attachments": request.attachments,
             "selection": self.selection.clone().unwrap_or(JsonValue::Null),
             "pluginHints": request.plugin_hints,
         });
-        execute_chat_gpt_web_first_party_turn(&input).await
+        execute_chat_gpt_web_first_party_turn_on_page(page.clone(), &input).await
     }
 }
 
@@ -290,7 +339,9 @@ pub struct BrowserTurnRequest {
     pub timeout_ms: Option<u64>,
 }
 
-/// `runChatGptWebBrowserTurn(session, request)` asal — fail-closed dengan race timeout.
+/// `runChatGptWebBrowserTurn(session, request)` asal — race timeout +
+/// cleanup di finally. ponytail: cek `signal.aborted` asal tidak diport —
+/// port tidak membawa AbortSignal di request.
 pub async fn run_chat_gpt_web_browser_turn(
     session: &PlaywrightChatGptWebBrowserSession,
     request: &BrowserTurnRequest,
@@ -312,10 +363,12 @@ pub async fn run_chat_gpt_web_browser_turn(
             .await?;
         parse_chat_gpt_web_direct_conversation(&direct_response)
     };
-    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), turn).await {
+    let result = match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms), turn).await {
         Ok(result) => result,
         Err(_) => Err("ChatGPT Web browser turn timed out".to_string()),
-    }
+    };
+    session.cleanup().await;
+    result
 }
 
 pub fn module_name() -> &'static str {
@@ -353,6 +406,17 @@ mod tests {
             .contains("empty stream"));
         let err = parse_chat_gpt_web_direct_conversation("data: {}\n\n").unwrap_err();
         assert!(err.contains("assistant document is incomplete"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn page_less_start_is_fail_closed() {
+        let session = PlaywrightChatGptWebBrowserSession::new(
+            Some("https://chatgpt.com/?temporary-chat=true"),
+            Some(json!({"kind": "free", "thinkEnabled": false})),
+            false,
+        );
+        let err = session.start().await.unwrap_err();
+        assert_eq!(err, FIRST_PARTY_PAGE_UNAVAILABLE);
     }
 
     #[test]

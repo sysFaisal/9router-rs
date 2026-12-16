@@ -1,18 +1,50 @@
 //! Port dari 9router `open-sse/executors/chatgpt-web/firstParty.js` (988 baris).
 //!
-//!ponytail (browser fail-closed): modul ini menggerakkan halaman first-party
-//! chatgpt.com lewat Playwright — padanan Rust belum ada. Fungsi murni
-//! (parse kontrak modul dari source bundle, koleksi kandidat aset, describe
-//! kegagalan bridge, `directModel`) diport 1:1; regex kontrak direplikasi
-//! manual sebagai pencocokan string (tanpa crate regex). Semua jalur yang
-//! butuh `page.evaluate` berhenti di fail-closed eksplisit — tidak pernah
-//! sukses palsu. Upgrade path: saat browserPool diport, implementasikan
-//! `ensure_first_party_bridge`/`execute_chat_gpt_web_first_party_turn` di
-//! titik yang sama.
+//! Fungsi murni (parse kontrak modul dari source bundle, koleksi kandidat
+//! aset, describe kegagalan bridge, `directModel`) diport 1:1; regex kontrak
+//! direplikasi manual sebagai pencocokan string (tanpa crate regex).
+//!
+//! Jalur page nyata berjalan lewat CDP (`*_on_page`, `CdpContextHandle`
+//! `evaluate`/`evaluate_with_arg` dari browserPool): probe bridge-ready,
+//! discovery aset + parse kontrak, install bridge via dynamic `import()`,
+//! lalu satu driver turn in-page yang meniru langkah upstream
+//! (register → upload → process → draft → headers → submit → read).
+//! API page-less (`ensure_first_party_bridge`/
+//! `execute_chat_gpt_web_first_party_turn`/`abort_chat_gpt_web_first_party_turn`)
+//! tetap fail-closed — tidak pernah sukses palsu.
+//!
+//! ponytail (batas port CDP, upgrade path dicatat di sini):
+//! - Fetch source aset in-page di-slice 4MB (asal fetch penuh 24MB di Node
+//!   lalu regex atas seluruh source) — regex kontrak di Rust bisa melewatkan
+//!   marker/export block di luar slice. Upgrade: pencarian marker in-page
+//!   yang mengembalikan snippet saja.
+//! - Install bridge memakai dynamic `import(url)` (asal: blob `<script
+//!   type=module>` + listener CSP/requestfailed/pageerror Playwright); di
+//!   CDP tidak ada collector sinyal itu, error install dibungkus
+//!   `describe_bridge_load_failure` dengan sinyal `pageerror` dari error
+//!   evaluate yang sudah disanitasi W1.
+//! - `parse_partial_contract` port Rust belum punya field integrity
+//!   (`resolveIntegrity*`), jadi cabang resolver di JS install/driver ada
+//!   tapi tak terjangkau dari discovery Rust; hanya cabang legacy yang jalan.
+//! - Upload attachment (asal fetch PUT dari Node) kini fetch in-page —
+//!   berisiko CORS ke host upload. Upgrade: pisah driver jadi
+//!   register (page) → PUT (Rust) → process/submit (page).
+//! - Lock per-page di map statis tidak pernah dievict (padanan WeakMap
+//!   upstream); alamat `Arc` yang dipakai ulang hanya berbagi lock — aman.
+//! - Input JSON hanya lewat serialisasi arg `evaluate_with_arg` (W1), tidak
+//!   pernah string-concat; source JS adalah konstanta Rust dengan hanya
+//!   window-key/response-limit ter-serialize yang diinterpolasi. Nilai
+//!   prompt/attachment/cookie tidak pernah di-log di modul ini.
 
 #![allow(dead_code)]
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
 use serde_json::{json, Value as JsonValue};
+
+use crate::open_sse_services_browser_pool::CdpContextHandle;
 
 /// `CHATGPT_ORIGIN` asal.
 pub const CHATGPT_ORIGIN: &str = "https://chatgpt.com";
@@ -34,6 +66,12 @@ pub const MAX_DISCOVERY_ASSETS: usize = 512;
 pub const MODULE_DISCOVERY_TIMEOUT_MS: u64 = 15_000;
 /// `MODULE_DISCOVERY_POLL_MS` asal.
 pub const MODULE_DISCOVERY_POLL_MS: u64 = 250;
+/// Batas slice source aset yang dikembalikan fetch in-page via CDP.
+/// Asal fetch penuh sampai `MAX_ASSET_SOURCE_BYTES` (24MB) di Node; lewat
+/// CDP `returnByValue` teks penuh berisiko membengkak — discovery hanya
+/// butuh marker kontrak, jadi cap 4MB di dalam page (deviasi terdokumentasi
+/// di header modul).
+pub const ASSET_FETCH_SLICE_BYTES: usize = 4_000_000;
 
 /// Pesan fail-closed jalur page (Playwright belum ada).
 pub const FIRST_PARTY_PAGE_UNAVAILABLE: &str =
@@ -414,6 +452,837 @@ pub fn direct_model(selection: &JsonValue) -> JsonValue {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Jalur page via CDP (browserPool `CdpContextHandle`)
+//
+// Source JS di bawah adalah konstanta string Rust. Satu-satunya interpolasi
+// adalah window-key (konstanta ASCII dari file ini, lewat serialisasi JSON)
+// dan limit numerik — input pemanggil tidak pernah masuk ke source, hanya
+// lewat arg `evaluate_with_arg` yang diserialisasi W1.
+// ---------------------------------------------------------------------------
+
+/// Probe `window[BRIDGE_KEY]`-ready asal (`ensureFirstPartyBridge`):
+/// `(key) => typeof root[key] === "object" && root[key] !== null`.
+pub const BRIDGE_READY_FN_SOURCE: &str =
+    r##"(key) => typeof globalThis[key] === "object" && globalThis[key] !== null"##;
+
+/// Probe kandidat aset asal (`collectPageAssetCandidates`): resource entries
+/// + modulepreload links. Script `src` ditambahkan ke resourceUrls (filter
+/// origin/path di Rust menyaringnya) supaya chunk yang belum masuk
+/// performance entries tetap terjangkau.
+pub const COLLECT_PAGE_ASSET_CANDIDATES_EXPR: &str = r##"({modulePreloadUrls: Array.from(document.querySelectorAll('link[rel="modulepreload"][href]'), (link) => link.href), resourceUrls: [...performance.getEntriesByType("resource").map((entry) => entry.name), ...Array.from(document.querySelectorAll("script[src]"), (script) => script.src)]})"##;
+
+/// Fetch source aset in-page (`readAssetSource` asal berjalan di Node):
+/// `async (url) => {ok, status, text, error}` dengan abort timeout dan
+/// slice `ASSET_FETCH_SLICE_BYTES` (lihat deviasi di header modul).
+const ASSET_FETCH_FN_TEMPLATE: &str = r##"async (__arg) => {
+  const url = __arg;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), __ASSET_TIMEOUT_MS__);
+  try {
+    const response = await fetch(url, {credentials: "include", signal: controller.signal});
+    const declared = Number(response.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declared) && declared > __MAX_ASSET_BYTES__) {
+      return {ok: false, status: response.status, text: "", error: "size"};
+    }
+    const text = await response.text();
+    if (text.length > __MAX_ASSET_BYTES__) {
+      return {ok: false, status: response.status, text: "", error: "size"};
+    }
+    if (!response.ok) {
+      return {ok: false, status: response.status, text: "", error: "load"};
+    }
+    return {ok: response.ok, status: response.status, text: text.slice(0, __SLICE_BYTES__), error: null};
+  } catch {
+    return {ok: false, status: 0, text: "", error: "load"};
+  } finally {
+    clearTimeout(timer);
+  }
+}"##;
+
+/// Source fetch aset dengan konstanta asal terinterpolasi (angka + timeout).
+pub fn asset_fetch_fn_source() -> String {
+    ASSET_FETCH_FN_TEMPLATE
+        .replace("__ASSET_TIMEOUT_MS__", &ASSET_FETCH_TIMEOUT_MS.to_string())
+        .replace("__MAX_ASSET_BYTES__", &MAX_ASSET_SOURCE_BYTES.to_string())
+        .replace("__SLICE_BYTES__", &ASSET_FETCH_SLICE_BYTES.to_string())
+}
+
+/// Install bridge asal (`buildBridgeModuleSource` + blob `<script module>`):
+/// dynamic `import(assetUrl)` lalu assign `window[bridgeKey]`. Cabang
+/// resolver meniru logika webpack-factory asal persis; saat ini tak
+/// terjangkau karena kontrak Rust tak punya field integrity (header modul).
+pub const BRIDGE_INSTALL_FN_SOURCE: &str = r##"async (__arg) => {
+  const assetUrl = __arg.assetUrl;
+  const names = __arg.contract;
+  const bridgeKey = __arg.bridgeKey;
+  const root = globalThis;
+  if (typeof root[bridgeKey] === "object" && root[bridgeKey] !== null) return true;
+  const upstream = await import(assetUrl);
+  if (names.resolveIntegrity && names.resolveIntegrityModule) {
+    const modules = upstream.__webpack_modules__;
+    const factory = modules?.[names.resolveIntegrityModule];
+    if (typeof factory !== "function") throw new Error("ChatGPT integrity module factory is unavailable");
+    const exports = {};
+    const requireShim = (id) => {
+      if (id === "TI" || id === "DD") return {a: () => crypto.randomUUID()};
+      const real = modules[id];
+      if (typeof real === "function") {
+        const nested = {};
+        real({}, nested, requireShim);
+        return nested;
+      }
+      throw new Error("Unsupported ChatGPT integrity dependency: " + id);
+    };
+    requireShim.d = (target, definitions) => {
+      for (const [name, getter] of Object.entries(definitions)) {
+        Object.defineProperty(target, name, {enumerable: true, get: getter});
+      }
+    };
+    factory({}, exports, requireShim);
+    const resolveIntegrity = exports[names.resolveIntegrity];
+    if (typeof resolveIntegrity !== "function") throw new Error("ChatGPT integrity resolver is unavailable");
+    const sessionPromise = fetch("/api/auth/session", {credentials: "include"}).then(async (response) => {
+      if (!response.ok) throw new Error("ChatGPT browser session is unavailable");
+      return response.json();
+    });
+    const requestClient = {
+      safePost: async (path, options = {}) => {
+        const headers = new Headers(options.additionalHeaders || {});
+        const session = await sessionPromise;
+        if (typeof session?.accessToken === "string" && session.accessToken) {
+          headers.set("Authorization", "Bearer " + session.accessToken);
+        }
+        headers.set("Accept", "application/json");
+        if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+        const body = typeof options.requestBody === "string" ? options.requestBody : JSON.stringify(options.requestBody ?? {});
+        const response = await fetch("/backend-api" + path, {
+          method: "POST", credentials: "include", headers, body, signal: options.signal
+        });
+        if (options.skipJsonTransform) return response;
+        if (!response.ok) throw new Error("ChatGPT request failed with status " + response.status);
+        return response.json();
+      }
+    };
+    root[bridgeKey] = {requestClient, resolveIntegrity};
+  } else {
+    root[bridgeKey] = {
+      finalizeRequirements: upstream[names.finalizeRequirements],
+      proofManager: upstream[names.proofManager],
+      turnstileManager: upstream[names.turnstileManager],
+      requestClient: upstream[names.requestClient],
+      buildSentinelHeaders: upstream[names.buildSentinelHeaders],
+      resolveIntegrity: names.resolveIntegrity ? upstream[names.resolveIntegrity] : undefined
+    };
+  }
+  return typeof root[bridgeKey] === "object" && root[bridgeKey] !== null;
+}"##;
+
+/// Arg install bridge: `{assetUrl, bridgeKey, contract}` (camelCase asal).
+pub fn build_bridge_install_arg(asset_url: &str, contract: &FirstPartyModuleContract) -> JsonValue {
+    json!({
+        "assetUrl": asset_url,
+        "bridgeKey": FIRST_PARTY_BRIDGE_KEY,
+        "contract": {
+            "finalizeRequirements": contract.finalize_requirements,
+            "proofManager": contract.proof_manager,
+            "turnstileManager": contract.turnstile_manager,
+            "requestClient": contract.request_client,
+            "buildSentinelHeaders": contract.build_sentinel_headers,
+        },
+    })
+}
+
+/// Abort turn asal: `store?.[requestId]?.abort()`. Store driver adalah
+/// plain object (persis asal); bentuk Map (`store.get`) juga ditoleransi.
+pub const ABORT_TURN_FN_SOURCE: &str = r##"(__arg) => {
+  const root = globalThis;
+  const store = root[__arg.abortKey];
+  const controller = store && typeof store.get === "function"
+    ? store.get(__arg.requestId)
+    : store?.[__arg.requestId];
+  controller?.abort();
+}"##;
+
+/// Cleanup request asal (`cleanupRequest`): hapus entri abort/request store.
+pub const CLEANUP_REQUEST_FN_SOURCE: &str = r##"(__arg) => {
+  const root = globalThis;
+  const abortStore = root[__arg.abortKey];
+  const requestStore = root[__arg.requestKey];
+  if (abortStore && typeof abortStore.delete === "function") abortStore.delete(__arg.requestId);
+  else delete abortStore?.[__arg.requestId];
+  if (requestStore && typeof requestStore.delete === "function") requestStore.delete(__arg.requestId);
+  else delete requestStore?.[__arg.requestId];
+}"##;
+
+/// Driver turn in-page: seluruh langkah asal yang in-page (`registerAttachments`
+/// → upload → `processRegisteredAttachments` → `storeConversationDraft` →
+/// `storeConversationHeaders` → `submitConversationRequest` →
+/// `readConversationResponse`) digabung satu evaluate, mengembalikan
+/// `{text}`. Upload PUT yang asal dari Node kini in-page (batas di header).
+const TURN_DRIVER_FN_TEMPLATE: &str = r##"async (__arg) => {
+  const input = (__arg && __arg.input) || {};
+  const requestId = __arg.requestId;
+  const bridgeKey = __BRIDGE_KEY_JSON__;
+  const abortKey = __ABORT_KEY_JSON__;
+  const requestKey = __REQUEST_KEY_JSON__;
+  const responseLimit = __RESPONSE_LIMIT__;
+  const root = globalThis;
+  const bridge = root[bridgeKey];
+  if (typeof bridge?.requestClient?.safePost !== "function") {
+    throw new Error("ChatGPT Web first-party request client is unavailable");
+  }
+  const abortStore = (root[abortKey] ??= {});
+  const controller = new AbortController();
+  abortStore[requestId] = controller;
+  const requestStore = (root[requestKey] ??= {});
+  const attachmentBytes = (data) => {
+    if (Array.isArray(data)) return Uint8Array.from(data);
+    if (data && typeof data === "object") {
+      if (Array.isArray(data.data)) return Uint8Array.from(data.data);
+      const values = Object.values(data);
+      if (values.length && values.every((value) => typeof value === "number")) return Uint8Array.from(values);
+    }
+    if (typeof data === "string") {
+      const b64 = data.includes(",") ? data.slice(data.indexOf(",") + 1) : data;
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    return new Uint8Array(0);
+  };
+  const directModel = (selection) => {
+    const s = selection || {};
+    if (s.kind === "free") return {model: "auto", reason: !!s.thinkEnabled};
+    const base = s.modelLabel === "GPT-5.6 Sol" ? "gpt-5-6" : "gpt-5-5";
+    if (s.effortIndex === 4) return {model: `${base}-pro`, reason: false};
+    return {model: base, reason: s.effortIndex > 0};
+  };
+  try {
+    const attachments = Array.isArray(input.attachments) ? input.attachments : [];
+    const registered = [];
+    for (const attachment of attachments) {
+      const useCase = attachment.kind === "image" ? "multimodal" : "my_files";
+      const response = await bridge.requestClient.safePost("/files", {
+        requestBody: {
+          file_name: attachment.name,
+          file_size: attachment.size,
+          use_case: useCase,
+          timezone_offset_min: new Date().getTimezoneOffset(),
+          reset_rate_limits: false,
+          supports_direct_azure_multipart: true,
+          mime_type: attachment.mimeType,
+          entry_surface: "chat_composer",
+          selection_method: "file_picker",
+          client_resolved_mime_type: attachment.mimeType,
+          mime_resolution_source: "filename_extension",
+          store_in_library: false
+        },
+        signal: controller.signal
+      });
+      let payload = response;
+      if (response instanceof Response) {
+        if (!response.ok) {
+          const status = response.status;
+          await response.body?.cancel().catch(() => {});
+          throw new Error(`ChatGPT Web file registration failed with status ${status}`);
+        }
+        payload = await response.json();
+      }
+      if (!payload || typeof payload !== "object" || typeof payload.file_id !== "string" || typeof payload.upload_url !== "string") {
+        throw new Error("ChatGPT Web file registration returned an invalid response");
+      }
+      registered.push({fileId: payload.file_id, uploadUrl: payload.upload_url, attachment});
+    }
+    for (const item of registered) {
+      const url = new URL(item.uploadUrl);
+      if (url.protocol !== "https:" || !/(?:^|\.)oaiusercontent\.com$/i.test(url.hostname)) {
+        throw new Error("ChatGPT Web returned an invalid upload destination");
+      }
+      const upload = await fetch(url.toString(), {
+        method: "PUT",
+        headers: {
+          Accept: "application/json, text/plain, */*",
+          "Content-Type": item.attachment.mimeType,
+          "x-ms-blob-type": "BlockBlob",
+          "x-ms-version": "2020-04-08"
+        },
+        body: attachmentBytes(item.attachment.data),
+        signal: controller.signal
+      });
+      if (!upload.ok) throw new Error(`ChatGPT Web attachment upload failed with status ${upload.status}`);
+    }
+    const browserRegistered = registered.map(({attachment, fileId}) => ({
+      fileId,
+      kind: attachment.kind,
+      mimeType: attachment.mimeType,
+      name: attachment.name,
+      size: attachment.size,
+      width: attachment.width,
+      height: attachment.height
+    }));
+    for (const item of browserRegistered) {
+      const useCase = item.kind === "image" ? "multimodal" : "my_files";
+      const processResponse = await bridge.requestClient.safePost("/files/process_upload_stream", {
+        requestBody: {
+          file_id: item.fileId,
+          use_case: useCase,
+          index_for_retrieval: item.kind !== "image",
+          file_name: item.name,
+          entry_surface: "chat_composer",
+          metadata: {
+            store_in_library: false,
+            is_temporary_chat: true,
+            library_eligibility_reason: "eligible",
+            is_project_thread: false
+          }
+        },
+        signal: controller.signal,
+        skipJsonTransform: true
+      });
+      if (processResponse instanceof Response) {
+        const status = processResponse.status;
+        const ok = processResponse.ok;
+        await processResponse.text();
+        if (!ok) throw new Error(`ChatGPT Web file processing failed with status ${status}`);
+      }
+    }
+    const mode = directModel(input.selection);
+    const prompt = input.prompt;
+    const pluginHints = Array.isArray(input.pluginHints) ? input.pluginHints : [];
+    {
+      const images = browserRegistered.filter((item) => item.kind === "image");
+      const draftAttachments = browserRegistered.map((item) => ({
+        id: item.fileId,
+        size: item.size,
+        name: item.name,
+        mime_type: item.mimeType,
+        ...(item.kind === "image" ? {width: item.width, height: item.height} : {non_library_my_files_injest_upload: true}),
+        source: "local",
+        is_big_paste: false
+      }));
+      const systemHints = [...(mode.reason ? ["reason"] : []), ...pluginHints];
+      const metadata = {
+        ...(systemHints.length ? {system_hints: systemHints} : {}),
+        ...(draftAttachments.length ? {attachments: draftAttachments} : {}),
+        serialization_metadata: {custom_symbol_offsets: []}
+      };
+      const content = images.length
+        ? {
+            content_type: "multimodal_text",
+            parts: [
+              ...images.map((item) => ({
+                content_type: "image_asset_pointer",
+                asset_pointer: `sediment://${item.fileId}`,
+                size_bytes: item.size,
+                width: item.width,
+                height: item.height
+              })),
+              prompt
+            ]
+          }
+        : {content_type: "text", parts: [prompt]};
+      requestStore[requestId] = {
+        body: {
+          action: "next",
+          messages: [{
+            id: crypto.randomUUID(),
+            author: {role: "user"},
+            create_time: Date.now() / 1000,
+            content,
+            metadata
+          }],
+          parent_message_id: "client-created-root",
+          model: mode.model,
+          timezone_offset_min: new Date().getTimezoneOffset(),
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          history_and_training_disabled: true,
+          conversation_mode: {kind: "primary_assistant"},
+          system_hints: systemHints,
+          supports_buffering: true,
+          supported_encodings: ["v1"]
+        }
+      };
+    }
+    {
+      const draft = requestStore[requestId];
+      const legacyBridgeReady = [
+        bridge?.finalizeRequirements,
+        bridge?.proofManager?.getEnforcementToken,
+        bridge?.turnstileManager?.getEnforcementToken,
+        bridge?.buildSentinelHeaders
+      ].every((member) => typeof member === "function");
+      const resolverReady =
+        typeof bridge?.resolveIntegrity === "function" &&
+        typeof bridge?.requestClient?.safePost === "function";
+      if (!legacyBridgeReady && !resolverReady) {
+        throw new Error("ChatGPT Web first-party challenge bridge is incomplete");
+      }
+      if (!controller || !draft) throw new Error("ChatGPT Web request scope is unavailable");
+      if (resolverReady) {
+        const integrity = await bridge.resolveIntegrity(async (proof) =>
+          bridge.requestClient.safePost("/sentinel/chat-requirements/prepare", {
+            requestBody: {p: proof},
+            signal: controller.signal
+          })
+        );
+        draft.additionalHeaders = integrity?.headers ?? {};
+      } else {
+        const requirements = await bridge.finalizeRequirements(false, "none");
+        if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const [proof, turnstile] = await Promise.all([
+          bridge.proofManager.getEnforcementToken(requirements, {forceSync: true}),
+          bridge.turnstileManager.getEnforcementToken(requirements)
+        ]);
+        draft.additionalHeaders = bridge.buildSentinelHeaders(requirements, turnstile, proof, null, null, null);
+      }
+    }
+    let response;
+    {
+      const draft = requestStore[requestId];
+      if (typeof bridge.requestClient?.safePost !== "function" || !controller || !draft) {
+        throw new Error("ChatGPT Web conversation request scope is unavailable");
+      }
+      response = await bridge.requestClient.safePost("/f/conversation", {
+        requestBody: draft.body,
+        additionalHeaders: draft.additionalHeaders,
+        signal: controller.signal,
+        skipJsonTransform: true
+      });
+      if (!(response instanceof Response)) {
+        throw new Error("ChatGPT Web conversation returned an invalid response");
+      }
+      if (!response.ok) {
+        const status = response.status;
+        let detail = "";
+        try {
+          const payload = await response.json();
+          const nested =
+            payload.detail && typeof payload.detail === "object"
+              ? payload.detail
+              : payload.error && typeof payload.error === "object"
+                ? payload.error
+                : payload;
+          const candidate = nested.code ?? nested.message ?? nested.type;
+          if (typeof candidate === "string") detail = candidate.slice(0, 160);
+        } catch {
+          await response.body?.cancel().catch(() => {});
+        }
+        throw new Error(`ChatGPT Web conversation failed with status ${status}${detail ? ` (${detail})` : ""}`);
+      }
+    }
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("ChatGPT Web conversation returned an empty stream");
+    const decoder = new TextDecoder();
+    const chunks = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > responseLimit) {
+          await reader.cancel().catch(() => {});
+          throw new Error("ChatGPT Web conversation response exceeded the size limit");
+        }
+        chunks.push(decoder.decode(value, {stream: true}));
+      }
+      chunks.push(decoder.decode());
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {}
+    }
+    return {text: chunks.join("")};
+  } finally {
+    delete abortStore?.[requestId];
+    delete requestStore?.[requestId];
+  }
+}"##;
+
+fn serialized_key(key: &str) -> String {
+    serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// Source driver turn dengan window-key ter-serialize JSON + response limit
+/// asal yang diinterpolasi. Input pemanggil tidak disentuh di sini.
+pub fn turn_driver_fn_source() -> String {
+    TURN_DRIVER_FN_TEMPLATE
+        .replace(
+            "__BRIDGE_KEY_JSON__",
+            &serialized_key(FIRST_PARTY_BRIDGE_KEY),
+        )
+        .replace("__ABORT_KEY_JSON__", &serialized_key(FIRST_PARTY_ABORT_KEY))
+        .replace(
+            "__REQUEST_KEY_JSON__",
+            &serialized_key(FIRST_PARTY_REQUEST_KEY),
+        )
+        .replace(
+            "__RESPONSE_LIMIT__",
+            &MAX_CONVERSATION_RESPONSE_BYTES.to_string(),
+        )
+}
+
+/// Arg driver turn persis kontrak tugas: `{input, requestId}`.
+pub fn build_turn_driver_arg(input: &JsonValue, request_id: &str) -> JsonValue {
+    json!({"input": input, "requestId": request_id})
+}
+
+// Satu titik adaptasi ke signature W1 (`evaluate`/`evaluate_with_arg`).
+async fn eval_expr(page: &CdpContextHandle, expr: String) -> Result<JsonValue, String> {
+    page.evaluate(expr).await
+}
+
+async fn eval_with_arg(
+    page: &CdpContextHandle,
+    fn_source: String,
+    arg: JsonValue,
+) -> Result<JsonValue, String> {
+    page.evaluate_with_arg(fn_source, arg).await
+}
+
+/// Padanan `contractCache` asal: kontrak penuh per asset URL.
+fn contract_cache() -> &'static std::sync::Mutex<HashMap<String, FirstPartyModuleContract>> {
+    static CACHE: OnceLock<std::sync::Mutex<HashMap<String, FirstPartyModuleContract>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+/// Padanan `lastKnownModuleAssetUrl` asal.
+fn last_known_module_asset_url() -> &'static std::sync::Mutex<Option<String>> {
+    static LAST: OnceLock<std::sync::Mutex<Option<String>>> = OnceLock::new();
+    LAST.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Padanan `pageRequestTails` WeakMap asal: mutex per alamat `Arc` page.
+/// Entri tidak dievict (lihat header modul) — reuse alamat hanya berbagi lock.
+fn page_turn_lock(page: &Arc<CdpContextHandle>) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<std::sync::Mutex<HashMap<usize, Arc<tokio::sync::Mutex<()>>>>> =
+        OnceLock::new();
+    let locks = LOCKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let key = Arc::as_ptr(page) as usize;
+    locks
+        .lock()
+        .unwrap()
+        .entry(key)
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
+async fn bridge_ready(page: &CdpContextHandle) -> Result<bool, String> {
+    let value = eval_with_arg(
+        page,
+        BRIDGE_READY_FN_SOURCE.to_string(),
+        json!(FIRST_PARTY_BRIDGE_KEY),
+    )
+    .await?;
+    Ok(value.as_bool() == Some(true))
+}
+
+/// `collectPageAssetCandidates(page)` asal via probe CDP.
+async fn collect_page_asset_candidates(page: &CdpContextHandle) -> Result<Vec<String>, String> {
+    let value = eval_expr(page, COLLECT_PAGE_ASSET_CANDIDATES_EXPR.to_string()).await?;
+    let resources: Vec<&str> = value
+        .get("resourceUrls")
+        .and_then(JsonValue::as_array)
+        .map(|items| items.iter().filter_map(JsonValue::as_str).collect())
+        .unwrap_or_default();
+    let preloads: Vec<&str> = value
+        .get("modulePreloadUrls")
+        .and_then(JsonValue::as_array)
+        .map(|items| items.iter().filter_map(JsonValue::as_str).collect())
+        .unwrap_or_default();
+    Ok(collect_chat_gpt_web_first_party_asset_candidates(
+        &resources, &preloads,
+    ))
+}
+
+/// State `discoverFirstPartyModule` asal.
+struct DiscoveryState {
+    queue: Vec<String>,
+    visited: HashSet<String>,
+    index: usize,
+    last_error: Option<String>,
+    partial: HashMap<String, String>,
+    partial_keys: Vec<String>,
+    symbol_asset_urls: HashMap<String, String>,
+}
+
+impl DiscoveryState {
+    fn queue_push(&mut self, url: String) {
+        if !self.visited.contains(&url) && !self.queue[self.index..].contains(&url) {
+            self.queue.push(url);
+        }
+    }
+}
+
+fn merge_partial_contract(state: &mut DiscoveryState, partial: &JsonValue, asset_url: &str) {
+    if let Some(obj) = partial.as_object() {
+        for (key, value) in obj {
+            if let Some(text) = value.as_str() {
+                if !state.partial.contains_key(key) {
+                    state.partial.insert(key.clone(), text.to_string());
+                    state
+                        .symbol_asset_urls
+                        .insert(key.clone(), asset_url.to_string());
+                    state.partial_keys.push(key.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Fetch source aset in-page, map error ke string `readAssetSource` asal.
+async fn fetch_asset_source_in_page(
+    page: &CdpContextHandle,
+    asset_url: &str,
+) -> Result<String, String> {
+    let value = eval_with_arg(page, asset_fetch_fn_source(), json!(asset_url)).await?;
+    if value.get("ok").and_then(JsonValue::as_bool) != Some(true) {
+        return Err(match value.get("error").and_then(JsonValue::as_str) {
+            Some("size") => "ChatGPT Web first-party asset exceeded the size limit".to_string(),
+            _ => "ChatGPT Web first-party asset could not be loaded".to_string(),
+        });
+    }
+    value
+        .get("text")
+        .and_then(JsonValue::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| "ChatGPT Web first-party asset could not be loaded".to_string())
+}
+
+/// `inspectFirstPartyAsset` asal (subset legacy; lihat header modul soal
+/// field integrity). Mengembalikan `(assetUrl, contract)` bila ketemu.
+async fn inspect_first_party_asset(
+    page: &CdpContextHandle,
+    candidate: &str,
+    state: &mut DiscoveryState,
+) -> Option<(String, FirstPartyModuleContract)> {
+    let asset_url = match require_chat_gpt_asset_url(candidate) {
+        Ok(url) => url,
+        Err(e) => {
+            state.last_error = Some(e);
+            return None;
+        }
+    };
+    if state.visited.contains(&asset_url) {
+        return None;
+    }
+    state.visited.insert(asset_url.clone());
+
+    if let Some(cached) = contract_cache().lock().unwrap().get(&asset_url).cloned() {
+        return Some((asset_url, cached));
+    }
+
+    let source = match fetch_asset_source_in_page(page, &asset_url).await {
+        Ok(source) => source,
+        Err(e) => {
+            state.last_error = Some(e);
+            return None;
+        }
+    };
+
+    match parse_chat_gpt_web_first_party_module_contract(&source) {
+        Ok(contract) => {
+            contract_cache()
+                .lock()
+                .unwrap()
+                .insert(asset_url.clone(), contract.clone());
+            *last_known_module_asset_url().lock().unwrap() = Some(asset_url.clone());
+            Some((asset_url, contract))
+        }
+        Err(parse_error) => {
+            let partial = parse_partial_contract(&source);
+            merge_partial_contract(state, &partial, &asset_url);
+
+            // Syarat sintesis asal subset legacy: requestClient + (finalize +
+            // proof + buildSentinel); turnstile fallback ke proof seperti asal.
+            let has = |key: &str| state.partial.contains_key(key);
+            if has("requestClient")
+                && has("finalizeRequirements")
+                && has("proofManager")
+                && has("buildSentinelHeaders")
+            {
+                let proof = state.partial["proofManager"].clone();
+                let contract = FirstPartyModuleContract {
+                    finalize_requirements: state.partial["finalizeRequirements"].clone(),
+                    proof_manager: proof.clone(),
+                    turnstile_manager: state
+                        .partial
+                        .get("turnstileManager")
+                        .cloned()
+                        .unwrap_or(proof),
+                    request_client: state.partial["requestClient"].clone(),
+                    build_sentinel_headers: state.partial["buildSentinelHeaders"].clone(),
+                };
+                let primary = state
+                    .symbol_asset_urls
+                    .get("finalizeRequirements")
+                    .cloned()
+                    .unwrap_or_else(|| asset_url.clone());
+                *last_known_module_asset_url().lock().unwrap() = Some(primary.clone());
+                return Some((primary, contract));
+            }
+
+            state.last_error = Some(if state.partial_keys.is_empty() {
+                parse_error.clone()
+            } else {
+                format!(
+                    "ChatGPT module discovery incomplete: found {}",
+                    state.partial_keys.join(", ")
+                )
+            });
+            for reference in extract_chat_gpt_web_first_party_asset_references(&source, &asset_url)
+            {
+                state.queue_push(reference);
+            }
+            None
+        }
+    }
+}
+
+/// `discoverFirstPartyModule(page)` asal via CDP.
+async fn discover_first_party_module(
+    page: &CdpContextHandle,
+) -> Result<(String, FirstPartyModuleContract), String> {
+    let mut state = DiscoveryState {
+        queue: Vec::new(),
+        visited: HashSet::new(),
+        index: 0,
+        last_error: None,
+        partial: HashMap::new(),
+        partial_keys: Vec::new(),
+        symbol_asset_urls: HashMap::new(),
+    };
+    if let Some(known) = last_known_module_asset_url().lock().unwrap().clone() {
+        state.queue_push(known);
+    }
+    let deadline = Instant::now() + Duration::from_millis(MODULE_DISCOVERY_TIMEOUT_MS);
+
+    while Instant::now() <= deadline && state.visited.len() < MAX_DISCOVERY_ASSETS {
+        for candidate in collect_page_asset_candidates(page).await? {
+            state.queue_push(candidate);
+        }
+        while state.index < state.queue.len() && state.visited.len() < MAX_DISCOVERY_ASSETS {
+            let candidate = state.queue[state.index].clone();
+            state.index += 1;
+            if let Some(found) = inspect_first_party_asset(page, &candidate, &mut state).await {
+                return Ok(found);
+            }
+        }
+        if Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(MODULE_DISCOVERY_POLL_MS)).await;
+        }
+    }
+    // Asal melempar string tetap ini; `last_error` hanya internal discovery.
+    Err("ChatGPT Web first-party request module was not loaded".to_string())
+}
+
+/// `ensureFirstPartyBridge(page)` asal via CDP: probe ready, discovery,
+/// install dynamic import. Kegagalan install dibungkus
+/// `describe_bridge_load_failure` seperti asal (tanpa collector CSP/
+/// requestfailed/pageerror Playwright — lihat header modul).
+pub async fn ensure_first_party_bridge_on_page(page: Arc<CdpContextHandle>) -> Result<(), String> {
+    if bridge_ready(&page).await? {
+        return Ok(());
+    }
+    let (asset_url, contract) = discover_first_party_module(&page).await?;
+    let installed = eval_with_arg(
+        &page,
+        BRIDGE_INSTALL_FN_SOURCE.to_string(),
+        build_bridge_install_arg(&asset_url, &contract),
+    )
+    .await;
+    match installed {
+        Ok(value) if value.as_bool() == Some(true) => Ok(()),
+        Ok(_) => Err(describe_bridge_load_failure(&[BridgeFailureSignal {
+            kind: "pageerror".to_string(),
+            detail: "ChatGPT Web first-party bridge did not initialize".to_string(),
+        }])),
+        Err(e) => {
+            let signals = if e.trim().is_empty() || e == "no in-page reason" {
+                Vec::new()
+            } else {
+                vec![BridgeFailureSignal {
+                    kind: "pageerror".to_string(),
+                    detail: e,
+                }]
+            };
+            Err(describe_bridge_load_failure(&signals))
+        }
+    }
+}
+
+/// `executeChatGptWebFirstPartyTurn(page, input, options)` asal via CDP.
+/// `input` berbentuk `{prompt, attachments, selection, pluginHints}` seperti
+/// yang dibangun `browserSession.submitPrompt` asal.
+pub async fn execute_chat_gpt_web_first_party_turn_on_page(
+    page: Arc<CdpContextHandle>,
+    input: &JsonValue,
+) -> Result<String, String> {
+    let request_id = uuid::Uuid::new_v4().to_string();
+    execute_chat_gpt_web_first_party_turn_on_page_with_id(page, input, &request_id).await
+}
+
+/// Varian dengan `requestId` eksplisit (padanan `options.requestId` asal)
+/// supaya pemanggil bisa memanggil abort di tengah turn.
+pub async fn execute_chat_gpt_web_first_party_turn_on_page_with_id(
+    page: Arc<CdpContextHandle>,
+    input: &JsonValue,
+    request_id: &str,
+) -> Result<String, String> {
+    // `runSerialized` asal: satu turn per page, kunci dipegang seluruh turn
+    // (termasuk ensure + cleanup).
+    let turn_lock = page_turn_lock(&page);
+    let _guard = turn_lock.lock().await;
+    let result = async {
+        ensure_first_party_bridge_on_page(page.clone()).await?;
+        let value = eval_with_arg(
+            &page,
+            turn_driver_fn_source(),
+            build_turn_driver_arg(input, request_id),
+        )
+        .await?;
+        match value.get("text").and_then(JsonValue::as_str) {
+            Some(text) if text.len() <= MAX_CONVERSATION_RESPONSE_BYTES => Ok(text.to_string()),
+            Some(_) => Err("ChatGPT Web conversation response exceeded the size limit".to_string()),
+            None => Err("ChatGPT Web conversation returned an invalid response".to_string()),
+        }
+    }
+    .await;
+    // `cleanupRequest` asal di `finally`: best-effort, error ditelan.
+    let _ = eval_with_arg(
+        &page,
+        CLEANUP_REQUEST_FN_SOURCE.to_string(),
+        json!({
+            "abortKey": FIRST_PARTY_ABORT_KEY,
+            "requestId": request_id,
+            "requestKey": FIRST_PARTY_REQUEST_KEY,
+        }),
+    )
+    .await;
+    result
+}
+
+/// `abortChatGptWebFirstPartyTurn(page, requestId)` asal via CDP.
+/// Seperti asal, kegagalan evaluate ditelan (fire-and-forget). Efektivitas
+/// abort bergantung evaluate W1 tidak menahan koneksi CDP selama
+/// `awaitPromise` turn yang berjalan.
+pub async fn abort_chat_gpt_web_first_party_turn_on_page(
+    page: Arc<CdpContextHandle>,
+    request_id: &str,
+) -> Result<(), String> {
+    let _ = eval_with_arg(
+        &page,
+        ABORT_TURN_FN_SOURCE.to_string(),
+        json!({"abortKey": FIRST_PARTY_ABORT_KEY, "requestId": request_id}),
+    )
+    .await;
+    Ok(())
+}
+
 /// `ensureFirstPartyBridge(page)` asal — fail-closed tanpa page/Playwright.
 pub async fn ensure_first_party_bridge() -> Result<(), String> {
     Err(FIRST_PARTY_PAGE_UNAVAILABLE.to_string())
@@ -520,5 +1389,50 @@ mod tests {
         let s = describe_bridge_load_failure(&signals);
         assert!(s.contains("csp: script-src blocked x"), "{s}");
         assert!(describe_bridge_load_failure(&[]).contains("no CSP violation"));
+    }
+
+    #[test]
+    fn turn_driver_arg_serializes_input_verbatim() {
+        let input = json!({"prompt": "hi \"quoted\"\nsecret-prompt", "selection": {"kind": "free", "thinkEnabled": true}});
+        let arg = build_turn_driver_arg(&input, "req-123");
+        assert_eq!(arg["requestId"], "req-123");
+        let serialized_input = serde_json::to_string(&input).unwrap();
+        let serialized_arg = serde_json::to_string(&arg).unwrap();
+        assert!(
+            serialized_arg.contains(&serialized_input),
+            "{serialized_arg}"
+        );
+        // Source builder tidak menerima input: hanya window-key ter-serialize
+        // JSON + limit respons asal yang terinterpolasi.
+        let source = turn_driver_fn_source();
+        assert!(source.contains(&serialized_key(FIRST_PARTY_BRIDGE_KEY)));
+        assert!(source.contains(&serialized_key(FIRST_PARTY_ABORT_KEY)));
+        assert!(source.contains(&serialized_key(FIRST_PARTY_REQUEST_KEY)));
+        assert!(source.contains(&MAX_CONVERSATION_RESPONSE_BYTES.to_string()));
+        assert!(!source.contains("secret-prompt"));
+        assert!(!source.contains("__BRIDGE_KEY_JSON__"));
+    }
+
+    #[test]
+    fn asset_fetch_source_caps_slice_and_install_arg_keys() {
+        let source = asset_fetch_fn_source();
+        assert!(source.contains(&ASSET_FETCH_SLICE_BYTES.to_string()));
+        assert!(source.contains(&MAX_ASSET_SOURCE_BYTES.to_string()));
+        assert!(source.contains("credentials"));
+        assert!(source.contains("text.slice"));
+
+        let contract = FirstPartyModuleContract {
+            finalize_requirements: "fin".to_string(),
+            proof_manager: "proof".to_string(),
+            turnstile_manager: "turn".to_string(),
+            request_client: "client".to_string(),
+            build_sentinel_headers: "hb".to_string(),
+        };
+        let arg = build_bridge_install_arg("https://chatgpt.com/cdn/assets/a.js", &contract);
+        assert_eq!(arg["bridgeKey"], FIRST_PARTY_BRIDGE_KEY);
+        assert_eq!(arg["contract"]["finalizeRequirements"], "fin");
+        assert_eq!(arg["contract"]["buildSentinelHeaders"], "hb");
+        assert!(BRIDGE_INSTALL_FN_SOURCE.contains("await import(assetUrl)"));
+        assert!(ABORT_TURN_FN_SOURCE.contains(".abort()"));
     }
 }
