@@ -347,20 +347,34 @@ pub fn reset_browser_pool_metrics_for_test() {
 /// `shutdownPool(reason)` asal (subset state Rust): bump generation,
 /// metrics, clear maps/timers-equivalent, stop virtual display seam.
 pub fn shutdown_pool(reason: &str) {
-    let drained = {
+    let (drained, pending) = {
         let mut guard = pool_state().lock().unwrap();
         guard.generation += 1;
         guard.metrics.shutdowns += 1;
         guard.metrics.last_shutdown_reason = Some(reason.to_string());
-        guard.pending_contexts.clear();
         let drained = std::mem::take(&mut guard.contexts);
+        let pending: Vec<(String, PendingCompletion)> = guard
+            .pending_contexts
+            .drain()
+            .map(|(key, pending)| (key, pending.completion))
+            .collect();
         guard.launching_headless = false;
         guard.launching_headed = false;
         guard.engine = None;
         guard.last_activity = Some(Instant::now());
-        drained
+        (drained, pending)
     };
     drop(drained);
+    // Pemanggil yang menunggu pembuatan context tidak boleh menggantung:
+    // settle semua pending dengan error shutdown (creator yang masih jalan
+    // akan gagal di generasi dan settle-nya no-op karena set-once).
+    for (key, completion) in pending {
+        settle_pending(
+            &key,
+            &completion,
+            Err(format!("pool shut down ({reason})")),
+        );
+    }
     // Shared Obscura server is owned by obscura.js and reused across
     // acquires, so closing the pool's CDP connection is enough — never
     // kill the server here.
@@ -381,7 +395,7 @@ pub fn evict_idle_contexts() -> usize {
                 removed.push(ctx);
             }
         }
-        guard.metrics.contexts_released += removed.len() as u64;
+        guard.metrics.contexts_evicted += removed.len() as u64;
         let mut pend: Vec<(String, PendingCompletion)> = Vec::new();
         for key in &stale_pending {
             if let Some(pending) = guard.pending_contexts.remove(key) {
@@ -405,13 +419,17 @@ pub fn evict_idle_contexts() -> usize {
 static EVICTOR_STARTED: AtomicBool = AtomicBool::new(false);
 
 fn ensure_evictor() {
-    if !EVICTOR_STARTED.swap(true, Ordering::SeqCst) {
-        tokio::spawn(async {
+    // Spawn dulu, flag belakangan: spawn yang panik (konteks runtime tidak
+    // ada) tidak boleh membuat flag macet true dan evictor tak pernah mulai.
+    // Dua acquire konkuren bisa spawn ganda sesaat; evict idempotent, aman.
+    if !EVICTOR_STARTED.load(Ordering::SeqCst) {
+        let _ = tokio::spawn(async {
             loop {
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 evict_idle_contexts();
             }
         });
+        EVICTOR_STARTED.store(true, Ordering::SeqCst);
     }
 }
 
