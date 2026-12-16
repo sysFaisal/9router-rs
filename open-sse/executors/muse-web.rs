@@ -403,15 +403,33 @@ pub async fn resolve_image_ref(reference: &str) -> Option<ResolvedImageRef> {
     }
     let lower = reference.to_ascii_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
-        let client = reqwest::Client::new();
-        let response = client
-            .get(reference)
-            .header(reqwest::header::USER_AGENT, IMAGE_FETCH_USER_AGENT)
-            .header(reqwest::header::ACCEPT, "image/*")
-            .timeout(std::time::Duration::from_millis(30_000))
-            .send()
-            .await
-            .ok()?;
+        // URL berasal dari prompt klien: wajib lewat fetchPublic
+        // (validasi DNS + literal + redirect manual per hop) dan cap
+        // ukuran streaming — reqwest polos mengikuti redirect kemana
+        // saja dan membaca body tanpa batas (SSRF + memory DoS).
+        let init = crate::stub_shared_utils_ssrfGuard::FetchInit {
+            method: Some("GET".to_string()),
+            headers: vec![
+                (
+                    reqwest::header::USER_AGENT.as_str().to_string(),
+                    IMAGE_FETCH_USER_AGENT.to_string(),
+                ),
+                (
+                    reqwest::header::ACCEPT.as_str().to_string(),
+                    "image/*".to_string(),
+                ),
+            ],
+            body: None,
+        };
+        let mut response = crate::stub_shared_utils_ssrfGuard::fetch_public(
+            reference,
+            &init,
+            5,
+            &[],
+            Some(30_000),
+        )
+        .await
+        .ok()?;
         if !response.status().is_success() {
             return None;
         }
@@ -431,7 +449,21 @@ pub async fn resolve_image_ref(reference: &str) -> Option<ResolvedImageRef> {
         if !mime.starts_with("image/") {
             return None;
         }
-        let bytes = response.bytes().await.ok()?;
+        // Cap streaming: abort begitu melewati batas (25MB).
+        const MAX_IMAGE_BYTES: usize = 25 * 1024 * 1024;
+        let mut bytes: Vec<u8> = Vec::new();
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if bytes.len().saturating_add(chunk.len()) > MAX_IMAGE_BYTES {
+                        return None;
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(_) => return None,
+            }
+        }
         return Some(ResolvedImageRef {
             b64: BASE64_STANDARD.encode(&bytes),
             mime,

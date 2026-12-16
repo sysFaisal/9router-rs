@@ -194,6 +194,46 @@ pub async fn acquire_gemini_browser() -> Result<Arc<CdpContextHandle>, String> {
     acquire_gemini_browser_with(launch_real_gemini_browser).await
 }
 
+/// Lock turn global: lease hanya menyimpan SATU page bersama
+/// (browserPool fase 1, satu proses per konteks) sehingga dua turn
+/// konkuren akan saling menimpa cookie/prompt di page yang sama
+/// (cross-account bleed). Turn diserialkan di sini; upgrade path
+/// adalah target CDP per-request di browserPool.
+///
+/// ponytail: RAII guard [`BrowserLeaseGuard`] memegang lock ini dan
+/// melepaskan lease saat drop, sehingga future turn yang dibatalkan
+/// (client disconnect) tidak meninggalkan inflight macet.
+static TURN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Guard turn gemini-web: acquire slot + pegang turn-lock; drop
+/// melepaskan keduanya (release + unlock). Akuisisi lock SEBELUM
+/// acquire slot agar antrean yang menunggu lock tidak menaikkan
+/// inflight lalu mati saat menunggu.
+pub struct BrowserLeaseGuard {
+    _turn: tokio::sync::MutexGuard<'static, ()>,
+}
+
+impl BrowserLeaseGuard {
+    /// Ambil satu turn ter-serialisasi. Err = error akuisisi lease
+    /// (klasifikasi missing-binary/generic sama seperti sebelumnya).
+    pub async fn acquire() -> Result<(Self, Arc<CdpContextHandle>), String> {
+        let turn = TURN_LOCK.lock().await;
+        match acquire_gemini_browser().await {
+            Ok(handle) => Ok((
+                BrowserLeaseGuard { _turn: turn },
+                handle,
+            )),
+            Err(message) => Err(message),
+        }
+    }
+}
+
+impl Drop for BrowserLeaseGuard {
+    fn drop(&mut self) {
+        release_gemini_browser();
+    }
+}
+
 /// `releaseGeminiBrowser()` asal (tanpa argumen browser — kompat):
 /// turunkan inflight; pada 0 tandai idle dan jadwalkan idle-close.
 pub fn release_gemini_browser() {
