@@ -118,7 +118,7 @@ const option = computed(() => ({
       </div>
     </div>
 
-    <div v-if="!chartData.length" class="h-44 flex items-center justify-center text-text-muted text-sm">No provider usage yet</div>
+    <div v-if="!chartData.length" class="h-[180px] flex items-center justify-center text-text-muted text-sm">No provider usage yet</div>
     <VChart v-else :option="option" autoresize style="height: 180px" />
   </Card>
 </template>

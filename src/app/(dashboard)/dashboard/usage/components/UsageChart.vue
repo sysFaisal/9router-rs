@@ -157,8 +157,8 @@ const option = computed(() => {
       </button>
     </div>
 
-    <div v-if="chartError" role="alert" class="h-48 flex items-center justify-center text-sm text-red-500">{{ chartError }}</div>
-    <div v-else-if="!hasData" class="h-48 flex items-center justify-center text-text-muted text-sm">No data for this period</div>
+    <div v-if="chartError" role="alert" class="h-[220px] flex items-center justify-center text-sm text-red-500">{{ chartError }}</div>
+    <div v-else-if="!hasData" class="h-[220px] flex items-center justify-center text-text-muted text-sm">No data for this period</div>
     <VChart v-else :option="option" autoresize style="height: 220px" />
   </Card>
 </template>

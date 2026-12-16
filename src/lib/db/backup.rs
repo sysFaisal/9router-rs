@@ -67,7 +67,7 @@ pub async fn backup_db_lite(db: &DbPool, dest_dir: &Path, dest_name: &str) -> Re
                 rows.push((name, sql));
             }
         }
-        let mut tx = conn.begin().await?;
+        let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
         for (name, sql) in &rows {
             let create_sql = {
                 let lower = sql.to_ascii_lowercase();

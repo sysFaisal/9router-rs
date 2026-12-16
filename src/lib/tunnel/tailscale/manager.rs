@@ -80,6 +80,23 @@ pub fn set_mitm_password_hooks(hooks: MitmHooks) {
     }
 }
 
+/// Sudo password tersimpan: cache in-process dulu, lalu ciphertext settings.
+pub fn cached_or_stored_password() -> String {
+    let hooks = mitm_hooks();
+    let cached = (hooks.get_cached_password)();
+    if !cached.is_empty() {
+        cached
+    } else {
+        (hooks.load_encrypted_password)().unwrap_or_default()
+    }
+}
+
+/// `!!(getCachedPassword() || await loadEncryptedPassword())` asal.
+pub fn has_mitm_password() -> bool {
+    let hooks = mitm_hooks();
+    !(hooks.get_cached_password)().is_empty() || (hooks.load_encrypted_password)().is_some()
+}
+
 fn mitm_hooks() -> MitmHooks {
     let cell = MITM_PASSWORD_HOOKS.get_or_init(|| {
         RwLockMitm {

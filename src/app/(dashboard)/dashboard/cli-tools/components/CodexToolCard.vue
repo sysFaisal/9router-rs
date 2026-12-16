@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status/Apply/Reset/profil nyata ke /api/cli-tools/codex-settings + /api/cli-tools/codex-profiles terdaftar di proxy.rs (POST/DELETE codex-settings & codex-profiles seam 501: error server ditampilkan apa adanya, jangan sukses palsu). SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
+<!-- ponytail: port 1:1 dari 9router cli-tools/components/CodexToolCard.js. Status/Apply/Reset/profil nyata ke /api/cli-tools/codex-settings + /api/cli-tools/codex-profiles (backend nyata; error server ditampilkan apa adanya, jangan sukses palsu). SECURITY: apiKey hanya ke route lokal, tidak di-log. -->
 <script setup>
 import { computed, ref, watch, onMounted } from "vue";
 import Card from "@/shared/components/Card.vue";
@@ -212,7 +212,7 @@ function copyCommand(cmd) {
   setTimeout(() => { copiedCommand.value = ""; }, 2000);
 }
 async function deleteProfile(name) {
-  // Backend DELETE /api/cli-tools/codex-profiles seam 501; tampilkan error server apa adanya, hanya hapus lokal bila sukses.
+  // Backend DELETE /api/cli-tools/codex-profiles; tampilkan error server apa adanya, hanya hapus lokal bila sukses.
   try {
     const res = await fetch(`/api/cli-tools/codex-profiles?name=${encodeURIComponent(name)}`, { method: "DELETE", credentials: "same-origin" });
     const data = await res.json().catch(() => ({}));
@@ -351,7 +351,7 @@ default_subagent_model = "${effectiveSubagentModel}"
         </div>
 
         <div class="grid grid-cols-1 gap-2 sm:flex sm:items-center">
-          <!-- ponytail: Apply nyata POST /api/cli-tools/codex-settings (seam 501 di backend; error server ditampilkan via message). -->
+          <!-- ponytail: Apply nyata POST /api/cli-tools/codex-settings (error server ditampilkan via message). -->
 
       <div v-if="message" role="alert" :class="`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${message.type === 'success' ? 'bg-green-500/10 text-green-600' : 'bg-red-500/10 text-red-600'}`">
         <span class="material-symbols-outlined text-[14px]">{{ message.type === "success" ? "check_circle" : "error" }}</span>
@@ -360,7 +360,7 @@ default_subagent_model = "${effectiveSubagentModel}"
           <Button variant="primary" size="md" :disabled="!canApply || applying" @click="handleApply">
             <span class="material-symbols-outlined text-[14px] mr-1">save</span>Apply
           </Button>
-          <!-- ponytail: Reset nyata DELETE /api/cli-tools/codex-settings (seam 501; error server ditampilkan). -->
+          <!-- ponytail: Reset nyata DELETE /api/cli-tools/codex-settings (error server ditampilkan). -->
           <Button variant="secondary" size="md" :disabled="restoring" @click="handleReset">
             <span class="material-symbols-outlined text-[14px] mr-1">settings_backup_restore</span>Reset
           </Button>
@@ -409,7 +409,7 @@ default_subagent_model = "${effectiveSubagentModel}"
               >
                 Select Model
               </button>
-              <!-- ponytail: Add profil nyata POST /api/cli-tools/codex-profiles (seam 501; error server ditampilkan). -->
+              <!-- ponytail: Add profil nyata POST /api/cli-tools/codex-profiles (error server ditampilkan). -->
               <Button variant="primary" size="md" :disabled="!aliasInput.trim() || !modelInput.trim()" class="whitespace-nowrap" @click="handleAddProfile">
                 <span class="material-symbols-outlined text-[15px] mr-1">add</span>
                 Add

@@ -286,7 +286,7 @@ pub async fn import_db(db: &DbPool, payload: &Value) -> Result<Value> {
     if !payload.is_object() {
         return Err(anyhow!("Invalid database payload"));
     }
-    let mut tx: Transaction<'_, Sqlite> = db.begin().await?;
+    let mut tx: Transaction<'_, Sqlite> = crate::db::driver::begin_immediate(db).await?;
 
     sqlx::query("DELETE FROM settings").execute(&mut *tx).await?;
     sqlx::query("DELETE FROM providerConnections").execute(&mut *tx).await?;

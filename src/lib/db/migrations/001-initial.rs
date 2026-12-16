@@ -28,7 +28,7 @@ pub async fn up(tx: &mut Transaction<'_, Sqlite>) -> Result<()> {
 
 /// Varian pool (transaction sendiri) untuk bootstrap langsung.
 pub async fn up_pool(db: &DbPool) -> Result<()> {
-    let mut tx = db.begin().await?;
+    let mut tx = super::super::driver::begin_immediate(db).await?;
     up(&mut tx).await?;
     tx.commit().await?;
     Ok(())

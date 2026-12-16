@@ -979,12 +979,12 @@ impl DevinCliExecutor {
             abort,
         ));
 
-        Ok(sse_response(futures_util::stream::unfold(
+        Ok(sse_response(futures_util::StreamExt::fuse(futures_util::stream::unfold(
             rx,
             |mut rx| async move {
                 rx.recv().await.map(|item| (item, rx))
             },
-        )))
+        ))))
     }
 }
 

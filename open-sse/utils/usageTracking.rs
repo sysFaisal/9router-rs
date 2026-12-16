@@ -381,13 +381,19 @@ pub fn extract_usage(chunk: &Value) -> Option<Value> {
 
     if let Some(u) = chunk.get("usage") {
         if u.is_object() && u.get("prompt_tokens").is_some_and(|v| !v.is_null()) {
+            let cached = u
+                .get("prompt_tokens_details")
+                .and_then(|d| d.get("cached_tokens"))
+                .filter(|v| v.as_f64().map(|n| n != 0.0).unwrap_or(false))
+                .cloned()
+                .or_else(|| u.get("prompt_cache_hit_tokens").filter(|v| !v.is_null()).cloned())
+                .or_else(|| u.get("cached_tokens").filter(|v| !v.is_null()).cloned())
+                .unwrap_or(Value::Null);
             let mut payload = json!({
                 "prompt_tokens": u.get("prompt_tokens").cloned().unwrap_or(Value::Null),
                 "completion_tokens": u.get("completion_tokens").and_then(Value::as_f64).unwrap_or(0.0),
-                "cached_tokens": u.get("prompt_tokens_details").and_then(|d| d.get("cached_tokens"))
-                    .filter(|v| v.as_f64().map(|n| n != 0.0).unwrap_or(false))
-                    .cloned()
-                    .or_else(|| u.get("prompt_cache_hit_tokens").cloned()).unwrap_or(Value::Null),
+                "cached_tokens": cached,
+                "cache_creation_input_tokens": u.get("cache_creation_input_tokens").cloned().unwrap_or(Value::Null),
                 "reasoning_tokens": u.get("completion_tokens_details").and_then(|d| d.get("reasoning_tokens")).cloned().unwrap_or(Value::Null),
             });
             if let Some(v) = u.get("prompt_tokens_details").filter(|v| v.is_object()) {
@@ -395,6 +401,28 @@ pub fn extract_usage(chunk: &Value) -> Option<Value> {
             }
             if let Some(v) = u.get("completion_tokens_details").filter(|v| v.is_object()) {
                 payload["completion_tokens_details"] = v.clone();
+            }
+            return normalize_usage(&payload);
+        }
+        // Non-streaming Claude `type: "message"` or Responses JSON with `usage.input_tokens`.
+        if u.is_object() && u.get("input_tokens").is_some_and(|v| !v.is_null()) {
+            let input_details_cached = u
+                .get("input_tokens_details")
+                .and_then(|d| d.get("cached_tokens"))
+                .filter(|v| !v.is_null());
+            let explicit_cached = u.get("cached_tokens").filter(|v| !v.is_null());
+            let cached_tokens = explicit_cached.or(input_details_cached).cloned().unwrap_or(Value::Null);
+            let mut payload = json!({
+                "prompt_tokens": u.get("input_tokens").cloned().unwrap_or(Value::Null),
+                "completion_tokens": u.get("output_tokens").and_then(Value::as_f64).unwrap_or(0.0),
+                "cached_tokens": cached_tokens.clone(),
+                "cache_read_input_tokens": u.get("cache_read_input_tokens").cloned().unwrap_or(Value::Null),
+                "cache_creation_input_tokens": u.get("cache_creation_input_tokens").cloned().unwrap_or(Value::Null),
+                "cache_creation_1h_input_tokens": u.get("cache_creation").and_then(|c| c.get("ephemeral_1h_input_tokens")).cloned().unwrap_or(Value::Null),
+                "reasoning_tokens": u.get("output_tokens_details").and_then(|d| d.get("reasoning_tokens")).cloned().unwrap_or(Value::Null),
+            });
+            if !cached_tokens.is_null() {
+                payload["prompt_tokens_details"] = json!({ "cached_tokens": cached_tokens });
             }
             return normalize_usage(&payload);
         }
@@ -635,5 +663,24 @@ mod tests {
         let est = estimate_usage(Some(&json!({"messages": []})), 40, FORMATS::OPENAI);
         assert_eq!(est["completion_tokens"], 10);
         assert!(est["prompt_tokens"].as_f64().unwrap() >= 2000.0);
+    }
+
+    #[test]
+    fn extract_non_stream_claude_and_responses_and_openai_cached() {
+        let openai = json!({"usage": {"prompt_tokens": 1000, "completion_tokens": 50, "prompt_tokens_details": {"cached_tokens": 800}}});
+        let ou = canonicalize_usage(&extract_usage(&openai).unwrap()).unwrap();
+        assert_eq!(ou["cached_tokens"], 800);
+        assert_eq!(ou["prompt_tokens"], 1000);
+
+        let claude_msg = json!({"type": "message", "usage": {"input_tokens": 100, "output_tokens": 20, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 50}});
+        let cu = canonicalize_usage(&extract_usage(&claude_msg).unwrap()).unwrap();
+        assert_eq!(cu["cached_tokens"], 500);
+        assert_eq!(cu["cache_creation_input_tokens"], 50);
+        assert_eq!(cu["prompt_tokens"], 650);
+
+        let resp_json = json!({"id": "resp_1", "usage": {"input_tokens": 900, "output_tokens": 30, "input_tokens_details": {"cached_tokens": 600}}});
+        let ru = canonicalize_usage(&extract_usage(&resp_json).unwrap()).unwrap();
+        assert_eq!(ru["cached_tokens"], 600);
+        assert_eq!(ru["prompt_tokens"], 900);
     }
 }

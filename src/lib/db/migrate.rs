@@ -127,7 +127,7 @@ async fn run_versioned_migrations(db: &DbPool) -> Result<(usize, i64, i64)> {
     let pending: Vec<migrations::Migration> = migrations::migrations().into_iter().filter(|m| m.version > current).collect();
     let mut last_applied = current;
     for m in &pending {
-        let mut tx = db.begin().await?;
+        let mut tx = crate::db::driver::begin_immediate(db).await?;
         migrations::run_up(m.version, &mut tx).await?;
         set_meta_sync(&mut *tx, "schemaVersion", &m.version.to_string()).await?;
         tx.commit().await?;
@@ -456,7 +456,7 @@ pub async fn run_migration_once(db: &DbPool) -> Result<()> {
             backup_file(f, &backup_dir, None);
         }
 
-        let mut tx = db.begin().await?;
+        let mut tx = crate::db::driver::begin_immediate(db).await?;
         let tx_result: Result<(), MigrationAborted> = async {
             if let Some(d) = &legacy_main {
                 import_legacy_main(&mut tx, d).await?;

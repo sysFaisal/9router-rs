@@ -6,17 +6,13 @@ import Button from "@/shared/components/Button.vue";
 import Modal from "@/shared/components/Modal.vue";
 import ManualConfigModal from "@/shared/components/ManualConfigModal.vue";
 import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
+import ComboFormModal from "@/shared/components/ComboFormModal.vue";
+import McpMarketplaceModal from "@/shared/components/McpMarketplaceModal.vue";
 import Input from "@/shared/components/Input.vue";
 import ProviderIcon from "@/shared/components/ProviderIcon.vue";
 import BaseUrlSelect from "./BaseUrlSelect.vue";
 import ApiKeySelect from "./ApiKeySelect.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
-
-// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
-// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
-// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
-// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
-// ponytail: static kosong; ganti dengan respons API asal saat endpoint area ini terport.
 
 const stripSlashV1 = (url) => (url || "").replace(/\/+$/, "");
 const stripV1Suffix = (url) => (url || "").replace(/\/v1\/?$/, "");
@@ -29,10 +25,8 @@ const ensureV1 = (url) => {
 // ponytail: data hanya dari props parent (ToolDetailClient fetch katalog nyata);
 // bentuk kosong dipertahankan agar rantai null-safe tanpa data karangan.
 const catalogProviders = computed(() => props.catalogProviders || []);
-const catalogModels = computed(() => props.catalogModels || []);
 const catalogApiKeys = [];
 const emptyCoworkStatus = { installed: false, has9Router: false, cowork: {} };
-const emptyPlugins = [];
 
 const props = defineProps({
   tool: { type: Object, default: () => ({}) },
@@ -93,22 +87,22 @@ async function handleReset() {
   } catch (e) { message.value = { type: "error", text: e?.message || "Failed to reset settings" }; }
   finally { restoring.value = false; }
 }
-async function handleCreateCombo() {
-  const name = comboFullName.value;
-  const models = comboModels.value && comboModels.value.length ? comboModels.value : selectedModels.value;
+// ComboFormModal mengirim { name, models }; combo name sudah ber-prefix claude-.
+async function handleComboFormSave({ name, models }) {
   try {
     const res = await fetch("/api/combos", {
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name, models }),
     });
-    const err = await res.json().catch(() => ({}));
-    if (!res.ok) { message.value = { type: "error", text: err.error || "Failed to create combo" }; return; }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { message.value = { type: "error", text: data.error || "Failed to create combo" }; return; }
     if (!selectedModels.value.includes(name)) selectedModels.value = [...selectedModels.value, name];
     comboModalOpen.value = false;
     message.value = { type: "success", text: `Combo "${name}" created and added.` };
   } catch (e) { message.value = { type: "error", text: e?.message || "Failed to create combo" }; }
 }
+
 const checking = ref(false);
 const message = ref(null);
 const selectedApiKey = ref("");
@@ -118,20 +112,11 @@ const customBaseUrl = ref("");
 const plugins = ref([]);
 const localPlugins = ref(localPluginsSeed());
 const customPlugins = ref([]);
-const modelAliases = ref({});
 const comboModalOpen = ref(false);
 const modelSelectOpen = ref(false);
 const marketplaceOpen = ref(false);
 const addMcpOpen = ref(false);
 const addMcpForm = ref({ name: "", url: "" });
-const comboName = ref("");
-const comboModels = ref([]);
-const comboEditingIndex = ref(null);
-const comboDraft = ref("");
-const marketplaceSearch = ref("");
-const marketplaceFilter = ref("all");
-const marketplaceExpandedUrl = ref(null);
-const marketplaceToolSelection = ref({});
 const { copy } = useCopyToClipboard();
 
 function localPluginsSeed() {
@@ -181,32 +166,7 @@ const otherLocalPlugins = computed(
   () => (status.value?.localStdioPlugins || []).filter((plugin) => plugin.name !== "browsermcp"),
 );
 
-const modelGroups = computed(() =>
-  catalogProviders.value.map((provider) => ({
-    ...provider,
-    models: catalogModels.value.filter((model) => model.provider === provider.provider),
-  })),
-);
 const visiblePlugins = computed(() => plugins.value.filter((plugin) => plugin.name !== "exa"));
-const comboFullName = computed(() => `claude-${comboName.value.trim()}`);
-const comboNameError = computed(() => {
-  if (!comboName.value.trim()) return "";
-  return /^[a-zA-Z0-9_.\-]+$/.test(comboFullName.value)
-    ? ""
-    : "Only letters, numbers, -, _ and . allowed";
-});
-const marketplaceFiltered = computed(() => {
-  const query = marketplaceSearch.value.trim().toLowerCase();
-  return emptyPlugins.filter((plugin) => {
-    if (marketplaceFilter.value === "authless" && plugin.oauth) return false;
-    if (marketplaceFilter.value === "oauth" && !plugin.oauth) return false;
-    if (!query) return true;
-    return [plugin.title, plugin.description, plugin.name]
-      .filter(Boolean)
-      .some((value) => value.toLowerCase().includes(query));
-  });
-});
-const addedPluginNames = computed(() => new Set(plugins.value.map((plugin) => plugin.name)));
 
 
 function handleRemoveModel(model) {
@@ -216,99 +176,6 @@ function handleAddModel(model) {
   const value = model?.value || model?.name || model;
   if (!value || selectedModels.value.includes(value)) return;
   selectedModels.value = [...selectedModels.value, value];
-}
-function openComboModal() {
-  comboName.value = "";
-  comboModels.value = [];
-  comboEditingIndex.value = null;
-  comboDraft.value = "";
-  comboModalOpen.value = true;
-}
-function selectComboModel(model) {
-  const value = model?.value || model?.name || model;
-  if (!value || comboModels.value.includes(value)) return;
-  comboModels.value = [...comboModels.value, value];
-}
-function removeComboModel(index) {
-  comboModels.value = comboModels.value.filter((_, current) => current !== index);
-  if (comboEditingIndex.value === index) comboEditingIndex.value = null;
-}
-function moveComboModel(index, direction) {
-  const target = index + direction;
-  if (target < 0 || target >= comboModels.value.length) return;
-  const next = [...comboModels.value];
-  [next[index], next[target]] = [next[target], next[index]];
-  comboModels.value = next;
-}
-function startComboEdit(index) {
-  comboEditingIndex.value = index;
-  comboDraft.value = comboModels.value[index] || "";
-}
-function commitComboEdit(index) {
-  const value = comboDraft.value.trim();
-  if (value) {
-    const next = [...comboModels.value];
-    next[index] = value;
-    comboModels.value = next;
-  }
-  comboEditingIndex.value = null;
-}
-function cancelComboEdit() {
-  comboEditingIndex.value = null;
-}
-function handleComboNameInput(event) {
-  let value = event.target.value;
-  if (value.startsWith("claude-")) value = value.slice("claude-".length);
-  comboName.value = value;
-}
-function submitLocalCombo() {
-  const name = comboFullName.value;
-  if (!name || comboNameError.value) return;
-  handleAddModel({ value: name });
-  comboModalOpen.value = false;
-}
-function expandMarketplacePlugin(plugin) {
-  if (addedPluginNames.value.has(plugin.name)) return;
-  if (marketplaceExpandedUrl.value === plugin.url) {
-    marketplaceExpandedUrl.value = null;
-    return;
-  }
-  marketplaceExpandedUrl.value = plugin.url;
-  if (!marketplaceToolSelection.value[plugin.url]) {
-    marketplaceToolSelection.value = {
-      ...marketplaceToolSelection.value,
-      [plugin.url]: Object.fromEntries((plugin.toolNames || []).map((toolName) => [toolName, true])),
-    };
-  }
-}
-function toggleMarketplaceTool(url, toolName) {
-  marketplaceToolSelection.value = {
-    ...marketplaceToolSelection.value,
-    [url]: {
-      ...(marketplaceToolSelection.value[url] || {}),
-      [toolName]: !marketplaceToolSelection.value[url]?.[toolName],
-    },
-  };
-}
-function setAllMarketplaceTools(url, enabled) {
-  const current = marketplaceToolSelection.value[url] || {};
-  marketplaceToolSelection.value = {
-    ...marketplaceToolSelection.value,
-    [url]: Object.fromEntries(Object.keys(current).map((toolName) => [toolName, enabled])),
-  };
-}
-function confirmMarketplaceAdd(plugin) {
-  const selection = marketplaceToolSelection.value[plugin.url] || {};
-  addPlugin({
-    name: plugin.name,
-    title: plugin.title,
-    description: plugin.description,
-    url: plugin.url,
-    transport: plugin.transport,
-    oauth: plugin.oauth,
-    toolNames: Object.keys(selection).filter((toolName) => selection[toolName]),
-  });
-  marketplaceExpandedUrl.value = null;
 }
 function addPlugin(plugin) {
   if (plugins.value.some((current) => current.name === plugin.name)) return;
@@ -563,97 +430,14 @@ const manualConfigs = computed(() => {
 
   <ManualConfigModal :is-open="showManualConfigModal" title="Claude Cowork - Manual Configuration" :configs="manualConfigs" @close="showManualConfigModal = false" />
 
-  <!-- ponytail: ComboFormModal shared (src/shared/components/ComboFormModal.vue) tidak dipakai langsung di batch integrasi ini (di luar daftar wiring shared cli-tools); modal combo lokal dipertahankan setara asal CoworkToolCard.js dengan penyimpanan combo diganti state lokal tanpa API. -->
-  <Modal :is-open="comboModalOpen" title="Create Cowork Combo" size="lg" @close="comboModalOpen = false">
-    <div class="flex flex-col gap-3">
-      <div>
-        <label class="text-sm font-medium mb-1 block" for="cowork-combo-name">Combo Name</label>
-        <div class="flex items-stretch">
-          <span class="inline-flex items-center px-2 rounded-l border border-r-0 border-black/10 dark:border-white/10 bg-black/[0.04] dark:bg-white/[0.04] text-text-muted font-mono text-sm">claude-</span>
-          <input
-            id="cowork-combo-name"
-            :value="comboName"
-            type="text"
-            placeholder="my-combo"
-            class="flex-1 min-w-0 rounded-r border border-black/10 dark:border-white/10 bg-white dark:bg-black/20 px-2 py-1.5 font-mono text-sm outline-none focus:border-primary"
-            @input="handleComboNameInput"
-          />
-        </div>
-        <p v-if="comboNameError" class="text-[11px] text-red-500 mt-0.5">{{ comboNameError }}</p>
-        <p class="text-[10px] text-text-muted mt-0.5">Auto-prefixed with "claude-". Only letters, numbers, -, _ and . allowed</p>
-      </div>
-
-      <div>
-        <label class="text-sm font-medium mb-1.5 block">Models</label>
-        <div v-if="comboModels.length === 0" class="text-center py-4 border border-dashed border-black/10 dark:border-white/10 rounded-lg bg-black/[0.01] dark:bg-white/[0.01]">
-          <span class="material-symbols-outlined text-text-muted text-xl mb-1">layers</span>
-          <p class="text-xs text-text-muted">No models added yet</p>
-        </div>
-        <div v-else class="flex max-h-[55vh] min-w-0 flex-col gap-1 overflow-y-auto sm:max-h-[350px]">
-          <div
-            v-for="(modelValue, index) in comboModels"
-            :key="`${modelValue}-${index}`"
-            class="group flex min-w-0 items-center gap-1.5 rounded-md bg-black/[0.02] px-2 py-1 transition-colors hover:bg-black/[0.04] dark:bg-white/[0.02] dark:hover:bg-white/[0.04]"
-          >
-            <span class="text-[10px] font-medium text-text-muted w-3 text-center shrink-0">{{ index + 1 }}</span>
-            <input
-              v-if="comboEditingIndex === index"
-              v-model="comboDraft"
-              type="text"
-              class="min-w-0 flex-1 rounded border border-brand-500/40 bg-white px-1.5 py-0.5 font-mono text-xs text-text-main outline-none dark:bg-black/20"
-              @blur="commitComboEdit(index)"
-              @keydown.enter="commitComboEdit(index)"
-              @keydown.esc="cancelComboEdit"
-            />
-            <div
-              v-else
-              class="min-w-0 flex-1 cursor-text truncate rounded px-1.5 py-0.5 font-mono text-xs text-text-main hover:bg-black/5 dark:hover:bg-white/5"
-              title="Click to edit"
-              @click="startComboEdit(index)"
-            >{{ modelValue }}</div>
-            <div class="flex shrink-0 items-center gap-0.5">
-              <button type="button" :disabled="index === 0" :class="index === 0 ? 'text-text-muted/20 cursor-not-allowed' : 'text-text-muted hover:text-primary hover:bg-black/5 dark:hover:bg-white/5'" class="p-0.5 rounded" title="Move up" @click="moveComboModel(index, -1)">
-                <span class="material-symbols-outlined text-[12px]">arrow_upward</span>
-              </button>
-              <button type="button" :disabled="index === comboModels.length - 1" :class="index === comboModels.length - 1 ? 'text-text-muted/20 cursor-not-allowed' : 'text-text-muted hover:text-primary hover:bg-black/5 dark:hover:bg-white/5'" class="p-0.5 rounded" title="Move down" @click="moveComboModel(index, 1)">
-                <span class="material-symbols-outlined text-[12px]">arrow_downward</span>
-              </button>
-            </div>
-            <button type="button" class="p-0.5 hover:bg-red-500/10 rounded text-text-muted hover:text-red-500 transition-all" title="Remove" @click="removeComboModel(index)">
-              <span class="material-symbols-outlined text-[12px]">close</span>
-            </button>
-          </div>
-        </div>
-        <div class="flex flex-col gap-3 mt-2">
-          <div v-for="group in modelGroups" :key="group.provider" class="rounded-[16px] border border-border bg-surface-2 p-2">
-            <div class="flex items-center gap-2 px-2 py-1.5">
-              <ProviderIcon :provider-id="group.provider" :size="18" :fallback-text="group.provider.slice(0, 2).toUpperCase()" />
-              <span class="text-sm font-semibold text-text-main">{{ group.name }}</span>
-            </div>
-            <div class="grid gap-1.5 sm:grid-cols-2">
-              <button
-                v-for="model in group.models"
-                :key="model.value"
-                type="button"
-                :class="`rounded-[12px] border px-3 py-2 text-left text-xs transition ${comboModels.includes(model.value) ? 'border-brand-500 bg-brand-500/10 text-primary' : 'border-border bg-surface-2 text-text-main hover:bg-surface-3'}`"
-                @click="selectComboModel(model)"
-              >
-                <span class="block truncate font-medium">{{ model.label }}</span>
-                <span class="block truncate text-[11px] text-text-muted">{{ model.value }}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="flex flex-col gap-2 pt-1 sm:flex-row">
-        <Button variant="ghost" size="sm" full-width @click="comboModalOpen = false">Cancel</Button>
-        <!-- ponytail: penyimpanan combo nyata POST /api/combos (handleCreateCombo); error server ditampilkan via message. -->
-        <Button variant="primary" size="sm" full-width :disabled="!comboName.trim() || !!comboNameError" @click="handleCreateCombo">Create</Button>
-        <Button variant="secondary" size="sm" full-width :disabled="!comboName.trim() || !!comboNameError" @click="submitLocalCombo">Add locally</Button>
-      </div>
-    </div>
-  </Modal>
+  <ComboFormModal
+    :is-open="comboModalOpen"
+    force-prefix="claude-"
+    title="Create Cowork Combo"
+    :active-providers="props.activeProviders"
+    @close="comboModalOpen = false"
+    @save="handleComboFormSave"
+  />
 
   <ModelSelectModal
     v-if="modelSelectOpen"
@@ -667,87 +451,12 @@ const manualConfigs = computed(() => {
     @deselect="(val) => handleRemoveModel(typeof val === 'string' ? val : val?.value)"
   />
 
-  <!-- ponytail: McpMarketplaceModal shared (src/shared/components/McpMarketplaceModal.vue) tidak dipakai langsung di batch integrasi ini (di luar daftar wiring shared cli-tools); marketplace lokal dipertahankan setara asal CoworkToolCard.js, probe tool asal tidak dipanggil dan daftar tool dari data kosong. -->
-  <Modal :is-open="marketplaceOpen" title="Browse MCP Marketplace" size="lg" @close="marketplaceOpen = false">
-    <div class="flex flex-col gap-3">
-      <div class="flex items-center gap-2">
-        <input
-          v-model="marketplaceSearch"
-          type="text"
-          placeholder="Search by name or description..."
-          class="flex-1 px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50"
-        />
-        <select
-          v-model="marketplaceFilter"
-          class="px-2 py-1.5 bg-surface rounded text-xs border border-border focus:outline-none focus:ring-1 focus:ring-primary/50"
-        >
-          <option value="all">All</option>
-          <option value="authless">Authless</option>
-          <option value="oauth">OAuth</option>
-        </select>
-      </div>
-
-      <div class="flex flex-col gap-1 max-h-[60vh] overflow-y-auto">
-        <div v-if="marketplaceFiltered.length === 0" class="text-center text-xs text-text-muted py-6">No servers match filter</div>
-        <div v-for="plugin in marketplaceFiltered" :key="plugin.url" class="rounded border border-transparent hover:border-border">
-          <div class="flex items-start gap-2 px-2 py-2 hover:bg-black/5 dark:hover:bg-white/5">
-            <div class="size-7 rounded bg-surface shrink-0" />
-            <div class="flex-1 min-w-0">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="font-medium text-xs">{{ plugin.title }}</span>
-                <span v-if="plugin.oauth" class="px-1 py-0.5 text-[9px] rounded bg-amber-500/10 text-amber-600">OAuth</span>
-                <span v-else class="px-1 py-0.5 text-[9px] rounded bg-green-500/10 text-green-600">Authless</span>
-                <span v-if="plugin.toolCount > 0" class="text-[10px] text-text-muted">{{ plugin.toolCount }} tools</span>
-              </div>
-              <p v-if="plugin.description" class="text-[10px] text-text-muted line-clamp-2 mt-0.5">{{ plugin.description }}</p>
-            </div>
-            <button
-              type="button"
-              :disabled="addedPluginNames.has(plugin.name)"
-              :class="addedPluginNames.has(plugin.name)
-                ? 'bg-green-500/10 text-green-600 cursor-default'
-                : marketplaceExpandedUrl === plugin.url
-                  ? 'bg-surface border border-border text-text-muted hover:bg-black/5'
-                  : 'bg-brand-500/10 border border-brand-500/40 text-primary hover:bg-brand-500/20'"
-              class="shrink-0 px-2 py-1 rounded text-[10px] font-medium transition-colors"
-              @click="expandMarketplacePlugin(plugin)"
-            >
-              {{ addedPluginNames.has(plugin.name) ? "Added" : marketplaceExpandedUrl === plugin.url ? "Cancel" : "+ Add" }}
-            </button>
-          </div>
-          <div v-if="marketplaceExpandedUrl === plugin.url" class="px-3 py-2 bg-surface/40 border-t border-border flex flex-col gap-2">
-            <p v-if="plugin.oauth" class="text-[10px] text-amber-600 bg-amber-500/10 px-2 py-1 rounded">
-              🔐 OAuth required. Add now and authenticate after Apply; tool list will be discovered after first connect.
-            </p>
-            <template v-if="(marketplaceToolSelection[plugin.url] || {}) && Object.keys(marketplaceToolSelection[plugin.url] || {}).length > 0">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] text-text-muted">
-                  {{ Object.values(marketplaceToolSelection[plugin.url] || {}).filter(Boolean).length }}/{{ Object.keys(marketplaceToolSelection[plugin.url] || {}).length }} tools enabled
-                </span>
-                <div class="flex gap-1">
-                  <button type="button" class="text-[10px] text-primary hover:underline" @click="setAllMarketplaceTools(plugin.url, true)">All</button>
-                  <span class="text-[10px] text-text-muted">·</span>
-                  <button type="button" class="text-[10px] text-primary hover:underline" @click="setAllMarketplaceTools(plugin.url, false)">None</button>
-                </div>
-              </div>
-              <div class="grid grid-cols-2 gap-1 max-h-40 overflow-y-auto">
-                <label v-for="toolName in Object.keys(marketplaceToolSelection[plugin.url] || {})" :key="toolName" class="flex items-center gap-1.5 text-[10px] cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 px-1 rounded">
-                  <input type="checkbox" :checked="!!marketplaceToolSelection[plugin.url]?.[toolName]" class="size-3" @change="toggleMarketplaceTool(plugin.url, toolName)" />
-                  <span class="truncate">{{ toolName }}</span>
-                </label>
-              </div>
-            </template>
-            <p v-else class="text-[10px] text-text-muted">No tools advertised by server.</p>
-            <button type="button" class="self-end px-2 py-1 rounded text-[10px] font-medium bg-[#e56a4a] text-white hover:bg-[#c24a2f]" @click="confirmMarketplaceAdd(plugin)">✓ Confirm Add</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="text-[10px] text-text-muted text-right">
-        {{ marketplaceFiltered.length }} of {{ emptyPlugins.length }} servers
-      </div>
-    </div>
-  </Modal>
+  <McpMarketplaceModal
+    :is-open="marketplaceOpen"
+    :added-names="plugins.map((plugin) => plugin.name)"
+    @close="marketplaceOpen = false"
+    @add="addPlugin"
+  />
 
   <Modal :is-open="addMcpOpen" title="Add Custom MCP" size="sm" @close="addMcpOpen = false">
     <div class="flex flex-col gap-4">

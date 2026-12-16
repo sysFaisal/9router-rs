@@ -68,7 +68,6 @@ async function loadCatalogAndNodes() {
   }
 }
 
-const NONE_PROXY_POOL_VALUE = "__none__";
 
 const route = useRoute();
 // ponytail: routing dinamis kind/id dibaca dari route params Vue (pola halaman tetangga [kind]/page.vue useRoute); provider tak dikenal -> fallback provider pertama yang cocok dengan kind bila ada, bukan notFound asal.
@@ -109,32 +108,14 @@ const providerInfoConfig = computed(() => {
 // ponytail: ProviderInfoCard hanya bila katalog backend membawa *Config nyata.
 const showProviderInfo = computed(() => !isCustom.value && !!provider.value);
 
-// NoAuthProxyCard shared dipakai langsung (di bawah). ponytail: state lokal proxyPoolId/rotateStrategy di halaman ini (penyimpanan proxy ada di halaman proxy-pools); opsi pool dari GET /api/proxy-pools nyata.
+// NoAuthProxyCard memuat pool + settings sendiri (GET /api/proxy-pools?isActive=true,
+// GET /api/settings); state proxy tidak diduplikasi di halaman ini.
 const showEditCustomEmbedding = ref(false);
-const proxyPoolId = ref(NONE_PROXY_POOL_VALUE);
-const rotateStrategy = ref("none");
-const proxyPools = ref([]);
 const deleteBusy = ref(false);
 const deleteError = ref("");
 const router = useRouter();
 
-async function loadProxyPools() {
-  try {
-    const res = await fetch("/api/proxy-pools", { credentials: "same-origin" });
-    if (!res.ok) return;
-    const data = await res.json();
-    if (Array.isArray(data?.proxyPools)) {
-      proxyPools.value = data.proxyPools
-        .filter((p) => p && typeof p.id === "string" && p.id.trim())
-        .map((p) => ({ id: p.id, name: typeof p.name === "string" ? p.name : p.id }));
-    }
-  } catch (e) {
-    proxyPools.value = [];
-    catalogError.value = catalogError.value || (e?.message || "Failed to load proxy pools");
-  }
-}
-
-onMounted(() => { loadCatalogAndNodes(); loadProxyPools(); });
+onMounted(() => { loadCatalogAndNodes(); });
 
 // ponytail: Delete custom node nyata DELETE /api/provider-nodes/{id}.
 async function handleDeleteCustom() {
@@ -236,7 +217,7 @@ async function handleDeleteCustom() {
 
     <p v-if="deleteError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ deleteError }}</p>
 
-    <NoAuthProxyCard v-if="!isCustom && provider.noAuth" :provider-id="routeId" :proxy-pools="proxyPools" :proxy-pool-id="proxyPoolId" :rotate-strategy="rotateStrategy" @update:proxy-pool-id="(v) => (proxyPoolId = v)" @update:rotate-strategy="(v) => (rotateStrategy = v)" />
+    <NoAuthProxyCard v-if="!isCustom && provider.noAuth" :provider-id="routeId" />
     <Card v-else-if="routeKind === 'stt' && OAUTH_PROVIDER_IDS.has(routeId)">
       <p class="text-sm text-text-muted mb-3">This service shares your existing OAuth connections.</p>
       <RouterLink :to="`/dashboard/providers/${routeId}`" class="text-primary hover:underline">Manage OAuth connections →</RouterLink>

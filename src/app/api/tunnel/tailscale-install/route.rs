@@ -1,7 +1,8 @@
 //! Port dari 9router `src/app/api/tunnel/tailscale-install/route.js` (1:1).
 
 
-//! ponytail: getCachedPassword/loadEncryptedPassword/initDbHooks (mitm/manager) masih stub — sudoPassword hanya dari body; install_tailscale Rust signature (sudo_password, hostname, on_progress). SSE via channel.
+//! ponytail: sudoPassword dari body; bila kosong pakai cache MITM / ciphertext settings
+//! (seam set_mitm_password_hooks diwiring di main.rs). install_tailscale Rust signature (sudo_password, hostname, on_progress). SSE via channel.
 use axum::body::Body;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -49,7 +50,12 @@ pub async fn post(Json(body): Json<Value>) -> Response {
     let is_windows = cfg!(target_os = "windows");
     let is_brew = cfg!(target_os = "macos") && has_brew_sync();
     let needs_password = !is_windows && !is_brew;
-    let sudo_password = body.get("sudoPassword").and_then(Value::as_str).unwrap_or("").to_string();
+    let sudo_password = body
+        .get("sudoPassword")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(crate::stub_lib_tunnel_tailscale_manager::cached_or_stored_password);
     if needs_password && sudo_password.trim().is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Sudo password is required" }))).into_response();
     }

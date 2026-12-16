@@ -2777,7 +2777,7 @@ impl KiroExecutor {
         let status = response.status();
         let mut state = CreateResponseSseState::new(model);
         let upstream = response.bytes_stream();
-        let body_stream = futures_util::stream::unfold(
+        let body_stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(
             (upstream, state, String::new(), false),
             |(mut up, mut st, mut tail, eof_done)| async move {
                 if eof_done {
@@ -2852,7 +2852,7 @@ impl KiroExecutor {
                     }
                 }
             },
-        );
+        ));
         Ok(sse_response_from_stream(status, body_stream).ok())
     }
 

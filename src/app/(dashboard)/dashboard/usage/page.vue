@@ -33,7 +33,9 @@ const stats = ref({
 const providers = ref([]);
 const logs = ref([]);
 const statsLoading = ref(true);
+const hasLoadedStats = ref(false);
 const statsError = ref("");
+let statsSeq = 0;
 
 
 function numVal(v) {
@@ -62,7 +64,7 @@ function applyRealtime(v) {
 function applyStats(v) {
   if (!isPlainObj(v)) return;
   const next = { ...stats.value };
-  if (groupRows(v, "byProvider")) next.byProvider = Object.fromEntries(groupRows(v, "byProvider").map(([k, r]) => [k, { promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), requests: numVal(r.requests), cost: numVal(r.cost) }]));
+  if (groupRows(v, "byProvider")) next.byProvider = Object.fromEntries(groupRows(v, "byProvider").map(([k, r]) => [k, { promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), requests: numVal(r.requests), cost: numVal(r.cost) }]));
   if (groupRows(v, "byModel")) next.byModel = Object.fromEntries(groupRows(v, "byModel").map(([k, r]) => [k, { rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
   if (groupRows(v, "byAccount")) next.byAccount = Object.fromEntries(groupRows(v, "byAccount").map(([k, r]) => [k, { rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), accountName: txtVal(r.accountName), connectionId: txtVal(r.connectionId), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
   if (groupRows(v, "byApiKey")) next.byApiKey = Object.fromEntries(groupRows(v, "byApiKey").map(([k, r]) => [k, { keyName: txtVal(r.keyName), apiKeyMasked: txtVal(r.apiKeyMasked), rawModel: txtVal(r.rawModel), provider: txtVal(r.provider), requests: numVal(r.requests), promptTokens: numVal(r.promptTokens), completionTokens: numVal(r.completionTokens), cachedTokens: numVal(r.cachedTokens), cost: numVal(r.cost), lastUsed: txtVal(r.lastUsed) }]));
@@ -80,18 +82,26 @@ function applyStats(v) {
 }
 async function loadUsageStats() {
   const p = period.value;
-  statsLoading.value = true;
+  const seq = ++statsSeq;
+  if (!hasLoadedStats.value) {
+    statsLoading.value = true;
+  }
   statsError.value = "";
   try {
     const res = await fetch(`/api/usage/stats?period=${encodeURIComponent(p)}`, { credentials: "same-origin" });
     const v = await res.json().catch(() => null);
     if (!res.ok) throw new Error(v?.error ? String(v.error) : `HTTP ${res.status}`);
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("Invalid usage stats response");
-    if (p === period.value) applyStats(v);
+    if (seq === statsSeq && p === period.value) {
+      hasLoadedStats.value = true;
+      applyStats(v);
+    }
   } catch (e) {
-    if (p === period.value) statsError.value = e?.message || "Failed to load usage stats";
+    if (seq === statsSeq && p === period.value) statsError.value = e?.message || "Failed to load usage stats";
   } finally {
-    if (p === period.value) statsLoading.value = false;
+    if (seq === statsSeq) {
+      statsLoading.value = false;
+    }
   }
 }
 // Topology asal (UsageStats.js) membangun daftaranya dari koneksi aktif
@@ -252,7 +262,7 @@ function handleTabChange(value) {
     <!-- Tabs + period selector on same row -->
     <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
       <SegmentedControl aria-label="View" :options="TAB_OPTIONS" :value="activeTab" class-name="w-full sm:w-auto" @change="handleTabChange" />
-      <SegmentedControl v-if="activeTab === 'overview'" size="sm" aria-label="Period" :options="PERIODS" :value="period" class-name="w-full sm:w-auto" @change="(v) => (period = v)" @update:model-value="(v) => (period = v)" />
+      <SegmentedControl v-if="activeTab === 'overview'" size="sm" aria-label="Period" :options="PERIODS" :value="period" class-name="w-full sm:w-auto" @change="(v) => (period = v)" />
     </div>
 
     <div v-if="statsLoading" class="flex flex-col gap-6">

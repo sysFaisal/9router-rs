@@ -717,6 +717,21 @@ static SHUTDOWN_TX: std::sync::OnceLock<
     std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 > = std::sync::OnceLock::new();
 
+// ── Seam MITM password (tailscale manager::set_mitm_password_hooks) ─────────
+// Hook bertipe `fn()` sehingga pool disimpan di static; `settings_hooks`
+// memakai block_in_place karena `#[tokio::main]` multi-thread.
+static MITM_SETTINGS_DB: std::sync::OnceLock<SqlitePool> = std::sync::OnceLock::new();
+
+fn mitm_cached_password() -> String {
+    crate::stub_mitm_manager::get_cached_password().unwrap_or_default()
+}
+
+fn mitm_load_encrypted_password() -> Option<String> {
+    let db = MITM_SETTINGS_DB.get()?;
+    let hooks = crate::stub_shared_services_initializeApp::settings_hooks(db);
+    crate::stub_mitm_manager::load_encrypted_password(Some(&hooks))
+}
+
 pub(crate) fn trigger_graceful_shutdown() {
     let cell = SHUTDOWN_TX.get_or_init(|| std::sync::Mutex::new(None));
     if let Ok(mut guard) = cell.lock() {
@@ -853,6 +868,15 @@ async fn main() -> anyhow::Result<()> {
     // Batch 5: isi seam pool customCapsOverride + hook dashboardGuard.
     open_sse_providers_custom_caps_override::set_custom_caps_db_pool(db.clone());
     proxy::init_dashboard_guard(db.clone());
+    // Wire MITM password seam agar enable_tailscale bisa sudo pakai password
+    // tersimpan (mitmSudoEncrypted) alih-alih string kosong.
+    let _ = MITM_SETTINGS_DB.set(db.clone());
+    crate::stub_lib_tunnel_tailscale_manager::set_mitm_password_hooks(
+        crate::stub_lib_tunnel_tailscale_manager::MitmHooks {
+            get_cached_password: mitm_cached_password,
+            load_encrypted_password: mitm_load_encrypted_password,
+        },
+    );
     // Quota auto-ping scheduler (configureQuotaAutoPing asal): mulai hanya
     // bila ada opt-in tersimpan; perubahan settings mengonfigurasi ulang.
     match crate::db::repos::settingsRepo::get_settings(&db).await {

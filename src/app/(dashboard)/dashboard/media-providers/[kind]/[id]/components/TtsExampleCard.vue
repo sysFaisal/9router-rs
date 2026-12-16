@@ -1,9 +1,10 @@
 <!-- ponytail: port visual 1:1 dari 9router media-providers/[kind]/[id]/components/TtsExampleCard.js. Run memanggil gateway nyata POST /v1/audio/speech (tanpa prefix /api) dengan respons blob/audio dan header Authorization dari input API key bila diisi; Copy menyalin teks curl lokal (kunci hanya ditampilkan ter-mask, tunnel hanya untuk cuplikan); konfigurasi/model/suara dan daftar bahasa modal tetap data katalog backend nyata. -->
 <script setup>
-import { computed, ref, onMounted } from "vue";
+import { computed, ref, onMounted, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Modal from "@/shared/components/Modal.vue";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard.js";
+import { TTS_PROVIDER_CONFIG } from "@/shared/constants/ttsProviders.js";
 
 const props = defineProps({
   providerId: { type: String, required: true },
@@ -13,6 +14,7 @@ const props = defineProps({
 // daftar model per-kind dari GET /v1/models (model dengan prefix alias).
 // Katalog backend bisa tidak membawa model media per-kind -> daftar kosong jujur.
 const catalogAliasById = ref({});
+const catalogTtsConfigById = ref({});
 const catalogModelsByAlias = ref({});
 const aliasLoadError = ref("");
 async function loadMediaCatalog() {
@@ -25,10 +27,15 @@ async function loadMediaCatalog() {
     if (!catRes.ok) throw new Error(catData?.error ? String(catData.error) : `HTTP ${catRes.status}`);
     if (!catData || !Array.isArray(catData.providers)) throw new Error("Invalid provider catalog response");
     const byId = {};
+    const ttsCfgById = {};
     for (const pr of catData.providers) {
-      if (pr && String(pr.id || "").trim()) byId[String(pr.id)] = String(pr.alias || pr.id);
+      if (!pr || !String(pr.id || "").trim()) continue;
+      const id = String(pr.id);
+      byId[id] = String(pr.alias || pr.id);
+      if (pr.ttsConfig && typeof pr.ttsConfig === "object") ttsCfgById[id] = pr.ttsConfig;
     }
     catalogAliasById.value = byId;
+    catalogTtsConfigById.value = ttsCfgById;
     const v1Data = await v1Res.json().catch(() => null);
     const items = v1Res.ok && v1Data ? (Array.isArray(v1Data) ? v1Data : Array.isArray(v1Data.data) ? v1Data.data : []) : [];
     const byAlias = {};
@@ -42,11 +49,34 @@ async function loadMediaCatalog() {
     catalogModelsByAlias.value = byAlias;
   } catch (e) {
     catalogAliasById.value = {};
+    catalogTtsConfigById.value = {};
     catalogModelsByAlias.value = {};
     aliasLoadError.value = e?.message || "Failed to load provider catalog";
   }
 }
-onMounted(loadMediaCatalog);
+async function loadExampleMeta() {
+  try {
+    const [keysRes, provRes, tunRes] = await Promise.all([
+      fetch("/api/keys", { credentials: "same-origin" }),
+      fetch("/api/providers", { credentials: "same-origin", cache: "no-store" }),
+      fetch("/api/tunnel/status", { credentials: "same-origin" }),
+    ]);
+    const keys = await keysRes.json().catch(() => null);
+    if (keysRes.ok) apiKey.value = (keys?.keys || []).find((k) => k.isActive !== false)?.key || "";
+    const provs = await provRes.json().catch(() => null);
+    if (provRes.ok) {
+      connectionCount.value = (provs?.connections || []).filter(
+        (c) => c.provider === props.providerId && c.isActive !== false,
+      ).length;
+    }
+    const tun = await tunRes.json().catch(() => null);
+    if (tunRes.ok && tun?.publicUrl) tunnelEndpoint.value = tun.publicUrl;
+  } catch { /* metadata opsional */ }
+}
+onMounted(() => {
+  loadMediaCatalog();
+  initProvider(props.providerId);
+});
 
 const DEFAULT_TTS_RESPONSE_EXAMPLE = `// Audio will appear here after running.
 // Example JSON response (response_format=json):
@@ -56,7 +86,9 @@ const DEFAULT_TTS_RESPONSE_EXAMPLE = `// Audio will appear here after running.
 }`;
 
 const providerAlias = computed(() => catalogAliasById.value[props.providerId] || props.providerId);
-const config = computed(() => ({}));
+// Metadata UI per provider (tombol browse, endpoint voices/models, format, dll) —
+// konstanta sama dengan 9router `src/shared/constants/ttsProviders.js`.
+const config = computed(() => TTS_PROVIDER_CONFIG[props.providerId] || TTS_PROVIDER_CONFIG["edge-tts"]);
 const formatOptions = computed(
   () =>
     config.value.formatOptions || [
@@ -81,26 +113,115 @@ const responseFormat = ref(config.value.defaultFormat || config.value.formatOpti
 const error = ref("");
 const languageHint = ref("");
 const connectionCount = ref(0);
+const running = ref(false);
+const audioUrl = ref("");
+const downloadUrl = ref("");
+const jsonResponse = ref(null);
+const latency = ref(null);
 const { copied: copiedCurl, copy: copyCurl } = useCopyToClipboard();
 
 const modalOpen = ref(false);
 const modalSearch = ref("");
 const languages = ref([]);
-const byLang = computed(() => Object.fromEntries(languages.value.map((l) => [l.code, l])));
+// `byLang` dari backend dipakai bila ada (provider api-language), selain itu
+// diturunkan dari daftar languages.
+const byLangOverride = ref({});
+const byLang = computed(() =>
+  Object.keys(byLangOverride.value).length
+    ? byLangOverride.value
+    : Object.fromEntries(languages.value.map((l) => [l.code, l])),
+);
 
 const ttsModels = computed(() => catalogModelsByAlias.value[providerAlias.value] || catalogModelsByAlias.value[props.providerId] || []);
-// ponytail: tidak ada route suara terverifikasi; daftar suara kosong sampai /v1/audio/voices terport.
-const initialVoices = computed(() => []);
-
-if (ttsModels.value.length && !selectedModel.value) selectedModel.value = ttsModels.value[0].id;
-if (initialVoices.value.length && !countryVoices.value.length) {
-  countryVoices.value = initialVoices.value;
-  if (!selectedVoice.value) {
-    selectedVoice.value = initialVoices.value[0].id;
-    selectedVoiceName.value = initialVoices.value[0].name || initialVoices.value[0].id;
-    if (config.value.hasVoiceIdInput) voiceId.value = initialVoices.value[0].id;
-  }
+const configModels = computed(() => {
+  const models = catalogTtsConfigById.value[props.providerId]?.models;
+  return Array.isArray(models) && models.length ? models : null;
+});
+// Daftar model/voice hardcoded dari backend (`open-sse/config/ttsModels.rs`)
+const hardcodedModels = ref(null);
+async function loadHardcodedVoices(modelId = "") {
+  if (config.value.voiceSource !== "hardcoded" || props.providerId === "google-tts") return;
+  try {
+    const qs = new URLSearchParams({ provider: props.providerId });
+    if (modelId) qs.set("model", modelId);
+    const r = await fetch(`/api/media-providers/tts/voices?${qs.toString()}`, { credentials: "same-origin" });
+    const d = r.ok ? await r.json().catch(() => null) : null;
+    if (!d) return;
+    if (Array.isArray(d.models) && d.models.length && !hardcodedModels.value) hardcodedModels.value = d.models;
+    const voices = Array.isArray(d.voices) ? d.voices : [];
+    countryVoices.value = voices;
+    if (voices.length) {
+      const keep = voices.find((v) => v.id === selectedVoice.value);
+      const chosen = keep || voices[0];
+      selectedVoice.value = chosen.id;
+      selectedVoiceName.value = chosen.name || chosen.id;
+      if (config.value.hasVoiceIdInput) voiceId.value = chosen.id;
+    } else {
+      selectedVoice.value = "";
+      selectedVoiceName.value = "";
+    }
+  } catch { /* biarkan kosong bila gagal */ }
 }
+
+// Daftar model live untuk provider dengan `modelsEndpoint` (mis. elevenlabs);
+// fallback: ttsConfig.models, hardcoded TTS config, lalu /v1/models.
+const liveModels = ref(null);
+async function loadLiveModels() {
+  const url = config.value.modelsEndpoint;
+  if (!url) return;
+  try {
+    const r = await fetch(url, { credentials: "same-origin" });
+    const d = r.ok ? await r.json() : null;
+    if (d?.source === "live" && Array.isArray(d.models) && d.models.length) liveModels.value = d.models;
+  } catch { /* fallback ke daftar statis */ }
+}
+const modelOptions = computed(() => liveModels.value || configModels.value || hardcodedModels.value || ttsModels.value);
+
+function initProvider(pid) {
+  liveModels.value = null;
+  hardcodedModels.value = null;
+  languages.value = [];
+  byLangOverride.value = {};
+  countryVoices.value = [];
+  selectedLang.value = "";
+  selectedModel.value = "";
+  selectedVoice.value = config.value.defaultVoiceId || "";
+  selectedVoiceName.value = "";
+  voiceId.value = config.value.defaultVoiceId || "";
+  responseFormat.value = config.value.defaultFormat || config.value.formatOptions?.[0]?.value || "mp3";
+  audioUrl.value = "";
+  downloadUrl.value = "";
+  if (pid === "google-tts") {
+    selectedLang.value = "en";
+    selectedVoice.value = "en";
+    selectedVoiceName.value = "English";
+    countryVoices.value = [{ id: "en", name: "English" }];
+  } else if (config.value.voiceSource === "hardcoded") {
+    loadHardcodedVoices("");
+  }
+  loadLiveModels();
+  loadExampleMeta();
+}
+
+watch(() => props.providerId, (pid) => {
+  initProvider(pid);
+});
+
+watch(
+  modelOptions,
+  (opts) => {
+    if (!Array.isArray(opts) || opts.length === 0) return;
+    if (!selectedModel.value || !opts.some((m) => m.id === selectedModel.value)) {
+      selectedModel.value = opts[0].id;
+    }
+  },
+  { immediate: true },
+);
+
+watch(selectedModel, (modelId, prev) => {
+  if (modelId === prev || config.value.voiceSource !== "hardcoded" || props.providerId === "google-tts") return;
+  loadHardcodedVoices(modelId || "");
+});
 
 const endpoint = computed(() => (useTunnel.value ? tunnelEndpoint.value : localEndpoint.value));
 const activeVoiceId = computed(() => (config.value.hasVoiceIdInput ? voiceId.value || selectedVoice.value : selectedVoice.value));
@@ -150,10 +271,40 @@ const selectedLangName = computed(
   () => languages.value.find((l) => l.code === selectedLang.value)?.name || selectedLang.value,
 );
 
-// ponytail: modal bahasa kosong; tidak ada route bahasa/suara terverifikasi di backend.
-function openModal() {
+const modalLoading = ref(false);
+const modalError = ref("");
+
+// Bahasa + suara dari backend: endpoint khusus provider (config.apiEndpoint)
+// atau route generik /api/media-providers/tts/voices?provider=...
+async function openModal() {
   modalOpen.value = true;
   modalSearch.value = "";
+  if (languages.value.length || modalLoading.value) return;
+  modalError.value = "";
+  modalLoading.value = true;
+  try {
+    const url =
+      config.value.apiEndpoint ||
+      `/api/media-providers/tts/voices?provider=${encodeURIComponent(
+        props.providerId === "google-tts"
+          ? "google-tts"
+          : props.providerId === "local-device"
+            ? "local-device"
+            : "edge-tts",
+      )}`;
+    const r = await fetch(url, { credentials: "same-origin" });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || d?.error) {
+      modalError.value = d?.error ? String(d.error) : `HTTP ${r.status}`;
+      return;
+    }
+    languages.value = Array.isArray(d.languages) ? d.languages : [];
+    byLangOverride.value = d.byLang && typeof d.byLang === "object" ? d.byLang : {};
+  } catch (e) {
+    modalError.value = e?.message || "Failed to load voices";
+  } finally {
+    modalLoading.value = false;
+  }
 }
 function handlePickLanguage(lang) {
   modalOpen.value = false;
@@ -171,11 +322,33 @@ function pickVoice(v) {
   selectedVoiceName.value = v.name;
   if (config.value.hasVoiceIdInput) voiceId.value = v.id;
 }
-const running = ref(false);
-const audioUrl = ref("");
-const downloadUrl = ref("");
-const jsonResponse = ref(null);
-const latency = ref(null);
+
+// Bungkus PCM 16-bit mono 24 kHz dengan header WAV agar <audio> bisa memutar.
+function pcmToWavBlob(pcmArrayBuffer, sampleRate = 24000, numChannels = 1) {
+  const bytesPerSample = 2;
+  const blockAlign = numChannels * bytesPerSample;
+  const dataSize = pcmArrayBuffer.byteLength;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+  const writeStr = (offset, s) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(offset + i, s.charCodeAt(i));
+  };
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, dataSize, true);
+  new Uint8Array(buffer, 44).set(new Uint8Array(pcmArrayBuffer));
+  return new Blob([buffer], { type: "audio/wav" });
+}
 async function handleRun() {
   if (!input.value.trim() || !modelFull.value || running.value) return;
   running.value = true; error.value = ""; audioUrl.value = ""; downloadUrl.value = ""; jsonResponse.value = null;
@@ -188,6 +361,12 @@ async function handleRun() {
     latency.value = Date.now() - start;
     if (!res.ok) { const d = await res.json().catch(() => ({})); error.value = d?.error?.message || d?.error || `HTTP ${res.status}`; return; }
     if (responseFormat.value === "json") { jsonResponse.value = await res.json().catch(() => ({})); return; }
+    if (responseFormat.value === "pcm") {
+      const pcm = await res.arrayBuffer();
+      downloadUrl.value = URL.createObjectURL(new Blob([pcm], { type: "audio/pcm" }));
+      audioUrl.value = URL.createObjectURL(pcmToWavBlob(pcm, 24000, 1));
+      return;
+    }
     const blob = await res.blob();
     const blobUrl = URL.createObjectURL(blob);
     audioUrl.value = blobUrl;
@@ -245,7 +424,7 @@ async function handleRun() {
           </div>
         </label>
         <label
-          v-else-if="config.hasModelSelector && (config.modelKey || ttsModels.length > 0)"
+          v-else-if="config.hasModelSelector && (config.modelKey || modelOptions.length > 0)"
           class="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3"
         >
           <span class="w-full text-xs font-medium text-text-muted sm:w-20 sm:shrink-0">Model</span>
@@ -254,7 +433,7 @@ async function handleRun() {
               v-model="selectedModel"
               class="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
             >
-              <option v-for="m in ttsModels" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
+              <option v-for="m in modelOptions" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
             </select>
           </div>
         </label>
@@ -354,7 +533,7 @@ async function handleRun() {
               v-model="selectedVoice"
               class="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:border-primary"
             >
-              <option v-for="m in ttsModels" :key="m.id" :value="m.id">{{ m.name || m.id }}</option>
+              <option v-for="v in countryVoices" :key="v.id" :value="v.id">{{ v.name || v.id }}</option>
             </select>
           </div>
         </label>
@@ -442,7 +621,7 @@ async function handleRun() {
 
         <p v-if="error" class="text-xs text-red-500 break-words">{{ error }}</p>
         <audio v-if="audioUrl" :src="audioUrl" controls class="w-full" />
-        <a v-if="downloadUrl" :href="downloadUrl" download="speech.mp3" class="text-xs text-primary hover:underline">Download audio</a>
+        <a v-if="downloadUrl" :href="downloadUrl" :download="`speech.${outputExt}`" class="text-xs text-primary hover:underline">Download audio</a>
         <span v-if="latency != null" class="text-[11px] text-text-muted">⚡ {{ latency }}ms</span>
         <pre v-if="jsonResponse" class="text-xs font-mono bg-sidebar rounded-lg px-3 py-2.5 overflow-x-auto whitespace-pre-wrap break-all">{{ JSON.stringify(jsonResponse, null, 2) }}</pre>
 
@@ -462,6 +641,8 @@ async function handleRun() {
           class="w-full px-3 py-2 text-sm border border-border rounded-[12px] lg-inset focus:outline-none focus:border-primary"
         />
         <div class="max-h-[50vh] overflow-y-auto">
+          <p v-if="modalLoading" class="text-xs text-text-muted px-2 py-3">Loading voices…</p>
+          <p v-else-if="modalError" role="alert" class="text-xs text-red-500 px-2 py-3">{{ modalError }}</p>
           <div class="flex flex-col gap-0.5">
             <button
               v-for="c in filteredLanguages"

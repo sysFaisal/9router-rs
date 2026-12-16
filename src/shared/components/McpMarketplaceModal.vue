@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari 9router src/shared/components/McpMarketplaceModal.js. Registry dan daftar tools asal dimuat/diprobe dari API — di slice statis tidak ada pemuatan/probe jaringan; daftar hanya dari prop `servers` (dan daftar tools hanya dari `toolNames` tiap server bila tersedia). Konfirmasi Add asal meneruskan pilihan ke callback pemakai — dipertahankan sebagai emit `add` lokal. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import Modal from "@/shared/components/Modal.vue";
 
 const props = defineProps({
@@ -11,8 +11,40 @@ const props = defineProps({
 
 const emit = defineEmits(["close", "add", "update:isOpen"]);
 
-// ponytail: daftar server hanya dari props.servers; tidak ada endpoint marketplace di backend.
-const serverList = computed(() => props.servers || []);
+// ponytail: registry & probe tools dimuat dari backend nyata (`/api/cli-tools/
+// cowork-mcp-{registry,tools}`); prop `servers` hanya override untuk pemakai lain.
+const REGISTRY_ENDPOINT = "/api/cli-tools/cowork-mcp-registry";
+const TOOLS_ENDPOINT = "/api/cli-tools/cowork-mcp-tools";
+
+const servers = ref([]);
+const serversLoading = ref(false);
+const serversError = ref("");
+const toolsCache = ref({});
+const toolsLoading = ref({});
+
+watch(
+  () => props.isOpen,
+  (open) => {
+    if (!open || servers.value.length) return;
+    serversLoading.value = true;
+    serversError.value = "";
+    fetch(REGISTRY_ENDPOINT, { credentials: "same-origin" })
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.error) serversError.value = String(d.error);
+        else servers.value = Array.isArray(d?.servers) ? d.servers : [];
+      })
+      .catch((e) => {
+        serversError.value = e?.message || "Failed to load MCP registry";
+      })
+      .finally(() => {
+        serversLoading.value = false;
+      });
+  },
+  { immediate: true },
+);
+
+const serverList = computed(() => (props.servers?.length ? props.servers : servers.value));
 
 const search = ref("");
 const filter = ref("all");
@@ -43,7 +75,30 @@ function toolNamesFor(server) {
   return Array.isArray(server.toolNames) ? server.toolNames : [];
 }
 
-// ponytail: probe daftar tools asal memanggil API per server — di slice statis tidak ada probe jaringan; perluasan hanya menampilkan `toolNames` dari props.
+// Probe tool per server (POST) seperti asal; fallback `toolNames` registry bila kosong.
+async function fetchTools(server) {
+  if (toolsCache.value[server.url]) return;
+  toolsLoading.value = { ...toolsLoading.value, [server.url]: true };
+  try {
+    const r = await fetch(TOOLS_ENDPOINT, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: server.url }),
+    });
+    const d = await r.json().catch(() => ({}));
+    const tools = Array.isArray(d?.tools) ? d.tools : [];
+    const names = tools.length > 0 ? tools.map((t) => t.name) : toolNamesFor(server);
+    toolsCache.value = { ...toolsCache.value, [server.url]: { tools, requiresAuth: !!d?.requiresAuth, error: d?.error } };
+    const prev = toolSelection.value[server.url] || {};
+    toolSelection.value = { ...toolSelection.value, [server.url]: Object.fromEntries(names.map((n) => [n, prev[n] !== false])) };
+  } catch (e) {
+    toolsCache.value = { ...toolsCache.value, [server.url]: { tools: [], error: e?.message || "Failed to probe tools" } };
+  } finally {
+    toolsLoading.value = { ...toolsLoading.value, [server.url]: false };
+  }
+}
+
 function expandServer(server) {
   if (expandedUrl.value === server.url) {
     expandedUrl.value = null;
@@ -56,6 +111,7 @@ function expandServer(server) {
     if (!(name in next)) next[name] = true;
   }
   toolSelection.value = { ...toolSelection.value, [server.url]: next };
+  fetchTools(server);
 }
 
 function toggleTool(url, tool) {
@@ -114,7 +170,9 @@ function confirmAdd(server) {
       </div>
 
       <div class="flex flex-col gap-1 max-h-[60vh] overflow-y-auto">
-        <div v-if="filtered.length === 0" class="text-center text-xs text-text-muted py-6">No servers match filter</div>
+        <p v-if="serversLoading" class="text-xs text-text-muted px-2 py-3">Loading servers…</p>
+        <p v-else-if="serversError" role="alert" class="text-xs text-red-500 px-2 py-3">{{ serversError }}</p>
+        <div v-else-if="filtered.length === 0" class="text-center text-xs text-text-muted py-6">No servers match filter</div>
         <div
           v-for="server in filtered"
           :key="server.url || serverKey(server)"
@@ -161,10 +219,11 @@ function confirmAdd(server) {
             v-if="expandedUrl === server.url"
             class="px-3 py-2 bg-surface/40 border-t border-border flex flex-col gap-2"
           >
-            <p class="text-[10px] text-amber-600 bg-amber-500/10 px-2 py-1 rounded">
+            <p v-if="server.oauth" class="text-[10px] text-amber-600 bg-amber-500/10 px-2 py-1 rounded">
               🔐 OAuth required. Add now and authenticate after Apply; tool list will be discovered after first connect.
             </p>
-            <!-- ponytail: daftar tools hanya dari `toolNames` props — tidak ada probe jaringan. -->
+            <p v-if="toolsLoading[server.url]" class="text-[10px] text-text-muted">Probing tools…</p>
+            <p v-else-if="toolsCache[server.url]?.error" class="text-[10px] text-red-500">{{ toolsCache[server.url].error }}</p>
             <p v-if="Object.keys(toolSelection[server.url] || {}).length === 0" class="text-[10px] text-text-muted">No tools advertised by server.</p>
             <template v-else>
               <div class="flex items-center justify-between">

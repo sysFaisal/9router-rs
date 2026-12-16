@@ -81,8 +81,7 @@ pub async fn get() -> Response {
     let (brew_available, custom_daemon_running, system_daemon_running) = tokio::join!(brew_fut, custom_fut, system_fut);
     let daemon_running = custom_daemon_running || system_daemon_running;
     let logged_in = if daemon_running { crate::stub_lib_tunnel_tailscale_tailscale::is_tailscale_logged_in() } else { false };
-    // ponytail: getCachedPassword/loadEncryptedPassword (mitm/manager) masih stub module_name() — seam false eksplisit.
-    let has_cached_password = false;
+    let has_cached_password = crate::stub_lib_tunnel_tailscale_manager::has_mitm_password();
     Json(json!({
         "installed": installed,
         "loggedIn": logged_in,
