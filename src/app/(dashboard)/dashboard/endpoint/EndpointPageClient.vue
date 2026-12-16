@@ -139,20 +139,34 @@ async function loadTunnelStatus() {
   }
 }
 const accessOptions = ref([]);
-async function loadComboNames() {
+// ponytail: picker 9router = combo + model. Asal hanya memuat nama combo
+// (`/api/combos`), sehingga key tanpa combo punya daftar kosong dan model tak
+// bisa dipilih. Model diambil dari `/api/models` (kanonik `routedModel`, yang
+// memang dikirim klien sebagai `model`).
+async function loadAccessOptions() {
   try {
-    const data = await apiJson("/api/combos");
-    const items = Array.isArray(data?.combos) ? data.combos : [];
+    const [comboData, modelData] = await Promise.all([
+      apiJson("/api/combos"),
+      apiJson("/api/models"),
+    ]);
     const seen = new Set(accessOptions.value.map((o) => o.value));
-    for (const c of items) {
-      const name = typeof c?.name === "string" ? c.name : "";
-      if (name && !seen.has(name)) {
-        seen.add(name);
-        accessOptions.value = [...accessOptions.value, { value: name, label: name }];
-      }
+    const next = [];
+    const push = (value, label) => {
+      if (!value || seen.has(value)) return;
+      seen.add(value);
+      next.push({ value, label });
+    };
+    for (const c of Array.isArray(comboData?.combos) ? comboData.combos : []) {
+      push(typeof c?.name === "string" ? c.name : "", typeof c?.name === "string" ? c.name : "");
     }
+    for (const m of Array.isArray(modelData?.models) ? modelData.models : []) {
+      const id = typeof m?.routedModel === "string" ? m.routedModel : (typeof m?.fullModel === "string" ? m.fullModel : "");
+      const label = typeof m?.name === "string" && m.name ? `${id} (${m.name})` : id;
+      push(id, label);
+    }
+    accessOptions.value = [...accessOptions.value, ...next];
   } catch (e) {
-    accessOptions.value = [];
+    // Gagal total: pertahankan opsi yang sudah ada, tampilkan error server.
     pageError.value = pageError.value || apiErrorMessage(e);
   }
 }
@@ -188,7 +202,7 @@ async function handleTunnelDashboardAccessToggle(value) {
 onMounted(() => {
   void loadKeys();
   void loadSettings();
-  void loadComboNames();
+  void loadAccessOptions();
   void loadTunnelStatus();
 });
 
