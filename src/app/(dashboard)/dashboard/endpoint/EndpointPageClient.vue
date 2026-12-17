@@ -1,6 +1,6 @@
 <!-- ponytail: port visual 1:1 dari 9router endpoint/EndpointPageClient.js. Keys/settings nyata via /api/keys + /api/settings; tunnel/tailscale handlers POST /api/tunnel/enable|disable|tailscale-enable|tailscale-disable|tailscale-install lalu refresh GET /api/tunnel/status; error server ditampilkan apa adanya. -->
 <script setup>
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Button from "@/shared/components/Button.vue";
 import Input from "@/shared/components/Input.vue";
@@ -247,11 +247,20 @@ async function handleTunnelDashboardAccessToggle(value) {
     tunnelDashboardAccessManaged.value = prev;
   }
 }
+// Flag unmount: menghentikan loop polling async (pingTunnelHealth, pollProgress,
+// pollFunnelEnable) saat komponen dilepas — tanpa ini fetch ghost jalan terus
+// setelah navigasi meninggalkan halaman endpoint.
+let disposed = false;
+
 onMounted(() => {
   void loadKeys();
   void loadSettings();
   void loadAccessCatalog();
   void loadTunnelStatus();
+});
+
+onUnmounted(() => {
+  disposed = true;
 });
 
 const isLoginUnsafe = computed(() => !requireLogin.value || !hasPassword.value);
@@ -390,6 +399,7 @@ async function pingTunnelHealth(...urls) {
   const targets = urls.filter(Boolean).map((u) => `${u}/api/health`);
   const start = Date.now();
   while (Date.now() - start < TUNNEL_PING_MAX_MS) {
+    if (disposed) return;
     await new Promise((r) => setTimeout(r, TUNNEL_PING_INTERVAL_MS));
     const ok = await Promise.any(targets.map(async (h) => {
       const p = await fetch(h, { mode: "cors", cache: "no-store" });
@@ -430,13 +440,13 @@ async function handleEnableTunnel() {
   tunnelProgress.value = "Creating tunnel...";
   let polling = true;
   const pollProgress = async () => {
-    while (polling) {
+    while (polling && !disposed) {
       try {
         const r = await fetch("/api/tunnel/status", { credentials: "same-origin" });
         if (r.ok) {
           const s = await r.json().catch(() => ({}));
           if (s.download?.downloading) tunnelProgress.value = `Downloading cloudflared... ${s.download.progress}%`;
-          else if (polling) tunnelProgress.value = "Creating tunnel...";
+          else if (polling && !disposed) tunnelProgress.value = "Creating tunnel...";
         }
       } catch { /* ignore */ }
       await new Promise((r) => setTimeout(r, 1000));
@@ -581,6 +591,7 @@ async function pollFunnelEnable(enableUrl) {
   requestUserAuth(enableUrl, "Open Funnel Settings");
   tsProgress.value = "Click \"Open Funnel Settings\" to enable Funnel...";
   for (let i = 0; i < 40; i++) {
+    if (disposed) return;
     await new Promise((r) => setTimeout(r, 3000));
     try {
       const res = await fetch("/api/tunnel/tailscale-enable", { method: "POST", credentials: "same-origin" });

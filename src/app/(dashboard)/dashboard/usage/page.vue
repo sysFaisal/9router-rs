@@ -248,6 +248,7 @@ function toggleSort(tableType, field) {
 const TAB_OPTIONS = [
   { value: "overview", label: "Overview" },
   { value: "details", label: "Details" },
+  { value: "logs", label: "Logs" },
 ];
 
 function handleTabChange(value) {

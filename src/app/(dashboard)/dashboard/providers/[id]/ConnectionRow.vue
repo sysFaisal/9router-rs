@@ -92,21 +92,20 @@ function closeProxyDropdown() { showProxyDropdown.value = false; }
 onMounted(() => {
   checkCooldown();
   if (modelLockUntil.value) cooldownTimer = setInterval(checkCooldown, 1000);
+  // Listener dropdown proxy dipasang sekali di sini (Vue watch mengabaikan
+  // return value — idiom cleanup useEffect React tidak berlaku di sini).
+  document.addEventListener("mousedown", onDocMouseDown);
+  window.addEventListener("resize", closeProxyDropdown);
+  document.addEventListener("scroll", closeProxyDropdown, true);
 });
 onBeforeUnmount(() => {
   if (cooldownTimer) clearInterval(cooldownTimer);
   if (tooltipTimer) clearTimeout(tooltipTimer);
-});
-watch(showProxyDropdown, (open) => {
-  if (!open) return;
-  document.addEventListener("mousedown", onDocMouseDown);
-  window.addEventListener("resize", closeProxyDropdown);
-  document.addEventListener("scroll", closeProxyDropdown, true);
-  return () => {
-    document.removeEventListener("mousedown", onDocMouseDown);
-    window.removeEventListener("resize", closeProxyDropdown);
-    document.removeEventListener("scroll", closeProxyDropdown, true);
-  };
+  // Vue watch mengabaikan return value — cleanup fn useEffect React tidak
+  // jalan. Lepas listener dropdown sekali di sini.
+  document.removeEventListener("mousedown", onDocMouseDown);
+  window.removeEventListener("resize", closeProxyDropdown);
+  document.removeEventListener("scroll", closeProxyDropdown, true);
 });
 
 function onDocMouseDown(e) {
