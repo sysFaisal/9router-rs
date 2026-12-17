@@ -80,7 +80,7 @@ impl ComboModelHandler for SearchComboHandler {
         Box::pin(async move {
             let resp = tokio::task::spawn_blocking({ let db2 = db.clone(); let body2 = body.clone(); let m2 = m.clone(); move || { let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("rt"); rt.block_on(async move { handle_single_provider_search(&db2, &body2, &m2).await }) } }).await.unwrap_or_else(|_| err_axum(500, "Internal Server Error"));
             let status = resp.status().as_u16();
-            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.map_err(|e| e.to_string())?;
+            let bytes = axum::body::to_bytes(resp.into_body(), crate::open_sse_config_runtime_config::MAX_BUFFER_BODY_BYTES).await.map_err(|e| { tracing::error!("[SEARCH] upstream response body unreadable or over limit: {e}"); format!("Upstream response unreadable: {e}") })?;
             let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             Ok(ComboResponse { status, status_text: String::new(), headers: vec![], body: Some(parsed), sse_chunks: None })
         })

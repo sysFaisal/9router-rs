@@ -3,6 +3,8 @@
 //! `RESPONSES_JSON_IDLE_TIMEOUT_MS`). Terdaftar sekali di crate root
 //! `src/main.rs` sebagai `open_sse_config_runtime_config`; konsumen import
 //! dari sana. Ponytail: field lain terport saat konsumennya masuk.
+//! [`MAX_BUFFER_BODY_BYTES`] adalah tambahan hardening 9road (tidak ada di
+//! runtimeConfig.js asal) — batas buffer body request/response.
 
 #![allow(dead_code)]
 
@@ -88,6 +90,12 @@ mod tests {
         assert_eq!(searxng_url_from(None), SEARXNG_DEFAULT_URL);
     }
 }
+
+/// Batas buffer body (`axum::body::to_bytes`) untuk request klien dan
+/// response upstream. Deviasi hardening dari asal (Node.js read buffer
+/// unbounded): 256MB — cukup besar agar traffic normal tidak berubah,
+/// tapi menutup OOM dari satu body raksasa. Bukan konstanta asal.
+pub const MAX_BUFFER_BODY_BYTES: usize = 256 * 1024 * 1024;
 
 /// `RESPONSES_JSON_IDLE_TIMEOUT_MS` (runtimeConfig.js asal, env-or-default 120s).
 pub fn responses_json_idle_timeout_ms() -> u64 {
