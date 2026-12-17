@@ -66,9 +66,9 @@ rust-embed = "8"
 # Binary sekecil mungkin: thin LTO, satu codegen unit, tanpa debuginfo,
 # simbol & string debug di-strip, panic abort.
 [profile.release]
-lto = true
+lto = "thin"
 codegen-units = 1
-opt-level = 3
+opt-level = "s"
 debug = false
 strip = "symbols"
 panic = "abort"
