@@ -30,7 +30,7 @@ const classes = computed(() =>
   <div :class="classes" v-bind="$attrs">
     <div v-if="title || $slots.action" class="flex items-center justify-between mb-4">
       <div class="flex items-center gap-3">
-        <div v-if="icon" class="p-2 rounded-full lg-inset text-text-muted">
+        <div v-if="icon" class="inline-flex size-9 items-center justify-center rounded-full lg-inset text-text-muted shrink-0">
           <span class="material-symbols-outlined text-[20px]">{{ icon }}</span>
         </div>
         <div>

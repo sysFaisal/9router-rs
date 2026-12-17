@@ -176,20 +176,18 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
 
 <template>
   <header
-    :class="[
-      'shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 lg:px-6 z-20',
-      isBasicChat ? 'py-1.5 lg:hidden' : 'py-2',
-    ]"
+    v-if="!isBasicChat"
+    class="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 lg:px-6 py-2 z-20"
   >
     <div class="flex items-center gap-3 lg:hidden shrink-0">
       <button
         v-if="showMenuButton"
         type="button"
-        class="p-2 -ml-2 rounded-full text-text-main hover:text-primary hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
+        class="inline-flex size-9 -ml-1.5 items-center justify-center rounded-full text-text-main hover:text-primary hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
         aria-label="Open navigation"
         @click="onMenu"
       >
-        <span class="material-symbols-outlined">menu</span>
+        <span class="material-symbols-outlined leading-none" style="font-size: 20px">menu</span>
       </button>
     </div>
 

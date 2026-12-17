@@ -49,7 +49,7 @@ useDialogBehavior({
         <button
           type="button"
           aria-label="Close"
-          class="p-2.5 rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
+          class="inline-flex size-9 items-center justify-center rounded-full text-text-muted hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
           @click="onClose"
         >
           <span class="material-symbols-outlined text-[20px]">close</span>

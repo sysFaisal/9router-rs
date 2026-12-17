@@ -1,10 +1,11 @@
 <!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Model dari GET /v1/models nyata (kosong bila gagal, error ditampilkan) dan kirim POST streaming ke /v1/chat/completions dengan model=identifier dari /v1/models; sesi tetap lokal in-memory (asal localStorage, tidak dipersist). Attach gambar lokal (FileReader) dikirim sebagai image_url dataUrl seperti asal. -->
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import ChatMarkdown from "./ChatMarkdown.vue";
 
 const STORAGE_KEY = "9road.basicChat.v1";
+const openDashboardSidebar = inject("openDashboardSidebar", null);
 const EFFORT_OPTIONS = [
   { value: "", label: "Auto" },
   { value: "low", label: "Low" },
@@ -715,36 +716,6 @@ async function handleSend() {
   await streamAssistantReply(sessionId, assistantMessageId, model);
 }
 
-async function handleRegenerateMessage(message) {
-  const model = activeModel.value;
-  const sessionId = activeSessionId.value;
-  if (!model || !sessionId || isSending.value || !message?.id) return;
-  updateSession(sessionId, (s) => {
-    const idx = s.messages.findIndex((m) => m.id === message.id);
-    if (idx < 0) return s;
-    const kept = s.messages.slice(0, idx + 1).map((m) =>
-      m.id === message.id
-        ? {
-            ...m,
-            content: "",
-            reasoning: "",
-            status: "streaming",
-            modelName: model.name,
-            modelProviderId: model.providerId,
-          }
-        : m,
-    );
-    return {
-      ...s,
-      updatedAt: new Date().toISOString(),
-      messages: kept,
-    };
-  });
-  shouldAutoScroll.value = true;
-  scrollToBottom("smooth");
-  await streamAssistantReply(sessionId, message.id, model);
-}
-
 function handleStop() {
   abortController?.abort();
 }
@@ -894,23 +865,29 @@ onUnmounted(() => {
 
 <template>
   <div class="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-bg text-text-main overflow-hidden">
-    <header class="relative flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border/50 px-4">
-      <div class="flex min-w-0 items-center gap-2">
-        <span class="truncate text-sm font-medium text-text-main max-w-[180px] sm:max-w-[320px]">
-          {{ currentSession?.title || "New chat" }}
-        </span>
-        <span class="text-border">·</span>
+    <header class="relative flex shrink-0 items-center justify-between gap-2 px-4 lg:px-6 py-2 lg:py-4 z-20">
+      <div class="flex flex-1 basis-0 min-w-0 items-center gap-2">
+        <button
+          v-if="openDashboardSidebar"
+          type="button"
+          class="lg:hidden inline-flex size-9 -ml-1.5 shrink-0 items-center justify-center rounded-full text-text-main/80 hover:text-primary hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
+          aria-label="Open navigation"
+          @click="openDashboardSidebar"
+        >
+          <span class="material-symbols-outlined leading-none" style="font-size: 20px">menu</span>
+        </button>
+
         <button
           type="button"
           :aria-expanded="modelMenuOpen"
           aria-haspopup="dialog"
-          class="inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-text-muted transition hover:bg-surface-2 hover:text-text-main"
+          class="hidden sm:inline-flex h-9 max-w-[210px] shrink-0 items-center gap-1.5 rounded-full lg-inset px-3 text-xs font-medium text-text-muted transition hover:bg-surface-3 hover:text-text-main"
           @click="modelMenuOpen = true"
         >
           <span class="material-symbols-outlined shrink-0 text-primary" style="font-size: 14px">
             {{ activeModel?.providerId === "combo" ? "layers" : "smart_toy" }}
           </span>
-          <span class="truncate">{{ modelLabel }}</span>
+          <span class="truncate text-text-main/85">{{ modelLabel }}</span>
           <span class="material-symbols-outlined shrink-0 text-text-muted" style="font-size: 14px">expand_more</span>
         </button>
 
@@ -925,41 +902,50 @@ onUnmounted(() => {
         />
       </div>
 
-      <div class="flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          title="New chat"
-          class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-text-muted transition hover:bg-surface-2 hover:text-text-main"
-          @click="() => { handleNewChat(); historyOpen = false; }"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-3.5 w-3.5">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-          <span class="hidden sm:inline">New</span>
-        </button>
-        <button
-          ref="historyButtonRef"
-          type="button"
-          :aria-expanded="historyOpen"
-          aria-haspopup="dialog"
-          aria-controls="chat-history-menu"
-          title="History"
-          class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-text-muted transition hover:bg-surface-2 hover:text-text-main"
-          @click="() => { historyOpen = !historyOpen; if (!historyOpen) cancelRenameSession(); }"
-        >
-          <span class="material-symbols-outlined" style="font-size: 15px">history</span>
-          <span class="hidden sm:inline">History</span>
-        </button>
-        <button
-          type="button"
-          title="Clear current chat"
-          :disabled="!activeSessionId || sessions.length === 0"
-          class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-text-muted transition hover:bg-red-500/10 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
-          @click="handleDeleteCurrentChat"
-        >
-          <span class="material-symbols-outlined" style="font-size: 15px">delete_outline</span>
-          <span class="hidden sm:inline">Clear</span>
-        </button>
+      <div class="flex min-w-0 max-w-[46%] shrink items-center justify-center px-2">
+        <span class="truncate text-sm font-medium text-text-main/80">
+          {{ currentSession?.title || "New chat" }}
+        </span>
+      </div>
+
+      <div class="flex flex-1 basis-0 shrink-0 items-center justify-end">
+        <div class="flex h-9 items-center gap-0.5 rounded-full lg-inset p-0.5">
+          <button
+            type="button"
+            aria-label="New chat"
+            title="New chat"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-full text-text-muted transition hover:bg-surface-3 hover:text-text-main"
+            @click="() => { handleNewChat(); historyOpen = false; }"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-4 w-4">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+          <button
+            ref="historyButtonRef"
+            type="button"
+            :aria-expanded="historyOpen"
+            aria-haspopup="dialog"
+            aria-controls="chat-history-menu"
+            aria-label="History"
+            title="History"
+            class="inline-flex h-8 items-center justify-center gap-1.5 rounded-full px-2 sm:px-2.5 text-xs font-medium text-text-muted transition hover:bg-surface-3 hover:text-text-main"
+            @click="() => { historyOpen = !historyOpen; if (!historyOpen) cancelRenameSession(); }"
+          >
+            <span class="material-symbols-outlined shrink-0" style="font-size: 16px">history</span>
+            <span class="hidden sm:inline">History</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Clear current chat"
+            title="Clear current chat"
+            :disabled="!activeSessionId || sessions.length === 0"
+            class="inline-flex h-8 w-8 items-center justify-center rounded-full text-text-muted transition hover:bg-red-500/10 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+            @click="handleDeleteCurrentChat"
+          >
+            <span class="material-symbols-outlined shrink-0" style="font-size: 16px">delete_outline</span>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -969,7 +955,7 @@ onUnmounted(() => {
       ref="historyMenuRef"
       role="dialog"
       aria-label="Recent chats"
-      class="absolute right-4 top-[54px] z-30 w-[min(390px,calc(100vw-2rem))] rounded-2xl border border-border bg-surface p-2 shadow-[var(--lg-shadow)]"
+      class="absolute right-4 lg:right-6 top-[56px] lg:top-[64px] z-30 w-[min(390px,calc(100vw-2rem))] rounded-2xl border border-border bg-surface p-2 shadow-[var(--lg-shadow)]"
       @mousedown.stop
     >
         <div class="flex items-center justify-between px-2.5 py-1.5">
@@ -1132,7 +1118,7 @@ onUnmounted(() => {
             <template v-for="message in currentMessages" :key="message.id">
               <!-- User bubble (kanan, gaya Claude) -->
               <div v-if="message.role === 'user'" class="flex w-full justify-end">
-                <div class="max-w-[min(82%,36rem)] rounded-2xl bg-surface-2 px-4 py-2.5 text-text-main">
+                <div class="max-w-[min(82%,36rem)] rounded-2xl bg-surface-2 px-4 py-2.5 text-text-main/85">
                   <div v-if="message.attachments?.length" class="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                     <a v-for="attachment in message.attachments" :key="attachment.id" :href="attachment.dataUrl" target="_blank" rel="noreferrer" class="overflow-hidden rounded-xl border border-border bg-surface">
                       <img :src="attachment.dataUrl" :alt="attachment.name" class="h-28 w-full object-cover" loading="lazy" decoding="async" />
@@ -1201,22 +1187,7 @@ onUnmounted(() => {
                       <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
                     </svg>
                   </button>
-                  <button
-                    type="button"
-                    aria-label="Regenerate response"
-                    title="Regenerate"
-                    :disabled="isSending || !activeModel"
-                    class="inline-flex h-6 w-6 items-center justify-center rounded-md transition hover:bg-surface-2 hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40"
-                    @click="handleRegenerateMessage(message)"
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-3.5 w-3.5">
-                      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-                      <path d="M3 3v5h5" />
-                      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-                      <path d="M16 16h5v5" />
-                    </svg>
-                  </button>
-                  <span v-if="message.modelName || activeModel?.name" class="ml-1 truncate text-xs text-text-muted/75">
+                  <span v-if="message.modelName || activeModel?.name" class="truncate text-xs text-text-muted/75">
                     {{ message.modelName || activeModel?.name }}
                   </span>
                 </div>
@@ -1321,7 +1292,7 @@ onUnmounted(() => {
                 placeholder="Reply"
                 rows="1"
                 style="height: 22px"
-                class="block flex-1 min-w-0 resize-none bg-transparent my-[3px] p-0 text-[14px] leading-[22px] text-text-main outline-none placeholder:text-text-muted custom-scrollbar min-h-[22px] max-h-[132px] overflow-y-auto"
+                class="block flex-1 min-w-0 resize-none bg-transparent my-[3px] p-0 text-[14px] leading-[22px] text-text-main/90 outline-none placeholder:text-text-muted custom-scrollbar min-h-[22px] max-h-[132px] overflow-y-auto"
                 @input="resizeDraftTextarea"
                 @keydown="handleKeyDown"
               />
