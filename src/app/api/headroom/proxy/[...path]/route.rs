@@ -78,6 +78,21 @@ pub fn rewrite_dashboard_html(html: &str) -> String {
         .replace("fetch('/transformations/feed", &format!("fetch('{DASHBOARD_PREFIX}/transformations/feed"))
 }
 
+/// `to_bytes` mengemas error limit sebagai `http_body_util::LengthLimitError`
+/// di dalam `axum::Error`; crate itu bukan dependency langsung di sini, jadi
+/// deteksi lewat sumber error (pesannya konstan "length limit exceeded").
+fn is_length_limit_error(err: &axum::Error) -> bool {
+    use std::error::Error as _;
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(e) = source {
+        if e.to_string().contains("length limit exceeded") {
+            return true;
+        }
+        source = e.source();
+    }
+    false
+}
+
 pub async fn proxy_handler(State(state): State<crate::AppState>, Path(path): Path<Vec<String>>, method: axum::http::Method, headers: HeaderMap, req: axum::extract::Request) -> Response {
     let settings = crate::db::repos::settingsRepo::get_settings(&state.db).await.unwrap_or_else(|_| json!({}));
     let url_str = settings.get("headroomUrl").and_then(Value::as_str).filter(|s| !s.is_empty()).map(|s| s.to_string()).unwrap_or_else(|| crate::stub_lib_headroom_detect::default_headroom_url());
@@ -89,7 +104,24 @@ pub async fn proxy_handler(State(state): State<crate::AppState>, Path(path): Pat
     let target = build_target_url(&base, &path, &search);
     let has_body = method != axum::http::Method::GET && method != axum::http::Method::HEAD;
     let body_bytes = if has_body {
-        match axum::body::to_bytes(req.into_body(), usize::MAX).await { Ok(b) => b, Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({ "error": e.to_string() }))).into_response() }
+        // Batas shared (anti-OOM). Klien yang mengirim body kebesaran
+        // (Content-Length atau chunked melewati limit) → 413.
+        let max = crate::open_sse_config_runtime_config::MAX_BUFFER_BODY_BYTES;
+        let declared_len = req
+            .headers()
+            .get(axum::http::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<usize>().ok());
+        if declared_len.map(|n| n > max).unwrap_or(false) {
+            return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({ "error": "Payload too large" }))).into_response();
+        }
+        match axum::body::to_bytes(req.into_body(), max).await {
+            Ok(b) => b,
+            Err(e) if is_length_limit_error(&e) => {
+                return (StatusCode::PAYLOAD_TOO_LARGE, axum::Json(json!({ "error": "Payload too large" }))).into_response()
+            }
+            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({ "error": e.to_string() }))).into_response(),
+        }
     } else { axum::body::Bytes::new() };
     let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(120));
     let client = match builder.build() { Ok(c) => c, Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({ "error": e.to_string() }))).into_response() };

@@ -606,7 +606,22 @@ pub async fn post(
     .await;
 
     let status = upstream.status();
-    let upstream_body = axum::body::to_bytes(upstream.into_body(), usize::MAX).await.unwrap_or_default();
+    let upstream_body = match axum::body::to_bytes(
+        upstream.into_body(),
+        crate::open_sse_config_runtime_config::MAX_BUFFER_BODY_BYTES,
+    )
+    .await
+    {
+        Ok(b) => b,
+        Err(e) => {
+            tracing::error!("[v1beta] upstream response body unreadable or over limit: {e}");
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": { "message": format!("Upstream response unreadable: {e}"), "code": 502 } })),
+            )
+                .into_response();
+        }
+    };
 
     if stream {
         if !status.is_success() && upstream_body.is_empty() {

@@ -996,7 +996,20 @@ async fn handle_single_model_chat_ctx(
                         .collect();
                     last_headers = Some(crate::open_sse_utils_upstream_headers::upstream_response_headers(Some(&hdrs)));
                 }
-                let bytes = axum::body::to_bytes(resp_body, usize::MAX).await.unwrap_or_default();
+                let bytes = match axum::body::to_bytes(
+                    resp_body,
+                    crate::open_sse_config_runtime_config::MAX_BUFFER_BODY_BYTES,
+                )
+                .await
+                {
+                    Ok(b) => b,
+                    Err(e) => {
+                        tracing::warn!(
+                            "[CHAT] upstream error body {provider}/{model} unreadable or over limit: {e}"
+                        );
+                        Default::default()
+                    }
+                };
                 let text = String::from_utf8_lossy(&bytes).to_string();
                 let mut resets_at_ms = serde_json::from_slice::<Value>(&bytes)
                     .ok()
@@ -1269,9 +1282,20 @@ where
         return Response::from_parts(parts, axum::body::Body::from_stream(tapped));
     }
     let status = parts.status;
-    let bytes = match axum::body::to_bytes(body, usize::MAX).await {
+    let bytes = match axum::body::to_bytes(
+        body,
+        crate::open_sse_config_runtime_config::MAX_BUFFER_BODY_BYTES,
+    )
+    .await
+    {
         Ok(b) => b,
-        Err(_) => return Response::from_parts(parts, axum::body::Body::empty()),
+        Err(e) => {
+            tracing::error!("[CHAT] upstream response body unreadable or over limit: {e}");
+            return error_response(
+                axum::http::StatusCode::BAD_GATEWAY,
+                &format!("Upstream response unreadable: {e}"),
+            );
+        }
     };
     // Guard hanya dipakai jalur stream; jalur JSON selesai di sini dan
     // callback tetap membersihkan pending persis seperti sebelumnya.
