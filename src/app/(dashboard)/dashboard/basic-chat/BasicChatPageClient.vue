@@ -297,6 +297,9 @@ async function handleSend() {
     if (error.name !== "AbortError") {
       const errorText = textValue(error?.message || error);
       updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: m.content || `Error: ${errorText}`, status: "error" } : m)) }));
+    } else {
+      // Stop: tutup pesan streaming agar kursor berkedip tidak menempel selamanya.
+      updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, status: m.content ? "done" : "error" } : m)) }));
     }
   } finally {
     isSending.value = false;
