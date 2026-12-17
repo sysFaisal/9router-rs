@@ -12,6 +12,9 @@ use tokio::net::TcpListener;
 use tracing::info;
 
 mod proxy;
+// Frontend statis vue-dist di-embed (rust-embed) agar binary mandiri.
+#[path = "embedded_frontend.rs"]
+pub mod embedded_frontend;
 
 // Gateway trees (file Agent D memakai path absolut crate::sse_services /
 // crate::sse_handlers / crate::open_sse_handlers::chat_core).
