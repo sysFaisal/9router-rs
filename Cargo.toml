@@ -66,9 +66,9 @@ rust-embed = "8"
 # Binary release: full LTO, opt-level 3, stripped; panic=unwind agar catch_unwind
 # fail-open (RTK/per-task) berfungsi dan panic tunggal tidak mematikan server.
 [profile.release]
-lto = "thin"
+lto = true
 codegen-units = 1
-opt-level = "s"
+opt-level = 3
 debug = false
 strip = "symbols"
 panic = "unwind"
