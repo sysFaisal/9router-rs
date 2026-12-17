@@ -257,17 +257,23 @@ pub fn init_dashboard_guard(pool: crate::db::driver::DbPool) {
     );
 }
 
-/// Gate request dengan keputusan dashboardGuard::proxy (fail-closed).
-async fn dashboard_guard_gate(req: Request, next: Next) -> Response {
+/// Gate request dengan keputusan dashboardGuard::proxy_with_db (async, fail-closed).
+async fn dashboard_guard_gate(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
     let pathname = req.uri().path().to_string();
     let search = req.uri().query().map(str::to_string);
     let headers = req.headers().clone();
-    let decision = crate::stub_dashboardGuard::proxy(
+    let decision = crate::stub_dashboardGuard::proxy_with_db(
+        &state.db,
         &pathname,
         &headers,
         search.as_deref(),
         &pathname,
-    );
+    )
+    .await;
     match decision {
         crate::stub_dashboardGuard::GuardDecision::Next => next.run(req).await,
         crate::stub_dashboardGuard::GuardDecision::Json { status, body } => {
@@ -789,7 +795,7 @@ pub fn router(state: AppState) -> Router {
         // Urutan layer (paling luar = terakhir): cache → compression → stamp
         // peer → trace → CORS → guard. Guard di layer paling dalam agar
         // preflight CORS & trace tetap jalan sebelum auth.
-        .layer(middleware::from_fn(dashboard_guard_gate))
+        .layer(middleware::from_fn_with_state(state.clone(), dashboard_guard_gate))
         // Frontend di-merge SETELAH guard: guard sengaja hanya menjaga /api,
         // /v1, dan route lain; kalau static ikut guard, `/` → /dashboard dan
         // /dashboard/* → /login (menu SPA tidak akan pernah tampil). Aset

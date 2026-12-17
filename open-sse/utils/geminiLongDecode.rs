@@ -54,14 +54,12 @@ pub fn wants_gemini_long_decode(
 // --- unwrap/readContinuation/addGeminiUsage ---
 
 fn unwrap<'a>(obj: &'a JsonValue) -> &'a JsonValue {
-    if obj.is_object()
-        && !obj.as_object().map(|m| m.contains_key("candidates")).unwrap_or(false)
-        && obj.get("response").map(|r| r.is_object()).unwrap_or(false)
-    {
-        obj.get("response").unwrap()
-    } else {
-        obj
+    if obj.is_object() && !obj.as_object().is_some_and(|m| m.contains_key("candidates")) {
+        if let Some(resp) = obj.get("response").filter(|r| r.is_object()) {
+            return resp;
+        }
     }
+    obj
 }
 
 fn read_continuation(resp: &JsonValue) -> (Option<JsonValue>, Option<String>) {
@@ -94,14 +92,14 @@ fn read_continuation(resp: &JsonValue) -> (Option<JsonValue>, Option<String>) {
 /// `addGeminiUsage(total, usage)` asal: field numerik dijumlah, lainnya
 /// (termasuk non-object) memakai nilai terbaru; total selalu object baru.
 pub fn add_gemini_usage(total: &JsonValue, usage: Option<&JsonValue>) -> JsonValue {
-    let Some(usage) = usage.filter(|u| u.is_object()) else {
+    let Some(usage_obj) = usage.and_then(|u| u.as_object()) else {
         return total.clone();
     };
     let mut out: Map<String, JsonValue> = total
         .as_object()
         .cloned()
         .unwrap_or_default();
-    for (k, v) in usage.as_object().unwrap() {
+    for (k, v) in usage_obj {
         if let Some(n) = v.as_f64() {
             let prev = out.get(k).and_then(|p| p.as_f64()).unwrap_or(0.0);
             out.insert(
@@ -202,8 +200,10 @@ pub async fn continue_gemini_json(
     let mut last = first.clone();
     let mut hops = 1usize;
 
-    while token.is_some() && hops < MAX_HOPS {
-        let tok = token.take().unwrap();
+    while let Some(tok) = token.take() {
+        if hops >= MAX_HOPS {
+            break;
+        }
         let Some(response) = safe_next_hop(next_hop, &tok).await else {
             break;
         };
@@ -480,13 +480,12 @@ pub fn continue_gemini_stream(
                 );
                 return Some((Ok::<_, String>(axum::body::Bytes::from(text)), st));
             }
-            if st.pending_token.is_none() {
+            let Some(_token_for_hop) = st.pending_token.take() else {
                 if st.hops > 1 {
                     tracing::info!(target: "LONG_DECODE", "streamed {} hops", st.hops);
                 }
                 return None;
-            }
-            let _token_for_hop = st.pending_token.take().unwrap();
+            };
             if st.hops >= MAX_HOPS {
                 let text = truncated_finish(st.wrapped, &st.usage_base, &st.hop_usage);
                 st.done = true;

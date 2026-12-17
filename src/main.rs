@@ -782,8 +782,18 @@ async fn run_mitm_server_helper() -> anyhow::Result<()> {
         .map_err(|e| anyhow::anyhow!(e))
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // musl memakai default stack thread 128 KB — terlalu kecil untuk future
+    // async/JSON/TLS di aarch64 dan memicu SIGSEGV (exit 139). Setel 8 MB.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(8 * 1024 * 1024)
+        .build()
+        .context("build tokio runtime")?;
+    rt.block_on(async_main())
+}
+
+async fn async_main() -> anyhow::Result<()> {
     if std::env::args().nth(1).as_deref() == Some("__mitm-server") {
         return run_mitm_server_helper().await;
     }

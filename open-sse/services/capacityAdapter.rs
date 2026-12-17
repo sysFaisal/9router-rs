@@ -230,6 +230,11 @@ pub fn strip_history_for_context(body: &Value, context_window: Option<f64>) -> V
     while i >= 0 && !is_assistant(&rest[i as usize]) {
         i -= 1;
     }
+    // Tidak ada pesan assistant (mis. request pertama): tidak ada histori yang
+    // bisa dipangkas — sama dengan `rest.slice(0, i+1)` kosong di upstream.
+    if i < 0 {
+        return body.clone();
+    }
     let tail_start = (i + 1) as usize;
     let tail: Vec<Value> = rest[tail_start..].to_vec();
     let older: Vec<Value> = rest[..=i as usize].to_vec();
@@ -319,6 +324,18 @@ mod tests {
         // legacy array + legacy model upgrade
         let s3 = json!({"capacityAdapter": {"vision": [{"model": "oc/mimo-v2.5-free"}]}});
         assert_eq!(get_capacity_adapter_config("vision", Some(&s3)).models, vec![DEFAULT_FALLBACK_MODEL]);
+    }
+
+    #[test]
+    fn strip_first_message_without_assistant_does_not_panic() {
+        // Regresi: request pertama (satu pesan user, tanpa assistant) dulu panic
+        // di `rest[..=i as usize]` dengan i = -1.
+        let body = json!({"messages": [{"role":"user","content":"hi"}]});
+        let out = strip_history_for_context(&body, Some(200000.0));
+        assert_eq!(out, body);
+        // system + user saja juga tidak panic
+        let body2 = json!({"messages": [{"role":"system","content":"sys"},{"role":"user","content":"hi"}]});
+        assert_eq!(strip_history_for_context(&body2, Some(200000.0)), body2);
     }
 
     #[test]

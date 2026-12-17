@@ -49,10 +49,10 @@ fn cloned_field(usage: &Value, key: &str) -> Option<Value> {
 
 /// `addBufferToUsage(usage)` asal.
 pub fn add_buffer_to_usage(usage: &Value) -> Value {
-    if !usage.is_object() {
+    let Some(obj) = usage.as_object() else {
         return usage.clone();
-    }
-    let mut result = usage.as_object().unwrap().clone();
+    };
+    let mut result = obj.clone();
     let add = |result: &mut Map<String, Value>, key: &str| {
         if let Some(v) = result.get(key).and_then(Value::as_f64) {
             result.insert(key.to_string(), num_value(v + BUFFER_TOKENS as f64));
@@ -177,25 +177,11 @@ pub fn normalize_usage(usage: &Value) -> Option<Value> {
         "reasoning_tokens",
         usage.get("reasoning_tokens"),
     );
-    if usage
-        .get("prompt_tokens_details")
-        .map(Value::is_object)
-        .unwrap_or(false)
-    {
-        normalized.insert(
-            "prompt_tokens_details".to_string(),
-            usage.get("prompt_tokens_details").unwrap().clone(),
-        );
+    if let Some(ptd) = usage.get("prompt_tokens_details").filter(|v| v.is_object()) {
+        normalized.insert("prompt_tokens_details".to_string(), ptd.clone());
     }
-    if usage
-        .get("completion_tokens_details")
-        .map(Value::is_object)
-        .unwrap_or(false)
-    {
-        normalized.insert(
-            "completion_tokens_details".to_string(),
-            usage.get("completion_tokens_details").unwrap().clone(),
-        );
+    if let Some(ctd) = usage.get("completion_tokens_details").filter(|v| v.is_object()) {
+        normalized.insert("completion_tokens_details".to_string(), ctd.clone());
     }
     if normalized.is_empty() {
         return None;
@@ -250,10 +236,8 @@ pub fn canonicalize_usage(usage: &Value) -> Option<Value> {
             .or_else(|| usage.get("input_tokens")),
     );
     let cached = if usage.get("cached_tokens").is_none()
-        && (usage.get("cache_read_input_tokens").is_some()
-            && !usage.get("cache_read_input_tokens").unwrap().is_null()
-            || usage.get("cache_creation_input_tokens").is_some()
-                && !usage.get("cache_creation_input_tokens").unwrap().is_null())
+        && (usage.get("cache_read_input_tokens").is_some_and(|v| !v.is_null())
+            || usage.get("cache_creation_input_tokens").is_some_and(|v| !v.is_null()))
     {
         let cached_read = num_or_0(usage.get("cache_read_input_tokens"));
         prompt += cached_read + cache_creation;
@@ -353,14 +337,13 @@ pub fn extract_usage(chunk: &Value) -> Option<Value> {
             }
         }
     }
-    if (chunk_type == Some("response.completed") || chunk_type == Some("response.done"))
-        && chunk
+    if chunk_type == Some("response.completed") || chunk_type == Some("response.done") {
+        if let Some(usage) = chunk
             .get("response")
             .and_then(|r| r.get("usage"))
-            .map(Value::is_object)
-            .unwrap_or(false)
-    {
-        let usage = chunk.get("response").and_then(|r| r.get("usage")).unwrap().clone();
+            .filter(|u| u.is_object())
+            .cloned()
+        {
         let cached_tokens = usage
             .get("input_tokens_details")
             .and_then(|d| d.get("cached_tokens"))
@@ -377,6 +360,7 @@ pub fn extract_usage(chunk: &Value) -> Option<Value> {
             payload["prompt_tokens_details"] = json!({ "cached_tokens": cached });
         }
         return normalize_usage(&payload);
+        }
     }
 
     if let Some(u) = chunk.get("usage") {

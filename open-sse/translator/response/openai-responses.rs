@@ -932,14 +932,17 @@ pub fn open_ai_to_open_ai_responses_response(
         state.responses_usage = Some(response_usage);
     }
 
-    let choices = chunk.get("choices").and_then(|c| c.as_array());
-    if choices.map_or(true, |c| c.is_empty()) {
+    let Some(choice) = chunk
+        .get("choices")
+        .and_then(|c| c.as_array())
+        .and_then(|c| c.first())
+        .cloned()
+    else {
         if state.completion_pending.unwrap_or(false) && state.responses_usage.is_some() {
             return Some(flush_events(state));
         }
         return Some(Vec::new());
-    }
-    let choice = choices.unwrap()[0].clone();
+    };
 
     let mut events = Vec::new();
     // `choice.index || 0`

@@ -357,11 +357,46 @@ fn has_valid_api_key(headers: &HeaderMap, search_params: Option<&str>) -> bool {
     validate_api_key_hooked(&api_key)
 }
 
+/// True kalau request datang dari browser di origin yang sama dengan Host
+/// (fetch dashboard `credentials: same-origin`). Origin/Referer dipaksa cocok
+/// dengan Host sehingga situs lintas origin (CSRF) tetap ditolak.
+fn is_same_origin_browser_request(headers: &HeaderMap) -> bool {
+    let Some(host) = header_get(headers, "host") else { return false };
+    let host = host.trim().to_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let matches_host = |header_val: &str| -> bool {
+        url::Url::parse(header_val)
+            .ok()
+            .and_then(|u| {
+                let host_port = match u.port() {
+                    Some(port) => format!("{}:{port}", u.host_str()?.to_lowercase()),
+                    None => u.host_str()?.to_lowercase(),
+                };
+                Some(host_port == host)
+            })
+            .unwrap_or(false)
+    };
+    if let Some(origin) = header_get(headers, "origin") {
+        return matches_host(&origin);
+    }
+    if let Some(referer) = header_get(headers, "referer") {
+        return matches_host(&referer);
+    }
+    false
+}
+
 fn can_access_public_llm_api(headers: &HeaderMap, search_params: Option<&str>) -> bool {
     if is_local_request(headers) {
         return true;
     }
     if has_valid_cli_token(headers) {
+        return true;
+    }
+    // Dashboard basic-chat memanggil /v1/* dengan cookie sesi; izinkan hanya
+    // untuk sesi valid + request browser same-origin (Origin/Referer == Host).
+    if has_valid_token(headers) && is_same_origin_browser_request(headers) {
         return true;
     }
     has_valid_api_key(headers, search_params)
@@ -380,6 +415,13 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     None
 }
 
+/// Sesi dashboard valid + browser same-origin. Dipakai handler /v1/* saat
+/// `requireApiKey=true`: halaman chat dashboard mengirim dengan cookie sesi,
+/// bukan API key — guard middleware sudah memverifikasi cookie + Origin.
+pub fn session_same_origin(headers: &HeaderMap) -> bool {
+    has_valid_token(headers) && is_same_origin_browser_request(headers)
+}
+
 fn has_valid_token(headers: &HeaderMap) -> bool {
     let token = cookie_value(headers, "auth_token");
     verify_token_hooked(token.as_deref())
@@ -390,14 +432,32 @@ fn load_settings() -> Option<Value> {
     get_settings_hooked()
 }
 
+fn is_authenticated_with(headers: &HeaderMap, settings: Option<&Value>) -> bool {
+    if has_valid_token(headers) {
+        return true;
+    }
+    if let Some(settings) = settings {
+        if settings.get("requireLogin").and_then(|v| v.as_bool()) == Some(false) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn is_authenticated(headers: &HeaderMap) -> bool {
     if has_valid_token(headers) {
         return true;
     }
-    if let Some(settings) = load_settings() {
-        if settings.get("requireLogin").and_then(|v| v.as_bool()) == Some(false) {
-            return true;
-        }
+    is_authenticated_with(headers, load_settings().as_ref())
+}
+
+fn can_access_local_only_route_with(headers: &HeaderMap, settings: Option<&Value>) -> bool {
+    if has_valid_cli_token(headers) {
+        return true;
+    }
+    // Browser on host: loopback Host + Origin (blocks tunnel/CSRF) + auth (JWT or requireLogin=false)
+    if is_local_request(headers) && is_authenticated_with(headers, settings) {
+        return true;
     }
     false
 }
@@ -406,20 +466,26 @@ fn can_access_local_only_route(headers: &HeaderMap) -> bool {
     if has_valid_cli_token(headers) {
         return true;
     }
-    // Browser on host: loopback Host + Origin (blocks tunnel/CSRF) + auth (JWT or requireLogin=false)
-    if is_local_request(headers) && is_authenticated(headers) {
-        return true;
+    if is_local_request(headers) {
+        if has_valid_token(headers) {
+            return true;
+        }
+        return is_authenticated_with(headers, load_settings().as_ref());
     }
     false
+}
+
+fn is_public_api_base(pathname: &str) -> bool {
+    PUBLIC_API_PATHS
+        .iter()
+        .any(|p| pathname == *p || pathname.starts_with(&format!("{}/", p)))
 }
 
 fn is_public_api(pathname: &str) -> bool {
     if is_public_llm_api(pathname) {
         return true;
     }
-    PUBLIC_API_PATHS
-        .iter()
-        .any(|p| pathname == *p || pathname.starts_with(&format!("{}/", p)))
+    is_public_api_base(pathname)
 }
 
 /// Hasil keputusan `proxy(request)` — setara NextResponse.next()/json()/redirect().
@@ -430,17 +496,61 @@ pub enum GuardDecision {
     Redirect { location: String },
 }
 
-/// `proxy(request)` — request direduksi ke (pathname, headers, query string,
-/// base url untuk redirect absolut) karena NextRequest tidak ada di Rust.
-pub fn proxy(
+/// Tentukan query DB minimum yang diperlukan untuk mengevaluasi guard tanpa
+/// blocking thread worker Tokio di jalur async.
+fn needed_lookups(
     pathname: &str,
     headers: &HeaderMap,
     search_params: Option<&str>,
+) -> (bool, Option<String>) {
+    let mut need_settings = false;
+    let mut api_key: Option<String> = None;
+
+    if LOCAL_ONLY_PATHS.iter().any(|p| pathname.starts_with(p))
+        && !has_valid_cli_token(headers)
+        && is_local_request(headers)
+        && !has_valid_token(headers)
+    {
+        need_settings = true;
+    }
+
+    if is_public_llm_api(pathname) {
+        if !is_local_request(headers)
+            && !has_valid_cli_token(headers)
+            && !(has_valid_token(headers) && is_same_origin_browser_request(headers))
+        {
+            if let Some(k) = extract_api_key(headers, search_params).filter(|k| !k.is_empty()) {
+                api_key = Some(k);
+            }
+        }
+        return (need_settings, api_key);
+    }
+
+    if pathname.starts_with("/api/") {
+        if !is_public_api_base(pathname) && !has_valid_cli_token(headers) && !has_valid_token(headers)
+        {
+            need_settings = true;
+        }
+        return (need_settings, None);
+    }
+
+    if pathname.starts_with("/dashboard") {
+        need_settings = true;
+    }
+
+    (need_settings, None)
+}
+
+fn evaluate_proxy(
+    pathname: &str,
+    headers: &HeaderMap,
     request_url: &str,
+    settings: Option<&Value>,
+    api_key_valid: bool,
 ) -> GuardDecision {
     // Local-only gate for spawn-capable / host-secret routes.
     if LOCAL_ONLY_PATHS.iter().any(|p| pathname.starts_with(p)) {
-        if !can_access_local_only_route(headers) {
+        if !can_access_local_only_route_with(headers, settings) {
             return GuardDecision::Json {
                 status: 403,
                 body: json!({ "error": "Local only: CLI token required" }),
@@ -460,7 +570,11 @@ pub fn proxy(
     }
 
     if is_public_llm_api(pathname) {
-        if can_access_public_llm_api(headers, search_params) {
+        let allowed = is_local_request(headers)
+            || has_valid_cli_token(headers)
+            || (has_valid_token(headers) && is_same_origin_browser_request(headers))
+            || api_key_valid;
+        if allowed {
             return GuardDecision::Next;
         }
         return GuardDecision::Json {
@@ -471,10 +585,10 @@ pub fn proxy(
 
     // Deny-by-default for /api/* — public allow-list bypasses, everything else requires auth.
     if pathname.starts_with("/api/") {
-        if is_public_api(pathname) {
+        if is_public_api_base(pathname) {
             return GuardDecision::Next;
         }
-        if has_valid_cli_token(headers) || is_authenticated(headers) {
+        if has_valid_cli_token(headers) || is_authenticated_with(headers, settings) {
             return GuardDecision::Next;
         }
         return GuardDecision::Json {
@@ -488,7 +602,7 @@ pub fn proxy(
         let mut require_login = true;
         let mut tunnel_dashboard_access = true;
 
-        if let Some(settings) = load_settings() {
+        if let Some(settings) = settings {
             require_login = settings.get("requireLogin").and_then(|v| v.as_bool()) != Some(false);
             tunnel_dashboard_access =
                 settings.get("tunnelDashboardAccess").and_then(|v| v.as_bool()) == Some(true);
@@ -517,8 +631,7 @@ pub fn proxy(
                 }
             }
         }
-        // On error, keep defaults (require login, block tunnel) — load_settings
-        // mengembalikan None yang setara catch {} di JS.
+        // On error, keep defaults (require login, block tunnel) — None setara catch {} di JS.
 
         // If login not required, allow through
         if !require_login {
@@ -546,6 +659,44 @@ pub fn proxy(
     }
 
     GuardDecision::Next
+}
+
+/// Versi async untuk middleware Axum: query DB langsung via `.await` tanpa
+/// `spawn_blocking` / runtime-per-request / blocking `rx.recv()`.
+pub async fn proxy_with_db(
+    db: &crate::db::driver::DbPool,
+    pathname: &str,
+    headers: &HeaderMap,
+    search_params: Option<&str>,
+    request_url: &str,
+) -> GuardDecision {
+    let (need_settings, api_key) = needed_lookups(pathname, headers, search_params);
+    let settings = if need_settings {
+        crate::db::repos::settingsRepo::get_settings(db).await.ok()
+    } else {
+        None
+    };
+    let api_key_valid = match api_key {
+        Some(ref key) => crate::db::repos::apiKeysRepo::validate_api_key(db, key)
+            .await
+            .unwrap_or(false),
+        None => false,
+    };
+    evaluate_proxy(pathname, headers, request_url, settings.as_ref(), api_key_valid)
+}
+
+/// `proxy(request)` — request direduksi ke (pathname, headers, query string,
+/// base url untuk redirect absolut) karena NextRequest tidak ada di Rust.
+pub fn proxy(
+    pathname: &str,
+    headers: &HeaderMap,
+    search_params: Option<&str>,
+    request_url: &str,
+) -> GuardDecision {
+    let (need_settings, api_key) = needed_lookups(pathname, headers, search_params);
+    let settings = if need_settings { load_settings() } else { None };
+    let api_key_valid = api_key.as_deref().is_some_and(validate_api_key_hooked);
+    evaluate_proxy(pathname, headers, request_url, settings.as_ref(), api_key_valid)
 }
 
 fn redirect_url(request_url: &str, path: &str) -> String {
@@ -656,6 +807,31 @@ mod tests {
     fn proxy_root_redirects_dashboard() {
         let d = proxy("/", &empty_headers(), None, "http://localhost:20228/");
         assert!(matches!(d, GuardDecision::Redirect { .. }));
+    }
+
+    #[test]
+    fn same_origin_browser_request_checks() {
+        let mk = |host: &str, origin: Option<&str>, referer: Option<&str>| {
+            let mut h = HeaderMap::new();
+            h.insert("host", HeaderValue::from_str(host).unwrap());
+            if let Some(o) = origin {
+                h.insert("origin", HeaderValue::from_str(o).unwrap());
+            }
+            if let Some(r) = referer {
+                h.insert("referer", HeaderValue::from_str(r).unwrap());
+            }
+            is_same_origin_browser_request(&h)
+        };
+        // Origin cocok Host → true
+        assert!(mk("100.65.177.148:20128", Some("http://100.65.177.148:20128"), None));
+        // Origin beda host → false
+        assert!(!mk("100.65.177.148:20128", Some("http://evil.com"), None));
+        // Tanpa Origin, Referer cocok → true
+        assert!(mk("100.65.177.148:20128", None, Some("http://100.65.177.148:20128/dashboard/basic-chat")));
+        // Tanpa Origin & Referer → false
+        assert!(!mk("100.65.177.148:20128", None, None));
+        // Origin tanpa port vs Host dengan port → false
+        assert!(!mk("example.com:8080", Some("http://example.com"), None));
     }
 
     #[test]
