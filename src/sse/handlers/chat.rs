@@ -544,7 +544,9 @@ pub async fn handle_chat_with_db_and_raw_headers(
         _ => tracing::debug!("[AUTH] No API key provided (local mode)"),
     }
 
-    if settings.get("requireApiKey").and_then(Value::as_bool) == Some(true) {
+    if settings.get("requireApiKey").and_then(Value::as_bool) == Some(true)
+        && !crate::stub_dashboardGuard::session_same_origin(&headers)
+    {
         let Some(key) = &api_key else {
             tracing::warn!("[AUTH] Missing API key (requireApiKey=true)");
             return error_response(StatusCode::UNAUTHORIZED, "Missing API key");

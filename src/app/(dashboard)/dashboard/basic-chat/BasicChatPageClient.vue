@@ -1,12 +1,13 @@
 <!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Model dari GET /v1/models nyata (kosong bila gagal, error ditampilkan) dan kirim POST streaming ke /v1/chat/completions dengan model=identifier dari /v1/models; sesi tetap lokal in-memory (asal localStorage, tidak dipersist). Attach gambar lokal (FileReader) dikirim sebagai image_url dataUrl seperti asal. -->
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import Badge from "@/shared/components/Badge.vue";
 import Button from "@/shared/components/Button.vue";
-import ProviderIcon from "@/shared/components/ProviderIcon.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 
-// ponytail: katalog hanya dari GET /v1/models nyata; sesi mulai kosong (tidak ada sesi contoh).
+// ponytail: katalog awal dari GET /v1/models nyata, sedangkan picker memakai ModelSelectModal shared (sama dengan Combo). Sesi tetap lokal in-memory.
 const providerGroups = ref([]);
+const modelCapsMap = ref({});
+const selectedModelsMap = ref(new Map());
 const sessions = ref([]);
 const activeSessionId = ref("");
 const activeProviderId = ref("");
@@ -16,7 +17,6 @@ const attachments = ref([]);
 const modelMenuOpen = ref(false);
 const historyOpen = ref(false);
 const fileInputRef = ref(null);
-const modelMenuRef = ref(null);
 const historyMenuRef = ref(null);
 const loadingData = ref(true);
 const isSending = ref(false);
@@ -34,6 +34,9 @@ const modelIndex = computed(() => {
     for (const model of group.models) {
       map.set(model.id, { ...model, providerId: group.providerId, providerName: group.providerName });
     }
+  }
+  for (const [id, model] of selectedModelsMap.value.entries()) {
+    if (!map.has(id)) map.set(id, model);
   }
   return map;
 });
@@ -120,9 +123,24 @@ function handleDeleteCurrentChat() {
   }
 }
 
-function handleSelectModel(modelId) {
-  const model = modelIndex.value.get(modelId);
-  if (!model) return;
+function handleSelectModel(selected) {
+  const modelId = typeof selected === "string" ? selected : selected?.value || selected?.id || "";
+  if (!modelId) return;
+  let model = modelIndex.value.get(modelId);
+  if (!model) {
+    const slash = modelId.indexOf("/");
+    const providerId = slash > 0 ? modelId.slice(0, slash) : "combo";
+    model = {
+      id: modelId,
+      requestModel: modelId,
+      name: selected?.name || modelId,
+      providerId,
+      providerName: providerId,
+    };
+    const nextMap = new Map(selectedModelsMap.value);
+    nextMap.set(modelId, model);
+    selectedModelsMap.value = nextMap;
+  }
   const current = sessions.value.find((s) => s.id === activeSessionId.value);
   if (current && current.messages.length > 0) {
     const session = ensureSessionForModel(model);
@@ -318,14 +336,11 @@ function handleKeyDown(event) {
 }
 
 function handleClickOutside(event) {
-  if (modelMenuRef.value && !modelMenuRef.value.contains(event.target)) {
-    modelMenuOpen.value = false;
-  }
   if (historyMenuRef.value && !historyMenuRef.value.contains(event.target)) {
     historyOpen.value = false;
   }
 }
-// ponytail: katalog dari GET /v1/models nyata; group by owned_by (provider alias), display id setelah prefix provider. Gagal/kosong -> error apa adanya, daftar kosong.
+// ponytail: katalog awal dari GET /v1/models nyata; caps disimpan untuk ModelSelectModal.
 onMounted(async () => {
   document.addEventListener("mousedown", handleClickOutside);
   loadingData.value = true;
@@ -335,14 +350,19 @@ onMounted(async () => {
     const data = await res.json().catch(() => ({}));
     const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
     const groups = new Map();
+    const caps = {};
     for (const item of items) {
       const id = typeof item?.id === "string" ? item.id : "";
       if (!id) continue;
+      if (item?.capabilities && typeof item.capabilities === "object") {
+        caps[id] = item.capabilities;
+      }
       const providerId = typeof item.owned_by === "string" && item.owned_by ? item.owned_by : id.split("/")[0] || "other";
       const name = id.startsWith(`${providerId}/`) ? id.slice(providerId.length + 1) : id;
       if (!groups.has(providerId)) groups.set(providerId, { providerId, providerName: providerId, models: [] });
       groups.get(providerId).models.push({ id, requestModel: id, name });
     }
+    modelCapsMap.value = caps;
     const normalized = [...groups.values()].filter((g) => g.models.length > 0);
     if (normalized.length > 0) {
       providerGroups.value = normalized;
@@ -366,14 +386,13 @@ onUnmounted(() => {
   <div class="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-bg text-text-main overflow-hidden">
     <div class="relative mx-auto flex flex-1 h-full min-h-0 w-full max-w-4xl flex-col">
       <div class="flex shrink-0 items-center justify-between gap-3 px-4 py-3 lg:px-6">
-        <div ref="modelMenuRef" class="relative">
+        <div class="relative">
           <button
             type="button"
             :aria-expanded="modelMenuOpen"
-            aria-haspopup="menu"
-            aria-controls="chat-model-menu"
+            aria-haspopup="dialog"
             class="flex items-center gap-3 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-left transition hover:bg-surface-3"
-            @click="modelMenuOpen = !modelMenuOpen"
+            @click="modelMenuOpen = true"
           >
             <div class="min-w-0">
               <div class="flex items-center gap-2">
@@ -384,37 +403,15 @@ onUnmounted(() => {
             </div>
           </button>
 
-          <div v-if="modelMenuOpen" id="chat-model-menu" role="menu" class="absolute left-0 top-[calc(100%+10px)] z-30 w-[min(520px,calc(100vw-2rem))] overflow-hidden rounded-[20px] border border-border bg-surface shadow-[var(--lg-shadow)]">
-            <div class="border-b border-border px-4 py-3">
-              <p class="text-xs uppercase tracking-[0.22em] text-text-muted">Models</p>
-              <p class="text-sm text-text-muted">Only from connected providers</p>
-            </div>
-            <div class="max-h-[60vh] overflow-y-auto p-2 custom-scrollbar">
-              <div v-for="group in providerGroups" :key="group.providerId" class="mb-2 rounded-[16px] border border-border bg-surface-2 p-2">
-                <div class="flex items-center justify-between px-2 py-2">
-                  <p class="text-sm font-semibold text-text-main">{{ group.providerName }}</p>
-                  <Badge size="sm" variant="default">{{ group.models.length }}</Badge>
-                </div>
-                <div class="grid gap-2 sm:grid-cols-2">
-                  <button
-                    v-for="model in group.models"
-                    :key="model.id"
-                    type="button"
-                    :class="`rounded-[14px] border px-3 py-3 text-left transition ${model.id === activeModelId ? 'border-primary/40 bg-primary/10' : 'border-border bg-surface-2 hover:bg-surface-2'}`"
-                    @click="handleSelectModel(model.id)"
-                  >
-                    <div class="flex items-start justify-between gap-3">
-                      <div class="min-w-0">
-                        <p class="truncate text-sm font-medium text-text-main">{{ model.name }}</p>
-                        <p class="truncate text-[11px] text-text-muted">{{ model.requestModel }}</p>
-                      </div>
-                      <span v-if="model.id === activeModelId" class="material-symbols-outlined text-[18px] text-blue-300">check_circle</span>
-                    </div>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          <ModelSelectModal
+            :is-open="modelMenuOpen"
+            :selected-model="activeModelId"
+            :model-caps="modelCapsMap"
+            title="Select Model"
+            @select="handleSelectModel"
+            @close="modelMenuOpen = false"
+            @update:is-open="(v) => (modelMenuOpen = v)"
+          />
         </div>
 
         <div class="flex items-center gap-2">
