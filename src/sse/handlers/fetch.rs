@@ -122,7 +122,7 @@ impl ComboModelHandler for FetchComboHandler {
             let status = resp.status().as_u16();
             let bytes = axum::body::to_bytes(resp.into_body(), crate::open_sse_config_runtime_config::MAX_BUFFER_BODY_BYTES).await.map_err(|e| { tracing::error!("[FETCH] upstream response body unreadable or over limit: {e}"); format!("Upstream response unreadable: {e}") })?;
             let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-            Ok(ComboResponse { status, status_text: String::new(), headers: vec![], body: Some(parsed), sse_chunks: None })
+            Ok(ComboResponse { status, status_text: String::new(), headers: vec![], body: Some(parsed), sse_chunks: None, live_stream: None })
         })
     }
 }

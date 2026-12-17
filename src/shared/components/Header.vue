@@ -129,6 +129,7 @@ const emit = defineEmits(["menuClick"]);
 
 const route = useRoute();
 const pathname = computed(() => route.path);
+const isBasicChat = computed(() => pathname.value === "/dashboard/basic-chat");
 const pageInfo = computed(() => getPageInfo(pathname.value));
 const title = computed(() => pageInfo.value.title);
 const description = computed(() => pageInfo.value.description);
@@ -174,7 +175,12 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
 </script>
 
 <template>
-  <header class="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 lg:px-6 py-2 z-20">
+  <header
+    :class="[
+      'shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 lg:px-6 z-20',
+      isBasicChat ? 'py-1.5 lg:hidden' : 'py-2',
+    ]"
+  >
     <div class="flex items-center gap-3 lg:hidden shrink-0">
       <button
         v-if="showMenuButton"
@@ -222,7 +228,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
       </div>
     </div>
 
-    <div class="flex items-center gap-1.5 shrink-0">
+    <div v-if="!isBasicChat" class="flex items-center gap-1.5 shrink-0">
       <span v-if="authError" role="alert" :title="authError" class="hidden min-[900px]:block text-xs text-red-500 max-w-40 truncate">{{ authError }}</span>
       <div v-else-if="displayName && (loginMethod === 'OIDC' || loginMethod === 'SAML')"
         class="hidden sm:flex h-9 items-center max-w-[220px] px-3 rounded-full lg-inset text-xs text-text-muted truncate"
@@ -283,7 +289,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
       </div>
     </div>
 
-    <DonateModal :is-open="donateOpen" @close="donateOpen = false" @update:is-open="donateOpen = $event" />
+    <DonateModal v-if="!isBasicChat" :is-open="donateOpen" @close="donateOpen = false" @update:is-open="donateOpen = $event" />
 
   </header>
 </template>
