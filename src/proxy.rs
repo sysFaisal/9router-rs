@@ -583,8 +583,12 @@ fn gateway_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
 }
 
 pub fn router(state: AppState) -> Router {
-    // ponytail: static dir checked at startup; precompressed .br/.gz served directly via ServeDir/ServeFile.
-    let frontend: Router<AppState> = if Path::new("crates/frontend/dist/index.html").exists() {
+    // ponytail: frontend di-embed (release); ServeDir hanya fallback bila
+    // build debug tanpa vue-dist ter-embed. Precompressed .br/.gz ditangani
+    // handler embedded maupun ServeDir.
+    let frontend: Router<AppState> = if crate::embedded_frontend::has_index() {
+        Router::new().fallback(crate::embedded_frontend::serve_asset)
+    } else if Path::new("crates/frontend/dist/index.html").exists() {
         serve_spa_dir("crates/frontend/dist")
     } else if Path::new("vue-dist/index.html").exists() {
         serve_spa_dir("vue-dist")
@@ -777,11 +781,21 @@ pub fn router(state: AppState) -> Router {
         .route("/api/{*path}", any(api_not_found))
         // ponytail: permissive CORS is for local dev only in this scaffold.
         // Tighten origins before any non-local deployment.
+        //
+        // Urutan layer (paling luar = terakhir): cache → compression → stamp
+        // peer → trace → CORS → guard. Guard di layer paling dalam agar
+        // preflight CORS & trace tetap jalan sebelum auth.
+        .layer(middleware::from_fn(dashboard_guard_gate))
+        // Frontend di-merge SETELAH guard: guard sengaja hanya menjaga /api,
+        // /v1, dan route lain; kalau static ikut guard, `/` → /dashboard dan
+        // /dashboard/* → /login (menu SPA tidak akan pernah tampil). Aset
+        // statis tidak sensitif — auth tetap di API. Merge di sini (sebelum
+        // CORS/trace/stamp/compression/cache) agar middleware itu ikut
+        // meng-cover aset embedded.
+        .merge(frontend)
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
-        .layer(middleware::from_fn(dashboard_guard_gate))
         .layer(middleware::from_fn(stamp_peer_headers))
-        .merge(frontend)
         // ponytail: gzip/br/deflate respons API JSON & aset statis; DefaultPredicate tower-http tetap melewatkan SSE text/event-stream dan gambar.
         .layer(tower_http::compression::CompressionLayer::new())
         .layer(middleware::from_fn(static_cache_headers))
