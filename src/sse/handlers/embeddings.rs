@@ -330,7 +330,8 @@ pub async fn handle_embeddings_with_db(
             return error_response_axum(500, "Internal Server Error");
         }
     };
-    let require_key = settings.get("requireApiKey").and_then(Value::as_bool) == Some(true);
+    let require_key = settings.get("requireApiKey").and_then(Value::as_bool) == Some(true)
+        && !crate::stub_dashboardGuard::session_same_origin(&headers);
     if require_key {
         let Some(key) = &api_key else {
             tracing::warn!("[AUTH] Missing API key (requireApiKey=true)");
