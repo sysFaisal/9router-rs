@@ -236,8 +236,16 @@ fn server_candidates() -> Vec<PathBuf> {
 
 /// Resolve server target. Binary Rust dicari lebih dulu karena build 9road
 /// saat ini adalah binary, bukan standalone Next.js upstream.
+/// Kandidat yang sama dengan binary CLI sendiri DIKECUALIKAN — kalau lolos,
+/// launcher mem-spawn dirinya sendiri (fork bomb: satu CLI memanci anak tanpa
+/// henti; terjadi saat kandidat `exe_dir/9road` = binary CLI itu sendiri).
 pub fn find_server() -> Option<PathBuf> {
+    let own_exe = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
     for cand in server_candidates() {
+        let canonical = cand.canonicalize().unwrap_or_else(|_| cand.clone());
+        if Some(&canonical) == own_exe.as_ref() {
+            continue;
+        }
         if cand.extension().map(|e| e == "js").unwrap_or(false) {
             if cand.is_file() {
                 return Some(cand);
