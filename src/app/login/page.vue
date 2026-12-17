@@ -31,7 +31,7 @@ async function checkAuth() {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch(`${window.location.origin}/api/auth/status`, { signal: controller.signal });
+    const res = await fetch("/api/auth/status", { signal: controller.signal });
     clearTimeout(timeoutId);
     if (res.ok) {
       const data = await res.json();
