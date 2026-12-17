@@ -72,16 +72,20 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
     let emitter = crate::db::repos::usageRepo::stats_emitter();
     let rx_stats = emitter.subscribe();
 
-    // Bridge std::sync::mpsc -> tokio::sync::mpsc
+    // Bridge std::sync::mpsc -> tokio::sync::mpsc (cek berkala agar thread berhenti saat SSE putus)
     let (bridge_tx, mut bridge_rx) = mpsc::channel::<String>(64);
     std::thread::spawn(move || loop {
-        match rx_stats.recv() {
+        if bridge_tx.is_closed() {
+            return;
+        }
+        match rx_stats.recv_timeout(Duration::from_secs(5)) {
             Ok(ev) => {
                 if bridge_tx.blocking_send(ev).is_err() {
                     return;
                 }
             }
-            Err(_) => return,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
         }
     });
 

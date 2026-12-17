@@ -95,7 +95,7 @@ fn get_download_url() -> Result<String, String> {
     let arch = js_arch();
     let mapping = platform_mappings()
         .into_iter()
-        .find(|(p, _, _)| *p == platform && *arch == *arch);
+        .find(|(p, a, _)| *p == platform && *a == arch);
     let binary_name = match mapping {
         Some((_, _, name)) => name,
         None => match platform_fallback(platform) {
@@ -640,7 +640,11 @@ where
                 Ok(msg) => {
                     log_tail.push_str(&msg);
                     if log_tail.len() > 4000 {
-                        log_tail = log_tail[log_tail.len() - 4000..].to_string();
+                        let mut cut = log_tail.len() - 4000;
+                        while cut < log_tail.len() && !log_tail.is_char_boundary(cut) {
+                            cut += 1;
+                        }
+                        log_tail = log_tail[cut..].to_string();
                     }
                     if let Some(tunnel_url) = get_quick_tunnel_url_from_log(&msg) {
                         if !resolved {
@@ -687,7 +691,11 @@ where
         if !resolved {
             let tail_raw = log_tail.trim();
             let tail: String = if tail_raw.len() > 600 {
-                tail_raw[tail_raw.len() - 600..].to_string()
+                let mut cut = tail_raw.len() - 600;
+                while cut < tail_raw.len() && !tail_raw.is_char_boundary(cut) {
+                    cut += 1;
+                }
+                tail_raw[cut..].to_string()
             } else {
                 tail_raw.to_string()
             };

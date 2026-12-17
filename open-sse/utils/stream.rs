@@ -369,8 +369,7 @@ impl SseStream {
                     let tool_call_id_fixed = ensure_stream_tool_call_ids(&mut parsed, &mut self.seen_tool_call_ids);
 
                     let mut tool_name_restored = false;
-                    if self.tool_name_map.as_ref().is_some_and(|m| !m.is_empty()) {
-                        let map = self.tool_name_map.clone().unwrap();
+                    if let Some(map) = self.tool_name_map.as_ref().filter(|m| !m.is_empty()).cloned() {
                         let restored = restore_tool_names(&parsed, &map);
                         if restored != parsed {
                             parsed = restored;
@@ -499,14 +498,16 @@ impl SseStream {
                         output = Some(format!("data: {}\n", serde_json::to_string(&parsed).unwrap_or_default()));
                         self.usage = Some(estimated);
                         injected_usage = true;
-                    } else if is_finish_chunk && self.usage.is_some() {
-                        let buffered = add_buffer_to_usage(self.usage.as_ref().unwrap());
-                        let filtered = filter_usage_for_format(&buffered, FORMATS::OPENAI);
-                        if let Some(obj) = parsed.as_object_mut() {
-                            obj.insert("usage".to_string(), filtered);
+                    } else if is_finish_chunk {
+                        if let Some(ref usage_val) = self.usage {
+                            let buffered = add_buffer_to_usage(usage_val);
+                            let filtered = filter_usage_for_format(&buffered, FORMATS::OPENAI);
+                            if let Some(obj) = parsed.as_object_mut() {
+                                obj.insert("usage".to_string(), filtered);
+                            }
+                            output = Some(format!("data: {}\n", serde_json::to_string(&parsed).unwrap_or_default()));
+                            injected_usage = true;
                         }
-                        output = Some(format!("data: {}\n", serde_json::to_string(&parsed).unwrap_or_default()));
-                        injected_usage = true;
                     } else if id_fixed || fields_injected || tool_call_id_fixed || tool_name_restored {
                         output = Some(format!("data: {}\n", serde_json::to_string(&parsed).unwrap_or_default()));
                         injected_usage = true;

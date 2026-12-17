@@ -49,12 +49,18 @@ pub async fn get() -> Response {
     let buffered = crate::stub_lib_consoleLogBuffer::get_console_logs();
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let tx_lines = tx.clone();
-    crate::stub_lib_consoleLogBuffer::on_lines(move |lines: &[String]| {
-        let _ = tx_lines.try_send(format!("data: {}\n\n", json!({ "type": "lines", "lines": lines })));
+    crate::stub_lib_consoleLogBuffer::on_lines_while(move |lines: &[String]| {
+        match tx_lines.try_send(format!("data: {}\n\n", json!({ "type": "lines", "lines": lines }))) {
+            Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => true,
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
+        }
     });
     let tx_clear = tx.clone();
-    crate::stub_lib_consoleLogBuffer::on_clear(move || {
-        let _ = tx_clear.try_send(format!("data: {}\n\n", json!({ "type": "clear" })));
+    crate::stub_lib_consoleLogBuffer::on_clear_while(move || {
+        match tx_clear.try_send(format!("data: {}\n\n", json!({ "type": "clear" }))) {
+            Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => true,
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,
+        }
     });
     let tx_ping = tx.clone();
     tokio::spawn(async move {

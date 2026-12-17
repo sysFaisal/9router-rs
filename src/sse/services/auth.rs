@@ -59,10 +59,13 @@ pub fn extract_api_key(headers: &HeaderMap) -> Option<String> {
 
 /// `maskKey(key)` (logger.js): <8 char -> "***", selain itu 4 awal...4 akhir.
 pub fn mask_key(key: &str) -> String {
-    if key.len() < 8 {
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() < 8 {
         return "***".to_string();
     }
-    format!("{}...{}", &key[..4], &key[key.len() - 4..])
+    let head: String = chars[..4].iter().collect();
+    let tail: String = chars[chars.len() - 4..].iter().collect();
+    format!("{head}...{tail}")
 }
 
 /// `isValidApiKey(apiKey)` via apiKeysRepo.

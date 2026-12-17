@@ -20,17 +20,21 @@ pub fn strip_model_context_marker(model_str: Option<&str>) -> StripModelContextM
         };
     };
     let trimmed = model_str.trim();
-    let lower = trimmed.to_lowercase();
-    if !lower.ends_with("[1m]") {
-        return StripModelContextMarkerResult {
-            model: Some(model_str.to_string()),
-            context_marker: None,
-        };
+    let n = trimmed.chars().count();
+    if n >= 4 {
+        if let Some((idx, _)) = trimmed.char_indices().nth(n - 4) {
+            let (head, tail) = trimmed.split_at(idx);
+            if tail.eq_ignore_ascii_case("[1m]") {
+                return StripModelContextMarkerResult {
+                    model: Some(head.to_string()),
+                    context_marker: Some(tail[1..3].to_lowercase()),
+                };
+            }
+        }
     }
-    let marker = &trimmed[trimmed.len() - 4..];
     StripModelContextMarkerResult {
-        model: Some(trimmed[..trimmed.len() - 4].to_string()),
-        context_marker: Some(marker[1..marker.len() - 1].to_lowercase()),
+        model: Some(model_str.to_string()),
+        context_marker: None,
     }
 }
 

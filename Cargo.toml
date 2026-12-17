@@ -63,15 +63,15 @@ rand_core = "0.6"
 interprocess = { version = "2", features = ["tokio"] }
 rust-embed = "8"
 
-# Binary sekecil mungkin: thin LTO, satu codegen unit, tanpa debuginfo,
-# simbol & string debug di-strip, panic abort.
+# Binary release: full LTO, opt-level 3, stripped; panic=unwind agar catch_unwind
+# fail-open (RTK/per-task) berfungsi dan panic tunggal tidak mematikan server.
 [profile.release]
 lto = "thin"
 codegen-units = 1
 opt-level = "s"
 debug = false
 strip = "symbols"
-panic = "abort"
+panic = "unwind"
 incremental = false
 
 [dev-dependencies]
