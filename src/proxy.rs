@@ -246,7 +246,11 @@ pub fn init_dashboard_guard(pool: crate::db::driver::DbPool) {
                 rx.recv().unwrap_or(false)
             },
             get_consistent_machine_id: |salt| {
-                crate::open_sse_shared_machine_id::get_consistent_machine_id(Some(salt))
+                // Versi KUAT (src/shared/utils/machineId.rs): untuk salt
+                // "9r-cli-auth" mencampur cli-secret persisten — bukan versi
+                // open-sse yang hanya sha256(machine-id + salt) yang bisa
+                // dipalsukan user lokal mana pun (machine-id world-readable).
+                crate::stub_shared_utils_machineId::get_consistent_machine_id(Some(salt))
             },
             verify_dashboard_auth_token: None,
         },

@@ -139,13 +139,62 @@ pub fn get_public_origin(headers: &axum::http::HeaderMap, request_url: &str) -> 
     String::new()
 }
 
+/// Validasi issuer URL sebelum fetch: hanya http/https, hostname wajib
+/// resolve ke IP publik (blokir loopback/private/link-local/metadata) —
+/// mencegah SSRF lewat `issuerUrl` yang dikendalikan pemanggil
+/// (endpoint /api/auth/oidc/test bisa dipanggil saat requireLogin=false).
+fn validate_issuer_url(issuer_url: &str) -> Result<url::Url, String> {
+    let url = url::Url::parse(issuer_url)
+        .map_err(|e| format!("Invalid issuer URL: {e}"))?;
+    if url.scheme() != "https" && url.scheme() != "http" {
+        return Err("Issuer URL must use http or https".into());
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| "Issuer URL has no host".to_string())?;
+    use std::net::ToSocketAddrs;
+    // IP literal langsung; hostname lewat resolusi DNS sinkron (standar std).
+    let ips: Vec<std::net::IpAddr> = {
+        let addrs = (host, 0)
+            .to_socket_addrs()
+            .map_err(|e| format!("DNS resolution failed for issuer host: {e}"))?
+            .filter_map(|s| Some(s.ip()))
+            .collect::<Vec<_>>();
+        if addrs.is_empty() {
+            return Err("Issuer host resolved to no addresses".into());
+        }
+        addrs
+    };
+    for ip in ips {
+        let is_forbidden = ip.is_loopback()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || match ip {
+                std::net::IpAddr::V4(v4) => {
+                    v4.is_private() || v4.is_broadcast() || v4.is_documentation() || v4.is_link_local()
+                }
+                std::net::IpAddr::V6(v6) => v6.is_unique_local() || v6.is_unicast_link_local(),
+            };
+        if is_forbidden {
+            return Err("Issuer host resolves to a private/loopback address".into());
+        }
+    }
+    Ok(url)
+}
+
 /// `fetchOidcDiscovery(issuerUrl)` — GET `/.well-known/openid-configuration`.
 pub async fn fetch_oidc_discovery(issuer_url: &str) -> Result<Value, String> {
+    let _url = validate_issuer_url(issuer_url)?;
     let discovery_url = format!(
         "{}/.well-known/openid-configuration",
         trim_trailing_slashes(issuer_url)
     );
-    let client = reqwest::Client::new();
+    // Timeout + tanpa redirect: SSRF surface sekecil mungkin.
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
     let res = client
         .get(&discovery_url)
         .send()

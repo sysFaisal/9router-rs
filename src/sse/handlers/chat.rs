@@ -391,9 +391,16 @@ fn ctx_session_id(_ctx: &ChatCtx, body: &Value) -> Option<String> {
 /// string asal apa adanya. Mengembalikan (model, marker lowercase tanpa bracket).
 pub fn strip_model_context_marker(model_str: &str) -> (String, Option<String>) {
     let trimmed = model_str.trim();
-    if trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case("[1m]") {
-        let marker = trimmed[trimmed.len() - 3..trimmed.len() - 1].to_lowercase();
-        return (trimmed[..trimmed.len() - 4].to_string(), Some(marker));
+    // Char-boundary-safe: hitung dari belakang per CHAR, bukan byte, supaya
+    // model dengan emoji/multibyte (mis. "🦀x") tidak panic saat slice.
+    let n = trimmed.chars().count();
+    if n >= 4 {
+        if let Some((idx, _)) = trimmed.char_indices().nth(n - 4) {
+            let (head, tail) = trimmed.split_at(idx);
+            if tail.eq_ignore_ascii_case("[1m]") {
+                return (head.to_string(), Some(tail[1..3].to_lowercase()));
+            }
+        }
     }
     (model_str.to_string(), None)
 }
@@ -1283,6 +1290,21 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
+
+    #[test]
+    fn strip_model_context_marker_multibyte_no_panic() {
+        // Bug: slice byte mentah pada model multibyte (mis. emoji) panic.
+        assert_eq!(strip_model_context_marker("🦀x"), ("🦀x".to_string(), None));
+        assert_eq!(
+            strip_model_context_marker("gpt-4o[1m]"),
+            ("gpt-4o".to_string(), Some("1m".to_string()))
+        );
+        assert_eq!(
+            strip_model_context_marker("模型[1M]"),
+            ("模型".to_string(), Some("1m".to_string()))
+        );
+        assert_eq!(strip_model_context_marker("[1m]"), ("".to_string(), Some("1m".to_string())));
+    }
 
     #[tokio::test]
     async fn wire_disconnect_fused_does_not_panic_past_eof() {
