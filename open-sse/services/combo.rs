@@ -17,12 +17,14 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 
+use futures_util::StreamExt;
 use serde_json::{json, Value};
 
 use crate::open_sse_config_error_config::TRANSIENT_COOLDOWN_MS;
 use crate::open_sse_services_account_fallback::{check_fallback_error, format_retry_after};
 use crate::open_sse_services_empty_failover::{
-    is_no_retry_finish, peek_stream_for_content, reconstruct_stream,
+    empty_peek_deadline_ms, is_no_retry_finish, peek_stream_for_content, reconstruct_stream,
+    scan_sse_buffer, SseScanState,
 };
 use crate::open_sse_services_lazy_runtime::ComboLog;
 use crate::open_sse_services_model::parse_model;
@@ -36,6 +38,31 @@ use crate::open_sse_translator::formats::gemini::extract_text_content;
 // Seam Response (padanan fetch `Response`).
 // ---------------------------------------------------------------------------
 
+/// Stream SSE mentah untuk jalur combo streaming agar chunk langsung mengalir tanpa buffer penuh.
+pub type BoxedComboByteStream =
+    Pin<Box<dyn futures_util::Stream<Item = Result<Vec<u8>, String>> + Send>>;
+
+#[derive(Clone, Default)]
+pub struct ComboStream(
+    pub std::sync::Arc<tokio::sync::Mutex<Option<BoxedComboByteStream>>>,
+);
+
+impl ComboStream {
+    pub fn new(stream: BoxedComboByteStream) -> Self {
+        Self(std::sync::Arc::new(tokio::sync::Mutex::new(Some(stream))))
+    }
+
+    pub async fn take(&self) -> Option<BoxedComboByteStream> {
+        self.0.lock().await.take()
+    }
+}
+
+impl std::fmt::Debug for ComboStream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ComboStream(..)")
+    }
+}
+
 /// Satu respons dari `handleSingleModel` asal.
 #[derive(Debug, Clone)]
 pub struct ComboResponse {
@@ -46,6 +73,8 @@ pub struct ComboResponse {
     pub body: Option<Value>,
     /// Chunk SSE mentah bila respons streaming (`result.body` asal).
     pub sse_chunks: Option<Vec<Vec<u8>>>,
+    /// Sisa stream SSE live setelah head di-peek (untuk combo streaming real-time).
+    pub live_stream: Option<ComboStream>,
 }
 
 impl ComboResponse {
@@ -68,6 +97,7 @@ impl ComboResponse {
             headers: vec![("Content-Type".to_string(), "application/json".to_string())],
             body: Some(body),
             sse_chunks: None,
+            live_stream: None,
         }
     }
 }
@@ -133,6 +163,7 @@ pub fn unavailable_response(
         ],
         body: Some(json!({ "error": { "message": format!("{message} ({retry_after_human})") } })),
         sse_chunks: None,
+        live_stream: None,
     }
 }
 
@@ -938,12 +969,102 @@ fn peek_combo_response(result: &ComboResponse) -> Option<Result<PeekedCombo, Str
         headers: result.headers.clone(),
         body: None,
         sse_chunks: Some(vec![reconstructed]),
+        live_stream: None,
     };
     Some(Ok(PeekedCombo {
         outcome: peeked.outcome,
         timed_out: peeked.timed_out,
         finish_reason: peeked.finish_reason.clone(),
         response,
+    }))
+}
+
+async fn peek_combo_response_async(result: &ComboResponse) -> Option<Result<PeekedCombo, String>> {
+    if result.sse_chunks.is_some() && result.live_stream.is_none() {
+        return peek_combo_response(result);
+    }
+    let ct = result
+        .header("content-type")
+        .unwrap_or("")
+        .to_lowercase();
+    if !ct.contains("text/event-stream") {
+        return None;
+    }
+    let stream_holder = result.live_stream.as_ref()?;
+    let mut stream = stream_holder.take().await?;
+    let deadline = tokio::time::Instant::now()
+        + std::time::Duration::from_millis(empty_peek_deadline_ms());
+    let mut state = SseScanState::default();
+    let mut text_buf = String::new();
+    let mut head: Vec<Vec<u8>> = Vec::new();
+    let mut timed_out = false;
+    loop {
+        match tokio::time::timeout_at(deadline, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                head.push(chunk.clone());
+                text_buf.push_str(&String::from_utf8_lossy(&chunk));
+                scan_sse_buffer(&text_buf.clone(), &mut state);
+                text_buf = state.pending.clone();
+                if state.saw_content {
+                    return Some(Ok(PeekedCombo {
+                        outcome: "content",
+                        timed_out: false,
+                        finish_reason: state.finish_reason.clone(),
+                        response: ComboResponse {
+                            status: result.status,
+                            status_text: result.status_text.clone(),
+                            headers: result.headers.clone(),
+                            body: None,
+                            sse_chunks: Some(head),
+                            live_stream: Some(ComboStream::new(stream)),
+                        },
+                    }));
+                }
+            }
+            Ok(Some(Err(err))) => {
+                if head.is_empty() {
+                    return Some(Err(err));
+                }
+                break;
+            }
+            Ok(None) => break,
+            Err(_) => {
+                timed_out = true;
+                break;
+            }
+        }
+    }
+    if timed_out {
+        return Some(Ok(PeekedCombo {
+            outcome: "content",
+            timed_out: true,
+            finish_reason: state.finish_reason.clone(),
+            response: ComboResponse {
+                status: result.status,
+                status_text: result.status_text.clone(),
+                headers: result.headers.clone(),
+                body: None,
+                sse_chunks: Some(head),
+                live_stream: Some(ComboStream::new(stream)),
+            },
+        }));
+    }
+    if !text_buf.is_empty() {
+        let final_text = format!("{text_buf}\n");
+        scan_sse_buffer(&final_text, &mut state);
+    }
+    Some(Ok(PeekedCombo {
+        outcome: if state.saw_content { "content" } else { "empty" },
+        timed_out: false,
+        finish_reason: state.finish_reason.clone(),
+        response: ComboResponse {
+            status: result.status,
+            status_text: result.status_text.clone(),
+            headers: result.headers.clone(),
+            body: None,
+            sse_chunks: Some(head),
+            live_stream: None,
+        },
     }))
 }
 
@@ -1296,7 +1417,7 @@ pub async fn handle_combo_chat(
         };
 
         if result.ok() {
-            let peeked = match peek_combo_response(&result) {
+            let peeked = match peek_combo_response_async(&result).await {
                 Some(Err(peek_err)) => {
                     log.warn(
                         "COMBO",
@@ -1314,6 +1435,7 @@ pub async fn handle_combo_chat(
                         )],
                         body: None,
                         sse_chunks: Some(vec![b"data: [DONE]\n\n".to_vec()]),
+                        live_stream: None,
                     };
                 }
                 Some(Ok(p)) => Some(p),
@@ -1548,6 +1670,7 @@ pub async fn handle_combo_chat(
         headers: vec![("Content-Type".to_string(), "application/json".to_string())],
         body: Some(json!({ "error": { "message": msg } })),
         sse_chunks: None,
+        live_stream: None,
     }
 }
 

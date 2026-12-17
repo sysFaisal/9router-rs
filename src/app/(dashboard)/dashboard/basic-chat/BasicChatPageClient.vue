@@ -1,27 +1,127 @@
 <!-- ponytail: port visual 1:1 dari 9router basic-chat/BasicChatPageClient.js. Model dari GET /v1/models nyata (kosong bila gagal, error ditampilkan) dan kirim POST streaming ke /v1/chat/completions dengan model=identifier dari /v1/models; sesi tetap lokal in-memory (asal localStorage, tidak dipersist). Attach gambar lokal (FileReader) dikirim sebagai image_url dataUrl seperti asal. -->
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from "vue";
-import Button from "@/shared/components/Button.vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
+import ChatMarkdown from "./ChatMarkdown.vue";
 
-// ponytail: katalog awal dari GET /v1/models nyata, sedangkan picker memakai ModelSelectModal shared (sama dengan Combo). Sesi tetap lokal in-memory.
+const STORAGE_KEY = "9road.basicChat.v1";
+const EFFORT_OPTIONS = [
+  { value: "", label: "Auto" },
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "xhigh", label: "Max" },
+];
+
+// ponytail: katalog awal dari GET /v1/models + /api/combos nyata, picker memakai ModelSelectModal shared + slash command /models; sesi & pilihan dipersist di localStorage.
 const providerGroups = ref([]);
+const comboItems = ref([]);
 const modelCapsMap = ref({});
 const selectedModelsMap = ref(new Map());
 const sessions = ref([]);
 const activeSessionId = ref("");
 const activeProviderId = ref("");
 const activeModelId = ref("");
+const reasoningEffort = ref("");
 const draft = ref("");
 const attachments = ref([]);
 const modelMenuOpen = ref(false);
 const historyOpen = ref(false);
+const slashActiveIndex = ref(0);
 const fileInputRef = ref(null);
+const draftInputRef = ref(null);
+const historyButtonRef = ref(null);
 const historyMenuRef = ref(null);
+const editingSessionId = ref("");
+const editingSessionTitle = ref("");
+const renameInputRef = ref(null);
+const messagesContainerRef = ref(null);
+const shouldAutoScroll = ref(true);
+const reasoningToggleMap = ref(new Map());
+const copiedMessageId = ref("");
 const loadingData = ref(true);
 const isSending = ref(false);
 const loadError = ref("");
 let abortController = null;
+
+function restorePersistedState() {
+  try {
+    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return;
+    if (Array.isArray(parsed.sessions)) {
+      sessions.value = parsed.sessions
+        .filter((s) => s && typeof s === "object" && typeof s.id === "string")
+        .map((s) => ({
+          ...s,
+          pinned: Boolean(s.pinned),
+          messages: Array.isArray(s.messages)
+            ? s.messages.map((m) =>
+                m?.status === "streaming"
+                  ? { ...m, status: m.content ? "done" : "error" }
+                  : m,
+              )
+            : [],
+        }));
+    }
+    if (typeof parsed.activeSessionId === "string") activeSessionId.value = parsed.activeSessionId;
+    if (typeof parsed.activeProviderId === "string") activeProviderId.value = parsed.activeProviderId;
+    if (typeof parsed.activeModelId === "string") activeModelId.value = parsed.activeModelId;
+    if (typeof parsed.reasoningEffort === "string") reasoningEffort.value = parsed.reasoningEffort;
+    if (Array.isArray(parsed.selectedModels)) {
+      const m = new Map();
+      for (const item of parsed.selectedModels) {
+        if (item?.id) m.set(item.id, item);
+      }
+      selectedModelsMap.value = m;
+    }
+  } catch {
+    // abaikan storage korup
+  }
+}
+
+function persistState() {
+  try {
+    const payload = {
+      sessions: sessions.value,
+      activeSessionId: activeSessionId.value,
+      activeProviderId: activeProviderId.value,
+      activeModelId: activeModelId.value,
+      reasoningEffort: reasoningEffort.value,
+      selectedModels: [...selectedModelsMap.value.values()],
+    };
+    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    try {
+      // Fallback bila lampiran base64 melebihi kuota localStorage: simpan teks chat saja.
+      const strippedSessions = sessions.value.map((s) => ({
+        ...s,
+        messages: (s.messages || []).map((m) => ({ ...m, attachments: [] })),
+      }));
+      globalThis.localStorage?.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          sessions: strippedSessions,
+          activeSessionId: activeSessionId.value,
+          activeProviderId: activeProviderId.value,
+          activeModelId: activeModelId.value,
+          reasoningEffort: reasoningEffort.value,
+          selectedModels: [...selectedModelsMap.value.values()],
+        }),
+      );
+    } catch {
+      // abaikan bila localStorage tidak tersedia
+    }
+  }
+}
+
+restorePersistedState();
+watch(
+  [sessions, activeSessionId, activeProviderId, activeModelId, reasoningEffort, selectedModelsMap],
+  persistState,
+  { deep: true },
+);
 
 function createId() {
   if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
@@ -56,21 +156,61 @@ const activeModel = computed(() => {
 
 const currentSession = computed(() => sessions.value.find((s) => s.id === activeSessionId.value) || null);
 const currentMessages = computed(() => currentSession.value?.messages || []);
-const sessionItems = computed(() => [...sessions.value].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()));
+const sessionItems = computed(() =>
+  [...sessions.value].sort((a, b) => {
+    const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+    if (pinDiff !== 0) return pinDiff;
+    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+  }),
+);
 const canSend = computed(() => Boolean(activeModel.value) && !isSending.value && (draft.value.trim() !== "" || attachments.value.length > 0));
 const modelLabel = computed(() => (activeModel.value ? `${activeModel.value.name}` : "Select model"));
 const modelSubLabel = computed(() => (activeModel.value ? activeModel.value.requestModel : "Choose from connected providers"));
+const currentEffortLabel = computed(
+  () => EFFORT_OPTIONS.find((o) => o.value === reasoningEffort.value)?.label || "Auto",
+);
 
-function formatRelativeTime(value) {
-  if (!value) return "Now";
-  const time = new Date(value).getTime();
-  if (Number.isNaN(time)) return "Now";
-  const diffMinutes = Math.max(1, Math.round((Date.now() - time) / 60000));
-  if (diffMinutes < 60) return `${diffMinutes}m`;
-  const diffHours = Math.round(diffMinutes / 60);
-  if (diffHours < 24) return `${diffHours}h`;
-  return `${Math.round(diffHours / 24)}d`;
-}
+const slashModelQuery = computed(() => {
+  const m = draft.value.match(/^\/m(?:odels?)?(?:\s+(.*))?$/i);
+  if (!m) return null;
+  return (m[1] || "").trim().toLowerCase();
+});
+const slashMenuOpen = computed(() => slashModelQuery.value !== null && !modelMenuOpen.value);
+const slashModelOptions = computed(() => {
+  if (!slashMenuOpen.value) return [];
+  const q = slashModelQuery.value || "";
+  const seen = new Set();
+  const list = [];
+  for (const combo of comboItems.value) {
+    const name = combo?.name;
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    list.push({ id: name, value: name, name, kind: "combo", subtitle: "Combo" });
+  }
+  for (const group of providerGroups.value) {
+    for (const model of group.models) {
+      if (!model?.id || seen.has(model.id)) continue;
+      seen.add(model.id);
+      list.push({
+        id: model.id,
+        value: model.id,
+        name: model.name || model.id,
+        kind: "model",
+        subtitle: group.providerName || model.id,
+      });
+    }
+  }
+  if (!q) return list.slice(0, 24);
+  return list
+    .filter((item) => item.name.toLowerCase().includes(q) || item.value.toLowerCase().includes(q) || item.subtitle.toLowerCase().includes(q))
+    .slice(0, 24);
+});
+
+watch(slashModelOptions, (opts) => {
+  if (slashActiveIndex.value >= opts.length) {
+    slashActiveIndex.value = 0;
+  }
+});
 
 function ensureSessionForModel(model) {
   if (!model) return null;
@@ -83,8 +223,44 @@ function ensureSessionForModel(model) {
     modelName: model.name,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
+    pinned: false,
     messages: [],
   };
+}
+
+function resizeDraftTextarea() {
+  const el = draftInputRef.value;
+  if (!el) return;
+  el.style.height = "22px";
+  el.style.height = `${Math.max(22, Math.min(el.scrollHeight, 132))}px`;
+}
+
+watch(
+  draft,
+  () => {
+    resizeDraftTextarea();
+  },
+  { flush: "post" },
+);
+
+function isNearBottom(el, threshold = 96) {
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= threshold;
+}
+
+function handleMessagesScroll() {
+  shouldAutoScroll.value = isNearBottom(messagesContainerRef.value, 96);
+}
+
+async function scrollToBottom(behavior = "auto") {
+  await nextTick();
+  const el = messagesContainerRef.value;
+  if (!el) return;
+  if (typeof el.scrollTo === "function") {
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  } else {
+    el.scrollTop = el.scrollHeight;
+  }
 }
 
 function handleNewChat() {
@@ -96,31 +272,77 @@ function handleNewChat() {
   activeModelId.value = session.modelId;
   draft.value = "";
   attachments.value = [];
+  shouldAutoScroll.value = true;
+  scrollToBottom("auto");
 }
 
 function handleSelectSession(sessionId) {
+  if (editingSessionId.value === sessionId) return;
   const session = sessions.value.find((s) => s.id === sessionId);
   if (!session) return;
   activeSessionId.value = sessionId;
   activeProviderId.value = session.providerId || activeProviderId.value;
   activeModelId.value = session.modelId || activeModelId.value;
+  cancelRenameSession();
   historyOpen.value = false;
+  shouldAutoScroll.value = true;
+  scrollToBottom("auto");
+}
+
+function handleTogglePinSession(sessionId) {
+  sessions.value = sessions.value.map((s) => (s.id === sessionId ? { ...s, pinned: !s.pinned } : s));
+}
+
+async function startRenameSession(session) {
+  if (!session?.id) return;
+  editingSessionId.value = session.id;
+  editingSessionTitle.value = session.title || "";
+  await nextTick();
+  const el = Array.isArray(renameInputRef.value) ? renameInputRef.value[0] : renameInputRef.value;
+  el?.focus();
+  el?.select?.();
+}
+
+function commitRenameSession(sessionId) {
+  if (editingSessionId.value !== sessionId) return;
+  const nextTitle = editingSessionTitle.value.trim();
+  if (nextTitle) {
+    sessions.value = sessions.value.map((s) => (s.id === sessionId ? { ...s, title: nextTitle } : s));
+  }
+  cancelRenameSession();
+}
+
+function cancelRenameSession() {
+  editingSessionId.value = "";
+  editingSessionTitle.value = "";
+}
+
+function handleDeleteSession(sessionId) {
+  if (!sessionId) return;
+  const nextSessions = sessions.value.filter((s) => s.id !== sessionId);
+  sessions.value = nextSessions;
+  if (editingSessionId.value === sessionId) {
+    cancelRenameSession();
+  }
+  if (activeSessionId.value === sessionId) {
+    const sortedNext = [...nextSessions].sort((a, b) => {
+      const pinDiff = (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+    const fallback = sortedNext[0] || null;
+    if (fallback) {
+      activeSessionId.value = fallback.id;
+      activeProviderId.value = fallback.providerId || activeProviderId.value;
+      activeModelId.value = fallback.modelId || activeModelId.value;
+    } else {
+      activeSessionId.value = "";
+    }
+  }
 }
 
 function handleDeleteCurrentChat() {
-  if (!activeSessionId.value) return;
-  const nextSessions = sessions.value.filter((s) => s.id !== activeSessionId.value);
-  const fallback = nextSessions[0] || null;
-  sessions.value = nextSessions;
-  if (fallback) {
-    activeSessionId.value = fallback.id;
-    activeProviderId.value = fallback.providerId;
-    activeModelId.value = fallback.modelId;
-  } else {
-    activeSessionId.value = "";
-    activeProviderId.value = "";
-    activeModelId.value = "";
-  }
+  handleDeleteSession(activeSessionId.value);
 }
 
 function handleSelectModel(selected) {
@@ -142,11 +364,7 @@ function handleSelectModel(selected) {
     selectedModelsMap.value = nextMap;
   }
   const current = sessions.value.find((s) => s.id === activeSessionId.value);
-  if (current && current.messages.length > 0) {
-    const session = ensureSessionForModel(model);
-    sessions.value = [session, ...sessions.value];
-    activeSessionId.value = session.id;
-  } else if (current) {
+  if (current) {
     sessions.value = sessions.value.map((item) =>
       item.id === current.id
         ? { ...item, providerId: model.providerId, providerName: model.providerName, modelId: model.id, modelName: model.name }
@@ -226,19 +444,239 @@ function buildUserContent(message) {
   return content.length > 0 ? content : text;
 }
 
-function readAssistantText(chunk) {
-  const delta = chunk?.choices?.[0]?.delta;
-  if (typeof delta?.content === "string") return delta.content;
-  if (Array.isArray(delta?.content)) return delta.content.map((c) => (typeof c === "string" ? c : c?.text || "")).join("");
-  const msg = chunk?.choices?.[0]?.message;
-  if (typeof msg?.content === "string") return msg.content;
-  if (typeof chunk?.output_text === "string") return chunk.output_text;
-  return "";
+function extractPartText(parts) {
+  let content = "";
+  let reasoning = "";
+  for (const part of parts) {
+    if (typeof part === "string") {
+      content += part;
+      continue;
+    }
+    if (!part || typeof part !== "object") continue;
+    if (part.type === "thinking" || part.type === "reasoning") {
+      reasoning += part.thinking || part.reasoning || part.text || "";
+    } else if (typeof part.text === "string") {
+      content += part.text;
+    } else if (typeof part.thinking === "string") {
+      reasoning += part.thinking;
+    }
+  }
+  return { content, reasoning };
+}
+
+function readAssistantDelta(chunk) {
+  let content = "";
+  let reasoning = "";
+  const choice = chunk?.choices?.[0];
+  const delta = choice?.delta;
+  if (delta && typeof delta === "object") {
+    if (typeof delta.reasoning_content === "string") reasoning += delta.reasoning_content;
+    if (typeof delta.reasoning === "string") reasoning += delta.reasoning;
+    if (typeof delta.content === "string") content += delta.content;
+    else if (Array.isArray(delta.content)) {
+      const p = extractPartText(delta.content);
+      content += p.content;
+      reasoning += p.reasoning;
+    }
+  }
+  const msg = choice?.message;
+  if (msg && typeof msg === "object") {
+    if (typeof msg.reasoning_content === "string") reasoning += msg.reasoning_content;
+    if (typeof msg.reasoning === "string") reasoning += msg.reasoning;
+    if (typeof msg.content === "string") content += msg.content;
+    else if (Array.isArray(msg.content)) {
+      const p = extractPartText(msg.content);
+      content += p.content;
+      reasoning += p.reasoning;
+    }
+  }
+  if (typeof chunk?.output_text === "string") content += chunk.output_text;
+  if (!choice && typeof chunk?.delta === "string") {
+    if (chunk.type === "response.reasoning_summary_text.delta" || chunk.type === "response.reasoning_text.delta") {
+      reasoning += chunk.delta;
+    } else if (chunk.type === "response.output_text.delta") {
+      content += chunk.delta;
+    }
+  }
+  return { content, reasoning };
+}
+
+function splitThinkTags(raw) {
+  if (typeof raw !== "string" || !raw.includes("<think>")) {
+    return { reasoning: "", content: raw || "" };
+  }
+  const thoughts = [];
+  let cleaned = raw.replace(/<think>([\s\S]*?)<\/think>/gi, (_, inner) => {
+    if (inner && inner.trim()) thoughts.push(inner.trim());
+    return "";
+  });
+  const openIdx = cleaned.search(/<think>/i);
+  if (openIdx !== -1) {
+    const trailing = cleaned.slice(openIdx + 7).trim();
+    if (trailing) thoughts.push(trailing);
+    cleaned = cleaned.slice(0, openIdx);
+  }
+  return {
+    reasoning: thoughts.join("\n\n"),
+    content: cleaned.replace(/^\s+/, ""),
+  };
+}
+
+function getMessageView(message) {
+  const rawContent = textValue(message?.content);
+  const explicitReasoning = typeof message?.reasoning === "string" ? message.reasoning : "";
+  if (explicitReasoning) {
+    return { reasoning: explicitReasoning, content: rawContent };
+  }
+  return splitThinkTags(rawContent);
+}
+
+function isReasoningOpen(message) {
+  if (reasoningToggleMap.value.has(message.id)) {
+    return reasoningToggleMap.value.get(message.id);
+  }
+  return message.status === "streaming" && !getMessageView(message).content;
+}
+
+function toggleReasoning(message) {
+  const messageId = typeof message === "string" ? message : message?.id;
+  if (!messageId) return;
+  const current = typeof message === "object" ? isReasoningOpen(message) : (reasoningToggleMap.value.get(messageId) ?? false);
+  const next = new Map(reasoningToggleMap.value);
+  next.set(messageId, !current);
+  reasoningToggleMap.value = next;
+}
+
+function copyMessageText(message) {
+  const text = getMessageView(message).content || textValue(message?.content);
+  if (!text) return;
+  navigator.clipboard?.writeText(text).catch(() => {});
+  copiedMessageId.value = message.id;
+  setTimeout(() => {
+    if (copiedMessageId.value === message.id) copiedMessageId.value = "";
+  }, 1500);
 }
 
 function makeSessionTitle(text) {
   const t = (text || "").trim();
   return t ? t.slice(0, 60) : "New chat";
+}
+
+async function streamAssistantReply(sessionId, assistantMessageId, model) {
+  isSending.value = true;
+  abortController?.abort();
+  abortController = new AbortController();
+
+  const sessionAfter = sessions.value.find((s) => s.id === sessionId);
+  const allMessages = sessionAfter?.messages || [];
+  const targetIdx = allMessages.findIndex((m) => m.id === assistantMessageId);
+  const historySlice = targetIdx >= 0 ? allMessages.slice(0, targetIdx) : allMessages;
+  const requestMessages = historySlice.map((m) => ({
+    role: m.role,
+    content: m.role === "user" ? buildUserContent(m) : m.content,
+  }));
+
+  try {
+    const payload = {
+      model: model.requestModel || model.id,
+      messages: requestMessages,
+      stream: true,
+    };
+    if (reasoningEffort.value) {
+      payload.reasoning_effort = reasoningEffort.value;
+    }
+    const response = await fetch("/v1/chat/completions", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(payload),
+      signal: abortController.signal,
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(textValue(err.error || err.message || `Request failed (${response.status})`));
+    }
+    const reader = response.body?.getReader();
+    if (!reader) {
+      const data = await response.json().catch(() => ({}));
+      const parsedFallback = readAssistantDelta(data);
+      const fallback = parsedFallback.content || textValue(data?.choices?.[0]?.message?.content || data?.output_text || "");
+      const fallbackReasoning = parsedFallback.reasoning;
+      updateSession(sessionId, (s) => ({
+        ...s,
+        updatedAt: new Date().toISOString(),
+        messages: s.messages.map((m) =>
+          m.id === assistantMessageId
+            ? { ...m, content: fallback, reasoning: fallbackReasoning, status: "done" }
+            : m,
+        ),
+      }));
+      return;
+    }
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let assistantText = "";
+    let assistantReasoning = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() || "";
+      let changed = false;
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const raw = trimmed.slice(5).trim();
+        if (!raw || raw === "[DONE]") continue;
+        try {
+          const piece = readAssistantDelta(JSON.parse(raw));
+          if (piece.reasoning) {
+            assistantReasoning += piece.reasoning;
+            changed = true;
+          }
+          if (piece.content) {
+            assistantText += piece.content;
+            changed = true;
+          }
+        } catch { /* abaikan chunk rusak */ }
+      }
+      if (changed) {
+        updateSession(sessionId, (s) => ({
+          ...s,
+          messages: s.messages.map((m) =>
+            m.id === assistantMessageId
+              ? { ...m, content: assistantText, reasoning: assistantReasoning, status: "streaming" }
+              : m,
+          ),
+        }));
+      }
+    }
+    updateSession(sessionId, (s) => ({
+      ...s,
+      updatedAt: new Date().toISOString(),
+      messages: s.messages.map((m) =>
+        m.id === assistantMessageId
+          ? {
+              ...m,
+              content: assistantText || m.content,
+              reasoning: assistantReasoning || m.reasoning || "",
+              status: "done",
+            }
+          : m,
+      ),
+    }));
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      const errorText = textValue(error?.message || error);
+      updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: m.content || `Error: ${errorText}`, status: "error" } : m)) }));
+    } else {
+      // Stop: tutup pesan streaming agar kursor berkedip tidak menempel selamanya.
+      updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, status: m.content ? "done" : "error" } : m)) }));
+    }
+  } finally {
+    isSending.value = false;
+  }
 }
 
 // ponytail: kirim POST streaming ke /v1/chat/completions nyata (/api/dashboard/chat/completions tidak ada di backend Rust); model = identifier /v1/models.
@@ -256,79 +694,101 @@ async function handleSend() {
     ...s,
     title: s.title === "New chat" ? makeSessionTitle(text) : s.title,
     updatedAt: new Date().toISOString(),
-    messages: [...s.messages, userMessage, { id: assistantMessageId, role: "assistant", content: "", status: "streaming" }],
+    messages: [
+      ...s.messages,
+      userMessage,
+      {
+        id: assistantMessageId,
+        role: "assistant",
+        content: "",
+        reasoning: "",
+        status: "streaming",
+        modelName: model.name,
+        modelProviderId: model.providerId,
+      },
+    ],
   }));
   draft.value = "";
   attachments.value = [];
-  isSending.value = true;
-  abortController?.abort();
-  abortController = new AbortController();
+  shouldAutoScroll.value = true;
+  scrollToBottom("smooth");
+  await streamAssistantReply(sessionId, assistantMessageId, model);
+}
 
-  const sessionAfter = sessions.value.find((s) => s.id === sessionId);
-  const requestMessages = (sessionAfter?.messages || [])
-    .filter((m) => !(m.role === "assistant" && m.id === assistantMessageId))
-    .map((m) => ({ role: m.role, content: m.role === "user" ? buildUserContent(m) : m.content }));
-
-  try {
-    const response = await fetch("/v1/chat/completions", {
-      method: "POST",
-      credentials: "same-origin",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ model: model.requestModel || model.id, messages: requestMessages, stream: true }),
-      signal: abortController.signal,
-    });
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({}));
-      throw new Error(textValue(err.error || err.message || `Request failed (${response.status})`));
-    }
-    const reader = response.body?.getReader();
-    if (!reader) {
-      const data = await response.json().catch(() => ({}));
-      const fallback = textValue(data?.choices?.[0]?.message?.content || data?.output_text || "");
-      updateSession(sessionId, (s) => ({ ...s, updatedAt: new Date().toISOString(), messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: fallback, status: "done" } : m)) }));
-      return;
-    }
-    const decoder = new TextDecoder();
-    let buffer = "";
-    let assistantText = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || "";
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const payload = trimmed.slice(5).trim();
-        if (!payload || payload === "[DONE]") continue;
-        try {
-          const t = readAssistantText(JSON.parse(payload));
-          if (!t) continue;
-          assistantText += t;
-          updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: assistantText, status: "streaming" } : m)) }));
-        } catch { /* abaikan chunk rusak */ }
-      }
-    }
-    updateSession(sessionId, (s) => ({ ...s, updatedAt: new Date().toISOString(), messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: assistantText || m.content, status: "done" } : m)) }));
-  } catch (error) {
-    if (error.name !== "AbortError") {
-      const errorText = textValue(error?.message || error);
-      updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, content: m.content || `Error: ${errorText}`, status: "error" } : m)) }));
-    } else {
-      // Stop: tutup pesan streaming agar kursor berkedip tidak menempel selamanya.
-      updateSession(sessionId, (s) => ({ ...s, messages: s.messages.map((m) => (m.id === assistantMessageId ? { ...m, status: m.content ? "done" : "error" } : m)) }));
-    }
-  } finally {
-    isSending.value = false;
-  }
+async function handleRegenerateMessage(message) {
+  const model = activeModel.value;
+  const sessionId = activeSessionId.value;
+  if (!model || !sessionId || isSending.value || !message?.id) return;
+  updateSession(sessionId, (s) => {
+    const idx = s.messages.findIndex((m) => m.id === message.id);
+    if (idx < 0) return s;
+    const kept = s.messages.slice(0, idx + 1).map((m) =>
+      m.id === message.id
+        ? {
+            ...m,
+            content: "",
+            reasoning: "",
+            status: "streaming",
+            modelName: model.name,
+            modelProviderId: model.providerId,
+          }
+        : m,
+    );
+    return {
+      ...s,
+      updatedAt: new Date().toISOString(),
+      messages: kept,
+    };
+  });
+  shouldAutoScroll.value = true;
+  scrollToBottom("smooth");
+  await streamAssistantReply(sessionId, message.id, model);
 }
 
 function handleStop() {
   abortController?.abort();
 }
 
+function handleSlashSelect(item) {
+  handleSelectModel(item);
+  draft.value = "";
+  slashActiveIndex.value = 0;
+}
+
 function handleKeyDown(event) {
+  if (slashMenuOpen.value) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (slashModelOptions.value.length > 0) {
+        slashActiveIndex.value = (slashActiveIndex.value + 1) % slashModelOptions.value.length;
+      }
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (slashModelOptions.value.length > 0) {
+        slashActiveIndex.value =
+          (slashActiveIndex.value - 1 + slashModelOptions.value.length) % slashModelOptions.value.length;
+      }
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      draft.value = "";
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      const chosen = slashModelOptions.value[slashActiveIndex.value] || slashModelOptions.value[0];
+      if (chosen) {
+        handleSlashSelect(chosen);
+      } else {
+        draft.value = "";
+        modelMenuOpen.value = true;
+      }
+      return;
+    }
+  }
   if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     handleSend();
@@ -336,16 +796,41 @@ function handleKeyDown(event) {
 }
 
 function handleClickOutside(event) {
+  if (!historyOpen.value) return;
+  if (historyButtonRef.value && historyButtonRef.value.contains(event.target)) return;
   if (historyMenuRef.value && !historyMenuRef.value.contains(event.target)) {
     historyOpen.value = false;
+    cancelRenameSession();
   }
 }
-// ponytail: katalog awal dari GET /v1/models nyata; caps disimpan untuk ModelSelectModal.
+// ponytail: katalog awal dari GET /v1/models + /api/combos nyata; caps disimpan untuk ModelSelectModal.
 onMounted(async () => {
   document.addEventListener("mousedown", handleClickOutside);
   loadingData.value = true;
   try {
-    const res = await fetch("/v1/models", { credentials: "same-origin", cache: "no-store" });
+    const [res, combosRes] = await Promise.all([
+      fetch("/v1/models", { credentials: "same-origin", cache: "no-store" }),
+      fetch("/api/combos", { credentials: "same-origin", cache: "no-store" }).catch(() => null),
+    ]);
+    if (combosRes?.ok) {
+      const combosData = await combosRes.json().catch(() => ({}));
+      if (Array.isArray(combosData?.combos)) {
+        comboItems.value = combosData.combos;
+        const nextMap = new Map(selectedModelsMap.value);
+        for (const c of combosData.combos) {
+          if (c?.name && !nextMap.has(c.name)) {
+            nextMap.set(c.name, {
+              id: c.name,
+              requestModel: c.name,
+              name: c.name,
+              providerId: "combo",
+              providerName: "combo",
+            });
+          }
+        }
+        selectedModelsMap.value = nextMap;
+      }
+    }
     if (!res.ok) { const errBody = await res.json().catch(() => null); throw new Error(errBody?.error ? String(errBody.error) : `HTTP ${res.status}`); }
     const data = await res.json().catch(() => ({}));
     const items = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : [];
@@ -366,16 +851,41 @@ onMounted(async () => {
     const normalized = [...groups.values()].filter((g) => g.models.length > 0);
     if (normalized.length > 0) {
       providerGroups.value = normalized;
-      const first = normalized[0].models[0];
-      if (!modelIndex.value.has(activeModelId.value)) {
-        activeSessionId.value = "";
-        activeProviderId.value = first.providerId || normalized[0].providerId;
-        activeModelId.value = first.id;
+    }
+    if (!activeModelId.value || !modelIndex.value.has(activeModelId.value)) {
+      const firstCombo = comboItems.value[0];
+      const firstModel = normalized[0]?.models?.[0];
+      if (firstCombo?.name) {
+        activeProviderId.value = "combo";
+        activeModelId.value = firstCombo.name;
+      } else if (firstModel) {
+        activeProviderId.value = firstModel.providerId || normalized[0].providerId;
+        activeModelId.value = firstModel.id;
       }
     }
   } catch (e) { loadError.value = e?.message || "Failed to load models"; }
   loadingData.value = false;
+  scrollToBottom("auto");
 });
+
+watch(
+  () => {
+    const msgs = currentMessages.value;
+    const last = msgs[msgs.length - 1];
+    return [activeSessionId.value, msgs.length, textValue(last?.content), last?.reasoning || "", last?.status || ""];
+  },
+  ([nextSessionId], [prevSessionId]) => {
+    if (nextSessionId !== prevSessionId) {
+      shouldAutoScroll.value = true;
+      scrollToBottom("auto");
+      return;
+    }
+    if (shouldAutoScroll.value) {
+      scrollToBottom("auto");
+    }
+  },
+  { flush: "post" },
+);
 onUnmounted(() => {
   document.removeEventListener("mousedown", handleClickOutside);
   abortController?.abort();
@@ -384,167 +894,492 @@ onUnmounted(() => {
 
 <template>
   <div class="relative flex-1 flex flex-col h-full min-h-0 min-w-0 bg-bg text-text-main overflow-hidden">
-    <div class="relative mx-auto flex flex-1 h-full min-h-0 w-full max-w-4xl flex-col">
-      <div class="flex shrink-0 items-center justify-between gap-3 px-4 py-3 lg:px-6">
-        <div class="relative">
-          <button
-            type="button"
-            :aria-expanded="modelMenuOpen"
-            aria-haspopup="dialog"
-            class="flex items-center gap-3 rounded-2xl border border-border bg-surface-2 px-4 py-3 text-left transition hover:bg-surface-3"
-            @click="modelMenuOpen = true"
-          >
-            <div class="min-w-0">
-              <div class="flex items-center gap-2">
-                <span class="text-sm font-semibold text-text-main">{{ modelLabel }}</span>
-                <span class="material-symbols-outlined text-[18px] text-text-muted">expand_more</span>
-              </div>
-              <p class="truncate text-xs text-text-muted">{{ modelSubLabel }}</p>
-            </div>
-          </button>
+    <header class="relative flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border/50 px-4">
+      <div class="flex min-w-0 items-center gap-2">
+        <span class="truncate text-sm font-medium text-text-main max-w-[180px] sm:max-w-[320px]">
+          {{ currentSession?.title || "New chat" }}
+        </span>
+        <span class="text-border">·</span>
+        <button
+          type="button"
+          :aria-expanded="modelMenuOpen"
+          aria-haspopup="dialog"
+          class="inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-text-muted transition hover:bg-surface-2 hover:text-text-main"
+          @click="modelMenuOpen = true"
+        >
+          <span class="material-symbols-outlined shrink-0 text-primary" style="font-size: 14px">
+            {{ activeModel?.providerId === "combo" ? "layers" : "smart_toy" }}
+          </span>
+          <span class="truncate">{{ modelLabel }}</span>
+          <span class="material-symbols-outlined shrink-0 text-text-muted" style="font-size: 14px">expand_more</span>
+        </button>
 
-          <ModelSelectModal
-            :is-open="modelMenuOpen"
-            :selected-model="activeModelId"
-            :model-caps="modelCapsMap"
-            title="Select Model"
-            @select="handleSelectModel"
-            @close="modelMenuOpen = false"
-            @update:is-open="(v) => (modelMenuOpen = v)"
-          />
-        </div>
-
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            :aria-expanded="historyOpen"
-            aria-haspopup="dialog"
-            aria-controls="chat-history-menu"
-            class="rounded-2xl border border-border bg-surface-2 px-4 py-3 text-sm text-text-main transition hover:bg-surface-3"
-            @click="historyOpen = !historyOpen"
-          >
-            History
-          </button>
-          <Button variant="ghost" size="sm" icon="delete" :disabled="!activeSessionId || sessions.length === 0" @click="handleDeleteCurrentChat">
-            Clear
-          </Button>
-        </div>
+        <ModelSelectModal
+          :is-open="modelMenuOpen"
+          :selected-model="activeModelId"
+          :model-caps="modelCapsMap"
+          title="Select Model"
+          @select="handleSelectModel"
+          @close="modelMenuOpen = false"
+          @update:is-open="(v) => (modelMenuOpen = v)"
+        />
       </div>
 
-      <div v-if="historyOpen" id="chat-history-menu" ref="historyMenuRef" role="dialog" aria-label="Recent chats" class="absolute right-4 top-[72px] z-20 w-[min(360px,calc(100vw-2rem))] rounded-[20px] border border-border bg-surface p-2 shadow-[var(--lg-shadow)] lg:right-6">
-        <div class="px-3 py-2">
-          <p class="text-xs uppercase tracking-[0.22em] text-text-muted">Recent chats</p>
+      <div class="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          title="New chat"
+          class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-text-muted transition hover:bg-surface-2 hover:text-text-main"
+          @click="() => { handleNewChat(); historyOpen = false; }"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-3.5 w-3.5">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span class="hidden sm:inline">New</span>
+        </button>
+        <button
+          ref="historyButtonRef"
+          type="button"
+          :aria-expanded="historyOpen"
+          aria-haspopup="dialog"
+          aria-controls="chat-history-menu"
+          title="History"
+          class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-text-muted transition hover:bg-surface-2 hover:text-text-main"
+          @click="() => { historyOpen = !historyOpen; if (!historyOpen) cancelRenameSession(); }"
+        >
+          <span class="material-symbols-outlined" style="font-size: 15px">history</span>
+          <span class="hidden sm:inline">History</span>
+        </button>
+        <button
+          type="button"
+          title="Clear current chat"
+          :disabled="!activeSessionId || sessions.length === 0"
+          class="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-text-muted transition hover:bg-red-500/10 hover:text-red-400 disabled:cursor-not-allowed disabled:opacity-40"
+          @click="handleDeleteCurrentChat"
+        >
+          <span class="material-symbols-outlined" style="font-size: 15px">delete_outline</span>
+          <span class="hidden sm:inline">Clear</span>
+        </button>
+      </div>
+    </header>
+
+    <div
+      v-if="historyOpen"
+      id="chat-history-menu"
+      ref="historyMenuRef"
+      role="dialog"
+      aria-label="Recent chats"
+      class="absolute right-4 top-[54px] z-30 w-[min(390px,calc(100vw-2rem))] rounded-2xl border border-border bg-surface p-2 shadow-[var(--lg-shadow)]"
+      @mousedown.stop
+    >
+        <div class="flex items-center justify-between px-2.5 py-1.5">
+          <p class="text-xs font-medium text-text-muted">Recent chats</p>
+          <button
+            type="button"
+            class="text-xs font-medium text-primary hover:underline"
+            @click="() => { handleNewChat(); cancelRenameSession(); historyOpen = false; }"
+          >
+            + New chat
+          </button>
         </div>
-        <div class="max-h-[48vh] space-y-2 overflow-y-auto p-1 custom-scrollbar">
-          <div v-if="sessionItems.length === 0" class="rounded-[16px] border border-dashed border-border bg-surface-2 p-4 text-sm text-text-muted">
+        <div class="max-h-[48vh] space-y-1.5 overflow-y-auto p-1 custom-scrollbar">
+          <div v-if="sessionItems.length === 0" class="rounded-xl border border-dashed border-border bg-surface-2 p-3 text-xs text-text-muted">
             No conversations yet.
           </div>
           <template v-else>
-            <button
+            <div
               v-for="session in sessionItems"
               :key="session.id"
-            type="button"
-            :class="`w-full rounded-[16px] border px-3 py-3 text-left transition ${session.id === activeSessionId ? 'border-primary/40 bg-primary/10' : 'border-border bg-surface-2 hover:bg-surface-2'}`"
-            @click="handleSelectSession(session.id)"
-          >
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0 flex-1">
-                <p class="truncate text-sm font-medium text-text-main">{{ session.title }}</p>
-                <p class="mt-1 truncate text-xs text-text-muted">{{ getLatestText(session) }}</p>
+              :class="[
+                'group rounded-xl border px-3 py-2 transition',
+                session.id === activeSessionId
+                  ? 'border-primary/40 bg-primary/10'
+                  : 'border-border bg-surface-2 hover:bg-surface-3/60',
+              ]"
+            >
+              <form
+                v-if="editingSessionId === session.id"
+                class="flex items-center gap-1.5"
+                @submit.prevent="commitRenameSession(session.id)"
+              >
+                <input
+                  ref="renameInputRef"
+                  v-model="editingSessionTitle"
+                  type="text"
+                  maxlength="80"
+                  placeholder="Chat name"
+                  class="h-7 min-w-0 flex-1 rounded-lg border border-primary/50 bg-surface px-2.5 text-xs text-text-main outline-none"
+                  @keydown.esc.prevent.stop="cancelRenameSession"
+                />
+                <button
+                  type="submit"
+                  aria-label="Save name"
+                  title="Simpan"
+                  class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition hover:opacity-90"
+                >
+                  <span class="material-symbols-outlined" style="font-size: 14px">check</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cancel rename"
+                  title="Batal"
+                  class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-text-muted transition hover:bg-surface-3 hover:text-text-main"
+                  @click="cancelRenameSession"
+                >
+                  <span class="material-symbols-outlined" style="font-size: 14px">close</span>
+                </button>
+              </form>
+
+              <div v-else class="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  class="min-w-0 flex-1 text-left"
+                  @click="handleSelectSession(session.id)"
+                >
+                  <div class="flex items-center gap-1.5">
+                    <svg
+                      v-if="session.pinned"
+                      viewBox="0 0 24 24"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      class="h-3 w-3 shrink-0 text-primary"
+                    >
+                      <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
+                    </svg>
+                    <p class="truncate text-[13px] font-medium text-text-main">{{ session.title }}</p>
+                  </div>
+                  <p class="mt-0.5 truncate text-[11px] text-text-muted">{{ getLatestText(session) }}</p>
+                </button>
+
+                <div class="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    :aria-label="session.pinned ? 'Unpin chat' : 'Pin chat'"
+                    :title="session.pinned ? 'Unpin chat' : 'Pin chat'"
+                    :class="[
+                      'inline-flex h-7 w-7 items-center justify-center rounded-lg transition',
+                      session.pinned
+                        ? 'bg-primary/15 text-primary hover:bg-primary/25'
+                        : 'text-text-muted hover:bg-surface hover:text-text-main',
+                    ]"
+                    @click.stop="handleTogglePinSession(session.id)"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      :fill="session.pinned ? 'currentColor' : 'none'"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                      class="h-3.5 w-3.5"
+                    >
+                      <path d="M12 17v5" />
+                      <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Rename chat"
+                    title="Edit nama"
+                    class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-text-muted transition hover:bg-surface hover:text-text-main"
+                    @click.stop="startRenameSession(session)"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 14px">edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Delete chat"
+                    title="Hapus chat"
+                    class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-text-muted transition hover:bg-red-500/15 hover:text-red-400"
+                    @click.stop="handleDeleteSession(session.id)"
+                  >
+                    <span class="material-symbols-outlined" style="font-size: 14px">delete_outline</span>
+                  </button>
+                </div>
               </div>
-              <span class="text-[10px] text-text-muted shrink-0">{{ formatRelativeTime(session.updatedAt) }}</span>
             </div>
-            </button>
           </template>
         </div>
       </div>
 
-      <div v-if="loadError" class="mt-4 rounded-[18px] border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-rose-100">
-        <div class="flex items-start gap-3">
-          <span class="material-symbols-outlined text-[20px]">error</span>
-          <p class="text-sm leading-6">{{ loadError }}</p>
+      <div v-if="loadError" class="mx-auto mt-3 w-full max-w-3xl px-4">
+        <div class="rounded-xl border border-rose-500/20 bg-rose-500/10 px-4 py-2.5 text-rose-100">
+          <div class="flex items-start gap-2.5">
+            <span class="material-symbols-outlined" style="font-size: 18px">error</span>
+            <p class="text-xs leading-5">{{ loadError }}</p>
+          </div>
         </div>
       </div>
 
-      <div class="flex flex-1 flex-col min-h-0">
-        <div class="flex-1 overflow-y-auto py-4 custom-scrollbar">
-          <div v-if="currentMessages.length === 0" class="flex min-h-[50vh] items-center justify-center px-4 text-center">
-            <div class="max-w-xl space-y-4">
-              <div class="mx-auto flex size-16 items-center justify-center rounded-[20px] border border-border bg-surface-2 text-text-main">
-                <span class="material-symbols-outlined text-[30px]">chat</span>
+      <div class="relative flex flex-1 flex-col min-h-0">
+        <div ref="messagesContainerRef" class="flex-1 min-h-0 overflow-y-auto py-6 custom-scrollbar" @scroll="handleMessagesScroll">
+          <div v-if="currentMessages.length === 0" class="flex min-h-[55vh] items-center justify-center px-4 text-center">
+            <div class="max-w-md space-y-3">
+              <div class="mx-auto flex size-12 items-center justify-center rounded-2xl border border-border bg-surface-2 text-text-main">
+                <span class="material-symbols-outlined" style="font-size: 24px">chat</span>
               </div>
-              <div class="space-y-2">
-                <h2 class="text-2xl font-semibold text-text-main">Start a conversation</h2>
-                <p class="text-sm leading-6 text-text-main/60">
-                  Simple chat interface to interact with any AI model from connected providers. Select a model and start chatting!
+              <div class="space-y-1.5">
+                <h2 class="text-lg font-semibold text-text-main">Start a conversation</h2>
+                <p class="text-xs leading-5 text-text-muted">
+                  Pilih model atau ketik <code class="rounded bg-surface-2 px-1 py-0.5 font-mono">/models</code> lalu mulai chat.
                 </p>
               </div>
             </div>
           </div>
 
-          <div class="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4">
-            <div v-for="message in currentMessages" :key="message.id" :class="`flex w-full ${message.role === 'user' ? 'justify-end' : 'justify-start'} mb-6`">
-              <div :class="`max-w-[min(88%,42rem)] ${message.role === 'user' ? 'rounded-3xl bg-surface-2 px-5 py-3.5 text-text-main' : 'text-text-main'}`">
-                <div class="mb-1 flex items-center justify-between gap-3">
-                  <span class="text-xs font-semibold">{{ message.role === "user" ? "You" : activeModel?.name || "Assistant" }}</span>
+          <div v-else class="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4">
+            <template v-for="message in currentMessages" :key="message.id">
+              <!-- User bubble (kanan, gaya Claude) -->
+              <div v-if="message.role === 'user'" class="flex w-full justify-end">
+                <div class="max-w-[min(82%,36rem)] rounded-2xl bg-surface-2 px-4 py-2.5 text-text-main">
+                  <div v-if="message.attachments?.length" class="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    <a v-for="attachment in message.attachments" :key="attachment.id" :href="attachment.dataUrl" target="_blank" rel="noreferrer" class="overflow-hidden rounded-xl border border-border bg-surface">
+                      <img :src="attachment.dataUrl" :alt="attachment.name" class="h-28 w-full object-cover" loading="lazy" decoding="async" />
+                    </a>
+                  </div>
+                  <div v-if="textValue(message.content)" class="whitespace-pre-wrap break-words text-[14px] leading-[1.6]">{{ textValue(message.content) }}</div>
                 </div>
-                <div v-if="message.attachments?.length" class="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-3 mt-2">
-                  <a v-for="attachment in message.attachments" :key="attachment.id" :href="attachment.dataUrl" target="_blank" rel="noreferrer" class="overflow-hidden rounded-[18px] border border-border bg-surface-2">
-                    <img :src="attachment.dataUrl" :alt="attachment.name" class="h-28 w-full object-cover" loading="lazy" decoding="async" />
-                  </a>
-                </div>
-                <div class="whitespace-pre-wrap break-words text-[15px] leading-7">{{ textValue(message.content) }}<span v-if="message.role === 'assistant' && message.status === 'streaming' && !textValue(message.content)" class="inline-block animate-pulse">▋</span></div>
               </div>
-            </div>
+
+              <!-- Assistant prose (kiri, clean full-width tanpa box berat) -->
+              <div v-else class="flex w-full flex-col items-start text-text-main">
+                <div v-if="getMessageView(message).reasoning" class="mb-2.5 w-full">
+                  <button
+                    type="button"
+                    class="inline-flex items-center gap-1 text-xs text-text-muted transition hover:text-text-main"
+                    @click="toggleReasoning(message)"
+                  >
+                    <span>{{ message.status === "streaming" && !getMessageView(message).content ? "Thinking..." : "Thought process" }}</span>
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                      :class="['h-3.5 w-3.5 transition-transform', isReasoningOpen(message) ? 'rotate-90' : '']"
+                    >
+                      <path d="m9 18 6-6-6-6" />
+                    </svg>
+                  </button>
+                  <div
+                    v-if="isReasoningOpen(message)"
+                    class="mt-2 max-h-56 overflow-y-auto border-l-2 border-border/70 pl-3 whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-text-muted custom-scrollbar"
+                  >
+                    {{ getMessageView(message).reasoning }}
+                  </div>
+                </div>
+
+                <ChatMarkdown
+                  v-if="getMessageView(message).content"
+                  :content="getMessageView(message).content"
+                  :is-error="message.status === 'error'"
+                />
+                <span
+                  v-else-if="message.status === 'streaming'"
+                  class="inline-block h-4 w-1.5 animate-pulse rounded-xs bg-text-muted/70"
+                />
+
+                <div
+                  v-if="message.status !== 'streaming' && (getMessageView(message).content || message.status === 'error')"
+                  class="mt-2 flex items-center gap-1.5 text-xs text-text-muted/75"
+                >
+                  <button
+                    type="button"
+                    aria-label="Copy response"
+                    :title="copiedMessageId === message.id ? 'Copied' : 'Copy'"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-md transition hover:bg-surface-2 hover:text-text-main"
+                    @click="copyMessageText(message)"
+                  >
+                    <svg v-if="copiedMessageId === message.id" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-3.5 w-3.5 text-primary">
+                      <path d="M20 6 9 17l-5-5" />
+                    </svg>
+                    <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-3.5 w-3.5">
+                      <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+                      <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+                    </svg>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Regenerate response"
+                    title="Regenerate"
+                    :disabled="isSending || !activeModel"
+                    class="inline-flex h-6 w-6 items-center justify-center rounded-md transition hover:bg-surface-2 hover:text-text-main disabled:cursor-not-allowed disabled:opacity-40"
+                    @click="handleRegenerateMessage(message)"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-3.5 w-3.5">
+                      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                      <path d="M3 3v5h5" />
+                      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                      <path d="M16 16h5v5" />
+                    </svg>
+                  </button>
+                  <span v-if="message.modelName || activeModel?.name" class="ml-1 truncate text-xs text-text-muted/75">
+                    {{ message.modelName || activeModel?.name }}
+                  </span>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
 
-        <div class="shrink-0 pt-2">
-          <div v-if="attachments.length > 0" class="mx-auto mb-3 flex w-full max-w-3xl flex-wrap gap-2 px-4">
-            <div v-for="attachment in attachments" :key="attachment.id" class="flex items-center gap-2 rounded-full border border-border bg-surface-2 px-3 py-2">
+        <div class="relative shrink-0 pt-2">
+          <button
+            v-if="!shouldAutoScroll && currentMessages.length > 0"
+            type="button"
+            aria-label="Scroll to bottom"
+            title="Scroll to bottom"
+            class="absolute -top-10 left-1/2 z-20 inline-flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-surface-2/95 text-text-main shadow-md backdrop-blur-xs transition hover:bg-surface-3"
+            @click="() => { shouldAutoScroll = true; scrollToBottom('smooth'); }"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-4 w-4">
+              <path d="M12 5v14M19 12l-7 7-7-7" />
+            </svg>
+          </button>
+
+          <div v-if="attachments.length > 0" class="mx-auto mb-2.5 flex w-full max-w-3xl flex-wrap gap-2 px-4">
+            <div v-for="attachment in attachments" :key="attachment.id" class="flex items-center gap-2 rounded-full border border-border bg-surface-2 px-3 py-1.5">
               <span class="text-xs text-text-main max-w-[12rem] truncate">{{ attachment.name }}</span>
               <button type="button" class="text-text-muted hover:text-text-main" aria-label="Remove attachment" @click="removeAttachment(attachment.id)">
-                <span class="material-symbols-outlined text-[18px]">close</span>
+                <span class="material-symbols-outlined" style="font-size: 15px">close</span>
               </button>
             </div>
           </div>
 
-          <div class="mx-auto w-full max-w-3xl px-4 pb-2">
-            <div class="rounded-[26px] bg-surface-2 px-3 pt-3 pb-2 shadow-[var(--lg-shadow)] ring-1 ring-border">
+          <div class="relative mx-auto w-full max-w-3xl px-4 pb-1">
+            <div
+              v-if="slashMenuOpen"
+              role="listbox"
+              aria-label="Select model via /models"
+              class="absolute bottom-full left-4 right-4 mb-2 z-30 overflow-hidden rounded-[20px] border border-border bg-surface shadow-[var(--lg-shadow)]"
+            >
+              <div class="flex items-center justify-between border-b border-border px-3.5 py-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-primary" style="font-size: 15px">terminal</span>
+                  <span class="text-xs font-semibold text-text-main">Models &amp; Combos</span>
+                  <span class="text-[11px] text-text-muted hidden sm:inline">↑↓ pilih · Enter pakai · Esc tutup</span>
+                </div>
+                <button
+                  type="button"
+                  class="text-xs font-medium text-primary hover:underline"
+                  @click="() => { draft = ''; modelMenuOpen = true; }"
+                >
+                  Browse all...
+                </button>
+              </div>
+              <div class="max-h-60 overflow-y-auto p-1.5 space-y-1 custom-scrollbar">
+                <div v-if="slashModelOptions.length === 0" class="px-3 py-3 text-xs text-text-muted">
+                  Tidak ada model yang cocok.
+                </div>
+                <button
+                  v-for="(item, idx) in slashModelOptions"
+                  :key="item.id"
+                  type="button"
+                  role="option"
+                  :aria-selected="item.id === activeModelId"
+                  :class="`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-xs transition ${
+                    idx === slashActiveIndex
+                      ? 'bg-primary/15 text-text-main'
+                      : 'text-text-main hover:bg-surface-2'
+                  }`"
+                  @click="handleSlashSelect(item)"
+                >
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="material-symbols-outlined text-text-muted shrink-0" style="font-size: 14px">
+                      {{ item.kind === 'combo' ? 'layers' : 'smart_toy' }}
+                    </span>
+                    <span class="truncate font-medium">{{ item.name }}</span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="text-[11px] text-text-muted">{{ item.subtitle }}</span>
+                    <span v-if="item.id === activeModelId" class="material-symbols-outlined text-primary" style="font-size: 14px">check</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex items-end gap-2 rounded-[22px] border border-border bg-surface-2 px-2.5 py-2 shadow-[var(--lg-shadow)] transition focus-within:border-primary/45">
+              <button
+                type="button"
+                aria-label="Attach image"
+                title="Attach image"
+                :disabled="!activeModel || loadingData"
+                class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-text-muted transition hover:bg-surface-3 hover:text-text-main disabled:cursor-not-allowed disabled:opacity-45"
+                @click="fileInputRef?.click()"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="h-4 w-4">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+              <input ref="fileInputRef" type="file" accept="image/*" multiple class="hidden" @change="handleAttachFiles" />
+
               <textarea
+                ref="draftInputRef"
                 v-model="draft"
-                placeholder="Message AI"
+                placeholder="Reply"
                 rows="1"
-                class="w-full resize-none bg-transparent px-2 text-[15px] leading-6 text-text-main outline-none placeholder:text-text-muted custom-scrollbar max-h-[25vh] overflow-y-auto"
+                style="height: 22px"
+                class="block flex-1 min-w-0 resize-none bg-transparent my-[3px] p-0 text-[14px] leading-[22px] text-text-main outline-none placeholder:text-text-muted custom-scrollbar min-h-[22px] max-h-[132px] overflow-y-auto"
+                @input="resizeDraftTextarea"
                 @keydown="handleKeyDown"
               />
 
-              <div class="mt-2 flex items-center justify-between gap-3">
-                <div class="flex items-center gap-2">
-                  <button type="button" aria-label="Attach files" :disabled="!activeModel || loadingData" class="p-2 text-text-muted hover:text-text-main transition rounded-full hover:bg-surface-2" @click="fileInputRef?.click()">
-                    <span class="material-symbols-outlined text-[20px]">attach_file</span>
-                  </button>
-                  <input ref="fileInputRef" type="file" accept="image/*" multiple class="hidden" @change="handleAttachFiles" />
-                  <span class="text-xs font-medium text-text-muted truncate max-w-[120px]">{{ activeModel ? activeModel.name : "No model" }}</span>
-                </div>
+              <button
+                v-if="isSending"
+                type="button"
+                aria-label="Stop generating"
+                title="Stop generating"
+                class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-text-main transition hover:bg-surface-3"
+                @click="handleStop"
+              >
+                <span class="material-symbols-outlined" style="font-size: 15px">stop</span>
+              </button>
+              <button
+                v-else
+                type="button"
+                aria-label="Send message"
+                title="Kirim pesan"
+                :disabled="!canSend"
+                :class="`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full transition ${canSend ? 'bg-primary text-primary-foreground hover:opacity-90' : 'bg-surface-3/60 text-text-muted cursor-not-allowed opacity-60'}`"
+                @click="handleSend"
+              >
+                <span class="material-symbols-outlined" style="font-size: 15px">arrow_upward</span>
+              </button>
+            </div>
 
-                <div class="flex items-center gap-2">
-                  <button v-if="isSending" type="button" aria-label="Stop generating" class="p-2 text-text-main bg-surface-2 hover:bg-surface-3 transition rounded-full h-8 w-8 flex items-center justify-center" @click="handleStop">
-                    <span class="material-symbols-outlined text-[16px]">stop</span>
-                  </button>
-                  <button v-else type="button" aria-label="Send message" title="Kirim pesan" :disabled="!canSend" :class="`h-8 w-8 rounded-full flex items-center justify-center transition ${canSend ? 'bg-primary text-primary-foreground hover:opacity-90' : 'bg-surface-2 text-text-muted cursor-not-allowed'}`" @click="handleSend">
-                    <span class="material-symbols-outlined text-[16px]">arrow_upward</span>
-                  </button>
+            <div class="mt-2 flex items-center justify-between gap-3 px-1 text-[13px]">
+              <p class="min-w-0 truncate text-text-muted/75">
+                Model list is filtered from connected providers.
+              </p>
+              <div class="flex shrink-0 items-center gap-3">
+                <button
+                  type="button"
+                  title="Select model"
+                  class="max-w-[180px] truncate font-medium text-text-main transition hover:opacity-80"
+                  @click="modelMenuOpen = true"
+                >
+                  {{ activeModel ? activeModel.name : "No model" }}
+                </button>
+                <label class="sr-only" for="basic-chat-effort">Reasoning effort</label>
+                <div class="group relative inline-flex items-center">
+                  <span class="text-text-muted transition group-hover:text-text-main">{{ currentEffortLabel }}</span>
+                  <select
+                    id="basic-chat-effort"
+                    v-model="reasoningEffort"
+                    title="Reasoning effort"
+                    class="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  >
+                    <option v-for="opt in EFFORT_OPTIONS" :key="opt.value" :value="opt.value">
+                      {{ opt.label }}
+                    </option>
+                  </select>
                 </div>
               </div>
             </div>
           </div>
         </div>
-
-        <p class="mx-auto mt-2 max-w-3xl px-4 pb-4 text-center text-[11px] text-text-muted">
-          Model list is filtered from connected providers.
-        </p>
       </div>
     </div>
-  </div>
 </template>

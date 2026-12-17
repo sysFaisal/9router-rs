@@ -36,7 +36,7 @@ use crate::open_sse_handlers::chat_core::{
 };
 use crate::open_sse_services_combo::{
     detect_required_capabilities, handle_combo_chat, handle_fusion_chat, ComboModelHandler,
-    ComboResponse, FusionTuning, HandleComboOptions, SmartChoiceResolver,
+    ComboResponse, ComboStream, FusionTuning, HandleComboOptions, SmartChoiceResolver,
 };
 use crate::open_sse_services_capacity_adapter::{
     augment_models_with_capacity_adapter, get_active_adapter_strategy, with_capacity_adapter_stripping_body,
@@ -188,13 +188,22 @@ impl ComboModelHandler for ChatComboHandler {
                 .and_then(|v| v.to_str().ok())
                 .map(|s| s.to_string())
                 .unwrap_or_default();
-            // ponytail: combo seam membedakan JSON (`body`) vs stream mentah
-            // (`sse_chunks`); handle_chat_core mengembalikan Response penuh
-            // (streaming tap usage di dalam) — buffering penuh di sini
-            // menahan seluruh stream, tapi tap usage tetap jalan di dalam
-            // handle_single_model_chat sebelum buffer ini dibaca. Upgrade:
-            // combo seam mendukung Response streaming langsung.
-            // Cap eksplisit: stream combo tak berbatas tidak boleh menghabiskan RAM.
+            if (200..300).contains(&status) && ct.contains("text/event-stream") {
+                use futures_util::StreamExt;
+                let stream = resp
+                    .into_body()
+                    .into_data_stream()
+                    .map(|res| res.map(|b| b.to_vec()).map_err(|e| e.to_string()));
+                return Ok(ComboResponse {
+                    status,
+                    status_text: String::new(),
+                    headers,
+                    body: None,
+                    sse_chunks: None,
+                    live_stream: Some(ComboStream::new(Box::pin(stream))),
+                });
+            }
+            // Non-streaming atau error JSON dibaca penuh sebagai Value.
             let bytes = axum::body::to_bytes(resp.into_body(), 32 * 1024 * 1024)
                 .await
                 .map_err(|e| e.to_string())?;
@@ -205,6 +214,7 @@ impl ComboModelHandler for ChatComboHandler {
                     headers,
                     body: None,
                     sse_chunks: Some(vec![bytes.to_vec()]),
+                    live_stream: None,
                 })
             } else {
                 let parsed: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -214,6 +224,7 @@ impl ComboModelHandler for ChatComboHandler {
                     headers,
                     body: Some(parsed),
                     sse_chunks: None,
+                    live_stream: None,
                 })
             }
         })
@@ -265,10 +276,40 @@ fn combo_response_to_axum(result: ComboResponse) -> Response {
         }
         return resp;
     }
-    if let Some(chunks) = result.sse_chunks {
-        let bytes: Vec<u8> = chunks.into_iter().flatten().collect();
-        let mut resp = (status, bytes).into_response();
+    if result.live_stream.is_some() || result.sse_chunks.is_some() {
+        let head_chunks = result.sse_chunks.unwrap_or_default();
+        let body = if let Some(holder) = result.live_stream {
+            use futures_util::StreamExt;
+            let initial = futures_util::stream::iter(
+                head_chunks
+                    .into_iter()
+                    .map(|c| Ok::<axum::body::Bytes, std::io::Error>(axum::body::Bytes::from(c))),
+            );
+            let tail = futures_util::stream::once(async move {
+                match holder.take().await {
+                    Some(stream) => stream
+                        .map(|r| {
+                            r.map(axum::body::Bytes::from)
+                                .map_err(std::io::Error::other)
+                        })
+                        .left_stream(),
+                    None => futures_util::stream::empty().right_stream(),
+                }
+            })
+            .flatten();
+            axum::body::Body::from_stream(initial.chain(tail))
+        } else {
+            let bytes: Vec<u8> = head_chunks.into_iter().flatten().collect();
+            axum::body::Body::from(bytes)
+        };
+        let mut resp = Response::new(body);
+        *resp.status_mut() = status;
         for (k, v) in &result.headers {
+            if k.eq_ignore_ascii_case("content-length")
+                || k.eq_ignore_ascii_case("transfer-encoding")
+            {
+                continue;
+            }
             if let (Ok(n), Ok(vv)) = (
                 axum::http::HeaderName::from_bytes(k.as_bytes()),
                 axum::http::HeaderValue::from_str(v),
