@@ -1,6 +1,6 @@
 <!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (chunk 5497, DashboardLayout): shell full-bleed bg-bg tanpa lg-stage/glass, sidebar edge-to-edge, landing-grid di main. Preload charts saat idle tetap di-skip (router lazy Vue). lg-scroll-region dipertahankan hanya untuk kunci scroll sidebar mobile. -->
 <script setup>
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { storeToRefs } from "pinia";
 import { useNotificationStore } from "@/store/notificationStore.js";
@@ -21,6 +21,9 @@ function getToastStyle(type) {
 }
 
 const sidebarOpen = ref(false);
+provide("openDashboardSidebar", () => {
+  sidebarOpen.value = true;
+});
 const route = useRoute();
 const pathname = () => route.path;
 const notificationStore = useNotificationStore();

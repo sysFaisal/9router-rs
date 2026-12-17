@@ -262,7 +262,7 @@ function startSessionLogin(region) {
             <button
               type="button"
               aria-label="Close cluster selection"
-              class="text-text-muted hover:text-text-primary p-2 rounded-full transition-colors cursor-pointer"
+              class="inline-flex size-8 items-center justify-center text-text-muted hover:text-text-primary rounded-full transition-colors cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/8"
               @click="showClusterModal = false"
             >
               <span class="material-symbols-outlined text-lg">close</span>

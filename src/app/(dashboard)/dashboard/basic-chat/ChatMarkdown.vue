@@ -189,7 +189,7 @@ const blocks = computed(() => parseBlocks(props.content));
 </script>
 
 <template>
-  <div :class="['w-full space-y-3 text-[14px] leading-[1.65]', isError ? 'rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-red-200' : 'text-text-main']">
+  <div :class="['w-full space-y-3 text-[14px] leading-[1.65]', isError ? 'rounded-xl border border-red-500/35 bg-red-500/10 px-3.5 py-2.5 text-red-200' : 'text-text-main/85']">
     <template v-for="(block, bIdx) in blocks" :key="bIdx">
       <div v-if="block.type === 'code'" class="overflow-hidden rounded-xl border border-border/80 bg-surface-2">
         <div class="flex items-center justify-between border-b border-border/50 px-3 py-1.5 text-[11px] text-text-muted">
@@ -203,7 +203,7 @@ const blocks = computed(() => parseBlocks(props.content));
             <span>{{ copiedBlockIdx === bIdx ? "Copied" : "Copy" }}</span>
           </button>
         </div>
-        <pre class="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed text-text-main custom-scrollbar"><code>{{ block.text }}</code></pre>
+        <pre class="overflow-x-auto p-3 font-mono text-[12.5px] leading-relaxed text-text-main/85 custom-scrollbar"><code>{{ block.text }}</code></pre>
       </div>
 
       <hr v-else-if="block.type === 'hr'" class="my-3 border-border/60" />
@@ -212,7 +212,7 @@ const blocks = computed(() => parseBlocks(props.content));
         :is="`h${Math.min(4, Math.max(1, block.level))}`"
         v-else-if="block.type === 'heading'"
         :class="[
-          'font-semibold tracking-tight text-text-main',
+          'font-semibold tracking-tight text-text-main/95',
           block.level === 1 ? 'text-lg pt-1' : block.level === 2 ? 'text-base pt-1' : 'text-[14.5px] pt-0.5',
         ]"
       >
