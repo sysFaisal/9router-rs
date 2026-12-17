@@ -68,7 +68,7 @@ rust-embed = "8"
 [profile.release]
 lto = true
 codegen-units = 1
-opt-level = "s"
+opt-level = 3
 debug = false
 strip = "symbols"
 panic = "abort"
