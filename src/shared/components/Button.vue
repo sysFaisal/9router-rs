@@ -4,8 +4,8 @@ import { computed } from "vue";
 import { cn } from "@/shared/utils/cn.js";
 
 const variants = {
-  primary: "bg-[#e56a4a] hover:bg-[#c24a2f] text-white disabled:bg-surface-3 disabled:text-text-muted",
-  secondary: "bg-white/50 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/14 border border-border text-text-main disabled:opacity-50",
+  primary: "bg-brand-700 hover:bg-brand-800 text-white disabled:bg-surface-3 disabled:text-text-muted",
+  secondary: "bg-surface-2 hover:bg-surface-3 border border-border text-text-main disabled:opacity-50",
   outline: "bg-transparent border border-border text-text-main hover:bg-black/[0.03] dark:hover:bg-white/[0.05]",
   ghost: "text-text-muted hover:bg-black/[0.04] dark:hover:bg-white/[0.06] hover:text-text-main",
   danger: "bg-red-600 hover:bg-red-700 text-white disabled:bg-surface-3 disabled:text-text-muted",
@@ -13,10 +13,10 @@ const variants = {
 };
 
 const sizes = {
-  xs: "h-6 px-2.5 text-[11px] rounded-full gap-1.5",
-  sm: "h-7 px-3 text-xs rounded-full",
-  md: "h-9 px-4 text-sm rounded-full",
-  lg: "h-11 px-6 text-sm rounded-full",
+  xs: "h-6 px-2.5 text-[11px] rounded-md gap-1.5",
+  sm: "h-7 px-3 text-xs rounded-md",
+  md: "h-9 px-4 text-sm rounded-lg",
+  lg: "h-11 px-6 text-sm rounded-lg",
 };
 
 const props = defineProps({
@@ -33,8 +33,8 @@ const props = defineProps({
 
 const classes = computed(() =>
   cn(
-    "lg-btn inline-flex items-center justify-center gap-2 font-semibold cursor-pointer whitespace-nowrap",
-    "transition-all duration-150 ease-out",
+    "lg-btn inline-flex items-center justify-center gap-2 font-medium cursor-pointer whitespace-nowrap",
+    "transition-[color,background-color,border-color,opacity,transform] duration-150 ease-out",
     "active:scale-[0.97] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100",
     variants[props.variant],
     sizes[props.size],

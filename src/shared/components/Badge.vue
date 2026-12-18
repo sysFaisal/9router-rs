@@ -38,7 +38,7 @@ const props = defineProps({
 
 const classes = computed(() =>
   cn(
-    "inline-flex items-center gap-1.5 rounded-full font-semibold",
+    "inline-flex items-center gap-1.5 rounded-md font-medium",
     "border border-black/[0.06] dark:border-white/10",
     variants[props.variant],
     sizes[props.size],

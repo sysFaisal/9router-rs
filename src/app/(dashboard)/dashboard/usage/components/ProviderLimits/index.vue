@@ -1186,7 +1186,7 @@ function onCustomPageSizeCommit() {
             </div>
             <div class="overflow-x-auto rounded-xl border border-black/10 dark:border-white/10">
               <table class="w-full min-w-[560px] text-left text-sm">
-                <thead class="bg-black/[0.03] text-xs uppercase tracking-wide text-text-muted dark:bg-white/[0.04]">
+                <thead class="bg-black/[0.03] text-xs text-text-muted dark:bg-white/[0.04]">
                   <tr>
                     <th class="px-3 py-2 font-medium">Reset</th>
                     <th class="px-3 py-2 font-medium">Left</th>
@@ -1217,7 +1217,7 @@ function onCustomPageSizeCommit() {
             </div>
             <div class="overflow-x-auto rounded-xl border border-black/10 dark:border-white/10">
               <table class="w-full min-w-[560px] text-left text-sm">
-                <thead class="bg-black/[0.03] text-xs uppercase tracking-wide text-text-muted dark:bg-white/[0.04]">
+                <thead class="bg-black/[0.03] text-xs text-text-muted dark:bg-white/[0.04]">
                   <tr>
                     <th class="px-3 py-2 font-medium">Status</th>
                     <th class="px-3 py-2 font-medium">Granted At</th>

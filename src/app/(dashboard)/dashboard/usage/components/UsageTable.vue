@@ -116,7 +116,7 @@ export function fmtTime(iso) {
         <colgroup>
           <col v-for="(width, index) in colWidths" :key="index" :style="{ width: `${width}%` }" />
         </colgroup>
-        <thead class="bg-[var(--lg-pane-tint)] text-[11px] uppercase tracking-wide text-text-muted backdrop-blur-md">
+        <thead class="bg-[var(--lg-pane-tint)] text-[11px] text-text-muted">
           <tr>
             <th
               v-for="col in columns"

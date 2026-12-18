@@ -99,20 +99,20 @@ const option = computed(() => ({
 <template>
   <Card class-name="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
     <div class="flex items-center justify-between gap-2">
-      <span class="text-sm font-semibold text-text-muted uppercase tracking-wide">By Provider</span>
-      <div class="grid grid-cols-2 items-center gap-1 rounded-full lg-inset p-1">
+      <span class="text-sm font-medium text-text-muted">By Provider</span>
+      <div class="grid grid-cols-2 items-center gap-1 rounded-lg lg-inset p-1">
         <button
           type="button"
           :aria-pressed="viewMode === 'tokens'"
-          class="px-2.5 py-0.5 rounded-full text-xs font-medium transition-colors"
-          :class="viewMode === 'tokens' ? 'bg-[#e56a4a] text-white shadow-sm' : 'text-text-muted hover:text-text-main hover:bg-surface-2'"
+          class="px-2.5 py-0.5 rounded-md text-xs font-medium transition-colors"
+          :class="viewMode === 'tokens' ? 'bg-brand-700 text-white' : 'text-text-muted hover:text-text-main hover:bg-surface-2'"
           @click="viewMode = 'tokens'"
         >Tokens</button>
         <button
           type="button"
           :aria-pressed="viewMode === 'requests'"
-          class="px-2.5 py-0.5 rounded-full text-xs font-medium transition-colors"
-          :class="viewMode === 'requests' ? 'bg-[#e56a4a] text-white shadow-sm' : 'text-text-muted hover:text-text-main hover:bg-surface-2'"
+          class="px-2.5 py-0.5 rounded-md text-xs font-medium transition-colors"
+          :class="viewMode === 'requests' ? 'bg-brand-700 text-white' : 'text-text-muted hover:text-text-main hover:bg-surface-2'"
           @click="viewMode = 'requests'"
         >Requests</button>
       </div>

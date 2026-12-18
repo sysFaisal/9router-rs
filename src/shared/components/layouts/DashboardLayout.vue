@@ -84,7 +84,6 @@ onBeforeUnmount(() => document.documentElement.classList.remove("lg-sidebar-open
     </div>
 
     <main class="flex flex-col flex-1 h-full min-w-0 relative transition-colors duration-300 isolate">
-      <div class="landing-grid absolute inset-0 pointer-events-none -z-10" aria-hidden="true" />
       <Header :on-menu-click="() => { sidebarOpen = true; }" />
       <div :class="`lg-scroll-region flex-1 min-h-0 custom-scrollbar ${pathname() === '/dashboard/basic-chat' ? 'flex flex-col overflow-hidden' : 'overflow-y-auto p-6 lg:p-10'}`">
         <div :class="`${pathname() === '/dashboard/basic-chat' ? 'flex-1 min-h-0 w-full h-full flex flex-col' : 'max-w-7xl mx-auto'}`">

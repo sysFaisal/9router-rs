@@ -1,4 +1,10 @@
 <!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (.next-cli-build chunk 5497, komponen Sidebar). Kelas lg-* glass lama diganti kelas asal: bg-vibrancy backdrop-blur-xl, item rounded-lg bg-primary/10. Fetch settings nyata mengikuti asal; fetch version/update dihapus atas permintaan user (nama diganti 9road). -->
+<script>
+const sharedPrefetched = new Set();
+let sharedSettingsPromise = null;
+let sharedEnableTranslator = false;
+</script>
+
 <script setup>
 import { ref, onMounted } from "vue";
 import { useRoute, useRouter } from "vue-router";
@@ -61,7 +67,7 @@ const router = useRouter();
 // memicu resolve route lebih dulu sehingga chunk mulai termuat sebelum
 // klik; idle me-resolve chunk sidebar biasa sesudah mount. Chunk Usage
 // (ECharts ~205KB gzip) sengaja TIDAK di-idle-prefetch — hanya hover.
-const prefetched = new Set();
+const prefetched = sharedPrefetched;
 function prefetchRoute(to) {
   if (!to || prefetched.has(to)) return;
   prefetched.add(to);
@@ -74,29 +80,9 @@ function prefetchRoute(to) {
     }
   }
 }
-const IDLE_PREFETCH_HREFS = [
-  "/dashboard",
-  "/dashboard/endpoint",
-  "/dashboard/providers",
-  "/dashboard/combos",
-  "/dashboard/quota",
-  "/dashboard/token-saver",
-  "/dashboard/cli-tools",
-  "/dashboard/media-providers/web",
-  "/dashboard/media-providers/embedding",
-  "/dashboard/media-providers/image",
-  "/dashboard/media-providers/video",
-  "/dashboard/media-providers/tts",
-  "/dashboard/media-providers/stt",
-  "/dashboard/media-providers/systemone",
-  "/dashboard/proxy-pools",
-  "/dashboard/skills",
-  "/dashboard/console-log",
-  "/dashboard/profile",
-];
 const mediaOpen = ref(false);
 const isDisconnected = ref(false);
-const enableTranslator = ref(false);
+const enableTranslator = ref(sharedEnableTranslator);
 
 function isActive(href) {
   const pathname = route.path;
@@ -107,23 +93,29 @@ function isActive(href) {
 }
 
 onMounted(() => {
-  fetch("/api/settings")
-    .then((res) => res.json())
-    .then((data) => { if (data?.enableTranslator) enableTranslator.value = true; })
-    .catch(() => {});
-  const idle = window.requestIdleCallback || ((cb) => setTimeout(cb, 1500));
-  idle(() => { for (const href of IDLE_PREFETCH_HREFS) prefetchRoute(href); }, { timeout: 4000 });
+  if (!sharedSettingsPromise) {
+    sharedSettingsPromise = fetch("/api/settings")
+      .then((res) => res.json())
+      .then((data) => {
+        if (data?.enableTranslator) sharedEnableTranslator = true;
+        return sharedEnableTranslator;
+      })
+      .catch(() => false);
+  }
+  sharedSettingsPromise.then((val) => {
+    if (val) enableTranslator.value = true;
+  });
 });
 
 const itemClass = (href) =>
   cn(
-    "flex items-center gap-3 px-3 py-1 rounded-lg transition-all group",
-    isActive(href) ? "bg-primary/10 text-primary" : "text-text-muted hover:bg-surface-2 hover:text-text-main"
+    "flex items-center gap-3 px-3 py-1.5 rounded-lg transition-colors group",
+    isActive(href) ? "bg-surface-2 text-text-main" : "text-text-muted hover:bg-surface-2 hover:text-text-main"
   );
 const iconClass = (href) =>
   cn(
     "material-symbols-outlined text-[18px] shrink-0",
-    isActive(href) ? "fill-1" : "group-hover:text-primary transition-colors"
+    isActive(href) ? "text-text-main" : "group-hover:text-text-main transition-colors"
   );
 
 const visibleDebugItems = () =>
@@ -133,16 +125,11 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
 
 <template>
   <div class="h-full min-h-0">
-    <aside aria-label="Sidebar" class="flex h-full min-h-0 w-72 max-w-[85vw] flex-col overflow-x-hidden border-r border-border-subtle bg-vibrancy backdrop-blur-xl transition-colors duration-300">
-      <div class="flex items-center gap-2 px-6 pt-5 pb-2">
-        <div class="w-3 h-3 rounded-full bg-[#FF5F56]" />
-        <div class="w-3 h-3 rounded-full bg-[#FFBD2E]" />
-        <div class="w-3 h-3 rounded-full bg-[#27C93F]" />
-      </div>
+    <aside aria-label="Sidebar" class="flex h-full min-h-0 w-72 max-w-[85vw] flex-col overflow-x-hidden border-r border-border-subtle bg-vibrancy transition-colors duration-300">
 
       <div class="px-6 py-4 flex flex-col gap-2">
         <RouterLink to="/dashboard" class="flex items-center gap-3" @mouseenter="prefetchRoute('/dashboard')" @focus="prefetchRoute('/dashboard')">
-          <div class="flex items-center justify-center size-9 rounded-[10px] bg-gradient-to-br from-brand-500 to-brand-700 shadow-[var(--shadow-warm)]">
+          <div class="flex items-center justify-center size-9 rounded-[10px] bg-brand-500">
             <span class="material-symbols-outlined text-white text-[20px]">hub</span>
           </div>
           <div class="flex flex-col">
@@ -168,13 +155,13 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
         </RouterLink>
 
         <div class="pt-3 mt-2 space-y-0.5">
-          <p class="px-4 text-xs font-semibold text-text-muted/60 uppercase tracking-wider mb-2">System</p>
+          <p class="px-4 text-xs font-medium text-text-subtle mb-2">System</p>
 
           <button
             type="button"
             :aria-expanded="mediaOpen"
             aria-controls="media-providers-subnav"
-            :class="cn('w-full flex items-center gap-3 px-3 py-1 rounded-lg transition-all group', route.path.startsWith('/dashboard/media-providers') ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
+            :class="cn('w-full flex items-center gap-3 px-3 py-1.5 rounded-lg transition-colors group', route.path.startsWith('/dashboard/media-providers') ? 'bg-surface-2 text-text-main' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
             @click="mediaOpen = !mediaOpen"
           >
             <span class="material-symbols-outlined text-[18px] shrink-0">perm_media</span>
@@ -188,7 +175,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
               :to="`/dashboard/media-providers/${kind.id}`"
               @mouseenter="prefetchRoute(`/dashboard/media-providers/${kind.id}`)"
               @focus="prefetchRoute(`/dashboard/media-providers/${kind.id}`)"
-              :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(`/dashboard/media-providers/${kind.id}`) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
+              :class="cn('flex items-center gap-3 px-4 py-1.5 rounded-lg transition-colors group', route.path.startsWith(`/dashboard/media-providers/${kind.id}`) ? 'bg-surface-2 text-text-main' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
               <span class="material-symbols-outlined text-[16px] shrink-0">{{ kind.icon }}</span>
@@ -198,7 +185,7 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
               :to="COMBINED_WEB_ITEM.href"
               @mouseenter="prefetchRoute(COMBINED_WEB_ITEM.href)"
               @focus="prefetchRoute(COMBINED_WEB_ITEM.href)"
-              :class="cn('flex items-center gap-3 px-4 py-1 rounded-lg transition-all group', route.path.startsWith(COMBINED_WEB_ITEM.href) ? 'bg-primary/10 text-primary' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
+              :class="cn('flex items-center gap-3 px-4 py-1.5 rounded-lg transition-colors group', route.path.startsWith(COMBINED_WEB_ITEM.href) ? 'bg-surface-2 text-text-main' : 'text-text-muted hover:bg-surface-2 hover:text-text-main')"
               @click="onNavClick"
             >
               <span class="material-symbols-outlined text-[16px] shrink-0">{{ COMBINED_WEB_ITEM.icon }}</span>
@@ -237,7 +224,6 @@ const visibleMediaKinds = MEDIA_PROVIDER_KINDS.filter((k) => VISIBLE_MEDIA_KINDS
           <a href="https://9remote.cc" target="_blank" rel="noreferrer" class="flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-text-muted hover:bg-surface-2 hover:text-text-main" @click="onNavClick">
             <span class="material-symbols-outlined text-[18px] shrink-0 group-hover:text-primary transition-colors">computer</span>
             <span class="text-[13px] font-medium min-w-0 flex-1 truncate">9Remote</span>
-            <span class="ml-auto shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded-[3px] bg-orange-500/15 text-orange-400">HOT</span>
           </a>
 
           <a href="https://9english.net/" target="_blank" rel="noreferrer" class="flex items-center gap-3 px-3 py-1 rounded-lg transition-all group w-full text-text-muted hover:bg-surface-2 hover:text-text-main" @click="onNavClick">

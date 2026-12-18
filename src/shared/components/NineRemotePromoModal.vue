@@ -41,7 +41,7 @@ function onClose() {
 
     <div class="px-7 py-7 pb-9 flex flex-col gap-6">
       <div class="flex flex-col items-center gap-2 text-center mt-2">
-        <div class="w-14 h-14 rounded-[14px] flex items-center justify-center mb-1 bg-[#e56a4a] shadow-[var(--shadow-warm)]">
+        <div class="w-14 h-14 rounded-[14px] flex items-center justify-center mb-1 bg-brand-500">
           <span class="material-symbols-outlined text-white text-[30px]">terminal</span>
         </div>
         <h1 class="text-lg font-bold text-text-main tracking-tight">9Remote</h1>
