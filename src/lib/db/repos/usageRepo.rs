@@ -55,31 +55,47 @@ pub fn mask_api_key(key: Option<&str>) -> Option<String> {
 // ── statsEmitter (ponytail #4) ────────────────────────────────────────────
 pub struct StatsEmitter {
     senders: Mutex<Vec<std::sync::mpsc::Sender<String>>>,
-    last_emit: Mutex<HashMap<String, Instant>>,
+    scheduled: Mutex<HashSet<String>>,
 }
 
 impl StatsEmitter {
     fn new() -> Self {
-        Self { senders: Mutex::new(Vec::new()), last_emit: Mutex::new(HashMap::new()) }
+        Self { senders: Mutex::new(Vec::new()), scheduled: Mutex::new(HashSet::new()) }
     }
     pub fn subscribe(&self) -> std::sync::mpsc::Receiver<String> {
         let (tx, rx) = std::sync::mpsc::channel();
         self.senders.lock().unwrap().push(tx);
         rx
     }
-    pub fn emit(&self, event: &str, debounce_ms: u64) {
-        {
-            let mut last = self.last_emit.lock().unwrap();
-            let now = Instant::now();
-            if let Some(t) = last.get(event) {
-                if t.elapsed() < Duration::from_millis(debounce_ms) {
-                    return;
-                }
-            }
-            last.insert(event.to_string(), now);
-        }
+    fn emit_now(&self, event: &str) {
         let mut senders = self.senders.lock().unwrap();
         senders.retain(|tx| tx.send(event.to_string()).is_ok());
+    }
+    /// `scheduleStatsEvent(event, delayMs)` asal: trailing debounce — timer
+    /// pertama dijadwalkan, event berikut dalam window diabaikan (bukan
+    /// leading throttle).
+    pub fn emit(self: &std::sync::Arc<Self>, event: &str, debounce_ms: u64) {
+        {
+            let mut scheduled = self.scheduled.lock().unwrap();
+            if !scheduled.insert(event.to_string()) {
+                return;
+            }
+        }
+        let this = std::sync::Arc::clone(self);
+        let event_owned = event.to_string();
+        let fire = move || {
+            this.scheduled.lock().unwrap().remove(&event_owned);
+            this.emit_now(&event_owned);
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(async move {
+                    tokio::time::sleep(Duration::from_millis(debounce_ms)).await;
+                    fire();
+                });
+            }
+            Err(_) => fire(),
+        }
     }
 }
 
@@ -1308,6 +1324,22 @@ pub async fn get_recent_logs(db: &DbPool, limit: i64) -> Result<Vec<String>> {
 
 pub fn module_name() -> &'static str {
     "src/lib/db/repos/usageRepo.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stats_emitter_trailing_debounce_coalesces() {
+        let emitter = std::sync::Arc::new(StatsEmitter::new());
+        let rx = emitter.subscribe();
+        emitter.emit("update", 50);
+        emitter.emit("update", 50);
+        assert!(rx.recv_timeout(Duration::from_millis(10)).is_err());
+        assert_eq!(rx.recv_timeout(Duration::from_millis(500)).unwrap(), "update");
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
 }
 
 
