@@ -183,7 +183,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
       <button
         v-if="showMenuButton"
         type="button"
-        class="inline-flex size-9 -ml-1.5 items-center justify-center rounded-full text-text-main hover:text-primary hover:bg-white/45 dark:hover:bg-white/8 transition-colors"
+        class="inline-flex size-9 -ml-1.5 items-center justify-center rounded-lg text-text-main hover:text-primary hover:bg-surface-2 dark:hover:bg-white/8 transition-colors"
         aria-label="Open navigation"
         @click="onMenu"
       >
@@ -219,7 +219,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
       </div>
       <div v-else-if="title">
         <div class="flex items-center gap-2">
-          <span v-if="icon" class="material-symbols-outlined text-primary text-xl lg:text-2xl">{{ icon }}</span>
+          <span v-if="icon" class="material-symbols-outlined text-text-muted text-xl lg:text-2xl">{{ icon }}</span>
           <h1 class="text-base lg:text-2xl font-semibold tracking-tight truncate">{{ translate(title) }}</h1>
         </div>
         <p v-if="description" class="hidden lg:block text-sm text-text-muted truncate">{{ translate(description) }}</p>
@@ -229,19 +229,19 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
     <div v-if="!isBasicChat" class="flex items-center gap-1.5 shrink-0">
       <span v-if="authError" role="alert" :title="authError" class="hidden min-[900px]:block text-xs text-red-500 max-w-40 truncate">{{ authError }}</span>
       <div v-else-if="displayName && (loginMethod === 'OIDC' || loginMethod === 'SAML')"
-        class="hidden sm:flex h-9 items-center max-w-[220px] px-3 rounded-full lg-inset text-xs text-text-muted truncate"
+        class="hidden sm:flex h-9 items-center max-w-[220px] px-3 rounded-lg lg-inset text-xs text-text-muted truncate"
         :title="displayName"
       >
-        <span aria-hidden="true" class="material-symbols-outlined mr-1.5 text-primary" style="font-size: 14px">person</span>
+        <span aria-hidden="true" class="material-symbols-outlined mr-1.5 text-text-muted" style="font-size: 14px">person</span>
         <span class="truncate">{{ displayName }}</span>
-        <span class="ml-2 shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">{{ loginMethod }}</span>
+        <span class="ml-2 shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] font-medium text-text-muted">{{ loginMethod }}</span>
       </div>
 
       <div v-if="filterVisible" class="relative w-[110px] sm:w-[130px] lg:w-[140px]">
         <select
           :value="filterValue"
           aria-label="Filter"
-          class="w-full h-9 pl-3 rounded-full lg-inset appearance-none text-sm text-text-main cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-all"
+          class="w-full h-9 pl-3 rounded-lg lg-inset appearance-none text-sm text-text-main cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-colors"
           @change="headerFilterStore.setValue($event.target.value)"
         >
           <option v-for="option in filterOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -255,7 +255,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
           :value="searchQuery"
           :placeholder="searchPlaceholder"
           aria-label="Search"
-          class="w-full h-9 pl-8 pr-8 rounded-full lg-inset text-sm text-text-main placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-all"
+          class="w-full h-9 pl-8 pr-8 rounded-lg lg-inset text-sm text-text-main placeholder:text-text-muted/70 focus:outline-none focus:ring-2 focus:ring-brand-500/25 focus:border-brand-500/40 transition-colors"
           @input="headerSearchStore.setQuery($event.target.value)"
         />
         <button
@@ -271,15 +271,15 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
 
       <button
         type="button"
-        class="hidden sm:flex h-9 items-center gap-1.5 px-3.5 rounded-full lg-inset text-sm font-medium text-text-muted transition-colors hover:text-text-main"
+        class="hidden sm:flex h-9 items-center gap-1.5 px-3.5 rounded-lg lg-inset text-sm font-medium text-text-muted transition-colors hover:text-text-main"
         aria-label="Donate"
         @click="donateOpen = true"
       >
-        <span aria-hidden="true" class="material-symbols-outlined text-brand-500" style="font-size: 18px">volunteer_activism</span>
+        <span aria-hidden="true" class="material-symbols-outlined text-text-muted" style="font-size: 18px">volunteer_activism</span>
         <span class="hidden sm:inline">Donate</span>
       </button>
 
-      <div class="flex h-9 items-center gap-0.5 rounded-full lg-inset p-0.5">
+      <div class="flex h-9 items-center gap-0.5 rounded-lg lg-inset p-0.5">
         <ThemeToggle />
         <HeaderLanguage />
 

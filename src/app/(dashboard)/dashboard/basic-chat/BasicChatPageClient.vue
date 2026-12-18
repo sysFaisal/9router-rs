@@ -117,11 +117,29 @@ function persistState() {
   }
 }
 
+let persistTimer = null;
+
+function flushPersistState() {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  persistState();
+}
+
+function schedulePersistState() {
+  if (isSending.value) return;
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    persistState();
+  }, 400);
+}
+
 restorePersistedState();
 watch(
   [sessions, activeSessionId, activeProviderId, activeModelId, reasoningEffort, selectedModelsMap],
-  persistState,
-  { deep: true },
+  schedulePersistState,
 );
 
 function createId() {
@@ -618,55 +636,80 @@ async function streamAssistantReply(sessionId, assistantMessageId, model) {
     let buffer = "";
     let assistantText = "";
     let assistantReasoning = "";
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split(/\r?\n/);
-      buffer = lines.pop() || "";
-      let changed = false;
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed.startsWith("data:")) continue;
-        const raw = trimmed.slice(5).trim();
-        if (!raw || raw === "[DONE]") continue;
-        try {
-          const piece = readAssistantDelta(JSON.parse(raw));
-          if (piece.reasoning) {
-            assistantReasoning += piece.reasoning;
-            changed = true;
-          }
-          if (piece.content) {
-            assistantText += piece.content;
-            changed = true;
-          }
-        } catch { /* abaikan chunk rusak */ }
+    let pendingFlush = false;
+    let rafId = null;
+
+    const applyStreamSnapshot = (status = "streaming", updatedAt = null) => {
+      updateSession(sessionId, (s) => ({
+        ...s,
+        ...(updatedAt ? { updatedAt } : {}),
+        messages: s.messages.map((m) =>
+          m.id === assistantMessageId
+            ? {
+                ...m,
+                content: assistantText || m.content,
+                reasoning: assistantReasoning || m.reasoning || "",
+                status,
+              }
+            : m,
+        ),
+      }));
+    };
+
+    const scheduleStreamFlush = () => {
+      if (pendingFlush) return;
+      pendingFlush = true;
+      const tick = () => {
+        pendingFlush = false;
+        rafId = null;
+        applyStreamSnapshot("streaming");
+      };
+      if (typeof globalThis.requestAnimationFrame === "function") {
+        rafId = globalThis.requestAnimationFrame(tick);
+      } else {
+        rafId = setTimeout(tick, 32);
       }
-      if (changed) {
-        updateSession(sessionId, (s) => ({
-          ...s,
-          messages: s.messages.map((m) =>
-            m.id === assistantMessageId
-              ? { ...m, content: assistantText, reasoning: assistantReasoning, status: "streaming" }
-              : m,
-          ),
-        }));
+    };
+
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split(/\r?\n/);
+        buffer = lines.pop() || "";
+        let changed = false;
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) continue;
+          const raw = trimmed.slice(5).trim();
+          if (!raw || raw === "[DONE]") continue;
+          try {
+            const piece = readAssistantDelta(JSON.parse(raw));
+            if (piece.reasoning) {
+              assistantReasoning += piece.reasoning;
+              changed = true;
+            }
+            if (piece.content) {
+              assistantText += piece.content;
+              changed = true;
+            }
+          } catch { /* abaikan chunk rusak */ }
+        }
+        if (changed) {
+          scheduleStreamFlush();
+        }
+      }
+    } finally {
+      if (rafId !== null) {
+        if (typeof globalThis.cancelAnimationFrame === "function") {
+          globalThis.cancelAnimationFrame(rafId);
+        } else {
+          clearTimeout(rafId);
+        }
       }
     }
-    updateSession(sessionId, (s) => ({
-      ...s,
-      updatedAt: new Date().toISOString(),
-      messages: s.messages.map((m) =>
-        m.id === assistantMessageId
-          ? {
-              ...m,
-              content: assistantText || m.content,
-              reasoning: assistantReasoning || m.reasoning || "",
-              status: "done",
-            }
-          : m,
-      ),
-    }));
+    applyStreamSnapshot("done", new Date().toISOString());
   } catch (error) {
     if (error.name !== "AbortError") {
       const errorText = textValue(error?.message || error);
@@ -677,6 +720,7 @@ async function streamAssistantReply(sessionId, assistantMessageId, model) {
     }
   } finally {
     isSending.value = false;
+    flushPersistState();
   }
 }
 
@@ -777,6 +821,7 @@ function handleClickOutside(event) {
 // ponytail: katalog awal dari GET /v1/models + /api/combos nyata; caps disimpan untuk ModelSelectModal.
 onMounted(async () => {
   document.addEventListener("mousedown", handleClickOutside);
+  window.addEventListener("beforeunload", flushPersistState);
   loadingData.value = true;
   try {
     const [res, combosRes] = await Promise.all([
@@ -859,6 +904,8 @@ watch(
 );
 onUnmounted(() => {
   document.removeEventListener("mousedown", handleClickOutside);
+  window.removeEventListener("beforeunload", flushPersistState);
+  flushPersistState();
   abortController?.abort();
 });
 </script>

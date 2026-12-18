@@ -776,7 +776,7 @@ watch(
     <!-- Endpoint Card -->
     <Card class-name="lg-pane">
       <h2 class="text-lg font-semibold mb-4 flex items-center gap-2">
-        <span class="material-symbols-outlined text-primary">api</span>
+        <span class="material-symbols-outlined text-text-muted">api</span>
         API Endpoint
       </h2>
 
@@ -931,7 +931,7 @@ watch(
             size="md"
             variant="primary"
             icon="vpn_lock"
-            class-name="lg-btn-compact bg-linear-to-r from-indigo-500 to-purple-500 hover:from-indigo-600 hover:to-purple-600 text-white!"
+            class-name="lg-btn-compact"
             @click="onEnableTsClick"
           >Enable</Button>
         </div>
@@ -970,7 +970,7 @@ watch(
     <Card id="require-api-key" class-name="lg-pane">
       <div class="flex items-center justify-between mb-4">
         <h2 class="text-lg font-semibold flex items-center gap-2">
-          <span class="material-symbols-outlined text-primary">vpn_key</span>
+          <span class="material-symbols-outlined text-text-muted">vpn_key</span>
           API Keys
         </h2>
         <Button v-if="keys.length > 0" icon="add" @click="showAddModal = true">Create Key</Button>
@@ -1149,7 +1149,7 @@ watch(
       <div class="flex flex-col gap-4">
         <div class="bg-surface-2 border border-border-subtle rounded-lg p-4">
           <div class="flex items-start gap-3">
-            <span class="material-symbols-outlined text-primary">cloud_upload</span>
+            <span class="material-symbols-outlined text-text-muted">cloud_upload</span>
             <div>
               <p class="text-sm text-text-main font-medium mb-1">Cloudflare Tunnel</p>
               <p class="text-sm text-text-muted">
