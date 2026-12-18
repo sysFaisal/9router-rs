@@ -231,10 +231,12 @@ pub fn compressMessages(body: &mut Value, enabled: bool) -> Option<RtkStats> {
     }
     let key = if has_messages { "messages" } else { "input" };
 
-    // Snapshot untuk tool-name map, lalu proses in-place pada body yang sama
-    // (mutasi dipertahankan seperti objek JS asal).
-    let items_snapshot: Vec<Value> = body.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
-    let tool_names = buildToolNameMap(&items_snapshot);
+    // Map dibangun dari referensi items (JS tidak clone array), lalu mutasi
+    // in-place pada body yang sama.
+    let tool_names = match body.get(key).and_then(Value::as_array) {
+        Some(items) => buildToolNameMap(items),
+        None => HashMap::new(),
+    };
 
     let body_ptr = body as *mut Value;
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -376,18 +378,20 @@ fn compressKiroFormat(body: &mut Value, _enabled: bool) -> Option<RtkStats> {
         let mut stats = RtkStats::default();
         // SAFETY: single-threaded; panic ditangkap di bawah (fail-open asal).
         let body = unsafe { &mut *body_ptr };
-        let history_snapshot: Vec<Value> = body
+        let history = body
             .get("conversationState")
             .and_then(|cs| cs.get("history"))
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let mut all_messages: Vec<Value> = history_snapshot;
-        if let Some(current) = body.get("conversationState").and_then(|cs| cs.get("currentMessage")).filter(|v| !v.is_null()) {
-            all_messages.push(current.clone());
-        }
-
-        let tool_names = buildKiroToolNameMap(&all_messages);
+            .and_then(Value::as_array);
+        let current = body
+            .get("conversationState")
+            .and_then(|cs| cs.get("currentMessage"))
+            .filter(|v| !v.is_null());
+        let tool_names = buildKiroToolNameMap(
+            history
+                .into_iter()
+                .flatten()
+                .chain(current.into_iter()),
+        );
         let history_len = body
             .get("conversationState")
             .and_then(|cs| cs.get("history"))
@@ -532,7 +536,7 @@ fn compressKiroFormat(body: &mut Value, _enabled: bool) -> Option<RtkStats> {
     }
 }
 
-fn buildKiroToolNameMap(messages: &[Value]) -> HashMap<String, String> {
+fn buildKiroToolNameMap<'a>(messages: impl IntoIterator<Item = &'a Value>) -> HashMap<String, String> {
     let mut map: HashMap<String, String> = HashMap::new();
     for msg in messages {
         let Some(uses) = msg

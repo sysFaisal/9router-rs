@@ -75,7 +75,9 @@ pub async fn opts_pool(file: PathBuf) -> Result<DbPool> {
         let _ = std::fs::create_dir_all(parent);
     }
     sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(8)
+        // 9router memakai satu koneksi better-sqlite3 (cache_size 64MB per
+        // koneksi); 8 koneksi sqlx = 8 cache + 8 worker thread (RSS naik).
+        .max_connections(1)
         .connect_with(connect_options(&file))
         .await
         .with_context(|| format!("[DB] open sqlite: {}", file.display()))

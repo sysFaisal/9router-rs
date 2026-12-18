@@ -48,7 +48,7 @@ fn env_int(name: &str, default: i64) -> i64 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
 }
 
-async fn get_observability_config(settings: &Value) -> ObservabilityConfig {
+async fn get_observability_config(db: &DbPool) -> ObservabilityConfig {
     {
         let lock = CONFIG_CACHE.lock().unwrap();
         if let (Some(c), Some(at)) = (&lock.value, lock.cached_at) {
@@ -57,7 +57,18 @@ async fn get_observability_config(settings: &Value) -> ObservabilityConfig {
             }
         }
     }
-    let config = build_config(settings);
+    // Cache dicek dulu sebelum query settings, persis asal: habis TTL dan
+    // settings gagal dibaca -> observability dimatikan (bukan error).
+    let config = match settingsRepo::get_settings(db).await {
+        Ok(settings) => build_config(&settings),
+        Err(_) => ObservabilityConfig {
+            enabled: false,
+            max_records: DEFAULT_MAX_RECORDS,
+            batch_size: DEFAULT_BATCH_SIZE,
+            flush_interval_ms: DEFAULT_FLUSH_INTERVAL_MS,
+            max_json_size: DEFAULT_MAX_JSON_SIZE,
+        },
+    };
     if let Ok(mut c) = CONFIG_CACHE.lock() {
         c.value = Some(config.clone());
         c.cached_at = Some(Instant::now());
@@ -168,8 +179,7 @@ async fn flush_to_database(db: &DbPool) -> Result<()> {
             }
             std::mem::take(&mut *buf)
         };
-        let settings = settingsRepo::get_settings(db).await.unwrap_or_else(|_| json!({}));
-        let config = get_observability_config(&settings).await;
+        let config = get_observability_config(db).await;
 
         let mut tx = crate::db::driver::begin_immediate(db).await?;
         for item in &items {
@@ -239,8 +249,7 @@ async fn flush_to_database(db: &DbPool) -> Result<()> {
 /// `saveRequestDetail(detail)` — buffer, flush saat batch penuh / timer.
 /// Membutuhkan DbPool untuk spawn flush task (JS: getAdapter global).
 pub async fn save_request_detail(db: &DbPool, detail: &Value) -> Result<()> {
-    let settings = settingsRepo::get_settings(db).await?;
-    let config = get_observability_config(&settings).await;
+    let config = get_observability_config(db).await;
     if !config.enabled {
         return Ok(());
     }

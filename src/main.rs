@@ -869,12 +869,11 @@ async fn async_main() -> anyhow::Result<()> {
     // foreign_keys, busy_timeout) lewat driver::connect_options — perbaikan
     // sub-temuan FAIL review DB e6ca109: pool polos di sini dulu tidak
     // menerapkan PRAGMA per-koneksi tersebut.
-    let options = crate::db::driver::connect_options(
-        &config.data_dir.join("db").join("data.sqlite"),
-    );
-    let db = SqlitePool::connect_with(options)
-        .await
-        .context("open sqlite database")?;
+    let db = crate::db::driver::opts_pool(
+        config.data_dir.join("db").join("data.sqlite"),
+    )
+    .await
+    .context("open sqlite database")?;
     crate::db::init_db(&db).await.context("initialize database schema")?;
     crate::stub_lib_tunnel_shared_state::set_settings_db_pool(db.clone());
     open_sse_services_thought_signature_store::set_db_pool(db.clone());
