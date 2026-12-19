@@ -2,7 +2,7 @@
 //!
 //! JS asal mengimpor `DEFAULT_MAX_TOKENS`/`DEFAULT_MIN_TOKENS` dari
 //! `config/runtimeConfig.js` (64000/32000, runtimeConfig.js:127-128).
-//! `open-sse/config/runtimeConfig.rs` di 9road masih stub Fase 0 dan di luar
+//! `open-sse/config/runtimeConfig.rs` di 9router-rs masih stub Fase 0 dan di luar
 //! scope slice ini, jadi nilai konstanta asal disalin di sini mengikuti pola
 //! yang sama seperti `executors/base.rs` menyalin konstanta runtimeConfig
 //! yang ia pakai — pindahkan ke import config saat file config itu diport.

@@ -178,7 +178,7 @@ fn lookup_exe_name(pid: u32) -> Option<String> {
             &["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"],
             Duration::from_millis(EXE_LOOKUP_TIMEOUT_MS),
         )?;
-        // Baris CSV: `"9road.exe","1234",...`
+        // Baris CSV: `"9router-rs.exe","1234",...`
         for line in out.lines() {
             let mut parts = line.split(',');
             if let Some(first) = parts.next() {
@@ -364,13 +364,13 @@ mod tests {
     use super::*;
 
     fn tmp_file(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("9road-launcher-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-launcher-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         dir.join(name)
     }
 
     fn record(cli_pid: u32, server_pid: Option<u32>) -> PidRecord {
-        PidRecord { cli_pid, server_pid, port: Some(20228), exe: "9road".to_string() }
+        PidRecord { cli_pid, server_pid, port: Some(20228), exe: "9router-rs".to_string() }
     }
 
     #[test]
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(read_pid_record(&file), None);
         std::fs::write(&file, r#"{"cliPid":5}"#).unwrap();
         assert_eq!(read_pid_record(&file), None);
-        std::fs::write(&file, r#"{"cliPid":0,"exe":"9road"}"#).unwrap();
+        std::fs::write(&file, r#"{"cliPid":0,"exe":"9router-rs"}"#).unwrap();
         assert_eq!(read_pid_record(&file), None);
         let _ = std::fs::remove_file(&file);
     }
@@ -411,12 +411,12 @@ mod tests {
 
     #[test]
     fn stop_recorded_skips_self_dead_and_mismatch() {
-        let rec = PidRecord { cli_pid: 100, server_pid: Some(200), port: Some(20228), exe: "9road".to_string() };
+        let rec = PidRecord { cli_pid: 100, server_pid: Some(200), port: Some(20228), exe: "9router-rs".to_string() };
         let killed = stop_recorded_instance_with(
             &rec,
             100, // selfPid == cli_pid -> cli dilewati
             |pid| pid == 200,
-            |pid, exe| pid == 200 && exe == "9road",
+            |pid, exe| pid == 200 && exe == "9router-rs",
             |pid| {
                 assert_eq!(pid, 200);
                 Ok(())
@@ -424,7 +424,7 @@ mod tests {
         );
         assert_eq!(killed, vec![200]);
 
-        let rec2 = PidRecord { cli_pid: 300, server_pid: Some(400), port: None, exe: "9road".to_string() };
+        let rec2 = PidRecord { cli_pid: 300, server_pid: Some(400), port: None, exe: "9router-rs".to_string() };
         let killed2 = stop_recorded_instance_with(
             &rec2,
             999,
@@ -442,7 +442,7 @@ mod tests {
 
     #[test]
     fn normalize_strips_exe_suffix() {
-        assert_eq!(normalize_exe_name("9ROAD.EXE"), "9road");
+        assert_eq!(normalize_exe_name("9ROAD.EXE"), "9router-rs");
         assert_eq!(normalize_exe_name("  node "), "node");
     }
 }

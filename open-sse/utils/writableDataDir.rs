@@ -84,7 +84,7 @@ mod tests {
     #[test]
     fn returns_data_dir_env_when_set() {
         reset_cached_for_tests();
-        let dir = std::env::temp_dir().join("9road-writable-dir-test");
+        let dir = std::env::temp_dir().join("9router-rs-writable-dir-test");
         std::env::set_var("DATA_DIR", &dir);
         let out = get_writable_data_dir();
         std::env::remove_var("DATA_DIR");

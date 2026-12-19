@@ -4,7 +4,7 @@ import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "
 import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import ChatMarkdown from "./ChatMarkdown.vue";
 
-const STORAGE_KEY = "9road.basicChat.v1";
+const STORAGE_KEY = "9router-rs.basicChat.v1";
 const openDashboardSidebar = inject("openDashboardSidebar", null);
 const EFFORT_OPTIONS = [
   { value: "", label: "Auto" },

@@ -7,8 +7,8 @@
 //!
 //! Struktur Rust mengikuti asal: `catalog_file()` menggantikan konstanta
 //! `CATALOG_FILE` (path absolut dihitung dari `DATA_DIR` via
-//! `crate::stub_lib_dataDir::get_data_dir()` — kontrak 9road: default
-//! `~/.9road`, `DATA_DIR` menang; versi skema 3 bersama writer sync).
+//! `crate::stub_lib_dataDir::get_data_dir()` — kontrak 9router-rs: default
+//! `~/.9router-rs`, `DATA_DIR` menang; versi skema 3 bersama writer sync).
 //!
 //! `install_catalog_source` memasang slot di `capabilities.rs`
 //! (`set_catalog_source(Some(..))`) persis `setCatalogSource(reader)`
@@ -217,7 +217,7 @@ mod tests {
         assert_eq!(base_id("GPT-4o"), "gpt-4o");
         assert_eq!(base_id(""), "");
 
-        let dir = std::env::temp_dir().join(format!("9road-catalog-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-catalog-test-{}", std::process::id()));
         std::env::set_var("DATA_DIR", &dir);
         write_catalog_fixture(
             &dir,

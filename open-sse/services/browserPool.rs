@@ -1231,7 +1231,7 @@ fn create_private_profile_dir() -> Result<PathBuf, String> {
         let counter = PROFILE_COUNTER.fetch_add(1, Ordering::SeqCst);
         let seed = profile_seed(counter);
         let path = std::env::temp_dir().join(format!(
-            "9road-browserpool-{}-{counter}-{seed:016x}",
+            "9router-rs-browserpool-{}-{counter}-{seed:016x}",
             std::process::id()
         ));
         #[cfg(unix)]
@@ -1903,7 +1903,7 @@ mod tests {
 
     #[test]
     fn cdp_spawn_args_headless_headed_and_root() {
-        let profile = Path::new("/tmp/9road-profile");
+        let profile = Path::new("/tmp/9router-rs-profile");
         let bare_headless = BrowserLaunchOptions {
             headless: true,
             executable_path: None,
@@ -1912,7 +1912,7 @@ mod tests {
         let args = cdp_spawn_args(&bare_headless, profile, true, false);
         assert!(args.iter().any(|a| a == "--remote-debugging-port=0"));
         assert!(args.iter().any(|a| a == "--remote-debugging-address=127.0.0.1"));
-        assert!(args.iter().any(|a| a == "--user-data-dir=/tmp/9road-profile"));
+        assert!(args.iter().any(|a| a == "--user-data-dir=/tmp/9router-rs-profile"));
         assert!(args.iter().any(|a| a == "--no-first-run"));
         assert!(args.iter().any(|a| a == "--no-default-browser-check"));
         assert!(args.iter().any(|a| a == "--headless=new"));
@@ -2031,7 +2031,7 @@ mod tests {
     }
 
     /// Live CDP smoke: launch Chromium sistem nyata, seeding, evaluate.
-    /// Jalankan manual: `cargo test --bin 9road live_cdp -- --ignored --nocapture`.
+    /// Jalankan manual: `cargo test --bin 9router-rs live_cdp -- --ignored --nocapture`.
     #[tokio::test]
     #[ignore = "requires a system Chrome/Chromium binary"]
     async fn live_cdp_launcher_roundtrip() {

@@ -525,7 +525,7 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_updates_do_not_hit_sqlite_busy() {
-        let dir = std::env::temp_dir().join(format!("9road-conn-test-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-conn-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_file = dir.join("test.sqlite");
         let pool = crate::db::driver::connect_pool_options(db_file.clone()).await.unwrap();

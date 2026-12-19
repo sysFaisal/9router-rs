@@ -224,7 +224,7 @@ mod checks {
     // Case 3 lolos apa adanya untuk respons JSON non-SSE, dan Case 1
     // skenario provider memaksa SSE (executor palsu mengembalikan SSE
     // untuk request non-streaming -> JSON 200).
-    // Jalankan: cargo test --bin 9road open_sse_handlers_responses
+    // Jalankan: cargo test --bin 9router-rs open_sse_handlers_responses
 
     struct FakeExecutor;
 

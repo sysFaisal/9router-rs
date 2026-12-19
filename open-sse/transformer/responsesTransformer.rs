@@ -745,7 +745,7 @@ mod transform_checks {
 
     // Satu self-check port 1:1: urutan event/state transform murni
     // (reasoning_content -> <think> -> teks -> finish -> flush [DONE]).
-    // Jalankan: cargo test --bin 9road transform_checks
+    // Jalankan: cargo test --bin 9router-rs transform_checks
     #[test]
     fn reasoning_think_text_finish_sequence() {
         let mut t = create_responses_api_transform_stream(None);

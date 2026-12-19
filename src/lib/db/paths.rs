@@ -1,12 +1,12 @@
 //! Port dari 9router `src/lib/db/paths.js` + `src/lib/dataDir.js`.
-//! Kontrak: DATA_DIR default `~/.9road`, sejajar dengan `~/.9router` (9router).
+//! Kontrak: DATA_DIR default `~/.9router-rs`, sejajar dengan `~/.9router` (9router).
 //! Env DATA_DIR tetap menang bila di-set. Tidak ada pembacaan otomatis
 //! dari `~/.9router`; DB tidak dipakai bergantian.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 
-const APP_NAME: &str = "9road";
+const APP_NAME: &str = "9router-rs";
 
 fn default_dir() -> PathBuf {
     if cfg!(windows) {

@@ -1,4 +1,4 @@
-docker stop 9road
-docker rm 9road
-docker build -t 9road .
-docker run -d --name 9road -p 20228:20228 --env-file .env -v 9road-data:/app/data 9road
+docker stop 9router-rs
+docker rm 9router-rs
+docker build -t 9router-rs .
+docker run -d --name 9router-rs -p 20228:20228 --env-file .env -v 9router-rs-data:/app/data 9router-rs

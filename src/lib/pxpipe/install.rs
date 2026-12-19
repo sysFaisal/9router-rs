@@ -308,7 +308,7 @@ mod tests {
 
     #[test]
     fn install_info_missing_and_present() {
-        let dir = std::env::temp_dir().join(format!("9road-pxpipe-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-pxpipe-test-{}", std::process::id()));
         let root = dir.join("node_modules").join(PXPIPE_PACKAGE);
         let missing = get_install_info_in(&dir);
         assert!(!missing.installed);
@@ -323,7 +323,7 @@ mod tests {
 
     #[test]
     fn log_tail_trims() {
-        let dir = std::env::temp_dir().join(format!("9road-pxpipe-log-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-pxpipe-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("install.log");
         std::fs::write(&log, "a\n\nb\nc\n").unwrap();

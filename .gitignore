@@ -103,7 +103,7 @@ start-dev-silent.cjs
 debug.log
 .scratch/
 
-# --- 9road (Rust + Vue) ---
+# --- 9router-rs (Rust + Vue) ---
 /target/
 dist/
 node_modules/

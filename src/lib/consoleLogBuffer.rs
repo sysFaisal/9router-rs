@@ -321,10 +321,10 @@ mod tests {
     fn append_and_clear() {
         // State proses global bersama antar test — asersi relatif.
         let before = get_console_logs().len();
-        log_line(&[json!("marker-9road-test")]);
+        log_line(&[json!("marker-9router-rs-test")]);
         let logs = get_console_logs();
         assert!(logs.len() > before);
-        assert_eq!(logs.last().unwrap(), "marker-9road-test");
+        assert_eq!(logs.last().unwrap(), "marker-9router-rs-test");
         clear_console_logs();
         assert!(get_console_logs().is_empty());
     }

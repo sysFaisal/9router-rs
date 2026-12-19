@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // UPDATER_CONFIG (config.js asal) — re-export dari modul kanoniknya
-// `stub_shared_constants_config` (appPort 20228 = port runtime 9road).
+// `stub_shared_constants_config` (appPort 20228 = port runtime 9router-rs).
 pub use crate::stub_shared_constants_config::UPDATER_CONFIG;
 pub const NPM_PACKAGE_NAME: &str = UPDATER_CONFIG.npm_package_name;
 pub const EXIT_DELAY_MS: u64 = UPDATER_CONFIG.exit_delay_ms;
@@ -53,7 +53,7 @@ fn kill_mitm_by_pid_file() {
             None => PathBuf::new(),
         }
     } else {
-        home_dir().join(".9road")
+        home_dir().join(".9router-rs")
     };
     let mitm_pid_file = mitm_dir.join("mitm").join(".mitm.pid");
     if !mitm_pid_file.exists() {
@@ -262,7 +262,7 @@ fn get_data_dir() -> PathBuf {
         };
         return base.join("9router");
     }
-    home_dir().join(".9road")
+    home_dir().join(".9router-rs")
 }
 
 fn resolve_bundled_updater_path() -> PathBuf {
@@ -312,7 +312,7 @@ fn ensure_runtime_updater(_bundled_path: &Path) -> PathBuf {
         }
     }
     let _ = bundled_updater_bytes();
-    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("9road"))
+    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("9router-rs"))
 }
 
 // Kill all app-related processes to release file locks (esp. on Windows)
@@ -355,7 +355,7 @@ pub fn spawn_updater_and_exit(package_name: &str) {
     }
     relaunch_args.push("--skip-update".to_string());
 
-    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("9road"));
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("9router-rs"));
     let mut cmd = Command::new(&exe);
     // Bila jalur JS eksternal ada, proses anak adalah node? Di port Rust terpadu
     // selalu mode __updater pada binary yang sama; updater_path hanya seam file.

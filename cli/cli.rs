@@ -1,11 +1,11 @@
 //! Port dari 9router `cli/cli.js` v0.5.123.
 //!
-//! Binary launcher `9road`: subcommand `connect`, `show`, dan `xai video`
+//! Binary launcher `9router-rs`: subcommand `connect`, `show`, dan `xai video`
 //! dijalankan tanpa server lokal. Tanpa subcommand, launcher mencari binary
-//! server Rust `9road`, meneruskan `--port`/`--host` serta `DATA_DIR`, lalu
+//! server Rust `9router-rs`, meneruskan `--port`/`--host` serta `DATA_DIR`, lalu
 //! menunggu HTTP siap dan membuka dashboard kecuali `--no-browser`.
 //!
-//! Kontrak 9road: port default 20228, data dir default `~/.9road`.
+//! Kontrak 9router-rs: port default 20228, data dir default `~/.9router-rs`.
 
 use std::ffi::OsString;
 use std::net::TcpStream;
@@ -72,7 +72,7 @@ pub mod build_mitm;
 #[path = "scripts/buildTrayArm64.rs"]
 pub mod build_tray_arm64;
 
-pub const APP_NAME: &str = "9road";
+pub const APP_NAME: &str = "9router-rs";
 pub const VERSION: &str = "0.5.123";
 pub const DEFAULT_PORT: u16 = 20228;
 pub const DEFAULT_HOST: &str = "0.0.0.0";
@@ -136,11 +136,11 @@ pub fn parse_launch_args(args: &[String]) -> LaunchArgs {
 
 pub fn help_text() -> String {
     format!(
-        "Usage: {APP_NAME} [options]\n\nOptions:\n  -p, --port <port>   Port to run the server (default: {DEFAULT_PORT})\n  -H, --host <host>   Host to bind (default: {DEFAULT_HOST})\n  -n, --no-browser    Don't open browser automatically\n  -l, --log           Show server logs (default: hidden)\n  -t, --tray          Run in system tray mode (background)\n  --skip-update       Skip auto-update check\n  -h, --help          Show this help message\n  -v, --version       Show version\n\nCommands:\n  connect <server-url> Configure local CLI tools for a remote 9road server\n                      (npx 9road connect http://host:{DEFAULT_PORT})\n  show [tool...]       Show each CLI tool's current 9road config and models\n  xai video --prompt \"...\" --output video.mp4\n                      Generate a Grok Imagine video via the running gateway\n"
+        "Usage: {APP_NAME} [options]\n\nOptions:\n  -p, --port <port>   Port to run the server (default: {DEFAULT_PORT})\n  -H, --host <host>   Host to bind (default: {DEFAULT_HOST})\n  -n, --no-browser    Don't open browser automatically\n  -l, --log           Show server logs (default: hidden)\n  -t, --tray          Run in system tray mode (background)\n  --skip-update       Skip auto-update check\n  -h, --help          Show this help message\n  -v, --version       Show version\n\nCommands:\n  connect <server-url> Configure local CLI tools for a remote 9router-rs server\n                      (npx 9router-rs connect http://host:{DEFAULT_PORT})\n  show [tool...]       Show each CLI tool's current 9router-rs config and models\n  xai video --prompt \"...\" --output video.mp4\n                      Generate a Grok Imagine video via the running gateway\n"
     )
 }
 
-/// `dataDir.js` asal memakai `~/.9router`; kontrak 9road memakai `~/.9road`.
+/// `dataDir.js` asal memakai `~/.9router`; kontrak 9router-rs memakai `~/.9router-rs`.
 /// `DATA_DIR` selalu menang bila di-set.
 pub fn app_data_dir() -> PathBuf {
     if let Ok(v) = std::env::var("DATA_DIR") {
@@ -160,7 +160,7 @@ pub fn default_data_dir() -> PathBuf {
         }
         return home_dir().join("AppData").join("Roaming").join(APP_NAME);
     }
-    home_dir().join(".9road")
+    home_dir().join(".9router-rs")
 }
 
 pub fn home_dir() -> PathBuf {
@@ -207,7 +207,7 @@ fn server_candidates() -> Vec<PathBuf> {
     if let Ok(v) = std::env::var("NINEROUTER_CLI_APP_DIR") {
         if !v.trim().is_empty() {
             let dir = expand_home(Path::new(&v));
-            push(dir.join("9road"));
+            push(dir.join("9router-rs"));
             push(dir.join("server"));
             push(dir.join("server.js"));
             push(dir.join("custom-server.js"));
@@ -216,29 +216,29 @@ fn server_candidates() -> Vec<PathBuf> {
 
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            push(dir.join("app").join("9road"));
-            push(dir.join("9road"));
+            push(dir.join("app").join("9router-rs"));
+            push(dir.join("9router-rs"));
             push(dir.join("app").join("server.js"));
             push(dir.join("app").join("custom-server.js"));
         }
     }
 
     if let Ok(cwd) = std::env::current_dir() {
-        push(cwd.join("cli").join("app").join("9road"));
-        push(cwd.join("app").join("9road"));
-        push(cwd.join("target").join("release").join("9road"));
-        push(cwd.join("target").join("debug").join("9road"));
+        push(cwd.join("cli").join("app").join("9router-rs"));
+        push(cwd.join("app").join("9router-rs"));
+        push(cwd.join("target").join("release").join("9router-rs"));
+        push(cwd.join("target").join("debug").join("9router-rs"));
         push(cwd.join("cli").join("app").join("server.js"));
         push(cwd.join("app").join("server.js"));
     }
     out
 }
 
-/// Resolve server target. Binary Rust dicari lebih dulu karena build 9road
+/// Resolve server target. Binary Rust dicari lebih dulu karena build 9router-rs
 /// saat ini adalah binary, bukan standalone Next.js upstream.
 /// Kandidat yang sama dengan binary CLI sendiri DIKECUALIKAN — kalau lolos,
 /// launcher mem-spawn dirinya sendiri (fork bomb: satu CLI memanci anak tanpa
-/// henti; terjadi saat kandidat `exe_dir/9road` = binary CLI itu sendiri).
+/// henti; terjadi saat kandidat `exe_dir/9router-rs` = binary CLI itu sendiri).
 pub fn find_server() -> Option<PathBuf> {
     let own_exe = std::env::current_exe().ok().map(|p| p.canonicalize().unwrap_or(p));
     for cand in server_candidates() {
@@ -352,8 +352,8 @@ fn run_launcher(args: LaunchArgs) -> i32 {
     }
 
     let Some(server) = find_server() else {
-        eprintln!("Error: 9road server binary not found.");
-        eprintln!("Build the server first, or place it at cli/app/9road next to this CLI.");
+        eprintln!("Error: 9router-rs server binary not found.");
+        eprintln!("Build the server first, or place it at cli/app/9router-rs next to this CLI.");
         eprintln!("Candidates checked: {}", server_candidates().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "));
         return 1;
     };

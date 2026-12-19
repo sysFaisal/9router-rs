@@ -1,4 +1,4 @@
-<!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (.next-cli-build chunk 5497, komponen Sidebar). Kelas lg-* glass lama diganti kelas asal: bg-vibrancy backdrop-blur-xl, item rounded-lg bg-primary/10. Fetch settings nyata mengikuti asal; fetch version/update dihapus atas permintaan user (nama diganti 9road). -->
+<!-- ponytail: port 1:1 dari bundle 9router 0.5.123 (.next-cli-build chunk 5497, komponen Sidebar). Kelas lg-* glass lama diganti kelas asal: bg-vibrancy backdrop-blur-xl, item rounded-lg bg-primary/10. Fetch settings nyata mengikuti asal; fetch version/update dihapus atas permintaan user (nama diganti 9router-rs). -->
 <script>
 const sharedPrefetched = new Set();
 let sharedSettingsPromise = null;
@@ -11,7 +11,7 @@ import { useRoute, useRouter } from "vue-router";
 import { cn } from "@/shared/utils/cn.js";
 import Button from "./Button.vue";
 
-const APP_CONFIG = { name: "9road", version: "0.5.123" };
+const APP_CONFIG = { name: "9router-rs", version: "0.5.123" };
 
 const MEDIA_PROVIDER_KINDS = [
   { id: "embedding", label: "Embedding", icon: "data_array" },

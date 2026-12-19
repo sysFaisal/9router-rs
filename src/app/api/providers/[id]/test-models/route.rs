@@ -37,7 +37,7 @@ fn reg_models(id: &str) -> Vec<Value> {
 
 fn default_base_url() -> String {
     // ponytail: asal `process.env.PORT || UPDATER_CONFIG.appPort` (20128
-    // upstream); kontrak 9road port runtime 20228 (lihat models/test/route.rs).
+    // upstream); kontrak 9router-rs port runtime 20228 (lihat models/test/route.rs).
     let port = std::env::var("PORT").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "20228".to_string());
     format!("http://127.0.0.1:{port}")
 }

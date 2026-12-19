@@ -469,7 +469,7 @@ mod checks {
     // Self-check port 1:1: validateSystemonePayload (state/questions/fields
     // shapes + meta clairic fields), buildSystemoneUrl (tanpa path,
     // doublé /v1, prefix /v1), dan jalur error validasi handler tanpa HTTP.
-    // Jalankan: cargo test --bin 9road systemone
+    // Jalankan: cargo test --bin 9router-rs systemone
     #[test]
     fn validate_payload_checks() {
         // state kosong/hilang -> error state (state null pun ditolak asal).

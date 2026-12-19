@@ -12,7 +12,7 @@
 //! server TCP mentah menulis respons JSON yang sama (status + body persis).
 //! Env UPDATER_* dibaca persis asal (defaults: port 20129, tail 8, retries 3,
 //! retry-delay 5000, linger 30000, wait-min 3000, wait-max 15000, check 500,
-//! app-port 20228 untuk kontrak runtime 9road). Exit proses (`process.exit`) dipertahankan lewat
+//! app-port 20228 untuk kontrak runtime 9router-rs). Exit proses (`process.exit`) dipertahankan lewat
 //! linger + `std::process::exit` di akhir `run_updater`.
 //! Upgrade path: bila axum tersedia untuk proses ini, server diganti axum
 //! (kontrak /update/status sama).
@@ -119,7 +119,7 @@ fn get_data_dir() -> PathBuf {
             .unwrap_or_else(|| home_dir().join("AppData").join("Roaming"));
         return base.join("9router");
     }
-    home_dir().join(".9road")
+    home_dir().join(".9router-rs")
 }
 
 fn home_dir() -> PathBuf {

@@ -1,13 +1,13 @@
 //! Port 1:1 dari 9router `cli/src/cli/api/client.js` (upstream v0.5.123)
-//! untuk 9road.
+//! untuk 9router-rs.
 //!
-//! Kontrak 9road yang berbeda dari upstream:
+//! Kontrak 9router-rs yang berbeda dari upstream:
 //! - Port default project 20228 (upstream 20128); OAuth redirect default
 //!   `http://localhost:20228/callback` (codex tetap `http://localhost:1455/auth/callback`).
-//! - Data dir default `~/.9road` (Windows `%APPDATA%/9road`); env `DATA_DIR`
+//! - Data dir default `~/.9router-rs` (Windows `%APPDATA%/9router-rs`); env `DATA_DIR`
 //!   selalu menang. `~/.9router` tidak dibaca sebagai default.
 //!
-//! Persis upstream/server 9road: header `x-9r-cli-token` =
+//! Persis upstream/server 9router-rs: header `x-9r-cli-token` =
 //! `sha256(rawMachineId + "9r-cli-auth" + cliSecret)[..16]` hex, raw id dari
 //! `<data-dir>/machine-id`, secret dari `<data-dir>/auth/cli-secret`.
 //!
@@ -20,13 +20,13 @@ use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
-/// Port default server 9road/project: 20228.
+/// Port default server 9router-rs/project: 20228.
 pub const DEFAULT_PORT: u16 = 20228;
 pub const DEFAULT_HOST: &str = "localhost";
 pub const CLI_TOKEN_HEADER: &str = "x-9r-cli-token";
 pub const CLI_TOKEN_SALT: &str = "9r-cli-auth";
 
-const APP_NAME: &str = "9road";
+const APP_NAME: &str = "9router-rs";
 
 /// Hasil panggilan API, padanan objek JS `{ success, data|error, statusCode }`.
 /// Seperti JS, error jaringan/parse tidak melempar: cek `success`/`error`.
@@ -396,7 +396,7 @@ fn hostname() -> String {
             }
         }
     }
-    "9road-host".to_string()
+    "9router-rs-host".to_string()
 }
 
 /// Padanan `machineIdSync()` (node-machine-id) sebisa mungkin dengan std:
@@ -516,7 +516,7 @@ fn cli_token() -> String {
         .clone()
 }
 
-/// Redirect URI OAuth default 9road; codex wajib port tetap 1455 (upstream).
+/// Redirect URI OAuth default 9router-rs; codex wajib port tetap 1455 (upstream).
 pub fn oauth_redirect_uri(provider: &str) -> String {
     if provider == "codex" {
         "http://localhost:1455/auth/callback".to_string()

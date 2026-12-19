@@ -1044,7 +1044,7 @@ mod checks {
 
     // Self-check port 1:1: helper domain/setting/page, builder serper/brave/
     // google-pse/linkup/xquik/tinyfish, SSRF override klien fail-closed.
-    // Jalankan: cargo test --bin 9road open_sse_handlers_search_callers
+    // Jalankan: cargo test --bin 9router-rs open_sse_handlers_search_callers
     fn cfg(id: &str, base: &str) -> SearchProviderConfig {
         SearchProviderConfig {
             id: id.to_string(),

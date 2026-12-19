@@ -310,7 +310,7 @@ mod convert_checks {
     // Satu self-check port 1:1: created -> item.done (indeks 1, 0 hilang
     // diisi default) -> completed dengan usage. Terakhir tanpa "\n\n"
     // ikut diproses dari sisa buffer.
-    // Jalankan: cargo test --bin 9road convert_checks
+    // Jalankan: cargo test --bin 9router-rs convert_checks
     #[test]
     fn stream_to_json_orders_items_and_usage() {
         let sse = concat!(

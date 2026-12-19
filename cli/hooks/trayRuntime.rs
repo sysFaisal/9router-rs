@@ -1,6 +1,6 @@
 //! Port dari 9router `cli/hooks/trayRuntime.js` v0.5.123.
 //!
-//! Adaptasi 9road yang jujur: **tidak ada** download/install `systray2` dan
+//! Adaptasi 9router-rs yang jujur: **tidak ada** download/install `systray2` dan
 //! tidak ada download binary tray arm64. Di Linux/macOS tray tidak tersedia
 //! di build Rust ini; di Windows tray memakai PowerShell (tidak butuh
 //! runtime ini sama sekali, seperti upstream).
@@ -61,7 +61,7 @@ pub fn ensure_tray_runtime() -> Result<TrayRuntimeStatus, String> {
     {
         crate::sqlite_runtime::ensure_runtime_dir()?;
         eprintln!(
-            "[9road] system tray runtime not available in the Rust build on {}; tray disabled (systray2 not downloaded/bundled)",
+            "[9router-rs] system tray runtime not available in the Rust build on {}; tray disabled (systray2 not downloaded/bundled)",
             std::env::consts::OS
         );
         Ok(TrayRuntimeStatus {

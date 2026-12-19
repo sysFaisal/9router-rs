@@ -236,7 +236,7 @@ mod tests {
     fn load_state_roundtrip_in_temp_dir() {
         // DATA_DIR env dibaca per panggilan data_dir(); test memakai dir tmp
         // lewat env (serial-safe untuk 1 test ini karena env global).
-        let base = std::env::temp_dir().join(format!("9road-state-test-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("9router-rs-state-test-{}", std::process::id()));
         let prev = std::env::var("DATA_DIR").ok();
         std::env::set_var("DATA_DIR", &base);
         // Sekali jalan: pastikan tidak ada state lama.

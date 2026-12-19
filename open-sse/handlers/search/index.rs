@@ -488,7 +488,7 @@ mod checks {
     // Self-check port 1:1: sanitizeQuery (kontrol/kosong), origin config,
     // dan jalur error handle_search_core tanpa HTTP (provider tak didukung,
     // kredensial kosong untuk dedicated, query kosong).
-    // Jalankan: cargo test --bin 9road open_sse_handlers_search_index
+    // Jalankan: cargo test --bin 9router-rs open_sse_handlers_search_index
     #[test]
     fn sanitize_and_origin_checks() {
         assert_eq!(sanitize_query("  hello   world "), Ok("hello world".to_string()));

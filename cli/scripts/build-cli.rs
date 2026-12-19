@@ -1,9 +1,9 @@
 //! Port dari 9router `cli/scripts/build-cli.js` v0.5.123, diadaptasi untuk
-//! build Rust 9road.
+//! build Rust 9router-rs.
 //!
 //! Langkah upstream men-build Next.js (`npm run build`) lalu menyalin
-//! output standalone + MITM ke `cli/app/`. Build 9road Rust tidak melakukan
-//! itu: ia hanya mencari binary server `target/release/9road` dan
+//! output standalone + MITM ke `cli/app/`. Build 9router-rs Rust tidak melakukan
+//! itu: ia hanya mencari binary server `target/release/9router-rs` dan
 //! `vue-dist`, lalu menyalin yang ditemukan ke `cli/app/` dengan pesan
 //! eksplisit untuk yang tidak ditemukan. Tidak ada npm/next build.
 //!
@@ -44,9 +44,9 @@ fn cli_app_dir() -> PathBuf {
 
 fn server_binary_name() -> &'static str {
     if cfg!(windows) {
-        "9road.exe"
+        "9router-rs.exe"
     } else {
-        "9road"
+        "9router-rs"
     }
 }
 
@@ -104,7 +104,7 @@ pub fn run() -> i32 {
     let app_dir = cli_app_dir();
     let binary_name = server_binary_name();
 
-    println!("Building 9road CLI package (Rust artifacts)...\n");
+    println!("Building 9router-rs CLI package (Rust artifacts)...\n");
     println!(
         "ponytail: upstream build-cli.js ran `npm run build` and copied the Next.js standalone output; skipped here — only Rust artifacts are copied.\n"
     );

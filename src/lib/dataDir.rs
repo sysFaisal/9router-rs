@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-const APP_NAME: &str = "9road";
+const APP_NAME: &str = "9router-rs";
 
 fn home_dir() -> PathBuf {
     if let Ok(h) = std::env::var("HOME") {
@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn configured_dir_wins_and_is_created() {
-        let dir = std::env::temp_dir().join(format!("9road-datadir-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-datadir-test-{}", std::process::id()));
         let s = dir.to_string_lossy().to_string();
         let out = get_data_dir_in(Some(&s), Path::new("/nonexistent-home-xyz"));
         assert_eq!(out, dir);
@@ -115,8 +115,8 @@ mod tests {
     #[test]
     fn unset_falls_back_to_default() {
         let out = get_data_dir_in(None, Path::new("/home/tester"));
-        assert_eq!(out, PathBuf::from("/home/tester/.9road"));
+        assert_eq!(out, PathBuf::from("/home/tester/.9router-rs"));
         let out2 = get_data_dir_in(Some(""), Path::new("/home/tester"));
-        assert_eq!(out2, PathBuf::from("/home/tester/.9road"));
+        assert_eq!(out2, PathBuf::from("/home/tester/.9router-rs"));
     }
 }

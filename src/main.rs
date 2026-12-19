@@ -1,4 +1,4 @@
-//! 9road - Fase 0 scaffold entry point.
+//! 9router-rs - Fase 0 scaffold entry point.
 //! ponytail: skeleton only. Auth, gateway, OAuth, and DB schema land in later phases (see PLAN.md).
 
 #![allow(non_snake_case, dead_code)]
@@ -698,7 +698,7 @@ fn env_port() -> u16 {
 }
 
 /// Satu-satunya resolver DATA_DIR runtime: delegasi ke `db::paths::data_dir`
-/// (env DATA_DIR else default `~/.9road` sesuai kontrak PLAN.md, dengan
+/// (env DATA_DIR else default `~/.9router-rs` sesuai kontrak PLAN.md, dengan
 /// guard EACCES + Windows-Unix-path seperti `dataDir.js` asal). Ekspansi
 /// leading `~/` dilakukan di sini karena `paths.rs` tidak meng-expand-nya —
 /// pola yang sama dipakai `DATA_DIR=~/...` di `.env`.
@@ -910,7 +910,7 @@ async fn async_main() -> anyhow::Result<()> {
     let app = proxy::router(state);
     let addr = SocketAddr::from(([0, 0, 0, 0], config.port));
     let listener = TcpListener::bind(addr).await.context("bind listener")?;
-    info!("9road listening on http://{}", addr);
+    info!("9router-rs listening on http://{}", addr);
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),

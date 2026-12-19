@@ -1,11 +1,11 @@
 //! Port dari 9router `cli/hooks/sqliteRuntime.js` v0.5.123.
 //!
-//! Adaptasi 9road yang jujur: fungsi ini hanya memastikan direktori runtime
-//! `~/.9road/runtime` (Windows `%APPDATA%/9road/runtime`) ada. **Tidak ada**
+//! Adaptasi 9router-rs yang jujur: fungsi ini hanya memastikan direktori runtime
+//! `~/.9router-rs/runtime` (Windows `%APPDATA%/9router-rs/runtime`) ada. **Tidak ada**
 //! npm install apa pun.
 //!
 //! ponytail: upstream menginstall `better-sqlite3` dan `sql.js` via npm ke
-//! runtime dir karena server upstream adalah Node. Binary Rust 9road tidak
+//! runtime dir karena server upstream adalah Node. Binary Rust 9router-rs tidak
 //! membutuhkan keduanya, jadi install sengaja dilewati; status yang
 //! dilaporkan adalah keberadaan file apa adanya, bukan hasil install.
 
@@ -46,8 +46,8 @@ fn expand_home(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Data dir 9road: `DATA_DIR` menang, else `~/.9road`
-/// (Windows `%APPDATA%/9road`).
+/// Data dir 9router-rs: `DATA_DIR` menang, else `~/.9router-rs`
+/// (Windows `%APPDATA%/9router-rs`).
 pub fn get_data_dir() -> PathBuf {
     if let Ok(v) = std::env::var("DATA_DIR") {
         if !v.trim().is_empty() {
@@ -57,15 +57,15 @@ pub fn get_data_dir() -> PathBuf {
     if cfg!(windows) {
         if let Ok(appdata) = std::env::var("APPDATA") {
             if !appdata.is_empty() {
-                return PathBuf::from(appdata).join("9road");
+                return PathBuf::from(appdata).join("9router-rs");
             }
         }
         return home_dir()
             .join("AppData")
             .join("Roaming")
-            .join("9road");
+            .join("9router-rs");
     }
-    home_dir().join(".9road")
+    home_dir().join(".9router-rs")
 }
 
 pub fn get_runtime_dir() -> PathBuf {
@@ -86,10 +86,10 @@ pub fn ensure_runtime_dir() -> Result<PathBuf, String> {
     let pkg_path = dir.join("package.json");
     if !pkg_path.is_file() {
         let pkg = serde_json::json!({
-            "name": "9road-runtime",
+            "name": "9router-rs-runtime",
             "version": "1.0.0",
             "private": true,
-            "description": "User-writable runtime dir for 9road",
+            "description": "User-writable runtime dir for 9router-rs",
         });
         let text = serde_json::to_string_pretty(&pkg)
             .map_err(|e| format!("serialize runtime package.json: {e}"))?;

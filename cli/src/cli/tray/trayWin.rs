@@ -152,7 +152,7 @@ fn tray_script_path() -> Result<std::path::PathBuf, String> {
         .into_iter()
         .find(|p| p.is_file())
         .ok_or_else(|| {
-            "tray.ps1 not found next to the 9road binary or in cli/src/cli/tray; Windows tray not started"
+            "tray.ps1 not found next to the 9router-rs binary or in cli/src/cli/tray; Windows tray not started"
                 .to_string()
         })
 }

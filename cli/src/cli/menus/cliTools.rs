@@ -1,4 +1,4 @@
-//! Port dari 9router `cli/src/cli/menus/cliTools.js` v0.5.123 untuk 9road.
+//! Port dari 9router `cli/src/cli/menus/cliTools.js` v0.5.123 untuk 9router-rs.
 //!
 //! Input teks bernomor via stdin (bukan enquirer upstream). Endpoint naik
 //! lewat `crate::api_client`: GET/POST/DELETE

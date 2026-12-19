@@ -62,7 +62,7 @@ const NO_STATIC_MODELS_KINDS: &[&str] = &[
 #[test]
 fn registry_file_count_matches_source() {
     let entries = load();
-    // 154 registry files in 9router (155 incl. index.js) — the 9road mirror
+    // 154 registry files in 9router (155 incl. index.js) — the 9router-rs mirror
     // has the same 155 stems, so the count must hold until a provider is
     // deliberately added/removed (update this constant with the change).
     assert_eq!(entries.len(), 154);

@@ -736,7 +736,7 @@ mod checks {
     // Self-check port 1:1: truncate/parseJinaTitle/buildData murni,
     // validasi handle_fetch_core tanpa HTTP (url/provider wajib,
     // format tak didukung, provider tak dikenal).
-    // Jalankan: cargo test --bin 9road open_sse_handlers_fetch_index
+    // Jalankan: cargo test --bin 9router-rs open_sse_handlers_fetch_index
     #[test]
     fn helpers_checks() {
         assert_eq!(truncate(Some("hello"), None), "hello");

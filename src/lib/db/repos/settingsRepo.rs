@@ -15,7 +15,7 @@ use super::super::driver::DbPool;
 use super::super::helpers::jsonCol::{now_iso, parse_json, stringify_json};
 use super::super::helpers::nullBytes::strip_null_bytes;
 
-// ponytail: kontrak 9road memakai port runtime 20228 untuk router lokal.
+// ponytail: kontrak 9router-rs memakai port runtime 20228 untuk router lokal.
 const DEFAULT_MITM_ROUTER_BASE: &str = "http://localhost:20228";
 
 fn cap_entry(enabled: bool) -> Value {

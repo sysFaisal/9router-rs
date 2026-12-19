@@ -805,7 +805,7 @@ mod checks {
     // Self-check port 1:1: mapping serper (news), brave (web), exa
     // (snippet fallback + score clamp + full_text), google-pse total string,
     // youcom livecrawl, xquik pagination, glm MCP envelope, unknown -> kosong.
-    // Jalankan: cargo test --bin 9road open_sse_handlers_search_normalizers
+    // Jalankan: cargo test --bin 9router-rs open_sse_handlers_search_normalizers
     #[test]
     fn normalizers_mapping_checks() {
         let serper_data = json!({

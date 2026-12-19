@@ -916,7 +916,7 @@ mod checks {
     // Self-check port 1:1: extractAnswer per provider (gemini/openai/xai/
     // kimi/minimax/perplexity/perplexity-agent/antigravity dedup+expand),
     // buildBody predator, dan jalur error handle_chat_search tanpa HTTP.
-    // Jalankan: cargo test --bin 9road open_sse_handlers_search_chat_search
+    // Jalankan: cargo test --bin 9router-rs open_sse_handlers_search_chat_search
     fn via(endpoint: &str) -> SearchViaChatConfig {
         SearchViaChatConfig {
             default_model: Some("m-default".to_string()),

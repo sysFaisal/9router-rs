@@ -3,7 +3,7 @@
 //!
 //! ponytail: asal 9router tidak punya route katalog ini (frontend membaca
 //! `AI_PROVIDERS` dari `open-sse/providers/registry` yang di-bundle).
-//! Di 9road registry hanya ada di binary Rust, jadi bentuk `AI_PROVIDERS`-nya
+//! Di 9router-rs registry hanya ada di binary Rust, jadi bentuk `AI_PROVIDERS`-nya
 //! disajikan di sini dari sumber yang sama (`crate::registry::all()`),
 //! persis seperti `GET /api/models` membangun `AI_MODELS` darinya.
 

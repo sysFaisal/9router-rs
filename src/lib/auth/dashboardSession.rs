@@ -34,7 +34,7 @@ pub const AUTH_TOKEN_COOKIE: &str = "auth_token";
 // ── Secret loading (loadJwtSecret) ─────────────────────────────────────────
 
 fn data_dir() -> PathBuf {
-    // Port paths.data_dir() (Agent A): DATA_DIR env else ~/.9road.
+    // Port paths.data_dir() (Agent A): DATA_DIR env else ~/.9router-rs.
     crate::db::paths::data_dir()
 }
 

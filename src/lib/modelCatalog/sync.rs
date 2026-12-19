@@ -13,7 +13,7 @@
 //! `invalidateCatalog`/`installCatalogSource` asal dari
 //! `open-sse/providers/catalogOverride.js` — kini terport penuh
 //! (`crate::open_sse_providers_catalog_override`): path mengikuti file
-//! asal (`<DATA_DIR>/model-catalog.json` via kontrak 9road), versi 3
+//! asal (`<DATA_DIR>/model-catalog.json` via kontrak 9router-rs), versi 3
 //! (sama seperti katalog yang telah ditulis port ini), invalidate/
 //! install nyata (slot di capabilities). `collect_entries` membaca
 //! registry crate-root + `get_capabilities_for_model` crate-root (sumber

@@ -1,9 +1,9 @@
 //! Port dari 9router `cli/src/cli/tray/autostart.js` v0.5.123.
 //!
-//! Adaptasi 9road: `APP_NAME = "9road"`, label `com.9road.autostart`, file
-//! `9road.desktop` / `9road.vbs`, log `/tmp/9road.log`.
+//! Adaptasi 9router-rs: `APP_NAME = "9router-rs"`, label `com.9router-rs.autostart`, file
+//! `9router-rs.desktop` / `9router-rs.vbs`, log `/tmp/9router-rs.log`.
 //! ponytail: upstream menjalankan `node cli.js`; binary Rust menjalankan
-//! executable 9road itu sendiri (`--tray --skip-update`).
+//! executable 9router-rs itu sendiri (`--tray --skip-update`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::{Command, Stdio};
 
-pub const APP_NAME: &str = "9road";
-pub const APP_LABEL: &str = "com.9road.autostart";
+pub const APP_NAME: &str = "9router-rs";
+pub const APP_LABEL: &str = "com.9router-rs.autostart";
 
 pub fn module_name() -> &'static str {
     "cli/src/cli/tray/autostart.js"
@@ -44,7 +44,7 @@ fn resolve_cli_path(cli_path: &Path) -> Result<PathBuf, String> {
         }
     }
     Err(format!(
-        "9road executable not found: {}",
+        "9router-rs executable not found: {}",
         cli_path.display()
     ))
 }
@@ -176,7 +176,7 @@ fn launch_agent_pid() -> Option<u32> {
 }
 
 /// `launchctl unload` untuk agent sesi user mengirim SIGTERM ke proses yang
-/// sedang berjalan. Bila proses ini sendiri agent 9road, unload/load
+/// sedang berjalan. Bila proses ini sendiri agent 9router-rs, unload/load
 /// dilewati supaya klik tray tidak membunuh diri sendiri (upstream:
 /// `isAgentSelfMacOS`).
 #[cfg(target_os = "macos")]
@@ -237,9 +237,9 @@ fn enable_macos(exe: &Path) -> Result<(), String> {
     <key>KeepAlive</key>
     <false/>
     <key>StandardOutPath</key>
-    <string>/tmp/9road.log</string>
+    <string>/tmp/9router-rs.log</string>
     <key>StandardErrorPath</key>
-    <string>/tmp/9road.error.log</string>
+    <string>/tmp/9router-rs.error.log</string>
 </dict>
 </plist>"#
     );
@@ -325,7 +325,7 @@ fn enable_linux(exe: &Path) -> Result<(), String> {
         fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     }
     let desktop_content = format!(
-        "[Desktop Entry]\nType=Application\nName=9road\nComment=9road API Proxy\nExec={} --tray --skip-update\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n",
+        "[Desktop Entry]\nType=Application\nName=9router-rs\nComment=9router-rs API Proxy\nExec={} --tray --skip-update\nHidden=false\nNoDisplay=false\nX-GNOME-Autostart-enabled=true\n",
         exe.display()
     );
     fs::write(&desktop, desktop_content)

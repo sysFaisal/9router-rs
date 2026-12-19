@@ -1,11 +1,11 @@
 [package]
-name = "road9"
+name = "router9-rs"
 version = "0.5.123"
 edition = "2021"
 autotests = false
 
 [[bin]]
-name = "9road"
+name = "9router-rs"
 path = "src/main.rs"
 
 [[test]]
