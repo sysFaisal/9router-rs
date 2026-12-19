@@ -1,29 +1,40 @@
-# Changelog 9router-rs
+# Changelog — 9router-rs
 
-Catatan perubahan singkat. Versi root (`Cargo.toml`) dan `cli/` (`cli/Cargo.toml`)
-diverisikan terpisah tetapi saat ini sama: **0.5.123**.
-Frontend di `package.json` memakai versinya sendiri (0.1.0).
+All notable changes to this project. The root (`Cargo.toml`) and `cli/`
+(`cli/Cargo.toml`) versions are tracked independently but currently match:
+**0.5.123**. The frontend in `package.json` carries its own version (0.1.0).
 
-## Belum dirilis
+## Unreleased
 
-- Dokumentasi ditulis ulang untuk 9router-rs: Rust + Axum di backend, Vue 3 di frontend,
-  SQLite via SQLx, dan `vue-dist/` ter-embed lewat `rust-embed`.
-  README utama, arsitektur, panduan agent, Docker, test, skills, dan CLI diperbarui
-  agar sesuai dengan kode saat ini (port 20228, data dir default `~/.9router-rs`).
+- Documentation rewritten in English for 9router-rs: Rust + Axum backend,
+  Vue 3 frontend, SQLite via SQLx, and `vue-dist/` embedded via `rust-embed`.
+  README, architecture, agent guide, Docker, tests, skills, and CLI docs now
+  match the current code (port 20228, default data dir `~/.9router-rs`).
 
-## 0.5.123 (versi saat ini)
+## 0.5.123 (current)
 
-- Backend Rust/Axum di `src/` + `open-sse/`: gateway `/v1/*`, management API `/api/*`,
-  translator pivot OpenAI, executor per provider, fallback combo dan akun,
-  RTK token saver (fail-open).
-- Frontend Vue 3 + Vite + Pinia + Tailwind di `src/app/`; hasil build `vue-dist/`
-  disajikan dari binary Rust.
-- Database SQLite (SQLx) schema v2 di `$DATA_DIR/db/data.sqlite`, migrasi aditif.
-- CLI launcher Rust di `cli/` (`connect`, `show`, `xai video` tanpa server lokal).
+- **Backend:** Rust/Axum in `src/` + `open-sse/` — `/v1/*` gateway, `/api/*`
+  management API, OpenAI-pivot translator, per-provider executors,
+  combo + account fallback, RTK token saver (fail-open).
+- **Frontend:** Vue 3 + Vite + Pinia + Tailwind in `src/app/`; the `vue-dist/`
+  build is served from the Rust binary itself.
+- **Database:** SQLite (SQLx), schema v2 at `$DATA_DIR/db/data.sqlite`,
+  additive migrations only.
+- **CLI:** Rust launcher in `cli/` (`connect`, `show`, `xai video` run
+  without a local server).
 
-## Riwayat warisan
+## Rename
 
-Repo ini adalah port 1:1 dari 9Router (Next.js + JavaScript). Logika provider,
-format pesan, dan fitur yang dibawa dari sana dicatat lewat kode dan test di repo
-ini. Untuk riwayat rilis upstream sebelumnya, lihat changelog 9Router asal —
-jangan baca entri lama di file ini sebagai rilis 9router-rs.
+- Renamed from `9road` to **9router-rs** across the whole tree: Cargo packages
+  `router9-rs` / `router9-rs-cli` (Cargo forbids names starting with a digit),
+  binaries `9router-rs`, data dir `~/.9router-rs`, npm name, Docker
+  image/service, and the `skills/9router-rs/` folder.
+- Deliberately kept as wire contracts (not branding): the
+  `x-9router-token-saver` header and the `sk_9router` placeholder key.
+
+## Upstream heritage
+
+This repo is a 1:1 port of 9Router (Next.js + JavaScript). Provider logic,
+message formats, and features carried over from upstream are tracked through
+the code and tests in this repo. For pre-port upstream release history, see
+the upstream 9Router changelog — don't read old entries here as 9router-rs releases.

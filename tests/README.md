@@ -1,50 +1,51 @@
-# Test 9router-rs
+# Tests
 
-Test Rust untuk port ini. Entry point yang didukung:
+Rust tests for this port. The supported entry point:
 
 ```bash
 cargo test --test harness
 ```
 
-`tests/harness.rs` adalah root crate test integrasi tunggal. Ia mendeklarasikan
-submodulnya dengan `#[path]`:
+`tests/harness.rs` is the single integration-test crate root. It declares its
+submodules with `#[path]`:
 
-- `tests/harness/registry.rs` — invariant registry provider (id unik, alias unik
-  bila ada, model statis non-kosong untuk provider `llm`).
-  Ditulis ulang dari `tests/__baseline__/verify-providers.mjs` + `verify-alias.mjs`
-  9Router asal; data di `tests/harness/fixtures/registry.json`.
-- `tests/harness/translator.rs` — kontrak fixture request/response dari
-  `tests/translator/*.test.js` asal (`format-roundtrip`, `bugs-kiro`,
-  `bugs-codexCli-responses`, `bugs-3905-deepseek-tool-type`, `golden-request`).
-  Test perilaku yang belum ada panduannya ditandai `#[ignore]` dengan alasan.
+- `tests/harness/registry.rs` — provider registry invariants (unique ids,
+  unique aliases when present, non-empty static `models` for `llm` providers).
+  Rewritten from upstream 9Router `tests/__baseline__/verify-providers.mjs` +
+  `verify-alias.mjs`; data in `tests/harness/fixtures/registry.json`.
+- `tests/harness/translator.rs` — request/response fixture contracts lifted from
+  upstream `tests/translator/*.test.js`
+  (`format-roundtrip`, `bugs-kiro`, `bugs-codexCli-responses`,
+  `bugs-3905-deepseek-tool-type`, `golden-request`).
+  Behavioural tests are `#[ignore]`d with reasons — see below.
 
-Detail, baseline, dan daftar ignore: `tests/harness/README.md`.
+Details, baselines, and the ignore list: `tests/harness/README.md`.
 
-## Yang belum terhubung
+## Not wired yet (mirror stubs kept as-is)
 
-Semua lain di bawah `tests/` adalah mirror 1:1 dari `tests/` 9Router asal
-(`unit/**` ~484 file `.rs`, `translator/**`, `auth/**`, `__baseline__/*.rs`,
-`vitest.config.rs`): stub `ponytail:` berisi satu `module_name()`. Belum
-dikonversi dan bukan target test — dikonversi satu per satu ke harness;
-stub yang belum dikonversi tetap di tempatnya.
+Everything else under `tests/` is the 1:1 mirror of upstream `tests/`
+(`unit/**` ~484 files, `translator/**`, `auth/**`, `__baseline__/*.rs`,
+`vitest.config.rs`): `ponytail:` stubs holding a single `module_name()`.
+They are not converted yet and are not test targets — files are converted
+one by one into the harness; unconverted stubs stay put.
 
-`autotests = false` di `Cargo.toml` root mencegah stub mirror itu menjadi
-target test. `cargo test` polos menjalankan unit test binary + target `harness`.
+`autotests = false` in the root `Cargo.toml` keeps those mirror stubs
+(including `vitest.config.rs`) from becoming test targets; a bare
+`cargo test` runs the binary's unit tests plus the `harness` target.
 
-## Baseline upstream
+## Upstream baseline
 
-Suite 9Router asal: ~938 pass / ~64 fail dari 520 file `*.test.js`
-(26 tercatat di `tests/__baseline__/known-fails.txt`, plus test cloud worker
-yang mengimpor folder `cloud/` yang tidak ada di repo ini, test oauth xai yang
-timeout, dan panggilan provider live `*.real.test.js`).
-Harness Rust hanya mencakup subset registry + translator yang stabil —
-targetnya bukan hijau penuh.
+The upstream 9Router suite: ~938 pass / ~64 fail across 520 `*.test.js` files
+(26 catalogued in `tests/__baseline__/known-fails.txt`, plus the cloud-worker
+test importing a missing `cloud/` dir, the timing-out xai oauth test, and live
+provider calls in `*.real.test.js`). The Rust harness covers the stable
+registry + translator subset only — a fully green port is not the target.
 
-## Test yang di-ignore
+## Ignored tests
 
-Test perilaku translator di-`#[ignore]` karena `open-sse/translator/**` masih
-sebagian stub. Setiap test ignore di `tests/harness/translator.rs` membawa
-alasan dan kasus upstream yang dipetakannya. Bug upstream yang diketahui tetap
-terlihat di sana, tidak disembunyikan: kiro `max_tokens` diabaikan (hardcode
-32000) dan `image_url` remote diratakan jadi teks; Codex `tool_calls: []`
-kosong dan `input_image` `file_id` dipakai sebagai URL mentah.
+Translator behavioural tests are ignored because parts of
+`open-sse/translator/**` are still stubs. Each ignored test in
+`tests/harness/translator.rs` carries its reason and the upstream case it maps
+to. Known upstream bugs stay visible there, not hidden: Kiro `max_tokens`
+ignored (hardcoded 32000) and remote `image_url` flattened to text; Codex empty
+`tool_calls: []` and `input_image` `file_id` used as a raw URL.

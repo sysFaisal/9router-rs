@@ -1,26 +1,28 @@
 # 9router-rs
 
-> Dokumentasi lengkap ada di [README utama](../README.md). Halaman ini ringkasan singkat saja.
+> The full documentation lives in the [main README](../README.md) (English).
+> This page is a short summary in your language.
 
-9router-rs adalah port Rust + Vue dari [9Router](https://github.com/decolua/9router):
-gateway AI lokal dengan satu endpoint OpenAI-compatible
-(`http://localhost:20228/v1`), routing ke 40+ provider upstream, fallback otomatis
-antar model dan akun, hemat token lewat RTK, dan dashboard Vue untuk mengaturnya.
+9router-rs is a Rust + Vue port of [9Router](https://github.com/decolua/9router):
+a local AI gateway with a single OpenAI-compatible endpoint
+(`http://localhost:20228/v1`), routing to 40+ upstream providers,
+automatic fallback between models and accounts, token savings via RTK,
+and a Vue dashboard to manage it all.
 
 ## Quick start
 
 ```bash
-cp .env.example .env        # ganti JWT_SECRET dan INITIAL_PASSWORD
-npm install                 # hanya untuk build frontend (Node)
-npm run build               # Vue -> vue-dist/
-cargo build --release       # binary Rust (Vue ter-embed)
-./target/release/9router-rs      # port 20228
+cp .env.example .env        # set JWT_SECRET and INITIAL_PASSWORD
+npm install                 # frontend build only (Node)
+npm run build               # Vue → vue-dist/
+cargo build --release       # Rust binary (Vue embedded)
+./target/release/9router-rs # port 20228
 ```
 
-Atau pakai Docker: `docker build -t 9router-rs .` — lihat [DOCKER.md](../DOCKER.md).
+Or with Docker: `docker build -t 9router-rs .` — see [DOCKER.md](../DOCKER.md).
 
-## Ringkasnya
+## In short
 
-- Backend: Rust + Axum; DB: SQLite (SQLx), data dir default `~/.9router-rs`.
-- Frontend: Vue 3 + Vite, hasil build di-embed ke binary lewat `rust-embed`.
-- Arsitektur dan pengembangan: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) dan [CLAUDE.md](../CLAUDE.md).
+- Backend: Rust + Axum; DB: SQLite (SQLx), default data dir `~/.9router-rs`.
+- Frontend: Vue 3 + Vite, build output embedded into the binary via `rust-embed`.
+- Architecture & development: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) and [CLAUDE.md](../CLAUDE.md).

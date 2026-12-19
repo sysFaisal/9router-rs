@@ -1,27 +1,28 @@
 # 9router-rs
 
-> เอกสารฉบับเต็มอยู่ที่ [README หลัก](../README.md) (ภาษาอินโดนีเซีย) หน้านี้เป็นเพียงสรุปสั้น ๆ
+> The full documentation lives in the [main README](../README.md) (English).
+> This page is a short summary in your language.
 
-9router-rs คือพอร์ต Rust + Vue ของ [9Router](https://github.com/decolua/9router):
-เกตเวย์ AI ในเครื่องที่มี endpoint เดียวที่เข้ากันได้กับ OpenAI
-(`http://localhost:20228/v1`) ส่งเส้นทางไปยังผู้ให้บริการต้นน้ำกว่า 40 ราย
-สำรองอัตโนมัติระหว่างโมเดลและบัญชี ประหยัดโทเค็นด้วย RTK
-และแดชบอร์ด Vue สำหรับจัดการทุกอย่าง
+9router-rs is a Rust + Vue port of [9Router](https://github.com/decolua/9router):
+a local AI gateway with a single OpenAI-compatible endpoint
+(`http://localhost:20228/v1`), routing to 40+ upstream providers,
+automatic fallback between models and accounts, token savings via RTK,
+and a Vue dashboard to manage it all.
 
-## เริ่มต้นด่วน
+## Quick start
 
 ```bash
-cp .env.example .env        # เปลี่ยน JWT_SECRET และ INITIAL_PASSWORD
-npm install                 # เฉพาะตอน build frontend (Node)
-npm run build               # Vue -> vue-dist/
-cargo build --release       # ไบนารี Rust (ฝัง Vue ไว้)
-./target/release/9router-rs      # พอร์ต 20228
+cp .env.example .env        # set JWT_SECRET and INITIAL_PASSWORD
+npm install                 # frontend build only (Node)
+npm run build               # Vue → vue-dist/
+cargo build --release       # Rust binary (Vue embedded)
+./target/release/9router-rs # port 20228
 ```
 
-หรือใช้ Docker: `docker build -t 9router-rs .` — ดู [DOCKER.md](../DOCKER.md)
+Or with Docker: `docker build -t 9router-rs .` — see [DOCKER.md](../DOCKER.md).
 
-## สรุป
+## In short
 
-- Backend: Rust + Axum; DB: SQLite (SQLx), ไดเรกทอรีข้อมูลเริ่มต้น `~/.9router-rs`
-- Frontend: Vue 3 + Vite ผลลัพธ์ build ฝังอยู่ในไบนารีผ่าน `rust-embed`
-- สถาปัตยกรรมและการพัฒนา: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) และ [CLAUDE.md](../CLAUDE.md)
+- Backend: Rust + Axum; DB: SQLite (SQLx), default data dir `~/.9router-rs`.
+- Frontend: Vue 3 + Vite, build output embedded into the binary via `rust-embed`.
+- Architecture & development: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) and [CLAUDE.md](../CLAUDE.md).

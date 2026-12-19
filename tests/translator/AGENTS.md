@@ -1,174 +1,179 @@
-# Test lapisan translasi
+# Translation layer tests
 
-Test untuk `open-sse/translator/`. Tujuan: (1) coverage berbasis data untuk
-setiap provider/model, (2) membuka bug akibat memakai OpenAI sebagai format antara.
+Tests for `open-sse/translator/`. Goals: (1) data-driven coverage of every
+provider/model, (2) expose bugs caused by using OpenAI as the intermediate format.
 
-> Catatan status: isi di bawah adalah peta struktur dan bug asal 9Router
-> (`open-sse/translator/**/*.js` + suite vitest). Di 9router-rs file-nya Rust
-> (`.rs`), dan test runner aktifnya `cargo test --test harness`
-> (lihat `tests/README.md`). Pakai peta ini sebagai referensi pemetaan kasus,
-> bukan sebagai perintah yang bisa langsung dijalankan.
+> **Status note:** the structure map and bug list below come from upstream
+> 9Router (`open-sse/translator/**/*.js` + the vitest suite). In 9router-rs the
+> files are Rust (`.rs`), and the active test runner is
+> `cargo test --test harness` (see `tests/README.md`). Use this document as a
+> case-mapping reference, not as runnable commands.
 
-## 1. Struktur lapisan translasi (`open-sse/translator/`)
+## 1. Translation layer structure (`open-sse/translator/`)
 
-Pipeline memakai **OpenAI sebagai format antara**:
+The pipeline uses **OpenAI as the intermediate format**:
 
-- Request: `source -> openai -> target` (`translate_request`)
-- Response (chunk SSE): `target -> openai -> source` (`translate_response`)
-- Bila `source === target` -> translasi dilewati (passthrough).
+- Request: `source → openai → target` (`translate_request`)
+- Response (SSE chunk): `target → openai → source` (`translate_response`)
+- If `source === target` → translation is skipped (passthrough).
 
-Komponen:
+Components:
 
 - `index.rs` — `translate_request` / `translate_response` /
   `register(from, to, request_fn, response_fn)` / registry.
-- `formats.rs` — enum `FORMATS` (openai, claude, gemini, gemini-cli,
+- `formats.rs` — `FORMATS` enum (openai, claude, gemini, gemini-cli,
   openai-responses, antigravity, kiro, cursor, commandcode, ollama, vertex).
-- `request/<from>-to-<to>.rs` — translasi request satu arah.
-- `response/<from>-to-<to>.rs` — translasi response SSE satu arah.
-- `schema/` — enum data murni (tanpa logika): `roles.rs` (ROLE, GEMINI_ROLE),
-  `blocks.rs` (OPENAI_BLOCK, CLAUDE_BLOCK, RESPONSES_ITEM, daftar tipe valid),
+- `request/<from>-to-<to>.rs` — one-way request translation.
+- `response/<from>-to-<to>.rs` — one-way SSE response translation.
+- `schema/` — pure-data enums (no logic): `roles.rs` (ROLE, GEMINI_ROLE),
+  `blocks.rs` (OPENAI_BLOCK, CLAUDE_BLOCK, RESPONSES_ITEM, valid-type lists),
   `finishReasons.rs` (OPENAI_FINISH, CLAUDE_STOP, GEMINI_FINISH),
   `defaults.rs` (MODEL_FALLBACK, DEFAULT_IMAGE_MIME).
-- `concerns/` — LOGIKA translasi lintas format: `chunk.rs`, `usage.rs`,
-  `reasoning.rs`, `thinking.rs` (effort<->budget/level), `toolCall.rs`,
-  `finishReason.rs` (fungsi mapping), `image.rs`, `json.rs`.
-- `formats/` — logika per format: `openai.rs` (filter_to_openai_format),
+- `concerns/` — cross-format translation **logic**: `chunk.rs`, `usage.rs`,
+  `reasoning.rs`, `thinking.rs` (effort↔budget/level), `toolCall.rs`,
+  `finishReason.rs` (mapping fns), `image.rs`, `json.rs`.
+- `formats/` — per-format logic: `openai.rs` (filter_to_openai_format),
   `claude.rs`, `gemini.rs`, `responsesApi.rs`, `maxTokens.rs`.
 
-**Jebakan jembatan OpenAI** (sumber sebagian besar bug): lewat OpenAI dengan
-mudah menghilangkan `thinking`/`reasoning`, URL gambar (non-base64),
-`input_audio`, `is_error`; `id`/`index` tool menjadi tidak stabil (parallel
-tool calls), system block non-teks, `tool_choice:"none"`.
+**OpenAI-bridge pitfalls** (source of most bugs): going through OpenAI easily
+loses `thinking`/`reasoning`, image URLs (non-base64), `input_audio`, and
+`is_error`; tool `id`/`index` become unstable (parallel tool calls),
+non-text system blocks, and `tool_choice:"none"`.
 
-## 2. Layout test asal
+## 2. Upstream test layout
 
-| File | Peran |
+| File | Role |
 |---|---|
-| `matrix.js` | Baca `PROVIDER_MODELS` -> bangun matriks (alias, model, targetFormat, strip, upstreamId). Inti DRY. |
-| `registerAll.js` | Impor setiap translator agar efek samping `register()` jalan. **Wajib** (lihat §5). |
-| `coverage-all-models.test.js` | Tier 1: setiap model diterjemahkan tanpa throw; strip diterapkan benar. |
-| `format-roundtrip.test.js` | Tier 2: tool id/system/parallel bertahan melewati jembatan. |
-| `bugs-openai-bridge.test.js` | Membuka bug konkret (dengan file:line sumber). |
+| `matrix.js` | Reads `PROVIDER_MODELS` → builds matrix (alias, model, targetFormat, strip, upstreamId). DRY core. |
+| `registerAll.js` | Imports every translator to run `register()` side effects. **Required** (see §5). |
+| `coverage-all-models.test.js` | Tier 1: every model translates without throwing; strip applied correctly. |
+| `format-roundtrip.test.js` | Tier 2: tool id/system/parallel survive the bridge. |
+| `bugs-openai-bridge.test.js` | Exposes concrete bugs (with source file:line). |
 
-Di 9router-rs, kasus-kasus ini dipetakan ke fixture + assertion di
-`tests/harness/translator.rs`; yang perilakunya belum terhubung ditandai `#[ignore]`.
+In 9router-rs these cases map to fixtures + assertions in
+`tests/harness/translator.rs`; cases whose behaviour isn't wired yet are `#[ignore]`d.
 
-## 3. Menjalankan
+## 3. Running
 
-Aktif di 9router-rs:
+Active in 9router-rs:
 
 ```bash
 cargo test --test harness
 ```
 
-Perintah asal (untuk referensi pemetaan upstream, **bukan** cara menjalankan di repo ini):
+Upstream commands (for case mapping only — **not** how to run tests in this repo):
 
 ```bash
 npx vitest run --config tests/vitest.config.js "tests/translator/"
 RUN_REAL=1 npx vitest run --config tests/vitest.config.js "tests/translator/real/"
 ```
 
-Test `real/` asal memanggil provider live memakai kredensial dari DB lokal.
-Di 9router-rs jangan jalankan panggilan live tanpa kredensial eksplisit; perlakukan
-error akun/kuota (401/402/403/429) sebagai isu kredensial, bukan kegagalan test.
+Upstream `real/` tests call live providers using credentials from the local DB.
+In 9router-rs, never run live calls without explicit credentials; treat
+account/quota errors (401/402/403/429) as credential issues, not test failures.
 
-## 4. Provider baru -> test ter-cover otomatis (asal)
+## 4. New provider → tests cover it automatically (upstream)
 
-Di asal: tambah key ke `PROVIDER_MODELS` (`open-sse/config/providerModels.js`)
-plus config di `open-sse/config/providers.js` -> `coverage-all-models.test.js`
-jalan otomatis untuk model baru tanpa edit test; `matrix.js` membaca config langsung.
+Upstream: add a key to `PROVIDER_MODELS` (`open-sse/config/providerModels.js`)
+plus its config in `open-sse/config/providers.js` → `coverage-all-models.test.js`
+runs automatically for the new models with no test edits; `matrix.js` reads
+config directly.
 
-Di 9router-rs: ikuti pola yang sama di data registry Rust — tambah definisi provider
-di `open-sse/providers/registry/`, biarkan harness registry yang memeriksa invariant.
-Hanya tambah test khusus bila provider punya format spesial yang tidak round-trip bersih (§7).
+In 9router-rs: follow the same pattern in the Rust registry data — add the
+provider definition under `open-sse/providers/registry/` and let the registry
+harness check the invariants. Only add a dedicated test when a provider has a
+special format that doesn't round-trip cleanly (see §7).
 
-## 5. Kenapa `registerAll` wajib (asal)
+## 5. Why `registerAll` was required (upstream)
 
-Di asal `translator/index.js` memakai `require(...)` untuk lazy-load translator.
-Di bawah vitest/ESM, `require` **diam-diam no-op** -> registry kosong ->
-`translateRequest` melewati langkah translasi -> **false pass** (data hilang
-tapi test hijau karena salah).
+Upstream `translator/index.js` used `require(...)` to lazy-load translators.
+Under vitest/ESM, `require` **silently no-ops** → empty registry →
+`translateRequest` skips the translation step → **false pass** (data is lost
+but the test goes green by mistake).
 
-Di Rust padanannya: file translator baru wajib didaftarkan di
-`open-sse/translator/index.rs`, kalau tidak tidak akan pernah jalan (§ konvensi di `open-sse/AGENTS.md`).
+Rust equivalent: a new translator file must be registered in
+`open-sse/translator/index.rs`, or it never runs (see conventions in
+`open-sse/AGENTS.md`).
 
-## 6. Konvensi bug-exposure — `it.fails` (asal)
+## 6. Bug-exposure convention — `it.fails` (upstream)
 
-- Bug terkonfirmasi di app tapi belum diperbaiki -> pakai `it.fails(...)`.
-- `it.fails` **lulus selama app masih punya bug**, **jadi merah begitu bug diperbaiki**
-  -> pengingat untuk memperbarui test (ganti `it.fails` -> `it` dan konfirmasi perilaku benar).
-- Pola test bug baru: input asli -> assert perilaku "seharusnya dipertahankan"
-  -> bungkus `it.fails` + komentar `file:line` sumber.
+- A bug confirmed in the app but NOT yet fixed → use `it.fails(...)`.
+- `it.fails` **passes while the app still has the bug**, **turns red once the
+  bug is fixed** → a reminder to update the test (switch `it.fails` → `it` and
+  confirm correct behavior).
+- Pattern for a new bug-exposure test: real input → assert the
+  "should-be-kept" behavior → wrap in `it.fails` + a comment with the source `file:line`.
 
-Di Rust: padanannya test `#[ignore]` dengan alasan + pemetaan kasus upstream
-(lihat `tests/harness/README.md`). Bug yang sudah diperbaiki -> lepas ignore dan kunci dengan assertion upstream.
+In Rust, the equivalent is an `#[ignore]`d test with a reason + upstream-case
+mapping (see `tests/harness/README.md`). When a bug is fixed, drop the ignore
+and pin it with the upstream assertion.
 
-## 7. Format spesial yang perlu diawasi
+## 7. Special formats to watch
 
-- `kiro` (AWS EventStream biner), `cursor` (protobuf ConnectRPC), `commandcode`
-  (NDJSON) -> response **tidak** round-trip bersih lewat openai; test lewat
-  executor providernya, bukan hanya translator.
-- Satu provider dua format (paling rapuh): `opencode-go` (model minimax ->
-  claude, lain openai), `github` (eskalasi `/chat/completions` -> `/responses`
-  saat runtime), `xiaomi-tokenplan` (alias claude).
-- `gemini`/`gemini-cli`: hanya pesan system **terakhir** yang dipertahankan ->
-  pesan system sebelumnya hilang.
+- `kiro` (binary AWS EventStream), `cursor` (protobuf ConnectRPC),
+  `commandcode` (NDJSON) → responses do NOT round-trip cleanly through OpenAI;
+  test via their executors, not just the translator.
+- Single-provider-two-formats (most fragile): `opencode-go` (minimax models →
+  claude, others openai), `github` (escalates `/chat/completions` → `/responses`
+  at runtime), `xiaomi-tokenplan` (claude alias).
+- `gemini`/`gemini-cli`: only the LAST system message is kept → earlier system
+  messages are lost.
 
-## 8. Bug yang diketahui (daftar asal, rujukan `file:line` JS)
+## 8. Known bugs (upstream list, `file:line` refers to upstream `.js`)
 
-Dicatat apa adanya dari suite asal; baris mengacu file `.js` upstream.
-Di 9router-rs, periksa file `.rs` padanannya sebelum menyimpulkan.
+Recorded as-is from the upstream suite. In 9router-rs, check the matching
+`.rs` file before drawing conclusions.
 
-**Claude (`bugs-claude-to-openai`)**
+**Claude**
 
-| Bug | Sumber asal |
+| Bug | Upstream source |
 |---|---|
-| Gambar Claude `source.type="url"` dibuang (hanya base64) | `request/claude-to-openai.js:133-141` |
-| Blok gambar `tool_result` -> JSON mentah | `request/claude-to-openai.js:155-173` |
-| `tool_result.is_error` hilang | `request/claude-to-openai.js:155-173` |
-| `thinking`/`redacted_thinking` dibuang via jembatan | `request/claude-to-openai.js:128` |
+| Claude image `source.type="url"` dropped (only base64) | `request/claude-to-openai.js:133-141` |
+| `tool_result` image block → raw JSON | `request/claude-to-openai.js:155-173` |
+| `tool_result.is_error` lost | `request/claude-to-openai.js:155-173` |
+| `thinking`/`redacted_thinking` dropped via bridge | `request/claude-to-openai.js:128` |
 
-**OpenAI -> Claude**
+**OpenAI → Claude**
 
-| Bug | Sumber asal |
+| Bug | Upstream source |
 |---|---|
-| Selalu injeksi system prompt "You are Claude Code" | `request/openai-to-claude.js:124-134` |
-| `reasoning_content` tidak dipetakan ke thinking block | `request/openai-to-claude.js:268-273` |
-| `tool_choice:"none"` -> `auto` | `request/openai-to-claude.js:298` |
-| `input_audio` dibuang | `request/openai-to-claude.js` (tidak ada branch audio) |
+| Always injects "You are Claude Code" system prompt | `request/openai-to-claude.js:124-134` |
+| `reasoning_content` not mapped to a thinking block | `request/openai-to-claude.js:268-273` |
+| `tool_choice:"none"` → `auto` | `request/openai-to-claude.js:298` |
+| `input_audio` dropped | `request/openai-to-claude.js` (no audio branch) |
 
 **Codex Responses**
 
-| Bug | Sumber asal |
+| Bug | Upstream source |
 |---|---|
-| function_call nama kosong bisa tinggalkan `tool_calls: []` | `request/openai-responses.js:103` |
-| `arguments` tidak dikoersi ke string | `request/openai-responses.js:109-110` |
-| `input_image` memakai `file_id` sebagai url mentah | `request/openai-responses.js:75-77` |
+| Empty-name function_call can leave `tool_calls: []` | `request/openai-responses.js:103` |
+| `arguments` not coerced to string | `request/openai-responses.js:109-110` |
+| `input_image` uses `file_id` as raw url | `request/openai-responses.js:75-77` |
 
 **Antigravity**
 
-| Bug | Sumber asal |
+| Bug | Upstream source |
 |---|---|
-| functionResponse + functionCall di konten sama -> tool calls dibuang | `request/antigravity-to-openai.js:177-189` |
-| functionCall tanpa id -> id acak tidak stabil | `request/antigravity-to-openai.js:167` |
+| functionResponse + functionCall in same content → tool calls dropped | `request/antigravity-to-openai.js:177-189` |
+| functionCall without id → random unstable id | `request/antigravity-to-openai.js:167` |
 
 **Kiro**
 
-| Bug | Sumber asal |
+| Bug | Upstream source |
 |---|---|
-| `JSON.parse(arguments)` throw pada JSON buruk (tanpa try/catch) | `request/openai-to-kiro.js:214-216` |
-| `max_tokens` hardcode 32000 | `request/openai-to-kiro.js:309` |
-| Gambar remote -> teks `[Image: url]` | `request/openai-to-kiro.js:132-134` |
+| `JSON.parse(arguments)` throws on bad JSON (no try/catch) | `request/openai-to-kiro.js:214-216` |
+| `max_tokens` hardcoded to 32000 | `request/openai-to-kiro.js:309` |
+| Remote image → `[Image: url]` text | `request/openai-to-kiro.js:132-134` |
 
 **Gemini / Cursor / CommandCode**
 
-| Bug | Sumber asal |
+| Bug | Upstream source |
 |---|---|
-| Hanya pesan system terakhir dipertahankan | `request/openai-to-gemini.js:92-96` |
-| Cursor membuang konten gambar | `request/openai-to-cursor.js:12-24` |
-| Cursor `max_tokens` hardcode 32000 | `request/openai-to-cursor.js:179` |
-| CommandCode args JSON buruk -> `{}` diam-diam | `request/openai-to-commandcode.js:53-57` |
-| CommandCode gambar -> `[image omitted]` | `request/openai-to-commandcode.js:41-42` |
+| Only the last system message kept | `request/openai-to-gemini.js:92-96` |
+| Cursor drops image content | `request/openai-to-cursor.js:12-24` |
+| Cursor `max_tokens` hardcoded to 32000 | `request/openai-to-cursor.js:179` |
+| CommandCode bad JSON args → `{}` silently | `request/openai-to-commandcode.js:53-57` |
+| CommandCode image → `[image omitted]` | `request/openai-to-commandcode.js:41-42` |
 
-Memperbaiki bug -> jalankan harness; test `#[ignore]` yang cocok diperbarui
-jadi assertion biasa dan diverifikasi perilakunya.
+Fixing a bug → re-run the harness; update the matching `#[ignore]`d test into
+a regular assertion and verify the correct behavior.

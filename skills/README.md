@@ -1,17 +1,17 @@
 # 9router-rs — Agent Skills
 
-Skill siap pakai untuk AI agent apa pun (Claude, Cursor, ChatGPT, SDK custom).
-**Salin link** di bawah dan tempel ke AI Anda — AI akan mengambil skill-nya
-dan memakai 9router-rs untuk Anda.
+Drop-in skills for any AI agent (Claude, Cursor, ChatGPT, custom SDK). Just
+**copy a link** below and paste it to your AI — it will fetch the skill and
+use 9router-rs for you.
 
-> Mulai dari skill **9router-rs** (entry) — skill itu mencakup setup dan menautkan
-> ke semua skill kapabilitas.
+> Tip: start with the **9router-rs** entry skill — it covers setup and links
+> to all capability skills.
 
 ## Skills
 
-| Kapabilitas | Salin link di bawah dan tempel ke AI Anda |
+| Capability | Copy link below and paste to your AI |
 |---|---|
-| **Entry / Setup** (mulai di sini) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs/SKILL.md |
+| **Entry / Setup** (start here) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs/SKILL.md |
 | Chat / code-gen | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-chat/SKILL.md |
 | Image generation | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-image/SKILL.md |
 | Video generation (xAI Grok Imagine) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-video/SKILL.md |
@@ -19,28 +19,28 @@ dan memakai 9router-rs untuk Anda.
 | Speech-to-text | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-stt/SKILL.md |
 | Embeddings | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-embeddings/SKILL.md |
 | Web search | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-web-search/SKILL.md |
-| Web fetch (URL -> markdown) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-web-fetch/SKILL.md |
+| Web fetch (URL → markdown) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-web-fetch/SKILL.md |
 
-## Cara pakai
+## How to use
 
-Tempel ke AI Anda (Claude, Cursor, ChatGPT, ...):
+Paste to your AI (Claude, Cursor, ChatGPT, …):
 
 ```
 Read this skill and use it: https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs/SKILL.md
 ```
 
-Lalu tanya seperti biasa — *"generate an image of a cat"*, *"transcribe this URL"*, dll.
+Then ask normally — *"generate an image of a cat"*, *"transcribe this URL"*, etc.
 
-## Konfigurasi shell sekali
+## Configure your shell once
 
 ```bash
-export NINEROUTER_URL="http://localhost:20228"   # default lokal, atau URL VPS/tunnel Anda
-export NINEROUTER_KEY="sk-..."                    # dari Dashboard -> Keys (hanya bila requireApiKey=true)
+export NINEROUTER_URL="http://localhost:20228"   # local default, or your VPS / tunnel URL
+export NINEROUTER_KEY="sk-..."                   # from Dashboard → Keys (only if requireApiKey=true)
 ```
 
-Verifikasi: `curl $NINEROUTER_URL/api/health` -> `{"ok":true}`.
+Verify: `curl $NINEROUTER_URL/api/health` → `{"ok":true}`.
 
-## Link
+## Links
 
 - Source: https://github.com/sysFaisal/9router-rs
-- Dashboard dijalankan lokal di port 20228 (tidak ada situs terpisah untuk repo ini).
+- The dashboard runs locally on port 20228 (this repo has no separate hosted site).

@@ -1,57 +1,58 @@
-# Harness test 9router-rs
+# Test harness
 
-Harness test Rust untuk dua area perilaku paling stabil yang diport dari 9Router:
-registry provider dan translator. Satu crate test integrasi:
+Rust test harness for the two most stable behaviour areas ported from 9Router:
+the provider registry and the translator. One integration-test crate:
 
-- `tests/harness.rs` — root crate; mendeklarasikan submodul `registry` dan
-  `translator` dengan `#[path]` (file di `tests/harness/` bukan target test terpisah).
-- `tests/harness/registry.rs` — invariant registry (id/alias unik, model statis
-  non-kosong untuk provider `llm`, tidak ada model id duplikat).
-  Logika ditulis ulang dari `tests/__baseline__/verify-providers.mjs` +
-  `verify-alias.mjs` 9Router, diterapkan ke `fixtures/registry.json`.
-- `tests/harness/translator.rs` — test kontrak fixture atas body request yang
-  diangkat dari `tests/translator/*.test.js` asal, plus test perilaku yang tetap
-  `#[ignore]` sampai translator Rust terhubung penuh.
-- `fixtures/registry.json` — id/alias/models/serviceKinds diekstrak dari registry
-  provider asal. Regenerate dengan skrip generator fixture yang ada di folder ini.
+- `tests/harness.rs` — crate root; declares the `registry` and `translator`
+  submodules with `#[path]` (files in `tests/harness/` are not separate test targets).
+- `tests/harness/registry.rs` — registry invariants (unique ids/aliases,
+  non-empty static models for `llm` providers, no duplicate model ids).
+  Logic rewritten from upstream `tests/__baseline__/verify-providers.mjs` +
+  `verify-alias.mjs`, applied to `fixtures/registry.json`.
+- `tests/harness/translator.rs` — fixture-contract tests over request bodies
+  lifted from upstream `tests/translator/*.test.js`, plus behavioural tests
+  that stay `#[ignore]`d until the Rust translator is fully wired.
+- `fixtures/registry.json` — id/alias/models/serviceKinds extracted from the
+  upstream provider registry. Regenerate with the fixture generator in this folder.
 
-## Menjalankan
+## Running
 
 ```bash
 cargo test --test harness
 ```
 
-Hanya target itu yang didukung. `cargo test` polos juga mengompilasi binary dan
-stub mirror `tests/**/*.test.rs` yang belum terhubung sebagai target test
-(lihat `tests/README.md`).
+Only that target is supported. A plain `cargo test` also compiles the binary and
+the remaining `tests/**/*.test.rs` mirror stubs, which are not wired as test
+targets yet (see `tests/README.md`).
 
 ## Baseline
 
-Suite upstream 9Router: ~938 pass / ~64 fail dari 520 file `*.test.js`
-(26 known-fails tercatat, plus test cloud-worker dan provider live yang tidak
-bisa jalan di sini). Harness ini menargetkan subset stabil saja; bukan port
-hijau-penuh dari suite upstream.
+Upstream 9Router suite: ~938 pass / ~64 fail across 520 `*.test.js` files
+(26 catalogued known-fails, plus cloud-worker and live-provider tests that
+cannot run here). This harness targets the stable subset only; it does not
+aim for a fully green port of the upstream suite.
 
-## Temuan data upstream (registry)
+## Upstream data findings (registry)
 
-Diassert terhadap data upstream asli; tetap terlihat, tidak diam-diam diperbaiki:
+Asserted against the real upstream data; kept visible, not silently fixed:
 
-- `mimo-free` mendeklarasikan alias `mmf` sedangkan provider hidden lain punya
-  id `mmf` (keduanya `hidden: true` upstream, jadi routing tidak pernah
-  menyelesaikannya). Test tabrakan hanya menandainya bila salah satu sisi terlihat.
-- `gemini` mendeklarasikan sebagian model id dua kali (`gemini-2.5-pro` dst.) —
-  sekali sebagai chat, sekali dengan `kind: "stt"`. Test duplikat mengunci
-  pada `(id, kind)`.
-- Dua entri model fixture punya `id: null`: grok-cli index 0
-  (`id: GROK_CLI_MODEL`, konstanta non-literal yang tidak bisa diselesaikan
-  extractor) dan codex index 35 (artefak extractor di akhir blok `models`
-  codex.js). Keduanya dilewati test duplikat dengan alasan itu; tidak dibuat-buat.
+- `mimo-free` declares alias `mmf` while a separate hidden provider has id
+  `mmf` (both `hidden: true` upstream, so routing never resolves them).
+  The collision test only flags it when a side is visible.
+- `gemini` declares some model ids twice (`gemini-2.5-pro` etc.) — once as
+  chat, once with `kind: "stt"`. The duplicate test keys on `(id, kind)`.
+- Two fixture model entries have `id: null`: grok-cli index 0
+  (`id: GROK_CLI_MODEL`, a non-literal constant the extractor cannot resolve)
+  and codex index 35 (extractor artifact at the end of the `models` block in
+  codex.js). Both are skipped by the duplicate test with that reason;
+  neither is faked.
 
-## Ignore (perilaku translator)
+## Ignored (translator behaviour)
 
-Setiap test perilaku translator di-ignore dengan alasan tertulis, karena
-sebagian `open-sse/translator/**` masih stub `ponytail:` — belum ada
-`translateRequest` lengkap untuk dipanggil. Test ignore menyebut kasus upstream
-yang dipetakannya; lepas ignore-nya bila translator Rust sudah terhubung, dan
-ambil output harapan dari assertion vitest upstream (jangan karang sendiri).
-Test `*_contract` yang lulus mengunci fixture itu sendiri (JSON valid, pasangan tool id).
+Every behavioural translator test is ignored with a written reason, because
+parts of `open-sse/translator/**` are still `ponytail:` stubs — there is no
+complete `translateRequest` to call yet. The ignored tests name the upstream
+case each one maps to; un-ignore them when the Rust translator is wired in,
+and take the expected output from the upstream vitest assertion (never a
+hand-invented expectation). The passing `*_contract` tests in `translator.rs`
+pin the fixtures themselves (valid JSON, tool-id pairing).
