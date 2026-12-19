@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn unreadable_is_expired() {
-        assert!(is_cert_expired(Path::new("/nonexistent-9road/rootCA.crt")));
+        assert!(is_cert_expired(Path::new("/nonexistent-9router-rs/rootCA.crt")));
     }
 
     #[test]
@@ -508,7 +508,7 @@ mod tests {
     #[test]
     fn write_pem_files_restricts_key_0600() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("9road-rootca-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-rootca-test-{}", std::process::id()));
         let key = dir.join("rootCA.key");
         let cert = dir.join("rootCA.crt");
         write_pem_files(&key, &cert, "KEY_FIXTURE", "CERT_FIXTURE").unwrap();

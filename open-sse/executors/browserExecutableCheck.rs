@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn validate_missing_binary_is_classified() {
         let err = validate_chromium_launch_options(&options_with(Some(
-            "/nonexistent-9road/no-chrome-here".to_string(),
+            "/nonexistent-9router-rs/no-chrome-here".to_string(),
         )))
         .unwrap_err();
         assert!(err.contains("Executable doesn't exist"), "{err}");
@@ -240,7 +240,7 @@ mod tests {
         let previous = env::var_os("NINEROUTER_BROWSER_BIN");
         env::set_var(
             "NINEROUTER_BROWSER_BIN",
-            "/nonexistent-9road/no-chrome-here",
+            "/nonexistent-9router-rs/no-chrome-here",
         );
         let result = launch_chromium_with_fallback(true);
         match previous {

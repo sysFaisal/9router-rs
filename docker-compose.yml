@@ -1,15 +1,15 @@
 services:
-  9road:
+  9router-rs:
     build:
       context: .
       dockerfile: Dockerfile
-    image: 9road:latest
-    container_name: 9road
+    image: 9router-rs:latest
+    container_name: 9router-rs
     restart: always
     ports:
       - "20228:20228"
     volumes:
-      - 9road-data:/app/data
+      - 9router-rs-data:/app/data
     env_file:
       - .env
     environment:
@@ -28,5 +28,5 @@ services:
       - "127.0.0.1:8787:8787"
 
 volumes:
-  9road-data:
-    name: 9road-data
+  9router-rs-data:
+    name: 9router-rs-data

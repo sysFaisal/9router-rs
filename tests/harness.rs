@@ -1,4 +1,4 @@
-//! 9road test harness (Fase 7) — integration-test crate root.
+//! 9router-rs test harness (Fase 7) — integration-test crate root.
 //!
 //! Single-root module tree per coordinator rule: the integration test crate
 //! is this file; its submodules are declared here with `#[path]`. Cargo

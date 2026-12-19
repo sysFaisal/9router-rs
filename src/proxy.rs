@@ -455,7 +455,7 @@ async fn static_cache_headers(req: Request, next: Next) -> Response {
     let path = req.uri().path().to_string();
     let mut res = next.run(req).await;
     // Nama file build Vite/Trunk punya segmen hash >= 6 char campuran
-    // (angka atau huruf besar); nama biasa (index, material, road9)
+    // (angka atau huruf besar); nama biasa (index, material, 9router-rs)
     // tidak. Stem diekstrak dulu agar ekstensi tidak ikut teruji.
     let hashed = path.rsplit('/').next().is_some_and(|file| {
         let stem = file.split('.').next().unwrap_or(file);
@@ -828,7 +828,7 @@ mod gateway_alias_tests {
             db,
             config: AppConfig {
                 port: 0,
-                data_dir: std::env::temp_dir().join("9road-test"),
+                data_dir: std::env::temp_dir().join("9router-rs-test"),
             },
         })
     }

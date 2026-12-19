@@ -3,7 +3,7 @@
 //! `RESPONSES_JSON_IDLE_TIMEOUT_MS`). Terdaftar sekali di crate root
 //! `src/main.rs` sebagai `open_sse_config_runtime_config`; konsumen import
 //! dari sana. Ponytail: field lain terport saat konsumennya masuk.
-//! [`MAX_BUFFER_BODY_BYTES`] adalah tambahan hardening 9road (tidak ada di
+//! [`MAX_BUFFER_BODY_BYTES`] adalah tambahan hardening 9router-rs (tidak ada di
 //! runtimeConfig.js asal) — batas buffer body request/response.
 
 #![allow(dead_code)]

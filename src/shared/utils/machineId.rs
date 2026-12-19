@@ -227,7 +227,7 @@ mod tests {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!(
-            "9road-machineid-{}-{tag}-{n}",
+            "9router-rs-machineid-{}-{tag}-{n}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&root);

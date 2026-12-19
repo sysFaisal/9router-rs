@@ -1,11 +1,11 @@
 //! Port dari 9router `cli/src/cli/tray/tray.js` v0.5.123.
 //!
-//! Seam jujur untuk build Rust 9road:
+//! Seam jujur untuk build Rust 9router-rs:
 //! - Windows: tray asli via PowerShell NotifyIcon (`trayWin` + `tray.ps1`)
 //!   bila `tray.ps1` dan `icon.ico` ditemukan.
 //! - Linux/macOS: systray2 (binary Go yang diunduh runtime oleh upstream)
 //!   **tidak** dibundel/diunduh di build Rust ini. `init_tray` menulis
-//!   status attempt ke `~/.9road/runtime/tray-status.txt`, mencetak alasan
+//!   status attempt ke `~/.9router-rs/runtime/tray-status.txt`, mencetak alasan
 //!   secara eksplisit, dan mengembalikan `Err` — bukan sukses palsu.
 //!
 //! ponytail: tambah dependency systray native (bukan systray2 via node)
@@ -84,7 +84,7 @@ pub fn init_tray(port: u16) -> Result<(), String> {
             std::env::consts::OS
         );
         write_tray_status(port, &reason);
-        eprintln!("[9road] {reason}");
+        eprintln!("[9router-rs] {reason}");
         Err(reason)
     }
 }
@@ -101,7 +101,7 @@ pub fn kill_tray() {
 #[cfg(windows)]
 fn build_menu_items(port: u16, autostart_enabled: bool) -> Vec<crate::tray_win::TrayItem> {
     vec![
-        crate::tray_win::TrayItem::new(format!("9road (Port {port})"), false),
+        crate::tray_win::TrayItem::new(format!("9router-rs (Port {port})"), false),
         crate::tray_win::TrayItem::new("Open Dashboard", true),
         crate::tray_win::TrayItem::new(
             if autostart_enabled {
@@ -158,12 +158,12 @@ fn windows_icon_path() -> Option<std::path::PathBuf> {
 fn init_windows_tray(port: u16) -> Result<(), String> {
     let Some(icon) = windows_icon_path() else {
         return Err(
-            "icon.ico not found next to the 9road binary or in cli/src/cli/tray; Windows tray not started"
+            "icon.ico not found next to the 9router-rs binary or in cli/src/cli/tray; Windows tray not started"
                 .to_string(),
         );
     };
     let items = build_menu_items(port, crate::autostart::is_auto_start_enabled());
-    let tooltip = format!("9road - Port {port}");
+    let tooltip = format!("9router-rs - Port {port}");
     let handle = crate::tray_win::init_win_tray(&icon, &tooltip, &items, move |index| {
         handle_click(index, port);
     })?;
@@ -211,7 +211,7 @@ fn toggle_autostart() {
                 }
             }
         }
-        Err(e) => eprintln!("[9road] auto-start toggle failed: {e}"),
+        Err(e) => eprintln!("[9router-rs] auto-start toggle failed: {e}"),
     }
 }
 

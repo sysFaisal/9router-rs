@@ -1,4 +1,4 @@
-//! Port dari 9router `cli/src/cli/terminalUI.js` v0.5.123 untuk 9road.
+//! Port dari 9router `cli/src/cli/terminalUI.js` v0.5.123 untuk 9router-rs.
 //!
 //! ponytail: menu interaktif enquirer/readline upstream diganti input teks
 //! bernomor via stdin (`crate::input`) — tanpa dependency baru. Upgrade

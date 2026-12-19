@@ -1530,7 +1530,7 @@ mod tests {
         let previous = std::env::var_os("NINEROUTER_BROWSER_BIN");
         std::env::set_var(
             "NINEROUTER_BROWSER_BIN",
-            "/nonexistent-9road/no-chrome-here",
+            "/nonexistent-9router-rs/no-chrome-here",
         );
         previous
     }

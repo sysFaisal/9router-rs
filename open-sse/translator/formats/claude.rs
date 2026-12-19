@@ -4,7 +4,7 @@
 //! Dependensi asal yang masih stub Fase 0 (di luar scope slice ini) ditangani
 //! eksplisit dengan `ponytail:` di titik pemakaiannya:
 //! - `PROVIDERS`/`getCapabilitiesForModel`/`isDeepSeekModel` (`providers/index.js`,
-//!   `providers/capabilities.js`, `providers/models/helpers.js`) — registry 9road
+//!   `providers/capabilities.js`, `providers/models/helpers.js`) — registry 9router-rs
 //!   (`crate::registry`) sudah ada, tapi accesor quirks/caps belum terekspos;
 //!   slice ini membaca quirks lewat `crate::registry` bila ada, selain itu
 //!   menerima parameter/None dan mencatat deferral-nya.
@@ -1247,7 +1247,7 @@ fn value_display(v: &Value) -> String {
 /// Quirks provider yang dibaca `prepare_claude_request` asal dari
 /// `PROVIDERS[provider]?.quirks` (`providers/index.js`).
 ///
-/// ponytail: `crate::registry` 9road sudah punya `by_id` + `ProviderDef::get`,
+/// ponytail: `crate::registry` 9router-rs sudah punya `by_id` + `ProviderDef::get`,
 /// tapi belum ada accessor quirks; slice ini menerima [`ProviderQuirks`] sebagai
 /// parameter opsional (None = tidak ada quirks) dan registry lookup dilakukan
 /// koordinator/pemanggil. Upgrade path: baca langsung dari `crate::registry`

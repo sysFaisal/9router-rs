@@ -3,7 +3,7 @@
 //! JS: `getEndpoint(port)` async -> `{ endpoint, tunnelEnabled }`;
 //! `getEndpointColored(port)` async -> string (hijau bila tunnel aktif).
 //!
-//! Kontrak 9road untuk `cli.rs`: versi sinkron [`get_endpoint`] /
+//! Kontrak 9router-rs untuk `cli.rs`: versi sinkron [`get_endpoint`] /
 //! [`get_endpoint_colored`] dengan signature persis
 //! `fn(u16) -> EndpointInfo` / `fn(u16) -> String`. Versi async
 //! [`get_endpoint_async`] / [`get_endpoint_colored_async`] dipertahankan
@@ -106,13 +106,13 @@ fn probe_tunnel_status(port: u16) -> (bool, Option<String>) {
     (enabled, public)
 }
 
-/// Port sinkron `getEndpoint(port)` — signature kontrak 9road.
+/// Port sinkron `getEndpoint(port)` — signature kontrak 9router-rs.
 pub fn get_endpoint(port: u16) -> EndpointInfo {
     let (enabled, public) = probe_tunnel_status(port);
     endpoint_from_tunnel_status(port, enabled, public.as_deref())
 }
 
-/// Port sinkron `getEndpointColored(port)` — signature kontrak 9road.
+/// Port sinkron `getEndpointColored(port)` — signature kontrak 9router-rs.
 pub fn get_endpoint_colored(port: u16) -> String {
     let info = get_endpoint(port);
     if info.tunnel_enabled {
@@ -126,7 +126,7 @@ pub fn get_endpoint_colored(port: u16) -> String {
 /// ponytail: spawn_blocking atas probe sinkron; upgrade ke reqwest bila
 /// menu async benar-benar membutuhkannya.
 pub async fn get_endpoint_async(port: u16) -> EndpointInfo {
-    // 9road: URL live biasanya di localhost; port async mengikuti JS
+    // 9router-rs: URL live biasanya di localhost; port async mengikuti JS
     // (port server lokal), bukan port default CLI.
     tokio::task::spawn_blocking(move || get_endpoint(port))
         .await

@@ -1,7 +1,7 @@
 //! Port 1:1 dari 9router `src/shared/constants/config.js` (109 baris).
 //!
-//! Deviasi yang dipaksa kontrak 9road (disetujui): `UPDATER_CONFIG.appPort`
-//! = 20228, bukan 20128 upstream — port runtime 9road wajib 20228.
+//! Deviasi yang dipaksa kontrak 9router-rs (disetujui): `UPDATER_CONFIG.appPort`
+//! = 20228, bukan 20128 upstream — port runtime 9router-rs wajib 20228.
 //! `pkg.version` JS tidak punya padanan file di Rust; versi dibaca dari
 //! `CARGO_PKG_VERSION` crate root.
 
@@ -32,7 +32,7 @@ pub const GITHUB_CONFIG: GithubConfig = GithubConfig {
 };
 
 /// `UPDATER_CONFIG` asal — nilai persis kecuali `appPort: 20228` (port
-/// runtime 9road; lihat header). Konsumen lama (`appUpdater.rs`) membaca
+/// runtime 9router-rs; lihat header). Konsumen lama (`appUpdater.rs`) membaca
 /// konstanta ini.
 pub struct UpdaterConfig {
     pub npm_package_name: &'static str,

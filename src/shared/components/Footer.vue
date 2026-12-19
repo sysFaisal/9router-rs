@@ -1,6 +1,6 @@
-<!-- ponytail: port 1:1 dari 9router src/shared/components/Footer.js. Nama diganti 9road atas permintaan user. -->
+<!-- ponytail: port 1:1 dari 9router src/shared/components/Footer.js. Nama diganti 9router-rs atas permintaan user. -->
 <script setup>
-const APP_CONFIG = { name: "9road" };
+const APP_CONFIG = { name: "9router-rs" };
 
 const footerLinks = {
   product: [

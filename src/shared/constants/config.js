@@ -3,7 +3,7 @@ const pkg = { version: "0.1.0" };
 
 // App configuration
 export const APP_CONFIG = {
-  name: "9road",
+  name: "9router-rs",
   description: "AI Infrastructure Management",
   version: pkg.version,
 };

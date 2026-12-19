@@ -36,7 +36,7 @@
 //!   upstream (JSON.stringify Map = `{}`), jadi di Rust diteruskan sebagai
 //!   object `{"nama": "asal"}` pada key `_toolNameMap` bila non-kosong
 //!   (urutan insert dipertahankan via preserve_order seperti Map JS).
-//!   Konsumen string-field di 9road (`formats/claude.rs` caps,
+//!   Konsumen string-field di 9router-rs (`formats/claude.rs` caps,
 //!   `concerns/claudeMessage.rs`) membaca object ini saat tersedia.
 //!   Upgrade path: bawa Map terpisah di state TranslatorState saat pipeline
 //!   translate_request dihubungkan penuh.
@@ -60,7 +60,7 @@ use crate::open_sse_translator::formats::FORMATS;
 use crate::open_sse_translator::schema::{CLAUDE_BLOCK, OPENAI_BLOCK, ROLE};
 
 // ponytail: lihat header file — `CLAUDE_SYSTEM_PROMPT` dari
-// `config/appConstants.js:190` asal; port config utuh belum ada di 9road.
+// `config/appConstants.js:190` asal; port config utuh belum ada di 9router-rs.
 const CLAUDE_SYSTEM_PROMPT: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
 // Empty prefix matches real Claude Code behavior (no tool name prefix).
@@ -118,7 +118,7 @@ fn parse_data_uri(url: &str) -> Option<(String, String)> {
 /// model yang cocok (provider dari prefix sebelum `/` pertama bila ada,
 /// model = sisa sesudah `/` pertama; juga coba suffix sesudah `/` terakhir
 /// sebagai baseModel seperti `capabilities.js`), selain itu
-/// `DEFAULT_CAPABILITIES.maxOutput` = 64000. Registry 9road saat ini tidak
+/// `DEFAULT_CAPABILITIES.maxOutput` = 64000. Registry 9router-rs saat ini tidak
 /// membawa field maxOutput di entri model claude (hanya sebagian provider),
 /// jadi untuk model claude hasilnya sama dengan DEFAULT — perilaku request
 /// utama (clamp 64000) tetap 1:1 untuk kasus umum.

@@ -104,7 +104,7 @@ mod tests {
 
     #[test]
     fn write_and_update_alias_file() {
-        let dir = std::env::temp_dir().join(format!("9road-mitm-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-mitm-test-{}", std::process::id()));
         let file = cache_file_in(&dir);
         write_alias_for_tool_in(&file, "cursor", &json!({"a": "x"}));
         let text = std::fs::read_to_string(&file).unwrap();
@@ -118,7 +118,7 @@ mod tests {
 
     #[test]
     fn corrupt_file_resets() {
-        let dir = std::env::temp_dir().join(format!("9road-mitm-test2-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-mitm-test2-{}", std::process::id()));
         let file = cache_file_in(&dir);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "not json").unwrap();

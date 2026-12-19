@@ -878,7 +878,7 @@ pub async fn get_key_access_context(db: &DbPool, headers: &HeaderMap) -> Result<
         return Ok(None);
     };
     // ponytail: checkKeyLimits di asal (expired→401, over-limit→429) — skrip
-    // keyAccess.js/keyLimits.js belum terport di 9road (stub). Mengikuti chat
+    // keyAccess.js/keyLimits.js belum terport di 9router-rs (stub). Mengikuti chat
     // MVP yang juga melewati ini; saat keyAccess terport, denied menimpa hasil.
     let record = crate::db::repos::apiKeysRepo::get_api_key_by_key(db, &api_key)
         .await

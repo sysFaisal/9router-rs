@@ -1,6 +1,6 @@
 //! Port dari 9router `cli/src/cli/commands/xaiVideo.js` v0.5.123.
 //!
-//! Kontrak 9road: port gateway default project 20228 (upstream 20128). Endpoint nyata:
+//! Kontrak 9router-rs: port gateway default project 20228 (upstream 20128). Endpoint nyata:
 //! `POST /v1/videos/generations`, `GET /v1/videos/{request_id}`. Token dan
 //! header Authorization tidak pernah dicetak.
 
@@ -74,7 +74,7 @@ impl Default for XaiVideoArgs {
 
 fn help_text() -> String {
     format!(
-        "\nUsage: 9road xai video --prompt \"...\" [options]\n\nGenerate a Grok Imagine video via your local 9road gateway\n(requires a connected xAI account — Grok Build OAuth or API key).\n\nOptions:\n  --prompt <text>         Video description (required)\n  --output <file>         Output MP4 path (default: video.mp4)\n  --model <id>            Model (default: {DEFAULT_MODEL})\n  --duration <seconds>    Video duration\n  --aspect-ratio <ratio>  e.g. 16:9, 9:16, 1:1\n  --resolution <res>      480p | 720p | 1080p\n  --image <path-or-url>   Image input for image-to-video\n  --timeout <seconds>     Max wait for the job (default: {DEFAULT_TIMEOUT_SEC})\n  --port <port>           Gateway port (default: {DEFAULT_PORT})\n  --host <host>           Gateway host (default: {DEFAULT_HOST})\n  --api-key <key>         9road API key (or env NINE_ROUTER_API_KEY)\n  -h, --help              Show this help\n"
+        "\nUsage: 9router-rs xai video --prompt \"...\" [options]\n\nGenerate a Grok Imagine video via your local 9router-rs gateway\n(requires a connected xAI account — Grok Build OAuth or API key).\n\nOptions:\n  --prompt <text>         Video description (required)\n  --output <file>         Output MP4 path (default: video.mp4)\n  --model <id>            Model (default: {DEFAULT_MODEL})\n  --duration <seconds>    Video duration\n  --aspect-ratio <ratio>  e.g. 16:9, 9:16, 1:1\n  --resolution <res>      480p | 720p | 1080p\n  --image <path-or-url>   Image input for image-to-video\n  --timeout <seconds>     Max wait for the job (default: {DEFAULT_TIMEOUT_SEC})\n  --port <port>           Gateway port (default: {DEFAULT_PORT})\n  --host <host>           Gateway host (default: {DEFAULT_HOST})\n  --api-key <key>         9router-rs API key (or env NINE_ROUTER_API_KEY)\n  -h, --help              Show this help\n"
     )
 }
 
@@ -578,7 +578,7 @@ mod tests {
             image_input_to_url("data:image/png;base64,AA==").unwrap(),
             "data:image/png;base64,AA=="
         );
-        let dir = std::env::temp_dir().join(format!("9road-xai-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("9router-rs-xai-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("x.webp");
         std::fs::write(&file, [1, 2, 3]).unwrap();

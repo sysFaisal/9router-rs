@@ -317,7 +317,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let profile_dir = std::env::temp_dir().join(format!(
-            "9road-gemini-lease-test-{}-{stamp}",
+            "9router-rs-gemini-lease-test-{}-{stamp}",
             std::process::id()
         ));
         std::fs::create_dir_all(&profile_dir).expect("profile dir");
@@ -409,7 +409,7 @@ mod tests {
         let previous = std::env::var_os("NINEROUTER_BROWSER_BIN");
         std::env::set_var(
             "NINEROUTER_BROWSER_BIN",
-            "/nonexistent-9road/no-chrome-here",
+            "/nonexistent-9router-rs/no-chrome-here",
         );
         let result = acquire_gemini_browser().await;
         match previous {

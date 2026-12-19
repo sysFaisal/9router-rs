@@ -1,7 +1,7 @@
 // Regenerate tests/harness/fixtures/registry.json from the 9router registry
 // sources. Run when providers are added/removed upstream:
 //   node tests/harness/gen-registry-fixture.mjs [/path/to/9router]
-// ../.. from here is the 9road repo root; 9router defaults to ../../9router.
+// ../.. from here is the 9router-rs repo root; 9router defaults to ../../9router.
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

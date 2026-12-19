@@ -1124,8 +1124,8 @@ mod tests {
 
     #[test]
     fn effective_uid_zero_parsing() {
-        assert!(effective_uid_zero("Name:\t9road\nUid:\t0\t0\t0\t0\n"));
-        assert!(!effective_uid_zero("Name:\t9road\nUid:\t1000\t1000\t1000\t1000\n"));
-        assert!(!effective_uid_zero("Name:\t9road\n"));
+        assert!(effective_uid_zero("Name:\t9router-rs\nUid:\t0\t0\t0\t0\n"));
+        assert!(!effective_uid_zero("Name:\t9router-rs\nUid:\t1000\t1000\t1000\t1000\n"));
+        assert!(!effective_uid_zero("Name:\t9router-rs\n"));
     }
 }

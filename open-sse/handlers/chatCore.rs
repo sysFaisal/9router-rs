@@ -1450,7 +1450,7 @@ mod format_checks {
     use super::*;
 
     // Satu self-check port 1:1: deteksi format endpoint/body, target format
-    // provider, dan pemilihan transport. Jalankan: cargo test --bin 9road format_checks
+    // provider, dan pemilihan transport. Jalankan: cargo test --bin 9router-rs format_checks
     #[test]
     fn detect_and_target_format() {
         // Endpoint menang atas body (detectFormatByEndpoint + detectFormat).

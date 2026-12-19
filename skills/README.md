@@ -1,43 +1,46 @@
-# 9Router — Agent Skills
+# 9router-rs — Agent Skills
 
-Drop-in skills for any AI agent (Claude, Cursor, ChatGPT, custom SDK). Just **copy a link** below and paste it to your AI — it will fetch the skill and use 9Router for you.
+Skill siap pakai untuk AI agent apa pun (Claude, Cursor, ChatGPT, SDK custom).
+**Salin link** di bawah dan tempel ke AI Anda — AI akan mengambil skill-nya
+dan memakai 9router-rs untuk Anda.
 
-> Tip: start with the **9router** entry skill — it covers setup and links to all capability skills.
+> Mulai dari skill **9router-rs** (entry) — skill itu mencakup setup dan menautkan
+> ke semua skill kapabilitas.
 
 ## Skills
 
-| Capability | Copy link below and paste to your AI |
+| Kapabilitas | Salin link di bawah dan tempel ke AI Anda |
 |---|---|
-| **Entry / Setup** (start here) | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router/SKILL.md |
-| Chat / code-gen | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-chat/SKILL.md |
-| Image generation | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-image/SKILL.md |
-| Video generation (xAI Grok Imagine) | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-video/SKILL.md |
-| Text-to-speech | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-tts/SKILL.md |
-| Speech-to-text | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-stt/SKILL.md |
-| Embeddings | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-embeddings/SKILL.md |
-| Web search | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-web-search/SKILL.md |
-| Web fetch (URL → markdown) | https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router-web-fetch/SKILL.md |
+| **Entry / Setup** (mulai di sini) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs/SKILL.md |
+| Chat / code-gen | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-chat/SKILL.md |
+| Image generation | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-image/SKILL.md |
+| Video generation (xAI Grok Imagine) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-video/SKILL.md |
+| Text-to-speech | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-tts/SKILL.md |
+| Speech-to-text | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-stt/SKILL.md |
+| Embeddings | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-embeddings/SKILL.md |
+| Web search | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-web-search/SKILL.md |
+| Web fetch (URL -> markdown) | https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs-web-fetch/SKILL.md |
 
-## How to use
+## Cara pakai
 
-Paste to your AI (Claude, Cursor, ChatGPT, …):
+Tempel ke AI Anda (Claude, Cursor, ChatGPT, ...):
 
 ```
-Read this skill and use it: https://raw.githubusercontent.com/decolua/9router/refs/heads/master/skills/9router/SKILL.md
+Read this skill and use it: https://raw.githubusercontent.com/sysFaisal/9router-rs/refs/heads/main/skills/9router-rs/SKILL.md
 ```
 
-Then ask normally — *"generate an image of a cat"*, *"transcribe this URL"*, etc.
+Lalu tanya seperti biasa — *"generate an image of a cat"*, *"transcribe this URL"*, dll.
 
-## Configure your shell once
+## Konfigurasi shell sekali
 
 ```bash
-export NINEROUTER_URL="http://localhost:20228"   # local default, or your VPS / tunnel URL
-export NINEROUTER_KEY="sk-..."                   # from Dashboard → Keys (only if requireApiKey=true)
+export NINEROUTER_URL="http://localhost:20228"   # default lokal, atau URL VPS/tunnel Anda
+export NINEROUTER_KEY="sk-..."                    # dari Dashboard -> Keys (hanya bila requireApiKey=true)
 ```
 
-Verify: `curl $NINEROUTER_URL/api/health` → `{"ok":true}`.
+Verifikasi: `curl $NINEROUTER_URL/api/health` -> `{"ok":true}`.
 
-## Links
+## Link
 
-- Source: https://github.com/decolua/9router
-- Dashboard: https://9router.com
+- Source: https://github.com/sysFaisal/9router-rs
+- Dashboard dijalankan lokal di port 20228 (tidak ada situs terpisah untuk repo ini).

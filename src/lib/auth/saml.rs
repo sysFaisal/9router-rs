@@ -82,7 +82,7 @@ pub fn is_saml_configured(settings: &Value) -> bool {
 
 /// `getSamlBaseUrl(request, settings)` — baseUrl settings → BASE_URL env →
 /// NEXT_PUBLIC_BASE_URL env → forwarded proto/host → origin URL.
-/// ponytail: fallback terakhir di JS `http://localhost:20128`; port default project 9road adalah 20228
+/// ponytail: fallback terakhir di JS `http://localhost:20128`; port default project 9router-rs adalah 20228
 /// memakai 20228 (lihat PLAN.md: port aktif 20228).
 pub fn get_saml_base_url(
     headers: &axum::http::HeaderMap,

@@ -24,7 +24,7 @@
 //! ponytail: `DEFAULT_MIN_TOKENS` — nilai 32000 disalin inline dari
 //! `open-sse/config/runtimeConfig.js:128` asal, dengan nama sama. File
 //! config utuh tidak diport di slice ini (lihat pola
-//! `formats/maxTokens.rs` 9road yang menyalin konstanta sama).
+//! `formats/maxTokens.rs` 9router-rs yang menyalin konstanta sama).
 //! Upgrade path: impor dari modul config runtimeConfig saat file itu
 //! diport penuh.
 //!

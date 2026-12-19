@@ -37,15 +37,15 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \
-    cargo build --release --locked --bin 9road && \
-    cp target/release/9road /tmp/9road
+    cargo build --release --locked --bin 9router-rs && \
+    cp target/release/9router-rs /tmp/9router-rs
 
 # --- Runtime ---
 FROM ${DEBIAN_IMAGE} AS runner
 ARG APP_VERSION
 WORKDIR /app
 
-LABEL org.opencontainers.image.title="9road" \
+LABEL org.opencontainers.image.title="9router-rs" \
       org.opencontainers.image.version="${APP_VERSION}"
 
 RUN apt-get update \
@@ -53,7 +53,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 1000 appuser \
  && mkdir -p /app/data /app/data-home \
- && ln -sf /app/data-home /home/appuser/.9road \
+ && ln -sf /app/data-home /home/appuser/.9router-rs \
  && chown -R appuser:appuser /app/data /app/data-home /home/appuser
 
 ENV PORT=20228
@@ -61,9 +61,9 @@ ENV HOSTNAME=0.0.0.0
 ENV DATA_DIR=/app/data
 ENV HOME=/home/appuser
 
-COPY --from=rust-builder /tmp/9road /usr/local/bin/9road
+COPY --from=rust-builder /tmp/9router-rs /usr/local/bin/9router-rs
 COPY --from=vue-builder /app/vue-dist ./vue-dist
 
 USER appuser
 EXPOSE 20228
-CMD ["/usr/local/bin/9road"]
+CMD ["/usr/local/bin/9router-rs"]

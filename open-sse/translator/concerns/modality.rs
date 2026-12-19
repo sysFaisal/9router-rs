@@ -17,7 +17,7 @@
 //!   `caps[cap] === false` (strict false, bukan falsy) dipertahankan lewat
 //!   [`ModalityCaps`] (`Option<bool>`: `Some(false)` hanya untuk `false`
 //!   persis). Pemanggil menerjemahkan object caps ke struct ini (lihat
-//!   `capabilities.rs` 9road yang sudah terport).
+//!   `capabilities.rs` 9router-rs yang sudah terport).
 //! - Mutasi in-place JS (`body.messages[...]`) dipertahankan sebagai
 //!   `&mut Value`; body non-object diperlakukan no-op seperti guard
 //!   `Array.isArray(...)` asal.

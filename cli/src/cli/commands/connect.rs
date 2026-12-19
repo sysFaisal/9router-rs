@@ -60,7 +60,7 @@ type Result<T> = std::result::Result<T, ConnectError>;
 
 fn help_text() -> String {
     format!(
-        "\nUsage: 9road connect <server-url> [options]\n\nConfigure CLI tools on THIS machine to use a remote 9road server.\nNo local server is started. Run without installing:\n\n  npx 9road connect http://<server-host>:20228\n  npx 9road connect http://<server-host>:20228 --tools claude,codex,opencode\n\nOptions:\n  --tools <list>         Comma-separated tools to configure (prompted if omitted\n                         in a terminal; default: claude). Supported:\n                         {}, all\n  --password <pw>        Dashboard password (or env NINE_ROUTER_PASSWORD;\n                         prompted if omitted — preferred, keeps it out of shell history)\n  --save                 After a successful login, save the password for this server\n                         to ~/.9road/connect.env (plain text, mode 600) so later\n                         runs skip the prompt. Delete that file to forget it.\n  --key-name <name>      API key name to reuse/create (default: cli-<hostname>)\n  --api-key <key>        Use this API key, skip login + key lookup\n  --model <model>        Model for all non-Claude tools (default: each tool's own\n                         model on the server, else the server's OpenCode model;\n                         omp needs none — it discovers every server model)\n  --fable|--opus|--sonnet|--haiku <model>\n                         Override a Claude Code tier (default: the server's value)\n  --print-env            Also print OpenAI-compatible env vars for other CLIs\n  --reset                Remove 9router settings from the selected tools and exit\n  -h, --help             Show this help\n\nModels come from the server's own CLI-tools config (set on its dashboard).\nNothing is hardcoded: a Claude tier the server leaves unset is left unset,\nand a non-Claude tool with no model anywhere is skipped. Flags override:\n\n  npx 9road connect http://<server-host>:20228 --tools claude --sonnet cc/claude-sonnet-5-5\n  npx 9road connect http://<server-host>:20228 --tools codex,opencode --model ocg/deepseek-flash\n",
+        "\nUsage: 9router-rs connect <server-url> [options]\n\nConfigure CLI tools on THIS machine to use a remote 9router-rs server.\nNo local server is started. Run without installing:\n\n  npx 9router-rs connect http://<server-host>:20228\n  npx 9router-rs connect http://<server-host>:20228 --tools claude,codex,opencode\n\nOptions:\n  --tools <list>         Comma-separated tools to configure (prompted if omitted\n                         in a terminal; default: claude). Supported:\n                         {}, all\n  --password <pw>        Dashboard password (or env NINE_ROUTER_PASSWORD;\n                         prompted if omitted — preferred, keeps it out of shell history)\n  --save                 After a successful login, save the password for this server\n                         to ~/.9router-rs/connect.env (plain text, mode 600) so later\n                         runs skip the prompt. Delete that file to forget it.\n  --key-name <name>      API key name to reuse/create (default: cli-<hostname>)\n  --api-key <key>        Use this API key, skip login + key lookup\n  --model <model>        Model for all non-Claude tools (default: each tool's own\n                         model on the server, else the server's OpenCode model;\n                         omp needs none — it discovers every server model)\n  --fable|--opus|--sonnet|--haiku <model>\n                         Override a Claude Code tier (default: the server's value)\n  --print-env            Also print OpenAI-compatible env vars for other CLIs\n  --reset                Remove 9router settings from the selected tools and exit\n  -h, --help             Show this help\n\nModels come from the server's own CLI-tools config (set on its dashboard).\nNothing is hardcoded: a Claude tier the server leaves unset is left unset,\nand a non-Claude tool with no model anywhere is skipped. Flags override:\n\n  npx 9router-rs connect http://<server-host>:20228 --tools claude --sonnet cc/claude-sonnet-5-5\n  npx 9router-rs connect http://<server-host>:20228 --tools codex,opencode --model ocg/deepseek-flash\n",
         TOOL_IDS.join(", ")
     )
 }
@@ -156,10 +156,10 @@ pub fn saved_env_path() -> PathBuf {
                 crate::home_dir()
                     .join("AppData")
                     .join("Roaming")
-                    .join("9road")
+                    .join("9router-rs")
             })
     } else {
-        crate::home_dir().join(".9road")
+        crate::home_dir().join(".9router-rs")
     };
     base.join("connect.env")
 }
@@ -259,7 +259,7 @@ fn read_line_from_stdin() -> Result<Option<String>> {
 
 async fn prompt_password() -> Result<String> {
     let is_tty = io::stdin().is_terminal();
-    eprint!("9road dashboard password: ");
+    eprint!("9router-rs dashboard password: ");
     let _ = io::stderr().flush();
     #[cfg(unix)]
     if is_tty {
@@ -853,7 +853,7 @@ async fn run_inner(argv: &[String]) -> Result<i32> {
         println!("   omp models: every server model, listed under 9router in /model");
     }
     println!(
-        "   Restart the tools to apply. Undo: 9road connect --reset --tools {}",
+        "   Restart the tools to apply. Undo: 9router-rs connect --reset --tools {}",
         tools.join(",")
     );
 

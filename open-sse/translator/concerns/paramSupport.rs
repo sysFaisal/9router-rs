@@ -13,7 +13,7 @@
 //!   menjadi: `model: Option<&str>` kosong/`None` -> no-op; body non-object
 //!   (string/array/number/…) -> `as_object_mut` None -> no-op, sama target.
 //! - `getCapabilitiesForModel(provider, model).maxOutput` JS (selalu number
-//!   di port capabilities 9road) dibaca sebagai `i64` lalu dikonversi ke
+//!   di port capabilities 9router-rs) dibaca sebagai `i64` lalu dikonversi ke
 //!   `f64` untuk clamp; JS `Number.isFinite` dipertahankan via cek
 //!   `model_ceiling > 0` + `is_finite()`.
 //! - `delete body[from]` + `body[to] = body[from]` (renameParams asal):
@@ -23,7 +23,7 @@
 //!   dibuat (property dibuat saat assignment), jadi hasil JSON serialisasi
 //!   sama untuk kasus umum; key order hanya berbeda bila `to` sudah ada
 //!   di posisi tengah (JS mempertahankannya, Rust memindahkannya ke akhir).
-//!   ponytail: rename di 9road memakai remove+insert; bila urutan key
+//!   ponytail: rename di 9router-rs memakai remove+insert; bila urutan key
 //!   `to` sensitif, ganti dengan rebuild object mempertahankan urutan.
 
 // ponytail: `matches`/`contains_ci` manual di file ini mengikuti pola
@@ -538,7 +538,7 @@ pub fn strip_unsupported_params(provider: Option<&str>, model: Option<&str>, bod
         }
         if rule.clamp_to_model_max_output || rule.max_output_cap.is_some() {
             // ponytail: `getCapabilitiesForModel(provider, model).maxOutput`
-            // JS — di 9road capabilities sudah terport
+            // JS — di 9router-rs capabilities sudah terport
             // (`crate::providers_capabilities::get_capabilities_for_model`),
             // dipakai apa adanya. `maxOutput` JS selalu number finite di
             // tabel asal; di Rust `i64` -> `f64` untuk clamp (presisi uap
