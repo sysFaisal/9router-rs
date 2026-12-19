@@ -111,3 +111,7 @@ vue-dist/
 .env
 .data/
 *.log
+
+# local-only: not part of this repo
+dist/alpine-arm64/
+.opencode/skills/unslop/
