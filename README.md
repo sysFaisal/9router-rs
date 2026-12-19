@@ -38,8 +38,10 @@ Stop wasting money, tokens, and hitting limits:
 - ✅ **Multi-account** — round-robin between accounts per provider
 - ✅ **Universal** — works with Claude Code, Codex, Cursor, Cline, any CLI tool
 
-> **About the name:** 9router-rs is a 1:1 Rust + Vue port of
-> [9Router](https://github.com/decolua/9router) (originally Next.js + JavaScript).
+> **About the name:** 9router-rs is an **unofficial fork** of
+> [9Router](https://github.com/decolua/9router) (originally Next.js + JavaScript),
+> ported 1:1 to Rust + Vue. It is not affiliated with or endorsed by the
+> upstream project, and support/issues belong here, not upstream.
 > Logic, file names, DB schema, and JSON formats are preserved 1:1;
 > only the language changed. It uses its own data dir (`~/.9router-rs`) and does
 > **not** read `~/.9router` automatically — point `DATA_DIR` at an old
