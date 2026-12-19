@@ -1,27 +1,28 @@
 # 9router-rs
 
-> A documentação completa está no [README principal](../README.md) (em indonésio). Esta página é só um resumo curto.
+> The full documentation lives in the [main README](../README.md) (English).
+> This page is a short summary in your language.
 
-O 9router-rs é um port em Rust + Vue do [9Router](https://github.com/decolua/9router):
-um gateway de IA local com um único endpoint compatível com OpenAI
-(`http://localhost:20228/v1`), roteamento para mais de 40 provedores upstream,
-fallback automático entre modelos e contas, economia de tokens via RTK
-e um painel Vue para gerenciar tudo.
+9router-rs is a Rust + Vue port of [9Router](https://github.com/decolua/9router):
+a local AI gateway with a single OpenAI-compatible endpoint
+(`http://localhost:20228/v1`), routing to 40+ upstream providers,
+automatic fallback between models and accounts, token savings via RTK,
+and a Vue dashboard to manage it all.
 
-## Início rápido
+## Quick start
 
 ```bash
-cp .env.example .env        # troque JWT_SECRET e INITIAL_PASSWORD
-npm install                 # só para build do frontend (Node)
-npm run build               # Vue -> vue-dist/
-cargo build --release       # binário Rust (Vue embutido)
-./target/release/9router-rs      # porta 20228
+cp .env.example .env        # set JWT_SECRET and INITIAL_PASSWORD
+npm install                 # frontend build only (Node)
+npm run build               # Vue → vue-dist/
+cargo build --release       # Rust binary (Vue embedded)
+./target/release/9router-rs # port 20228
 ```
 
-Ou via Docker: `docker build -t 9router-rs .` — veja [DOCKER.md](../DOCKER.md).
+Or with Docker: `docker build -t 9router-rs .` — see [DOCKER.md](../DOCKER.md).
 
-## Resumo
+## In short
 
-- Backend: Rust + Axum; banco: SQLite (SQLx), diretório de dados padrão `~/.9router-rs`.
-- Frontend: Vue 3 + Vite, resultado embutido no binário via `rust-embed`.
-- Arquitetura e desenvolvimento: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) e [CLAUDE.md](../CLAUDE.md).
+- Backend: Rust + Axum; DB: SQLite (SQLx), default data dir `~/.9router-rs`.
+- Frontend: Vue 3 + Vite, build output embedded into the binary via `rust-embed`.
+- Architecture & development: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) and [CLAUDE.md](../CLAUDE.md).

@@ -1,156 +1,158 @@
 # CLAUDE.md
 
-Panduan singkat untuk AI agent dan kontributor yang bekerja di repo ini.
-Detail arsitektur ada di `docs/ARCHITECTURE.md` dan aturan stack di `TECH_STACK.md`.
+Short guide for AI agents and contributors working in this repo.
+See `docs/ARCHITECTURE.md` for the system map and `TECH_STACK.md` for stack rules.
 
-## Apa ini
+## What this is
 
-**9router-rs** — port Rust + Vue dari 9Router (aslinya Next.js + JavaScript).
-Gateway AI lokal dengan satu endpoint OpenAI-compatible (`/v1/*`), dashboard Vue,
-routing ke 40+ provider upstream dengan terjemahan format, fallback combo/model,
-fallback multi-akun, manajemen kredensial OAuth/API-key, auto-refresh token,
-tracking kuota/usage, dan cloud sync opsional.
+**9router-rs** — a 1:1 Rust + Vue port of 9Router (originally Next.js + JavaScript).
+A local AI gateway with one OpenAI-compatible endpoint (`/v1/*`), a Vue dashboard,
+routing to 40+ upstream providers with format translation, model-combo fallback,
+multi-account fallback, OAuth/API-key credential management, automatic token refresh,
+quota/usage tracking, and optional cloud sync.
 
-Dua binary Rust di repo ini (versi di `Cargo.toml` root dan `cli/Cargo.toml`, keduanya 0.5.123):
+Two Rust binaries live here (versions in root `Cargo.toml` and `cli/Cargo.toml`, both 0.5.123):
 
-- **Server** (root `Cargo.toml`, package `router9-rs`, binary `9router-rs`) — Axum + SQLx/SQLite + Vue ter-embed (`rust-embed`).
-- **CLI launcher** (`cli/`, package `router9-rs-cli`, binary `9router-rs`) — mencari binary server, meneruskan `--port`/`--host`/`DATA_DIR`, membuka dashboard. `connect`/`show`/`xai video` jalan tanpa server lokal.
+- **Server** (root `Cargo.toml`, package `router9-rs`, binary `9router-rs`) — Axum + SQLx/SQLite + embedded Vue (`rust-embed`).
+- **CLI launcher** (`cli/`, package `router9-rs-cli`, binary `9router-rs`) — finds the server binary, forwards `--port`/`--host`/`DATA_DIR`, opens the dashboard. `connect`/`show`/`xai video` run without a local server.
 
-Struktur folder dipertahankan 1:1 dengan 9router asal:
-`src/` (backend Rust + frontend Vue), `open-sse/` (engine routing/translator Rust), `cli/` (launcher Rust), `tests/`.
+Folder structure is preserved 1:1 from upstream 9Router:
+`src/` (Rust backend + Vue frontend), `open-sse/` (Rust routing/translation engine),
+`cli/` (Rust launcher), `tests/`.
 
-## Perintah
+## Commands
 
-Dari root repo:
+From the repo root:
 
 ```bash
-cp .env.example .env                 # ganti JWT_SECRET + INITIAL_PASSWORD
-npm install                          # frontend Vue (dev saja, bukan runtime)
-npm run build                        # Vue → vue-dist/ (dibaca rust-embed saat build Rust)
-cargo build --release                # binary target/release/9router-rs, Vue ter-embed
-./target/release/9router-rs               # port 20228, dashboard di http://localhost:20228
-npm run dev                          # Vite :5173, proxy /api + /v1 → localhost:20228
-cargo run                            # backend saja (dev, tanpa embed)
-cargo test --test harness            # test integrasi Rust (tests/harness.rs)
-docker build -t 9router-rs .              # multi-stage: Node build Vue → Rust → Debian slim
+cp .env.example .env                 # set JWT_SECRET + INITIAL_PASSWORD
+npm install                          # frontend Vue (dev only, not runtime)
+npm run build                        # Vue → vue-dist/ (embedded by rust-embed at Rust build time)
+cargo build --release                # binary target/release/9router-rs, Vue embedded
+./target/release/9router-rs          # port 20228, dashboard at http://localhost:20228
+npm run dev                          # Vite :5173, proxies /api + /v1 → localhost:20228
+cargo run                            # backend only (dev, no embed)
+cargo test --test harness            # Rust integration tests (tests/harness.rs)
+docker build -t 9router-rs .         # multi-stage: Node builds Vue → Rust → Debian slim
 ```
 
-- Port default **20228** (dashboard di `/`, API di `/v1`).
-- Tidak ada lint khusus di repo ini; validasi lewat `cargo build` + `cargo test --test harness` + `npm run build`.
-- Bun **bukan** toolchain proyek ini — frontend dibangun dengan npm/Vite (lihat Dockerfile). Jangan tambahkan perintah Bun ke dokumentasi atau script.
+- Default port **20228** (dashboard at `/`, API at `/v1`).
+- There is no dedicated linter; validate with `cargo build` + `cargo test --test harness` + `npm run build`.
+- Bun is **not** this project's toolchain — the frontend builds with npm/Vite (see Dockerfile). Don't add Bun commands to docs or scripts.
 
 CLI launcher (`cli/`):
 
 ```bash
 cd cli && cargo build --release
-./target/release/9router-rs               # jalankan server + buka browser
-./target/release/9router-rs connect       # tanpa server lokal
+./target/release/9router-rs               # start server + open browser
+./target/release/9router-rs connect       # without a local server
 ```
 
-Tests (Rust, di `tests/`):
+Tests (Rust, in `tests/`):
 
 ```bash
 cargo test --test harness            # registry + translator fixture contracts
-cargo test                           # unit test binary + harness target
+cargo test                           # binary unit tests + harness target
 ```
 
-`autotests = false` di `Cargo.toml` root — hanya target `harness`
-(`tests/harness.rs`) yang terdaftar. Sisanya di `tests/` adalah mirror stub
-`ponytail:` dari suite vitest asal, belum dikonversi satu per satu.
-Suite asal 9router: ~938 pass / ~64 fail dari 520 file `*.test.js` —
-jangan jadikan target hijau; lihat `tests/README.md`.
+`autotests = false` in the root `Cargo.toml` — only the `harness` target
+(`tests/harness.rs`) is registered. Everything else under `tests/` is a
+`ponytail:` mirror stub of the upstream vitest suite, converted one by one.
+Upstream suite: ~938 pass / ~64 fail across 520 `*.test.js` files —
+don't target a fully green port; see `tests/README.md`.
 
-## Arsitektur (ringkas)
+## Architecture (short version)
 
-Baca `docs/ARCHITECTURE.md` untuk detail. Alur request:
+Full detail in `docs/ARCHITECTURE.md`. Request flow:
 
-```
+```text
 Browser / CLI tool
-  → Axum router (src/proxy.rs): /v1/* gateway, /api/* management API, sisanya SPA Vue (embedded_frontend.rs)
-  → src/sse/handlers/chat.rs        (parse, expansion combo, loop pemilihan akun)
-  → open-sse/handlers/chatCore.rs   (deteksi format sumber, translate, dispatch executor, retry/refresh, setup stream)
-  → open-sse/executors/*            (panggilan upstream per provider; default.rs untuk provider OpenAI-compatible)
-  → open-sse/translator/*           (format klien ↔ format provider)
-  → SSE kembali ke klien
+  → Axum router (src/proxy.rs): /v1/* gateway, /api/* management API, rest = Vue SPA (embedded_frontend.rs)
+  → src/sse/handlers/chat.rs        (parse, combo expansion, account-selection loop)
+  → open-sse/handlers/chatCore.rs   (detect source format, translate, dispatch executor, retry/refresh, stream setup)
+  → open-sse/executors/*            (per-provider upstream call; default.rs for OpenAI-compatible providers)
+  → open-sse/translator/*           (client format ↔ provider format)
+  → SSE back to the client
 ```
 
-`src/sse/` adalah glue sisi aplikasi; `open-sse/` adalah engine provider-agnostic
-(juga bisa dipakai standalone). Sadari batas ini saat mengedit.
+`src/sse/` is app-side glue; `open-sse/` is the provider-agnostic engine
+(also usable standalone). Be conscious of that boundary when editing.
 
 ### Translator engine (`open-sse/translator/`)
 
-- Pivot lewat **OpenAI sebagai format antara**. Translator yang terdaftar pada pasangan
-  `source:target` persis (mis. `claude:kiro`) berjalan sebagai **direct route**,
-  melewati double-hop yang lossy. Utamakan direct route untuk pasangan rapuh
-  (thinking block, tool id, gambar non-base64, `is_error`).
-- Translator **self-register** via `register(from, to, reqFn, resFn)` sebagai efek
-  samping import — file translator baru **wajib** diimpor di
-  `open-sse/translator/index.rs` atau tidak akan pernah jalan.
-- Jangan hardcode string role/block/model — pakai konstanta di
-  `open-sse/translator/schema/` dan `open-sse/config/`. Config-driven dan DRY adalah konvensi wajib di sini.
+- Pivots through **OpenAI as the intermediate format**. A translator registered on an
+  exact `source:target` pair (e.g. `claude:kiro`) runs as a **direct route**,
+  skipping the lossy double-hop. Prefer direct routes for fragile pairs
+  (thinking blocks, tool ids, non-base64 images, `is_error`).
+- Translators **self-register** via `register(from, to, reqFn, resFn)` as a module
+  side effect — a new translator file **must** be registered in
+  `open-sse/translator/index.rs` or it never runs.
+- Never hardcode role/block/model strings — use constants in
+  `open-sse/translator/schema/` and `open-sse/config/`. Config-driven and DRY is the rule here.
 
 ### Provider registry (`open-sse/providers/registry/*`)
 
-- Satu file per provider. `providers/registry/index.rs` adalah daftar import statis
-  **hasil generate** — regenerate, jangan edit manual.
-- Tambah provider: salin `providers/REGISTRY_TEMPLATE.js` asal, tambahkan model ke
-  `config/providerModels.js` asal. Tambah executor hanya untuk upstream non-OpenAI-compatible.
+- One file per provider. `providers/registry/index.rs` is a **generated** static
+  import list — regenerate it, don't hand-edit.
+- Add a provider: copy the upstream `REGISTRY_TEMPLATE`, add models to the model
+  data. Add an executor only for non-OpenAI-compatible upstreams.
 
 ### Persistence
 
-State utama adalah SQLite via SQLx di `$DATA_DIR/db/data.sqlite`
-(default `~/.9router-rs`; resolusi di `src/lib/db/paths.rs` + `src/lib/dataDir.rs`).
-Schema version 2, 11 tabel — lihat bagian "Database" di `PLAN.md`:
+Primary state is SQLite via SQLx at `$DATA_DIR/db/data.sqlite`
+(default `~/.9router-rs`; resolution in `src/lib/db/paths.rs` + `src/lib/dataDir.rs`).
+Schema v2, 11 tables — see the "Database" section in `PLAN.md`:
 
-- Nama tabel/kolom/index **persis** seperti schema.js asal (`providerConnections`,
-  `authType`, `createdAt` tetap camelCase — itu nama kolom SQLite, bukan gaya Rust).
-- Kolom JSON (`data`, `models`, `value`, `tokens`, `meta`) tetap TEXT berisi JSON string
-  dengan nama key yang sama. Di Rust: `serde_json::Value`.
-- `src/lib/localDb.rs` adalah shim kompatibilitas yang re-export `src/lib/db/index.rs`.
-  Di Rust pakai modul `crate::...db...` mengikuti pola file asal. Logika per-entitas di `src/lib/db/repos/*`.
-- Data `~/.9router` **tidak** dibaca otomatis. Untuk memakai DB lama, arahkan
-  `DATA_DIR` ke folder data 9Router tersebut. File legacy JSON `db.json`,
-  `usage.json`, `disabledModels.json`, `request-details.json` di dalam
-  `DATA_DIR` tetap diimpor saat migrasi pertama (lihat `src/lib/db/migrate.rs`).
-- `src/lib/usageDb.rs` saat ini stub (7 baris) — jangan asumsikan `usage.json`/`log.txt`
-  ditulis runtime Rust sebelum memeriksanya di kode.
+- Table/column/index names are **exactly** as upstream (`providerConnections`,
+  `authType`, `createdAt` stay camelCase — those are SQLite column names, not Rust style).
+- JSON columns (`data`, `models`, `value`, `tokens`, `meta`) stay TEXT holding JSON
+  strings with the same key names. In Rust: `serde_json::Value`.
+- `src/lib/localDb.rs` is a compat shim re-exporting `src/lib/db/index.rs`.
+  In Rust, use `crate::...db...` modules following the upstream file pattern.
+  Per-entity logic lives in `src/lib/db/repos/*`.
+- Data in `~/.9router` is **not** read automatically. To use an old DB, point
+  `DATA_DIR` at that folder. Legacy JSON files (`db.json`, `usage.json`,
+  `disabledModels.json`, `request-details.json`) inside `DATA_DIR` are still
+  imported on first migration (see `src/lib/db/migrate.rs`).
+- `src/lib/usageDb.rs` is currently a stub (7 lines) — don't assume
+  `usage.json`/`log.txt` are written by the Rust runtime without checking the code.
 
 ### RTK token saver (`open-sse/rtk/`)
 
-Hook pra-translate yang mengompresi konten `tool_result` in-place untuk memotong token.
-**Fail-open**: error apa pun mengembalikan null dan body dibiarkan utuh — jangan pernah
-throw keluar dari hook ini. Melewati hasil `is_error`/`status:"error"` untuk menjaga jejak error.
+Pre-translate hooks that compress `tool_result` content in place to cut tokens.
+**Fail-open**: any error returns null and leaves the body untouched — never throw
+out of these hooks. Skips `is_error`/`status:"error"` results to preserve error traces.
 
-## Konvensi & jebakan
+## Conventions & gotchas
 
-- Rust (backend + cli) dan JavaScript/Vue (frontend `src/`). Frontend: Vue 3 SFC,
-  lokasi 1:1 dengan komponen React asal di `src/app/`, state Pinia, alias `@` → `src/`
-  (di `vite.config.js`).
-- Porting 1:1, bukan rewrite: nama file, nama fungsi, nama kolom DB, nama key JSON,
-  dan urutan logika mengikuti file asal 9router. Perbedaan hanya yang dipaksa bahasa.
-  Kalau menemukan bug di asal, port apa adanya dulu dan catat — jangan diam-diam
-  "diperbaiki" jadi struktur baru. Detail: `PLAN.md`.
-- Frontend statis `vue-dist/` di-embed ke binary lewat `rust-embed`
-  (`src/embedded_frontend.rs`). Build release membaca bytes tertanam; build debug
-  membaca folder dari disk. Jangan serve `dist/` dari disk di production.
-- Router utama ada di `src/proxy.rs`. Route `/api/*` yang belum terdaftar balas
-  JSON 404 `not_found` (bukan SPA); gateway `/v1/{*path}` yang belum terimplementasi
-  balas JSON 501 `not_implemented`. Keduanya pesan jelas — bukan halaman kosong.
-- `custom-server.rs` di root adalah stub port dari `custom-server.js` asal;
-  perilaku strip header diteruskan di `src/proxy.rs` (lihat di bawah). Jangan
-  kembalikan logika apa pun ke file stub itu tanpa memeriksa `proxy.rs`.
-- Keamanan header: `src/proxy.rs` men-strip `x-forwarded-for`/`x-real-ip`/
-  `x-9r-real-ip`/`x-9r-peer-token`/`x-9r-via-proxy` dari klien; header forwarding
-  dipercaya hanya dari reverse proxy loopback. IP klien diturunkan dari socket TCP.
-  **Pertahankan perilaku ini** saat menyentuh kode request/IP/rate-limit.
-- Env sensitif: `JWT_SECRET` (cookie sesi), `INITIAL_PASSWORD` (default `123456` —
-  wajib override), `API_KEY_SECRET`, `MACHINE_ID_SALT`, `DATA_DIR`.
-  Kontrak env lengkap ada di `.env.example` dan matriks env di `docs/ARCHITECTURE.md`.
-- Upstream biner/protobuf (kiro EventStream, cursor protobuf, commandcode NDJSON)
-  tidak round-trip lewat OpenAI — ditangani di executor masing-masing, bukan translator.
-- **Keamanan dulu untuk PR**: keamanan adalah prioritas tertinggi saat review/buat PR.
-  Audit autentikasi, penyimpanan token/kredensial, manipulasi header
-  (`X-Forwarded-For`), dan risiko SSRF sebelum logika fungsional. Selalu sertakan
-  peringatan keamanan eksplisit saat melaporkan review PR atau perubahan ke user.
-- Versioning: root dan `cli/` divetrsikan terpisah; perubahan dicatat di `CHANGELOG.md`.
-  Gaya commit Conventional Commits (`fix(translator): …`, `feat(...)`).
+- Rust (backend + cli) and JavaScript/Vue (frontend `src/`). Frontend: Vue 3 SFCs,
+  locations 1:1 with the upstream React components in `src/app/`, Pinia state,
+  `@` alias → `src/` (in `vite.config.js`).
+- **Porting 1:1, not a rewrite:** file names, function names, DB columns, JSON keys,
+  and logic order follow the upstream 9Router files. Differences only where the
+  language forces them. If you find an upstream bug, port it as-is first and note
+  it — don't silently "fix" it into a new structure. Details: `PLAN.md`.
+- Static frontend `vue-dist/` is embedded into the binary via `rust-embed`
+  (`src/embedded_frontend.rs`). Release builds read embedded bytes; debug builds
+  read the folder from disk. Don't serve `dist/` from disk in production.
+- The main router is `src/proxy.rs`. Unregistered `/api/*` routes return JSON
+  404 `not_found` (never the SPA); unimplemented gateway `/v1/{*path}` routes
+  return JSON 501 `not_implemented`. Both are explicit — never a blank page.
+- `custom-server.rs` at the repo root is a stub port of upstream `custom-server.js`;
+  the real header-stripping behavior lives in `src/proxy.rs` (see below). Don't move
+  logic back into the stub without checking `proxy.rs`.
+- **Header security:** `src/proxy.rs` strips `x-forwarded-for`/`x-real-ip`/
+  `x-9r-real-ip`/`x-9r-peer-token`/`x-9r-via-proxy` from clients; forwarding headers
+  are trusted only from a loopback reverse proxy. Client IP is derived from the
+  TCP socket. **Preserve this** when touching request/IP/rate-limit code.
+- Sensitive env: `JWT_SECRET` (session cookie), `INITIAL_PASSWORD` (default `123456` —
+  must override), `API_KEY_SECRET`, `MACHINE_ID_SALT`, `DATA_DIR`.
+  Full env contract in `.env.example` and the env table in `docs/ARCHITECTURE.md`.
+- Binary/protobuf upstreams (Kiro EventStream, Cursor protobuf, CommandCode NDJSON)
+  don't round-trip through OpenAI — handled inside their own executors, not the translator.
+- **Security-first on PRs:** security is the top priority when reviewing or creating
+  PRs. Audit authentication, credential/token storage, header manipulation
+  (`X-Forwarded-For`), and SSRF risks before functional logic. Always include
+  explicit security warnings when reporting a PR review or change to the user.
+- Versioning: root and `cli/` are versioned independently; changes are logged in
+  `CHANGELOG.md`. Commit style is Conventional Commits (`fix(translator): …`, `feat(...)`).

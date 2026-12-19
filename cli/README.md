@@ -1,37 +1,38 @@
 # 9router-rs CLI
 
-Launcher Rust untuk server 9router-rs. Package `9router-rs-cli`, binary `9router-rs`.
-Tanpa subcommand, launcher mencari binary server Rust `9router-rs`, meneruskan
-`--port`/`--host` serta `DATA_DIR`, menunggu HTTP siap, lalu membuka dashboard
-kecuali `--no-browser`. Subcommand `connect`, `show`, dan `xai video` jalan
-tanpa server lokal.
+Rust launcher for the 9router-rs server. Package `router9-rs-cli`, binary
+`9router-rs`. Without a subcommand, the launcher finds the Rust server binary
+`9router-rs`, forwards `--port`/`--host` and `DATA_DIR`, waits for HTTP to be
+ready, then opens the dashboard unless `--no-browser` is given.
+The `connect`, `show`, and `xai video` subcommands run without a local server.
 
-## Build dan jalankan
+## Build & run
 
-Butuh Rust. Binary server (`9router-rs` dari root repo) harus sudah terbangun
-dan bisa ditemukan launcher (di `PATH` atau satu folder dengan launcher).
+Requires Rust. The server binary (`9router-rs` from the repo root) must already
+be built and findable by the launcher (on `PATH` or next to the launcher).
 
 ```bash
 cd cli
 cargo build --release
-./target/release/9router-rs                 # jalankan server + buka browser
-./target/release/9router-rs --port 20228    # port eksplisit (default 20228)
-./target/release/9router-rs --no-browser    # jangan buka browser
-./target/release/9router-rs connect         # hubungkan CLI tool tanpa server lokal
-./target/release/9router-rs show            # tampilkan info koneksi
+./target/release/9router-rs                 # start server + open browser
+./target/release/9router-rs --port 20228    # explicit port (default 20228)
+./target/release/9router-rs --no-browser    # don't open a browser
+./target/release/9router-rs connect         # wire up a CLI tool, no local server needed
+./target/release/9router-rs show            # show connection info
 ```
 
-Port default **20228**, data dir default **`~/.9router-rs`** — sama dengan server.
-Launcher tidak membaca `~/.9router`; arahkan `DATA_DIR` bila perlu DB lama.
+Default port **20228**, default data dir **`~/.9router-rs`** — same as the server.
+The launcher never reads `~/.9router`; pass `DATA_DIR` to reuse an old DB.
 
-## Kontrak
+## Contract
 
-- Server: `http://localhost:20228`, API OpenAI-compatible di `/v1`, dashboard di `/`.
+- Server: `http://localhost:20228`, OpenAI-compatible API at `/v1`, dashboard at `/`.
 - Data: `$DATA_DIR/db/data.sqlite` (SQLite), default `~/.9router-rs`.
-- Env yang diteruskan ke server: `PORT`, `HOSTNAME` (dari `--host`), `DATA_DIR`, sisanya dari environment shell Anda.
+- Env forwarded to the server: `PORT`, `HOSTNAME` (from `--host`), `DATA_DIR`,
+  plus everything else from your shell environment.
 
-## Catatan
+## Notes
 
-Folder `cli/src/`, `cli/hooks/`, dan `cli/scripts/` berisi modul Rust launcher
-(port 1:1 dari launcher JS 9Router asal). Jangan ubah kontrak port/env di atas
-tanpa memeriksa `cli/src/cli/api/client.rs` dan `cli/cli.rs`.
+`cli/src/`, `cli/hooks/`, and `cli/scripts/` hold the launcher's Rust modules
+(1:1 port of the upstream 9Router JS launcher). Don't change the port/env
+contract above without checking `cli/src/cli/api/client.rs` and `cli/cli.rs`.

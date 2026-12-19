@@ -1,27 +1,28 @@
 # 9router-rs
 
-> 完全なドキュメントは [メイン README](../README.md)（インドネシア語）にあります。本ページは短い要約です。
+> The full documentation lives in the [main README](../README.md) (English).
+> This page is a short summary in your language.
 
-9router-rs は [9Router](https://github.com/decolua/9router) の Rust + Vue 移植版です。
-ローカル AI ゲートウェイで、OpenAI 互換エンドポイント1つ
-（`http://localhost:20228/v1`）から40以上のアップストリームプロバイダへルーティングし、
-モデル間・ アカウント間で自動フォールバックし、RTK でトークンを節約し、
-すべてを管理する Vue ダッシュボードを備えます。
+9router-rs is a Rust + Vue port of [9Router](https://github.com/decolua/9router):
+a local AI gateway with a single OpenAI-compatible endpoint
+(`http://localhost:20228/v1`), routing to 40+ upstream providers,
+automatic fallback between models and accounts, token savings via RTK,
+and a Vue dashboard to manage it all.
 
-## クイックスタート
+## Quick start
 
 ```bash
-cp .env.example .env        # JWT_SECRET と INITIAL_PASSWORD を変更
-npm install                 # フロントエンドビルド専用（Node）
-npm run build               # Vue -> vue-dist/
-cargo build --release       # Rust バイナリ（Vue 埋め込み）
-./target/release/9router-rs      # ポート 20228
+cp .env.example .env        # set JWT_SECRET and INITIAL_PASSWORD
+npm install                 # frontend build only (Node)
+npm run build               # Vue → vue-dist/
+cargo build --release       # Rust binary (Vue embedded)
+./target/release/9router-rs # port 20228
 ```
 
-または Docker で：`docker build -t 9router-rs .` — [DOCKER.md](../DOCKER.md) を参照。
+Or with Docker: `docker build -t 9router-rs .` — see [DOCKER.md](../DOCKER.md).
 
-## 要点
+## In short
 
-- バックエンド：Rust + Axum。DB：SQLite（SQLx）、デフォルトのデータディレクトリは `~/.9router-rs`。
-- フロントエンド：Vue 3 + Vite。ビルド結果は `rust-embed` でバイナリに埋め込み。
-- アーキテクチャと開発情報：[docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) と [CLAUDE.md](../CLAUDE.md)。
+- Backend: Rust + Axum; DB: SQLite (SQLx), default data dir `~/.9router-rs`.
+- Frontend: Vue 3 + Vite, build output embedded into the binary via `rust-embed`.
+- Architecture & development: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) and [CLAUDE.md](../CLAUDE.md).
