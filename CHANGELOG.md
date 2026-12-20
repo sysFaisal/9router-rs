@@ -6,6 +6,15 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
 
 ## Unreleased
 
+- **Gateway:** add missing Next.js rewrite parity — `/v1/v1/:path*` and `/v1/v1`
+  alias `/v1/*` (upstream #1529/#1572), plus bare `/responses`, `/systemone`
+  and `/codex/:path*` aliases. Claude Code appends `/v1/messages` to
+  `ANTHROPIC_BASE_URL`, and the dashboard writes that URL with a `/v1` suffix,
+  so requests arrive as `/v1/v1/messages` and used to hit the 501 catchall.
+- **Build:** `scripts/build-alpine-arm64.sh` builds the aarch64 Alpine (musl)
+  release binary using a project-local cross GCC in `.toolchains/`
+  (gitignored); `[profile.release]` now uses `incremental = true` for faster
+  rebuilds.
 - Documentation rewritten in English for 9router-rs: Rust + Axum backend,
   Vue 3 frontend, SQLite via SQLx, and `vue-dist/` embedded via `rust-embed`.
   README, architecture, agent guide, Docker, tests, skills, and CLI docs now
