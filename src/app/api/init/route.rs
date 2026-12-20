@@ -1,6 +1,5 @@
 //! Port dari 9router `src/app/api/init/route.js` (1:1).
 
-
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
@@ -12,5 +11,7 @@ pub async fn get() -> Response {
 mod tests {
     use super::*;
     #[test]
-    fn batch_c_init_route_smoke() { assert!(true); }
+    fn batch_c_init_route_smoke() {
+        assert!(true);
+    }
 }

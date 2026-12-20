@@ -21,35 +21,24 @@ pub async fn get<S: SettingsStore>(
 ) -> impl IntoResponse {
     let settings = match store.get_settings().await {
         Ok(s) => s,
-        Err(_) => {
-            return Redirect::to("/login?error=saml_not_configured").into_response()
-        }
+        Err(_) => return Redirect::to("/login?error=saml_not_configured").into_response(),
     };
     let origin = saml::get_saml_base_url(&headers, "", &settings);
     if !saml::is_saml_configured(&settings) {
-        return Redirect::to(&format!("{origin}/login?error=saml_not_configured"))
-            .into_response();
+        return Redirect::to(&format!("{origin}/login?error=saml_not_configured")).into_response();
     }
     match saml::build_saml_authorize_url(&headers, "", &settings).await {
         Ok((authorize_url, request_id)) => {
             let secure = dashboardSession::should_use_secure_cookie(&headers);
-            let cookie = dashboardSession::cookie_value(
-                "saml_state",
-                &request_id,
-                10 * 60,
-                secure,
-            );
+            let cookie = dashboardSession::cookie_value("saml_state", &request_id, 10 * 60, secure);
             let mut out = HeaderMap::new();
             if let Ok(hv) = axum::http::HeaderValue::from_str(&cookie) {
                 out.insert(axum::http::header::SET_COOKIE, hv);
             }
             (StatusCode::FOUND, out, Redirect::to(&authorize_url)).into_response()
         }
-        Err(e) => Redirect::to(&format!(
-            "{origin}/login?error={}",
-            urlencoding_minimal(&e)
-        ))
-        .into_response(),
+        Err(e) => Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e)))
+            .into_response(),
     }
 }
 

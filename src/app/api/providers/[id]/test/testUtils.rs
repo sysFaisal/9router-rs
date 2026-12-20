@@ -37,9 +37,7 @@ use chrono::{SecondsFormat, Utc};
 use serde_json::{json, Value as JsonValue};
 
 use crate::open_sse_executors::base::Headers;
-use crate::open_sse_utils_proxy_fetch::{
-    proxy_aware_fetch, ProxyAwareFetchOptions, ProxyOptions,
-};
+use crate::open_sse_utils_proxy_fetch::{proxy_aware_fetch, ProxyAwareFetchOptions, ProxyOptions};
 
 #[derive(Debug, Clone)]
 pub struct TestResult {
@@ -78,7 +76,9 @@ fn conn_str<'a>(conn: &'a JsonValue, key: &str) -> &'a str {
 }
 
 fn conn_str_opt<'a>(conn: &'a JsonValue, key: &str) -> Option<&'a str> {
-    conn.get(key).and_then(JsonValue::as_str).filter(|s| !s.is_empty())
+    conn.get(key)
+        .and_then(JsonValue::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 fn psd_str<'a>(conn: &'a JsonValue, key: &str) -> &'a str {
@@ -260,13 +260,22 @@ async fn fetch_conn_proxy(
 fn err_result(valid: bool, error: &str) -> TestResult {
     let mut r = TestResult::default();
     r.valid = valid;
-    r.error = if error.is_empty() { None } else { Some(error.to_string()) };
+    r.error = if error.is_empty() {
+        None
+    } else {
+        Some(error.to_string())
+    };
     r
 }
 
 /// `classifyOAuthProbeResult(res, config, bodyText)` asal.
 /// Mengembalikan (valid, error, soft).
-pub fn classify_oauth_probe_result(status: u16, ok: bool, accept: &[u16], soft_fail: &[(u16, &str)]) -> (bool, Option<String>, bool) {
+pub fn classify_oauth_probe_result(
+    status: u16,
+    ok: bool,
+    accept: &[u16],
+    soft_fail: &[(u16, &str)],
+) -> (bool, Option<String>, bool) {
     let accepted = ok || accept.contains(&status);
     if !accepted {
         if status == 401 {
@@ -355,7 +364,10 @@ async fn probe_cloud_code_assist_access(
             } else {
                 (
                     false,
-                    Some(parse_provider_error_message(&text, &format!("API returned {status}"))),
+                    Some(parse_provider_error_message(
+                        &text,
+                        &format!("API returned {status}"),
+                    )),
                     status,
                 )
             }
@@ -366,10 +378,8 @@ async fn probe_cloud_code_assist_access(
 
 /// `probeClineAccessToken(accessToken)` asal -> (status, ok).
 async fn probe_cline_access_token(access_token: &str) -> Result<(u16, bool), String> {
-    let mut headers = crate::open_sse_shared_cline_auth::build_cline_headers(
-        Some(access_token),
-        None,
-    );
+    let mut headers =
+        crate::open_sse_shared_cline_auth::build_cline_headers(Some(access_token), None);
     headers.set("Accept", "application/json");
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
@@ -440,11 +450,9 @@ async fn refresh_oauth_token(conn: &JsonValue) -> Option<JsonValue> {
             tokens_from(&refreshed, "")
         }
         "codex" | "grok-cli" | "xai" | "nous" => {
-            let refreshed = crate::sse_services::token_refresh::refresh_token_by_provider(
-                &provider,
-                conn,
-            )
-            .await?;
+            let refreshed =
+                crate::sse_services::token_refresh::refresh_token_by_provider(&provider, conn)
+                    .await?;
             crate::open_sse_services_oauth_credential_manager::merge_refreshed_credentials(
                 &provider,
                 Some(conn),
@@ -468,16 +476,9 @@ async fn refresh_oauth_token(conn: &JsonValue) -> Option<JsonValue> {
                 "refresh_token": refresh_token,
                 "client_id": client_id,
             });
-            let (status, text) = fetch_conn_proxy(
-                &url,
-                "POST",
-                &headers,
-                Some(body),
-                15000,
-                None,
-            )
-            .await
-            .ok()?;
+            let (status, text) = fetch_conn_proxy(&url, "POST", &headers, Some(body), 15000, None)
+                .await
+                .ok()?;
             if !(200..300).contains(&status) {
                 return None;
             }
@@ -487,17 +488,30 @@ async fn refresh_oauth_token(conn: &JsonValue) -> Option<JsonValue> {
         "kiro" => {
             let client_id_psd = psd_str(conn, "clientId");
             let client_id_conn = conn_str(conn, "clientId");
-            let client_id = if !client_id_psd.is_empty() { client_id_psd } else { client_id_conn }.to_string();
+            let client_id = if !client_id_psd.is_empty() {
+                client_id_psd
+            } else {
+                client_id_conn
+            }
+            .to_string();
             let client_secret = {
                 let s = psd_str(conn, "clientSecret");
-                if s.is_empty() { conn_str(conn, "clientSecret") } else { s }
+                if s.is_empty() {
+                    conn_str(conn, "clientSecret")
+                } else {
+                    s
+                }
             };
             let mut out: JsonValue;
             if !client_id.is_empty() && !client_secret.is_empty() {
                 let region_raw = psd_str(conn, "region");
                 let region = if region_raw.is_empty() {
                     let r = conn_str(conn, "region");
-                    if r.is_empty() { "us-east-1" } else { r }
+                    if r.is_empty() {
+                        "us-east-1"
+                    } else {
+                        r
+                    }
                 } else {
                     region_raw
                 };
@@ -510,9 +524,10 @@ async fn refresh_oauth_token(conn: &JsonValue) -> Option<JsonValue> {
                     "refreshToken": refresh_token,
                     "grantType": "refresh_token",
                 });
-                let (status, text) = fetch_conn_proxy(&url, "POST", &headers, Some(body), 15000, None)
-                    .await
-                    .ok()?;
+                let (status, text) =
+                    fetch_conn_proxy(&url, "POST", &headers, Some(body), 15000, None)
+                        .await
+                        .ok()?;
                 if !(200..300).contains(&status) {
                     return None;
                 }
@@ -534,9 +549,10 @@ async fn refresh_oauth_token(conn: &JsonValue) -> Option<JsonValue> {
                     headers.set(&k, &v);
                 }
                 let body = json!({ "refreshToken": refresh_token });
-                let (status, text) = fetch_conn_proxy(&url, "POST", &headers, Some(body), 15000, None)
-                    .await
-                    .ok()?;
+                let (status, text) =
+                    fetch_conn_proxy(&url, "POST", &headers, Some(body), 15000, None)
+                        .await
+                        .ok()?;
                 if !(200..300).contains(&status) {
                     return None;
                 }
@@ -736,27 +752,29 @@ fn oauth_test_config(provider: &str) -> Option<OauthTestCfg> {
         "grok-cli" => {
             let user_url = reg_field("grok-cli", "userUrl")
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| {
-                    reg_transport_str("grok-cli", "userUrl")
-                });
+                .unwrap_or_else(|| reg_transport_str("grok-cli", "userUrl"));
             let url = if user_url.is_empty() {
                 "https://cli-chat-proxy.grok.com/v1/user".to_string()
             } else {
                 user_url
             };
-            let mut extra: Vec<(&'static str, String)> = vec![("Accept", "application/json".into())];
+            let mut extra: Vec<(&'static str, String)> =
+                vec![("Accept", "application/json".into())];
             if let Some(h) = reg_obj_field("grok-cli", "headers") {
                 if let Some(map) = h.as_object() {
                     // ponytail: kunci statis mengikuti nama header registry grok-cli.
                     for (k, v) in map {
                         if let Some(s) = v.as_str() {
-                            extra.push((match k.as_str() {
-                                "User-Agent" => "User-Agent",
-                                "x-grok-client-identifier" => "x-grok-client-identifier",
-                                "x-grok-client-version" => "x-grok-client-version",
-                                "x-xai-token-auth" => "x-xai-token-auth",
-                                _ => continue,
-                            }, s.to_string()));
+                            extra.push((
+                                match k.as_str() {
+                                    "User-Agent" => "User-Agent",
+                                    "x-grok-client-identifier" => "x-grok-client-identifier",
+                                    "x-grok-client-version" => "x-grok-client-version",
+                                    "x-xai-token-auth" => "x-xai-token-auth",
+                                    _ => continue,
+                                },
+                                s.to_string(),
+                            ));
                         }
                     }
                 }
@@ -828,18 +846,23 @@ async fn test_oauth_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> T
     }
     let mut access_token = if config.use_api_key {
         let k = conn_str(conn, "apiKey");
-        if k.is_empty() { access_token0 } else { k }
+        if k.is_empty() {
+            access_token0
+        } else {
+            k
+        }
     } else {
         access_token0
     }
     .to_string();
     let mut refreshed = false;
     let mut new_tokens: Option<JsonValue> = None;
-    let token_expired = crate::open_sse_services_oauth_credential_manager::should_refresh_credentials(
-        &provider,
-        Some(conn),
-        None,
-    );
+    let token_expired =
+        crate::open_sse_services_oauth_credential_manager::should_refresh_credentials(
+            &provider,
+            Some(conn),
+            None,
+        );
     let has_refresh = !conn_str(conn, "refreshToken").is_empty();
     if config.refreshable && token_expired && has_refresh {
         match refresh_oauth_token(conn).await {
@@ -848,7 +871,12 @@ async fn test_oauth_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> T
                     tokens
                         .get("apiKey")
                         .and_then(JsonValue::as_str)
-                        .unwrap_or_else(|| tokens.get("accessToken").and_then(JsonValue::as_str).unwrap_or(""))
+                        .unwrap_or_else(|| {
+                            tokens
+                                .get("accessToken")
+                                .and_then(JsonValue::as_str)
+                                .unwrap_or("")
+                        })
                         .to_string()
                 } else {
                     tokens
@@ -879,7 +907,8 @@ async fn test_oauth_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> T
         return r;
     }
     if provider == "gemini-cli" || provider == "antigravity" {
-        let (valid, error, status) = probe_cloud_code_assist_access(conn, &access_token, proxy).await;
+        let (valid, error, status) =
+            probe_cloud_code_assist_access(conn, &access_token, proxy).await;
         if valid {
             let mut r = TestResult::default();
             r.valid = true;
@@ -889,7 +918,10 @@ async fn test_oauth_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> T
         }
         if status == 401 && config.refreshable && !refreshed && has_refresh {
             if let Some(tokens) = refresh_oauth_token(conn).await {
-                let tok = tokens.get("accessToken").and_then(JsonValue::as_str).unwrap_or("");
+                let tok = tokens
+                    .get("accessToken")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("");
                 if !tok.is_empty() {
                     let (v2, e2, _) = probe_cloud_code_assist_access(conn, tok, proxy).await;
                     let mut r = TestResult::default();
@@ -937,7 +969,11 @@ async fn test_oauth_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> T
         }
         match refresh_oauth_token(conn).await {
             Some(tokens) => {
-                let tok = tokens.get("accessToken").and_then(JsonValue::as_str).unwrap_or("").to_string();
+                let tok = tokens
+                    .get("accessToken")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 if tok.is_empty() {
                     return err_result(false, "Token invalid or revoked");
                 }
@@ -1002,7 +1038,12 @@ async fn test_oauth_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> T
                             tokens
                                 .get("apiKey")
                                 .and_then(JsonValue::as_str)
-                                .unwrap_or_else(|| tokens.get("accessToken").and_then(JsonValue::as_str).unwrap_or(""))
+                                .unwrap_or_else(|| {
+                                    tokens
+                                        .get("accessToken")
+                                        .and_then(JsonValue::as_str)
+                                        .unwrap_or("")
+                                })
                                 .to_string()
                         } else {
                             tokens
@@ -1074,7 +1115,11 @@ async fn probe_res_ok(url: &str, api_key: &str, proxy: Option<&JsonValue>) -> Te
             let ok = (200..300).contains(&status);
             TestResult {
                 valid: ok,
-                error: if ok { None } else { Some("Invalid API key".into()) },
+                error: if ok {
+                    None
+                } else {
+                    Some("Invalid API key".into())
+                },
                 ..Default::default()
             }
         }
@@ -1109,10 +1154,7 @@ async fn probe_res_not401403(
 }
 
 /// Bedrock credential probe (fetch milik pemanggil persis asal).
-async fn probe_bedrock_with_proxy(
-    conn: &JsonValue,
-    proxy: Option<&JsonValue>,
-) -> TestResult {
+async fn probe_bedrock_with_proxy(conn: &JsonValue, proxy: Option<&JsonValue>) -> TestResult {
     let proxy_owned = proxy.cloned().unwrap_or(JsonValue::Null);
     let fetch_fn = |url: String, pairs: Vec<(String, String)>| {
         let proxy_owned = proxy_owned.clone();
@@ -1123,12 +1165,14 @@ async fn probe_bedrock_with_proxy(
             }
             fetch_conn_proxy(&url, "GET", &headers, None, 15000, Some(&proxy_owned))
                 .await
-                .map(|(status, _)| crate::open_sse_executors::bedrock::ProbeOutcome {
-                    ok: (200..300).contains(&status),
-                    status,
-                    error_type_header: String::new(),
-                    message: None,
-                })
+                .map(
+                    |(status, _)| crate::open_sse_executors::bedrock::ProbeOutcome {
+                        ok: (200..300).contains(&status),
+                        status,
+                        error_type_header: String::new(),
+                        message: None,
+                    },
+                )
         }
     };
     match crate::open_sse_executors::bedrock::probe_bedrock_credentials(conn, fetch_fn).await {
@@ -1160,7 +1204,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                 let ok = (200..300).contains(&status);
                 TestResult {
                     valid: ok,
-                    error: if ok { None } else { Some("Invalid API key or base URL".into()) },
+                    error: if ok {
+                        None
+                    } else {
+                        Some("Invalid API key or base URL".into())
+                    },
                     ..Default::default()
                 }
             }
@@ -1192,7 +1240,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                 let valid = status != 401 && status != 403;
                 TestResult {
                     valid,
-                    error: if valid { None } else { Some("Invalid API key or base URL".into()) },
+                    error: if valid {
+                        None
+                    } else {
+                        Some("Invalid API key or base URL".into())
+                    },
                     ..Default::default()
                 }
             }
@@ -1213,13 +1265,14 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
     }
     // Web-cookie providers.
     if crate::open_sse_services_web_identity::has_web_identity_probe(&provider) {
-        let identity = crate::open_sse_services_web_identity::fetch_web_identity_default(
-            &provider,
-            &api_key,
-        )
-        .await;
+        let identity =
+            crate::open_sse_services_web_identity::fetch_web_identity_default(&provider, &api_key)
+                .await;
         return match identity.status {
-            "valid" => TestResult { valid: true, ..Default::default() },
+            "valid" => TestResult {
+                valid: true,
+                ..Default::default()
+            },
             "invalid" => err_result(false, identity.error.as_deref().unwrap_or("")),
             _ => TestResult {
                 valid: true,
@@ -1284,8 +1337,8 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             if account_id.is_empty() {
                 return err_result(false, "Missing Account ID");
             }
-            let default_model = crate::open_sse_index::get_default_model("cloudflare-ai")
-                .unwrap_or_default();
+            let default_model =
+                crate::open_sse_index::get_default_model("cloudflare-ai").unwrap_or_default();
             let url = format!(
                 "https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions"
             );
@@ -1302,7 +1355,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let valid = status != 401 && status != 403 && status != 404;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API token or Account ID".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API token or Account ID".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1310,11 +1367,21 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             }
         }
         "azure" => {
-            let endpoint = psd_str(conn, "azureEndpoint").trim_end_matches('/').to_string();
+            let endpoint = psd_str(conn, "azureEndpoint")
+                .trim_end_matches('/')
+                .to_string();
             let deployment_raw = psd_str(conn, "deployment");
-            let deployment = if deployment_raw.is_empty() { "gpt-4" } else { deployment_raw };
+            let deployment = if deployment_raw.is_empty() {
+                "gpt-4"
+            } else {
+                deployment_raw
+            };
             let version_raw = psd_str(conn, "apiVersion");
-            let api_version = if version_raw.is_empty() { "2024-10-01-preview" } else { version_raw };
+            let api_version = if version_raw.is_empty() {
+                "2024-10-01-preview"
+            } else {
+                version_raw
+            };
             let url = format!(
                 "{endpoint}/openai/deployments/{deployment}/chat/completions?api-version={api_version}"
             );
@@ -1334,7 +1401,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let valid = status != 401 && status != 403;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API key or Azure configuration".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API key or Azure configuration".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1342,7 +1413,9 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             }
         }
         "openai" => probe_res_ok("https://api.openai.com/v1/models", &api_key, proxy).await,
-        "vercel-ai-gateway" => probe_res_ok("https://ai-gateway.vercel.sh/v1/models", &api_key, proxy).await,
+        "vercel-ai-gateway" => {
+            probe_res_ok("https://ai-gateway.vercel.sh/v1/models", &api_key, proxy).await
+        }
         "anthropic" => {
             let mut h = Headers::new();
             for (k, v) in anthropic_headers(&api_key) {
@@ -1363,7 +1436,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let valid = status != 401;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API key".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1371,34 +1448,49 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             }
         }
         "gemini" => {
-            let url = format!(
-                "https://generativelanguage.googleapis.com/v1/models?key={api_key}"
-            );
+            let url = format!("https://generativelanguage.googleapis.com/v1/models?key={api_key}");
             match fetch_conn_proxy(&url, "GET", &Headers::new(), None, 15000, proxy).await {
                 Ok((status, _)) => {
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some("Invalid API key".into()) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
                 Err(e) => err_result(false, &e),
             }
         }
-        "openrouter" => probe_res_ok("https://openrouter.ai/api/v1/auth/key", &api_key, proxy).await,
+        "openrouter" => {
+            probe_res_ok("https://openrouter.ai/api/v1/auth/key", &api_key, proxy).await
+        }
         "nous" => {
             let probe = crate::open_sse_services_nous::create_nous_api_key_probe(&api_key);
-            let url = probe.get("url").and_then(JsonValue::as_str).unwrap_or("").to_string();
+            let url = probe
+                .get("url")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string();
             let options = probe.get("options").cloned().unwrap_or(JsonValue::Null);
             let mut h = headers_from_json(options.get("headers"));
-            let body_str = options.get("body").and_then(JsonValue::as_str).unwrap_or("").to_string();
+            let body_str = options
+                .get("body")
+                .and_then(JsonValue::as_str)
+                .unwrap_or("")
+                .to_string();
             let body = if body_str.is_empty() {
                 None
             } else {
                 Some(JsonValue::String(body_str))
             };
-            for (k, v) in [("Authorization", format!("Bearer {api_key}")), ("Content-Type", "application/json".into())] {
+            for (k, v) in [
+                ("Authorization", format!("Bearer {api_key}")),
+                ("Content-Type", "application/json".into()),
+            ] {
                 h.set(k, &v);
             }
             match fetch_conn_proxy(&url, "POST", &h, body, 8000, proxy).await {
@@ -1409,7 +1501,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                         error: if valid {
                             None
                         } else {
-                            Some(crate::open_sse_services_nous::get_nous_api_key_validation_error(status))
+                            Some(
+                                crate::open_sse_services_nous::get_nous_api_key_validation_error(
+                                    status,
+                                ),
+                            )
                         },
                         ..Default::default()
                     }
@@ -1436,7 +1532,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let valid = status != 401 && status != 403;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API key".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1444,7 +1544,15 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             }
         }
         "glm-cn" => {
-            probe_res_not401403("https://open.bigmodel.cn/api/coding/paas/v4/chat/completions", "POST", Some(anthropic_body("glm-4.7")), "Invalid API key", &api_key, proxy).await
+            probe_res_not401403(
+                "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
+                "POST",
+                Some(anthropic_body("glm-4.7")),
+                "Invalid API key",
+                &api_key,
+                proxy,
+            )
+            .await
         }
         "minimax" | "minimax-cn" => {
             let url = if provider == "minimax-cn" {
@@ -1456,12 +1564,25 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             for (k, v) in anthropic_headers(&api_key) {
                 h.set(&k, &v);
             }
-            match fetch_conn_proxy(url, "POST", &h, Some(anthropic_body("minimax-m2")), 15000, proxy).await {
+            match fetch_conn_proxy(
+                url,
+                "POST",
+                &h,
+                Some(anthropic_body("minimax-m2")),
+                15000,
+                proxy,
+            )
+            .await
+            {
                 Ok((status, _)) => {
                     let valid = status != 401 && status != 403;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API key".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1487,7 +1608,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let valid = status != 401 && status != 403;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API key".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1502,29 +1627,62 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             } else {
                 "https://coding.dashscope.aliyuncs.com/v1/chat/completions"
             };
-            let default_model = crate::open_sse_index::get_default_model(&provider).unwrap_or_default();
-            probe_res_not401403(url, "POST", Some(anthropic_body(&default_model)), "Invalid API key", &api_key, proxy).await
+            let default_model =
+                crate::open_sse_index::get_default_model(&provider).unwrap_or_default();
+            probe_res_not401403(
+                url,
+                "POST",
+                Some(anthropic_body(&default_model)),
+                "Invalid API key",
+                &api_key,
+                proxy,
+            )
+            .await
         }
         "volcengine-ark" | "byteplus" => {
             let base = reg_field(&provider, "baseUrl").unwrap_or_default();
-            let default_model = crate::open_sse_index::get_default_model(&provider).unwrap_or_default();
-            probe_res_not401403(&base, "POST", Some(anthropic_body(&default_model)), "Invalid API key", &api_key, proxy).await
+            let default_model =
+                crate::open_sse_index::get_default_model(&provider).unwrap_or_default();
+            probe_res_not401403(
+                &base,
+                "POST",
+                Some(anthropic_body(&default_model)),
+                "Invalid API key",
+                &api_key,
+                proxy,
+            )
+            .await
         }
         "deepseek" => probe_res_ok("https://api.deepseek.com/models", &api_key, proxy).await,
         "groq" => probe_res_ok("https://api.groq.com/openai/v1/models", &api_key, proxy).await,
         "mistral" => probe_res_ok("https://api.mistral.ai/v1/models", &api_key, proxy).await,
         "xai" => probe_res_ok("https://api.x.ai/v1/models", &api_key, proxy).await,
-        "nvidia" => probe_res_ok("https://integrate.api.nvidia.com/v1/models", &api_key, proxy).await,
+        "nvidia" => {
+            probe_res_ok(
+                "https://integrate.api.nvidia.com/v1/models",
+                &api_key,
+                proxy,
+            )
+            .await
+        }
         "perplexity" => probe_res_ok("https://api.perplexity.ai/v1/models", &api_key, proxy).await,
         "together" => probe_res_ok("https://api.together.xyz/v1/models", &api_key, proxy).await,
-        "fireworks" => probe_res_ok("https://api.fireworks.ai/inference/v1/models", &api_key, proxy).await,
+        "fireworks" => {
+            probe_res_ok(
+                "https://api.fireworks.ai/inference/v1/models",
+                &api_key,
+                proxy,
+            )
+            .await
+        }
         "cerebras" => probe_res_ok("https://api.cerebras.ai/v1/models", &api_key, proxy).await,
         "cohere" => probe_res_ok("https://api.cohere.ai/v1/models", &api_key, proxy).await,
         "nebius" => probe_res_ok("https://api.studio.nebius.ai/v1/models", &api_key, proxy).await,
-        "siliconflow" => probe_res_ok("https://api.siliconflow.com/v1/models", &api_key, proxy).await,
+        "siliconflow" => {
+            probe_res_ok("https://api.siliconflow.com/v1/models", &api_key, proxy).await
+        }
         "hyperbolic" => probe_res_ok("https://api.hyperbolic.xyz/v1/models", &api_key, proxy).await,
-        "tokenharbor" | "dahl" | "atria" | "agnes" | "bai" | "muse" | "runcrate"
-        | "synthetic" => {
+        "tokenharbor" | "dahl" | "atria" | "agnes" | "bai" | "muse" | "runcrate" | "synthetic" => {
             let url = reg_field(&provider, "validateUrl").unwrap_or_default();
             probe_res_ok(&url, &api_key, proxy).await
         }
@@ -1532,12 +1690,18 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             // ponytail: asal fetch langsung tanpa proxy (bukan fetchWithConnectionProxy).
             let mut h = Headers::new();
             h.set("Authorization", &format!("Bearer {api_key}"));
-            match fetch_conn_proxy("https://ollama.com/api/tags", "GET", &h, None, 15000, None).await {
+            match fetch_conn_proxy("https://ollama.com/api/tags", "GET", &h, None, 15000, None)
+                .await
+            {
                 Ok((status, _)) => {
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some("Invalid API key".into()) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1552,7 +1716,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some(format!("Ollama not reachable at {host}")) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some(format!("Ollama not reachable at {host}"))
+                        },
                         ..Default::default()
                     }
                 }
@@ -1562,29 +1730,59 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
         "deepgram" => {
             let mut h = Headers::new();
             h.set("Authorization", &format!("Token {api_key}"));
-            match fetch_conn_proxy("https://api.deepgram.com/v1/projects", "GET", &h, None, 15000, proxy).await {
+            match fetch_conn_proxy(
+                "https://api.deepgram.com/v1/projects",
+                "GET",
+                &h,
+                None,
+                15000,
+                proxy,
+            )
+            .await
+            {
                 Ok((status, _)) => {
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some("Invalid API key".into()) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
                 Err(e) => err_result(false, &e),
             }
         }
-        "assemblyai" => probe_res_ok("https://api.assemblyai.com/v1/account", &api_key, proxy).await,
-        "nanobanana" => probe_res_ok("https://api.nanobananaapi.ai/v1/models", &api_key, proxy).await,
+        "assemblyai" => {
+            probe_res_ok("https://api.assemblyai.com/v1/account", &api_key, proxy).await
+        }
+        "nanobanana" => {
+            probe_res_ok("https://api.nanobananaapi.ai/v1/models", &api_key, proxy).await
+        }
         "fal-ai" => {
             let mut h = Headers::new();
             h.set("Authorization", &format!("Key {api_key}"));
-            match fetch_conn_proxy("https://api.fal.ai/v1/models?limit=1", "GET", &h, None, 15000, proxy).await {
+            match fetch_conn_proxy(
+                "https://api.fal.ai/v1/models?limit=1",
+                "GET",
+                &h,
+                None,
+                15000,
+                proxy,
+            )
+            .await
+            {
                 Ok((status, _)) => {
                     let valid = status != 401 && status != 403;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API key".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1617,7 +1815,10 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             );
             h.set("x-statsig-id", &statsig_id);
             h.set("x-xai-request-id", &uuid_v4_like());
-            h.set("traceparent", &format!("00-{}-{}-00", hex(&buf16), hex(&buf8)));
+            h.set(
+                "traceparent",
+                &format!("00-{}-{}-00", hex(&buf16), hex(&buf8)),
+            );
             let body = json!({
                 "temporary": true, "modelName": "grok-4", "message": "ping",
                 "fileAttachments": [], "imageAttachments": [], "disableSearch": false,
@@ -1637,7 +1838,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let valid = status != 401 && status != 403;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid SSO cookie".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid SSO cookie".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1654,7 +1859,10 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                 "User-Agent",
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
             );
-            h.set("Cookie", &format!("__Secure-next-auth.session-token={token}"));
+            h.set(
+                "Cookie",
+                &format!("__Secure-next-auth.session-token={token}"),
+            );
             match fetch_conn_proxy(
                 "https://www.perplexity.ai/api/auth/session",
                 "GET",
@@ -1676,7 +1884,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                         .unwrap_or(false);
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Session expired — re-paste cookie".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Session expired — re-paste cookie".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1687,12 +1899,25 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             let mut h = Headers::new();
             h.set("Authorization", "Bearer public");
             h.set("User-Agent", "opencode/1.18.31");
-            match fetch_conn_proxy("https://opencode.ai/zen/v1/models", "GET", &h, None, 15000, proxy).await {
+            match fetch_conn_proxy(
+                "https://opencode.ai/zen/v1/models",
+                "GET",
+                &h,
+                None,
+                15000,
+                proxy,
+            )
+            .await
+            {
                 Ok((status, _)) => {
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some("OpenCode free tier unavailable".into()) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some("OpenCode free tier unavailable".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1700,7 +1925,8 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
             }
         }
         "opencode-go" => {
-            let default_model = crate::open_sse_index::get_default_model("opencode-go").unwrap_or_default();
+            let default_model =
+                crate::open_sse_index::get_default_model("opencode-go").unwrap_or_default();
             let mut h = Headers::new();
             h.set("Content-Type", "application/json");
             h.set("Authorization", &format!("Bearer {api_key}"));
@@ -1723,7 +1949,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let valid = status != 401 && status != 403;
                     TestResult {
                         valid,
-                        error: if valid { None } else { Some("Invalid API key".into()) },
+                        error: if valid {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1740,7 +1970,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
         }
         "blackbox" => {
             let base = reg_field("blackbox", "baseUrl")
-                .map(|b| b.trim_end_matches("/chat/completions").trim_end_matches('/').to_string())
+                .map(|b| {
+                    b.trim_end_matches("/chat/completions")
+                        .trim_end_matches('/')
+                        .to_string()
+                })
                 .filter(|b| !b.is_empty())
                 .unwrap_or_else(|| "https://api.blackbox.ai/v1".to_string());
             probe_res_ok(&format!("{base}/models"), &api_key, proxy).await
@@ -1752,7 +1986,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                 "https://openapi.qoder.sh/api/v1/jobToken/exchange"
             };
             let raw = api_key.clone();
-            let pat = if raw.starts_with("pt-") { raw } else { format!("pt-{raw}") };
+            let pat = if raw.starts_with("pt-") {
+                raw
+            } else {
+                format!("pt-{raw}")
+            };
             let mut h = Headers::new();
             h.set("Content-Type", "application/json");
             h.set("Accept", "application/json");
@@ -1764,7 +2002,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some("Invalid Personal Access Token".into()) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some("Invalid Personal Access Token".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1774,7 +2016,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
         "llm7" => {
             let base = {
                 let b = psd_str(conn, "baseUrl");
-                if b.is_empty() { "https://api.llm7.io/v1" } else { b }
+                if b.is_empty() {
+                    "https://api.llm7.io/v1"
+                } else {
+                    b
+                }
             };
             let url = format!("{}/models", base.trim_end_matches('/'));
             let mut hh = Headers::new();
@@ -1784,7 +2030,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some("Invalid API key or base URL".into()) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some("Invalid API key or base URL".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1840,7 +2090,11 @@ async fn test_apikey_connection(conn: &JsonValue, proxy: Option<&JsonValue>) -> 
                     let ok = (200..300).contains(&status);
                     TestResult {
                         valid: ok,
-                        error: if ok { None } else { Some("Invalid API key".into()) },
+                        error: if ok {
+                            None
+                        } else {
+                            Some("Invalid API key".into())
+                        },
                         ..Default::default()
                     }
                 }
@@ -1877,15 +2131,16 @@ fn iso_now() -> String {
 /// `testSingleConnection(id)` asal — port penuh.
 pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) -> TestResult {
     let tested_at = iso_now();
-    let conn_opt = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, id).await {
-        Ok(c) => c,
-        Err(e) => {
-            let mut r = TestResult::default();
-            r.error = Some(e.to_string());
-            r.tested_at = Some(tested_at);
-            return r;
-        }
-    };
+    let conn_opt =
+        match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, id).await {
+            Ok(c) => c,
+            Err(e) => {
+                let mut r = TestResult::default();
+                r.error = Some(e.to_string());
+                r.tested_at = Some(tested_at);
+                return r;
+            }
+        };
     let Some(conn) = conn_opt else {
         let mut r = TestResult::default();
         r.error = Some("Connection not found".into());
@@ -1912,12 +2167,15 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
         .and_then(JsonValue::as_str)
         .unwrap_or("");
     if conn_enabled && !conn_url.is_empty() && vercel.is_empty() {
-        let proxy_result = crate::stub_lib_network_proxyTest::test_proxy_url(Some(conn_url), None, None).await;
+        let proxy_result =
+            crate::stub_lib_network_proxyTest::test_proxy_url(Some(conn_url), None, None).await;
         if !proxy_result.ok {
             let proxy_error = proxy_result
                 .error
                 .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| format!("Proxy test failed with status {}", proxy_result.status));
+                .unwrap_or_else(|| {
+                    format!("Proxy test failed with status {}", proxy_result.status)
+                });
             let mut upd = serde_json::Map::new();
             upd.insert("testStatus".into(), json!("error"));
             upd.insert("lastError".into(), json!(proxy_error));
@@ -1937,11 +2195,12 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
     }
 
     let start = Instant::now();
-    let result = if conn_str(&conn, "authType") == "apikey" || conn_str(&conn, "authType") == "cookie" {
-        test_apikey_connection(&conn, Some(&effective_proxy)).await
-    } else {
-        test_oauth_connection(&conn, Some(&effective_proxy)).await
-    };
+    let result =
+        if conn_str(&conn, "authType") == "apikey" || conn_str(&conn, "authType") == "cookie" {
+            test_apikey_connection(&conn, Some(&effective_proxy)).await
+        } else {
+            test_oauth_connection(&conn, Some(&effective_proxy)).await
+        };
     let latency_ms = start.elapsed().as_millis() as i64;
 
     let soft_warning = if result.valid {
@@ -1957,9 +2216,16 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
     update.insert(
         "lastError".into(),
         if result.valid {
-            soft_warning.clone().map(JsonValue::String).unwrap_or(JsonValue::Null)
+            soft_warning
+                .clone()
+                .map(JsonValue::String)
+                .unwrap_or(JsonValue::Null)
         } else {
-            result.error.clone().map(JsonValue::String).unwrap_or(JsonValue::Null)
+            result
+                .error
+                .clone()
+                .map(JsonValue::String)
+                .unwrap_or(JsonValue::Null)
         },
     );
     update.insert(
@@ -1977,7 +2243,11 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
     if result.refreshed {
         if let Some(tokens) = &result.new_tokens {
             let put_str = |key: &str, map: &mut serde_json::Map<String, JsonValue>| {
-                if let Some(s) = tokens.get(key).and_then(JsonValue::as_str).filter(|s| !s.is_empty()) {
+                if let Some(s) = tokens
+                    .get(key)
+                    .and_then(JsonValue::as_str)
+                    .filter(|s| !s.is_empty())
+                {
                     map.insert(key.to_string(), json!(s));
                 }
             };
@@ -1988,7 +2258,10 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
             put_str("lastRefreshAt", &mut update);
             let has_expires_in = tokens.get("expiresIn").is_some();
             if has_expires_in {
-                update.insert("expiresIn".into(), tokens.get("expiresIn").cloned().unwrap());
+                update.insert(
+                    "expiresIn".into(),
+                    tokens.get("expiresIn").cloned().unwrap(),
+                );
                 let secs = tokens
                     .get("expiresIn")
                     .and_then(|v| v.as_f64())
@@ -2001,15 +2274,15 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
             } else if let Some(exp) = tokens.get("expiresAt").and_then(JsonValue::as_str) {
                 update.insert("expiresAt".into(), json!(exp));
             }
-            if let Some(psd_new) = tokens.get("providerSpecificData").and_then(JsonValue::as_object) {
+            if let Some(psd_new) = tokens
+                .get("providerSpecificData")
+                .and_then(JsonValue::as_object)
+            {
                 let mut merged = psd.as_object().cloned().unwrap_or_default();
                 for (k, v) in psd_new {
                     merged.insert(k.clone(), v.clone());
                 }
-                update.insert(
-                    "providerSpecificData".into(),
-                    JsonValue::Object(merged),
-                );
+                update.insert("providerSpecificData".into(), JsonValue::Object(merged));
             }
         }
     }
@@ -2048,7 +2321,10 @@ mod tests {
     #[test]
     fn test_utils_seam_default_invalid() {
         assert!(!TestResult::default().valid);
-        assert_eq!(result_to_json(&TestResult::default())["valid"], json!(false));
+        assert_eq!(
+            result_to_json(&TestResult::default())["valid"],
+            json!(false)
+        );
     }
     #[test]
     fn classify_matches_upstream() {

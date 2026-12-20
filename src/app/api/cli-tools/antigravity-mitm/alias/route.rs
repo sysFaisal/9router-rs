@@ -19,7 +19,11 @@ fn filter_mappings(mappings: &Value) -> Value {
     let mut filtered = Map::new();
     let entries: Vec<(String, &Value)> = match mappings {
         Value::Object(map) => map.iter().map(|(k, v)| (k.clone(), v)).collect(),
-        Value::Array(arr) => arr.iter().enumerate().map(|(i, v)| (i.to_string(), v)).collect(),
+        Value::Array(arr) => arr
+            .iter()
+            .enumerate()
+            .map(|(i, v)| (i.to_string(), v))
+            .collect(),
         _ => Vec::new(),
     };
     for (alias, model) in entries {
@@ -33,10 +37,7 @@ fn filter_mappings(mappings: &Value) -> Value {
     Value::Object(filtered)
 }
 
-pub async fn get(
-    s: State<AppState>,
-    Query(q): Query<HashMap<String, String>>,
-) -> Response {
+pub async fn get(s: State<AppState>, Query(q): Query<HashMap<String, String>>) -> Response {
     let tool = q.get("tool").map(|x| x.as_str());
     match crate::db::repos::aliasRepo::get_mitm_alias(&s.db, tool).await {
         Ok(a) => Json(json!({ "aliases": a })).into_response(),

@@ -17,7 +17,9 @@ use std::collections::HashSet;
 
 fn sanitize_site_name(raw: Option<&Value>) -> String {
     let fallback = || format!("relay-{}", chrono::Utc::now().timestamp_millis());
-    let Some(s) = raw.and_then(Value::as_str) else { return fallback() };
+    let Some(s) = raw.and_then(Value::as_str) else {
+        return fallback();
+    };
     let lowered = s.trim().to_lowercase();
     if lowered.is_empty() {
         return fallback();
@@ -26,7 +28,11 @@ fn sanitize_site_name(raw: Option<&Value>) -> String {
     let mut cleaned: String = String::new();
     let mut prev_dash = true; // strip leading dashes (regex ^-)
     for c in lowered.chars() {
-        let ch = if c.is_ascii_alphanumeric() || c == '-' { c } else { '-' };
+        let ch = if c.is_ascii_alphanumeric() || c == '-' {
+            c
+        } else {
+            '-'
+        };
         if ch == '-' && prev_dash {
             continue;
         }
@@ -36,7 +42,11 @@ fn sanitize_site_name(raw: Option<&Value>) -> String {
     while cleaned.ends_with('-') {
         cleaned.pop();
     }
-    if cleaned.is_empty() { fallback() } else { cleaned }
+    if cleaned.is_empty() {
+        fallback()
+    } else {
+        cleaned
+    }
 }
 
 fn parse_error_body(data: &Value, fallback: &str) -> String {
@@ -59,10 +69,15 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         .and_then(Value::as_str)
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
-    let site_name = sanitize_site_name(parsed.get("projectName").or_else(|| parsed.get("siteName")));
+    let site_name =
+        sanitize_site_name(parsed.get("projectName").or_else(|| parsed.get("siteName")));
 
     if netlify_token.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Netlify API token is required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Netlify API token is required" })),
+        )
+            .into_response();
     }
 
     use crate::stub_lib_network_netlifyRelay::{NETLIFY_API, NETLIFY_FUNCTION_NAME};
@@ -74,11 +89,19 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
     for (k, v) in &base_headers {
         site_req = site_req.header(k.as_str(), v.as_str());
     }
-    site_req = site_req.header("content-type", "application/json").json(&json!({ "name": site_name }));
+    site_req = site_req
+        .header("content-type", "application/json")
+        .json(&json!({ "name": site_name }));
 
     let site_res = match site_req.send().await {
         Ok(r) => r,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
     };
 
     if !site_res.status().is_success() {
@@ -86,11 +109,18 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         let data: Value = site_res.json().await.unwrap_or(json!({}));
         let message = parse_error_body(&data, "Failed to create Netlify site");
         let (out_status, hint) = if status.as_u16() == 422 {
-            (StatusCode::CONFLICT, format!(" Site name \"{site_name}\" is taken — choose a different name."))
+            (
+                StatusCode::CONFLICT,
+                format!(" Site name \"{site_name}\" is taken — choose a different name."),
+            )
         } else {
             (status, String::new())
         };
-        return (out_status, Json(json!({ "error": format!("{message}.{hint}") }))).into_response();
+        return (
+            out_status,
+            Json(json!({ "error": format!("{message}.{hint}") })),
+        )
+            .into_response();
     }
 
     let site: Value = site_res.json().await.unwrap_or(Value::Null);
@@ -131,7 +161,13 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
 
     let deploy_res = match deploy_req.send().await {
         Ok(r) => r,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
     };
     if !deploy_res.status().is_success() {
         let status = deploy_res.status();
@@ -141,7 +177,11 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
     }
 
     let deploy: Value = deploy_res.json().await.unwrap_or(Value::Null);
-    let deploy_id = deploy.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let deploy_id = deploy
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if deploy_id.is_empty() {
         return (
             StatusCode::BAD_GATEWAY,
@@ -154,20 +194,36 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
     let required_files: HashSet<String> = deploy
         .get("required")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
     let required_functions: HashSet<String> = deploy
         .get("required_functions")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
         .unwrap_or_default();
 
     if required_files.contains(&index.sha1) {
-        let mut req = client.put(format!("{NETLIFY_API}/deploys/{deploy_id}/files/index.html"));
+        let mut req = client.put(format!(
+            "{NETLIFY_API}/deploys/{deploy_id}/files/index.html"
+        ));
         for (k, v) in &base_headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        let file_res = req.header("content-type", "application/octet-stream").body(index.content.clone()).send().await;
+        let file_res = req
+            .header("content-type", "application/octet-stream")
+            .body(index.content.clone())
+            .send()
+            .await;
         match file_res {
             Ok(r) if r.status().is_success() => {}
             Ok(r) => {
@@ -176,7 +232,13 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
                 let message = parse_error_body(&data, "Failed to upload site file to Netlify");
                 return (status, Json(json!({ "error": message }))).into_response();
             }
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response()
+            }
         }
     }
 
@@ -187,7 +249,11 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         for (k, v) in &base_headers {
             req = req.header(k.as_str(), v.as_str());
         }
-        let fn_res = req.header("content-type", "application/octet-stream").body(relay.zip.clone()).send().await;
+        let fn_res = req
+            .header("content-type", "application/octet-stream")
+            .body(relay.zip.clone())
+            .send()
+            .await;
         match fn_res {
             Ok(r) if r.status().is_success() => {}
             Ok(r) => {
@@ -196,13 +262,30 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
                 let message = parse_error_body(&data, "Failed to upload relay function to Netlify");
                 return (status, Json(json!({ "error": message }))).into_response();
             }
-            Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e.to_string() })),
+                )
+                    .into_response()
+            }
         }
     }
 
     // 4. Poll until the deploy is live.
-    if let Err(msg) = crate::stub_lib_network_netlifyRelay::poll_deploy_ready(&deploy_id, &netlify_token, 120_000, 3_000).await {
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": msg }))).into_response();
+    if let Err(msg) = crate::stub_lib_network_netlifyRelay::poll_deploy_ready(
+        &deploy_id,
+        &netlify_token,
+        120_000,
+        3_000,
+    )
+    .await
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": msg })),
+        )
+            .into_response();
     }
     let relay_url = crate::stub_lib_network_netlifyRelay::build_relay_url(Some(&site_url));
 
@@ -215,8 +298,16 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         "strictProxy": false,
     });
     match crate::db::repos::proxyPoolsRepo::create_proxy_pool(&state.db, &pool_input).await {
-        Ok(pool) => (StatusCode::CREATED, Json(json!({ "proxyPool": pool, "deployUrl": relay_url }))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Ok(pool) => (
+            StatusCode::CREATED,
+            Json(json!({ "proxyPool": pool, "deployUrl": relay_url })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }
 

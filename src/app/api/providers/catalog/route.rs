@@ -152,7 +152,8 @@ fn build_catalog_payload(lite: bool) -> (Bytes, String) {
         }
         providers.push(entry);
     }
-    let bytes = Bytes::from(serde_json::to_vec(&json!({ "providers": providers })).unwrap_or_default());
+    let bytes =
+        Bytes::from(serde_json::to_vec(&json!({ "providers": providers })).unwrap_or_default());
     let etag = crate::proxy::compute_weak_etag(&bytes);
     (bytes, etag)
 }
@@ -169,7 +170,11 @@ pub async fn get(
     let lite = params
         .get("lite")
         .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let slot = if lite { &CATALOG_LITE_CACHE } else { &CATALOG_FULL_CACHE };
+    let slot = if lite {
+        &CATALOG_LITE_CACHE
+    } else {
+        &CATALOG_FULL_CACHE
+    };
     let (bytes, etag) = slot.get_or_init(|| build_catalog_payload(lite));
     crate::proxy::etag_json_response(&headers, bytes.clone(), etag)
 }

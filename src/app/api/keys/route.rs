@@ -10,17 +10,16 @@ pub use crate::stub_shared_constants_apiKeys::{
     API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH, KEY_LIMIT_MAX_TOKENS, KEY_LIMIT_MAX_USD,
 };
 pub use crate::stub_shared_utils_keyLimits::{
-    format_limit_amount, is_key_expired, limit_period_bounds,
-    validate_key_limit_input,
+    format_limit_amount, is_key_expired, limit_period_bounds, validate_key_limit_input,
 };
 use axum::extract::State;
+use axum::http::header;
+use axum::http::HeaderValue;
 use axum::http::StatusCode;
+use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::Json;
 use serde_json::{json, Value};
-use axum::http::header;
-use axum::http::HeaderValue;
-use axum::response::IntoResponse;
 
 pub fn object_or_empty(v: &serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
     match v {
@@ -30,14 +29,26 @@ pub fn object_or_empty(v: &serde_json::Value) -> serde_json::Map<String, serde_j
 }
 
 pub fn json_str(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 pub fn cors_headers() -> [(header::HeaderName, HeaderValue); 3] {
     [
-        (header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*")),
-        (header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, OPTIONS")),
-        (header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*")),
+        (
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        ),
+        (
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, OPTIONS"),
+        ),
+        (
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("*"),
+        ),
     ]
 }
 
@@ -48,10 +59,18 @@ pub fn err_json(status: axum::http::StatusCode, msg: String) -> axum::response::
 pub fn lang_display_name(code: &str) -> String {
     // ponytail: Intl.DisplayNames(["en"],{type:"language"}) JS -> small table; unknown = code (JS try/catch fallback = code).
     match code {
-        "en" => "English".to_string(), "vi" => "Vietnamese".to_string(), "zh" => "Chinese".to_string(),
-        "es" => "Spanish".to_string(), "fr" => "French".to_string(), "de" => "German".to_string(),
-        "ja" => "Japanese".to_string(), "ko" => "Korean".to_string(), "pt" => "Portuguese".to_string(),
-        "it" => "Italian".to_string(), "ru" => "Russian".to_string(), "ar" => "Arabic".to_string(),
+        "en" => "English".to_string(),
+        "vi" => "Vietnamese".to_string(),
+        "zh" => "Chinese".to_string(),
+        "es" => "Spanish".to_string(),
+        "fr" => "French".to_string(),
+        "de" => "German".to_string(),
+        "ja" => "Japanese".to_string(),
+        "ko" => "Korean".to_string(),
+        "pt" => "Portuguese".to_string(),
+        "it" => "Italian".to_string(),
+        "ru" => "Russian".to_string(),
+        "ar" => "Arabic".to_string(),
         _ => code.to_string(),
     }
 }
@@ -68,18 +87,41 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
             for k in keys.iter_mut() {
                 let usage_value: Option<Value> = match k.get("limit").filter(|v| !v.is_null()) {
                     Some(limit) => {
-                        let key_str = k.get("key").and_then(Value::as_str).unwrap_or("").to_string();
-                        let reset = limit.get("reset").and_then(Value::as_str).unwrap_or("").to_string();
-                        crate::db::repos::apiKeysRepo::get_api_key_period_usage(&state.db, &key_str, &reset).await.ok()
+                        let key_str = k
+                            .get("key")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let reset = limit
+                            .get("reset")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        crate::db::repos::apiKeysRepo::get_api_key_period_usage(
+                            &state.db, &key_str, &reset,
+                        )
+                        .await
+                        .ok()
                     }
                     None => None,
                 };
-                let status = crate::stub_shared_utils_keyLimits::key_limit_status_now(k, usage_value.as_ref());
-                if let Some(obj) = k.as_object_mut() { obj.insert("limitStatus".into(), status); }
+                let status = crate::stub_shared_utils_keyLimits::key_limit_status_now(
+                    k,
+                    usage_value.as_ref(),
+                );
+                if let Some(obj) = k.as_object_mut() {
+                    obj.insert("limitStatus".into(), status);
+                }
             }
             Json(json!({ "keys": keys })).into_response()
         }
-        Err(e) => { tracing::info!("Error fetching keys: {e}"); err_json(StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch keys".to_string()) }
+        Err(e) => {
+            tracing::info!("Error fetching keys: {e}");
+            err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to fetch keys".to_string(),
+            )
+        }
     }
 }
 
@@ -93,14 +135,26 @@ pub async fn post(State(state): State<crate::AppState>, Json(body): Json<Value>)
         Err(e) => return err_json(StatusCode::BAD_REQUEST, e),
     };
     let machine_id = crate::stub_shared_utils_machineId::get_consistent_machine_id(None);
-    match crate::db::repos::apiKeysRepo::create_api_key(&state.db, Some(name), &machine_id, &limits).await {
-        Ok(api_key) => (StatusCode::CREATED, Json(json!({
-            "key": api_key.get("key").cloned().unwrap_or(Value::Null),
-            "name": api_key.get("name").cloned().unwrap_or(Value::Null),
-            "id": api_key.get("id").cloned().unwrap_or(Value::Null),
-            "machineId": api_key.get("machineId").cloned().unwrap_or(Value::Null),
-        }))).into_response(),
-        Err(e) => { tracing::info!("Error creating key: {e}"); err_json(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create key".to_string()) }
+    match crate::db::repos::apiKeysRepo::create_api_key(&state.db, Some(name), &machine_id, &limits)
+        .await
+    {
+        Ok(api_key) => (
+            StatusCode::CREATED,
+            Json(json!({
+                "key": api_key.get("key").cloned().unwrap_or(Value::Null),
+                "name": api_key.get("name").cloned().unwrap_or(Value::Null),
+                "id": api_key.get("id").cloned().unwrap_or(Value::Null),
+                "machineId": api_key.get("machineId").cloned().unwrap_or(Value::Null),
+            })),
+        )
+            .into_response(),
+        Err(e) => {
+            tracing::info!("Error creating key: {e}");
+            err_json(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to create key".to_string(),
+            )
+        }
     }
 }
 
@@ -108,5 +162,7 @@ pub async fn post(State(state): State<crate::AppState>, Json(body): Json<Value>)
 mod tests {
     use super::*;
     #[test]
-    fn batch_c_keys_route_smoke() { assert!(true); }
+    fn batch_c_keys_route_smoke() {
+        assert!(true);
+    }
 }

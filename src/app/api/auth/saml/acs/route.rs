@@ -69,16 +69,17 @@ pub async fn post<S: SettingsStore>(
 ) -> impl IntoResponse {
     let settings = match store.get_settings().await {
         Ok(s) => s,
-        Err(_) => {
-            return Redirect::to("/login?error=saml_not_configured").into_response()
-        }
+        Err(_) => return Redirect::to("/login?error=saml_not_configured").into_response(),
     };
     let origin = saml::get_saml_base_url(&headers, "", &settings);
     let ip = loginLimiter::get_client_ip(&headers);
 
     let lock = loginLimiter::check_lock(&ip);
     if lock.locked {
-        let msg = format!("Too many failed attempts. Try again in {}s.", lock.retry_after);
+        let msg = format!(
+            "Too many failed attempts. Try again in {}s.",
+            lock.retry_after
+        );
         return redirect_with_clear(
             &origin,
             &format!("/login?error={}", urlencoding_minimal(&msg)),
@@ -92,13 +93,11 @@ pub async fn post<S: SettingsStore>(
     let saml_response = form.saml_response.clone().unwrap_or_default();
     if saml_response.is_empty() {
         loginLimiter::record_fail(&ip);
-        return redirect_with_clear(&origin, "/login?error=saml_missing_response")
-            .into_response();
+        return redirect_with_clear(&origin, "/login?error=saml_missing_response").into_response();
     }
     if !saml::is_saml_configured(&settings) {
         loginLimiter::record_fail(&ip);
-        return redirect_with_clear(&origin, "/login?error=saml_not_configured")
-            .into_response();
+        return redirect_with_clear(&origin, "/login?error=saml_not_configured").into_response();
     }
 
     match saml::validate_saml_response(&headers, "", &saml_response, &stored_request_id, &settings)
@@ -129,11 +128,9 @@ pub async fn post<S: SettingsStore>(
                 }),
             );
             let token = crate::auth::dashboardSession::create_dashboard_auth_token(&claims);
-            let cookie =
-                crate::auth::dashboardSession::auth_cookie_header_value(&token, &headers);
+            let cookie = crate::auth::dashboardSession::auth_cookie_header_value(&token, &headers);
             let mut hdrs = HeaderMap::new();
-            let clear =
-                crate::auth::dashboardSession::clear_cookie_header_value("saml_state");
+            let clear = crate::auth::dashboardSession::clear_cookie_header_value("saml_state");
             if let Ok(hv) = axum::http::HeaderValue::from_str(&clear) {
                 hdrs.append(axum::http::header::SET_COOKIE, hv);
             }

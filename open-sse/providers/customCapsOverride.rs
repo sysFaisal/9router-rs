@@ -90,9 +90,10 @@ async fn read_tables() -> (CapsMap, HashMap<String, HashMap<String, HashMap<Stri
     build_tables_from_rows(&custom_models, &nodes)
 }
 
-/// Jantung `read()` asal, dipisah agar bisa diuji tanpa DB: hanya
-/// deklarasi `true` eksplisit yang dihitung; row diindeks di bawah
-/// `providerAlias` dan juga di bawah `prefix` node-nya.
+/// Jantung `read()` asal, dipisah agar bisa diuji tanpa DB: semua nilai
+/// boolean eksplisit (`true` maupun `false`) dihitung; row diindeks di bawah
+/// `providerAlias` dan juga di bawah `prefix` node-nya. `false` ikut disimpan
+/// agar deklarasi user bisa menimpa heuristik nama.
 pub fn build_tables_from_rows(
     custom_models: &[Value],
     nodes: &[Value],
@@ -108,8 +109,10 @@ pub fn build_tables_from_rows(
         let mut caps: HashMap<String, bool> = HashMap::new();
         if let Some(caps_obj) = custom.get("caps").and_then(|v| v.as_object()) {
             for (key, value) in caps_obj {
-                if value.as_bool() == Some(true) {
-                    caps.insert(key.clone(), true);
+                if let Some(b) = value.as_bool() {
+                    // false dipertahankan: deklarasi user harus bisa menimpa
+                    // heuristik nama (mis. vision:false pada nama "gpt-4o").
+                    caps.insert(key.clone(), b);
                 }
             }
         }
@@ -173,8 +176,8 @@ fn refresh() {
     });
 }
 
-/// `getDeclaredCaps(provider, model)` asal: `{capability: true}` atau
-/// `null` bila tidak dideklarasikan.
+/// `getDeclaredCaps(provider, model)` asal: `{capability: bool}` atau
+/// `null` bila model tidak punya deklarasi sama sekali.
 pub fn get_declared_caps(provider: Option<&str>, model: Option<&str>) -> Option<MapView> {
     let (provider, model) = (provider?, model?);
     if provider.is_empty() || model.is_empty() {
@@ -187,22 +190,23 @@ pub fn get_declared_caps(provider: Option<&str>, model: Option<&str>) -> Option<
         guard = cache().lock().unwrap_or_else(|e| e.into_inner());
     }
     let by_model = guard.providers.get(provider).or_else(|| guard.prefixes.get(provider))?;
-    by_model.get(model).map(|caps| MapView {
-        caps: caps.iter().filter(|(_, v)| **v).map(|(k, _)| k.clone()).collect(),
-    })
+    by_model.get(model).map(|caps| MapView { caps: caps.clone() })
 }
 
-/// Pandangan read-only atas caps terdeklarasi (semua nilai `true`).
+/// Pandangan read-only atas caps terdeklarasi (nilai boolean apa adanya).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapView {
-    caps: Vec<String>,
+    caps: HashMap<String, bool>,
 }
 
 impl MapView {
-    pub fn get(&self, capability: &str) -> Option<bool> {
-        self.caps.iter().any(|c| c == capability).then_some(true)
+    pub fn new(caps: HashMap<String, bool>) -> Self {
+        Self { caps }
     }
-    pub fn capabilities(&self) -> &[String] {
+    pub fn get(&self, capability: &str) -> Option<bool> {
+        self.caps.get(capability).copied()
+    }
+    pub fn capabilities(&self) -> &HashMap<String, bool> {
         &self.caps
     }
     pub fn is_empty(&self) -> bool {
@@ -267,7 +271,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn only_true_declarations_count() {
+    fn explicit_false_is_preserved() {
         let customs = vec![
             json!({"providerAlias": "prov-a", "id": "m1", "caps": {"vision": true, "audio": false}}),
             json!({"providerAlias": "prov-a", "id": "m2", "caps": {"vision": false}}),
@@ -280,7 +284,8 @@ mod tests {
         ];
         let (providers, prefixes) = build_tables_from_rows(&customs, &nodes);
         assert_eq!(providers["prov-a"]["m1"]["vision"], true);
-        assert!(!providers["prov-a"]["m1"].contains_key("audio"));
+        assert_eq!(providers["prov-a"]["m1"]["audio"], false);
+        assert_eq!(providers["prov-a"]["m2"]["vision"], false);
         assert!(!providers.contains_key("prov-b") || providers["prov-b"].is_empty());
         assert!(prefixes.contains_key("myprov"));
         assert!(!prefixes.contains_key("prov-b"));

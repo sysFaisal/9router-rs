@@ -9,5 +9,4 @@ pub mod id {
 
     #[path = "route.rs"]
     pub mod route;
-
 }

@@ -15,16 +15,27 @@ fn parse_int(s: Option<&str>) -> Option<i64> {
 }
 
 /// `GET /api/usage/request-details`
-pub async fn get(State(state): State<crate::AppState>, Query(query): Query<HashMap<String, String>>) -> Response {
+pub async fn get(
+    State(state): State<crate::AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     // JS: parseInt(searchParams.get("page")) — NaN → 1; pageSize NaN → 20.
     let page = parse_int(query.get("page").map(|s| s.as_str())).unwrap_or(1);
     let page_size = parse_int(query.get("pageSize").map(|s| s.as_str())).unwrap_or(20);
 
     if page < 1 {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Page must be >= 1" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Page must be >= 1" })),
+        )
+            .into_response();
     }
     if !(1..=100).contains(&page_size) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "PageSize must be between 1 and 100" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "PageSize must be between 1 and 100" })),
+        )
+            .into_response();
     }
 
     let filter = crate::db::repos::requestDetailsRepo::RequestDetailsFilter {
@@ -38,13 +49,18 @@ pub async fn get(State(state): State<crate::AppState>, Query(query): Query<HashM
         page_size: Some(page_size),
     };
 
-    let result = match crate::db::repos::requestDetailsRepo::get_request_details(&state.db, &filter).await {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::error!("[API] Failed to get request details: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to fetch request details" }))).into_response();
-        }
-    };
+    let result =
+        match crate::db::repos::requestDetailsRepo::get_request_details(&state.db, &filter).await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::error!("[API] Failed to get request details: {e}");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "Failed to fetch request details" })),
+                )
+                    .into_response();
+            }
+        };
 
     // Redact conversation payloads — persis asal.
     let mut out = result.as_object().cloned().unwrap_or_default();

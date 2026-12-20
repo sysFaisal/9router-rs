@@ -13,10 +13,8 @@ pub async fn post() -> impl IntoResponse {
     let mut headers = HeaderMap::new();
     headers.append(
         axum::http::header::SET_COOKIE,
-        axum::http::HeaderValue::from_str(
-            &dashboardSession::clear_auth_cookie_header_value(),
-        )
-        .unwrap(),
+        axum::http::HeaderValue::from_str(&dashboardSession::clear_auth_cookie_header_value())
+            .unwrap(),
     );
     for name in [
         dashboardSession::AUTH_TOKEN_COOKIE,

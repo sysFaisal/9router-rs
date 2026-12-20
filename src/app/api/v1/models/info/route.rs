@@ -30,7 +30,13 @@ const KIND_ENDPOINT: &[(&str, &str)] = &[
 ];
 
 /// `TTS_VOICES_API`.
-const TTS_VOICES_API: &[&str] = &["elevenlabs", "edge-tts", "deepgram", "inworld", "local-device"];
+const TTS_VOICES_API: &[&str] = &[
+    "elevenlabs",
+    "edge-tts",
+    "deepgram",
+    "inworld",
+    "local-device",
+];
 
 /// Query params asal: `id`, `kind`.
 #[derive(Debug, Deserialize)]
@@ -55,9 +61,9 @@ fn reg_value(v: &crate::registry::Value) -> Value {
         crate::registry::Value::Null => Value::Null,
         crate::registry::Value::Bool(b) => Value::Bool(*b),
         crate::registry::Value::Int(n) => json!(n),
-        crate::registry::Value::Float(f) => {
-            serde_json::Number::from_f64(*f).map(Value::Number).unwrap_or(Value::Null)
-        }
+        crate::registry::Value::Float(f) => serde_json::Number::from_f64(*f)
+            .map(Value::Number)
+            .unwrap_or(Value::Null),
         crate::registry::Value::Str(s) => Value::String(s.to_string()),
         crate::registry::Value::Arr(items) => Value::Array(items.iter().map(reg_value).collect()),
         crate::registry::Value::Obj(pairs) => {
@@ -94,7 +100,10 @@ fn build_info(
 ) -> Value {
     let model_id = model.get("id").and_then(Value::as_str).unwrap_or("");
     let mut out = Map::new();
-    out.insert("id".to_string(), Value::String(format!("{alias}/{model_id}")));
+    out.insert(
+        "id".to_string(),
+        Value::String(format!("{alias}/{model_id}")),
+    );
     out.insert(
         "name".to_string(),
         Value::String(
@@ -197,7 +206,13 @@ fn lookup(full_id: &str, requested_kind: Option<&str>) -> Option<Value> {
                     "name": name,
                     "params": ["query", "max_results", "country", "language", "time_range", "domain_filter", "search_type"],
                 });
-                return Some(build_info(alias, &provider_id, &model, "webSearch", provider_info));
+                return Some(build_info(
+                    alias,
+                    &provider_id,
+                    &model,
+                    "webSearch",
+                    provider_info,
+                ));
             }
         }
     }
@@ -210,7 +225,13 @@ fn lookup(full_id: &str, requested_kind: Option<&str>) -> Option<Value> {
                     "name": name,
                     "params": ["url", "format", "max_characters"],
                 });
-                return Some(build_info(alias, &provider_id, &model, "webFetch", provider_info));
+                return Some(build_info(
+                    alias,
+                    &provider_id,
+                    &model,
+                    "webFetch",
+                    provider_info,
+                ));
             }
         }
     }

@@ -1,6 +1,5 @@
 //! Port dari 9router `src/app/api/headroom/index.js` (1:1).
 
-
 //! Tree root `/headroom` (pola v1/models).
 #[path = "status"]
 pub mod status {

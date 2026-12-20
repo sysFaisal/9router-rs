@@ -58,7 +58,8 @@ pub async fn put(
         )
             .into_response();
     }
-    match crate::db::repos::connectionsRepo::update_provider_connection(&store.0, &id, &body).await {
+    match crate::db::repos::connectionsRepo::update_provider_connection(&store.0, &id, &body).await
+    {
         Ok(Some(connection)) => (
             StatusCode::OK,
             [(axum::http::header::CACHE_CONTROL, "no-store")],

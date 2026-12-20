@@ -52,8 +52,8 @@ pub mod disabled {
 
 #[path = "test"]
 pub mod test {
-    #[path = "route.rs"]
-    pub mod route;
     #[path = "ping.rs"]
     pub mod ping;
+    #[path = "route.rs"]
+    pub mod route;
 }

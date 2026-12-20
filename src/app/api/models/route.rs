@@ -22,14 +22,22 @@ fn get_thinking_levels_local(provider: Option<&str>, model: Option<&str>) -> Opt
 
 fn get_provider_alias(provider_id: &str) -> String {
     crate::registry::by_id(provider_id)
-        .and_then(|d| d.ui_alias().filter(|s| !s.is_empty()).or_else(|| d.alias().filter(|s| !s.is_empty())))
+        .and_then(|d| {
+            d.ui_alias()
+                .filter(|s| !s.is_empty())
+                .or_else(|| d.alias().filter(|s| !s.is_empty()))
+        })
         .map(str::to_string)
         .unwrap_or_else(|| provider_id.to_string())
 }
 
 fn alias_to_id(alias: &str) -> String {
     for def in crate::registry::all() {
-        if let Some(a) = def.ui_alias().filter(|s| !s.is_empty()).or_else(|| def.alias().filter(|s| !s.is_empty())) {
+        if let Some(a) = def
+            .ui_alias()
+            .filter(|s| !s.is_empty())
+            .or_else(|| def.alias().filter(|s| !s.is_empty()))
+        {
             if a == alias {
                 return def.id.to_string();
             }
@@ -71,14 +79,23 @@ pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Re
         Ok(v) => v,
         Err(e) => {
             tracing::error!("Error fetching models: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to fetch models" }))).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to fetch models" })),
+            )
+                .into_response();
         }
     };
-    let disabled = match crate::db::repos::disabledModelsRepo::get_disabled_models(&state.db).await {
+    let disabled = match crate::db::repos::disabledModelsRepo::get_disabled_models(&state.db).await
+    {
         Ok(v) => v,
         Err(e) => {
             tracing::error!("Error fetching models: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to fetch models" }))).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to fetch models" })),
+            )
+                .into_response();
         }
     };
 
@@ -102,11 +119,18 @@ pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Re
             let by_id = disabled.get(provider).and_then(Value::as_array);
             by_alias
                 .or(by_id)
-                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
                 .unwrap_or_default()
         };
         for m in list {
-            let Some(model_id) = m.get("id").and_then(crate::registry::Value::as_str) else { continue };
+            let Some(model_id) = m.get("id").and_then(crate::registry::Value::as_str) else {
+                continue;
+            };
             if disabled_list.iter().any(|d| d == model_id) {
                 continue;
             }
@@ -126,7 +150,10 @@ pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Re
                 obj.insert("kind".into(), json!(kind));
             }
             if let Some(kinds) = m.get("kinds").and_then(crate::registry::Value::as_arr) {
-                let arr: Vec<&str> = kinds.iter().filter_map(crate::registry::Value::as_str).collect();
+                let arr: Vec<&str> = kinds
+                    .iter()
+                    .filter_map(crate::registry::Value::as_str)
+                    .collect();
                 if !arr.is_empty() {
                     obj.insert("kinds".into(), json!(arr));
                 }
@@ -142,12 +169,38 @@ pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Re
     }
 
     // Custom models: drop shadow persis asal.
-    let seen_full: HashSet<String> = models.iter().filter_map(|m| m.get("fullModel").and_then(Value::as_str).map(str::to_string)).collect();
-    let seen_routed: HashSet<String> = models.iter().filter_map(|m| m.get("routedModel").and_then(Value::as_str).map(str::to_string)).collect();
-    let custom_models = crate::db::repos::aliasRepo::get_custom_models(&state.db).await.unwrap_or_default();
+    let seen_full: HashSet<String> = models
+        .iter()
+        .filter_map(|m| {
+            m.get("fullModel")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    let seen_routed: HashSet<String> = models
+        .iter()
+        .filter_map(|m| {
+            m.get("routedModel")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    let custom_models = crate::db::repos::aliasRepo::get_custom_models(&state.db)
+        .await
+        .unwrap_or_default();
     for m in &custom_models {
-        let Some(id) = m.get("id").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };
-        let kind = m.get("kind").or_else(|| m.get("type")).and_then(Value::as_str).unwrap_or("llm");
+        let Some(id) = m
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let kind = m
+            .get("kind")
+            .or_else(|| m.get("type"))
+            .and_then(Value::as_str)
+            .unwrap_or("llm");
         if kind != "llm" {
             continue;
         }
@@ -168,7 +221,10 @@ pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Re
             "caps": caps_value(&provider_id, id, m.get("caps")),
         });
         if let Some(levels) = thinking_field(&provider_id, id) {
-            entry.as_object_mut().unwrap().insert("thinking_levels".into(), levels);
+            entry
+                .as_object_mut()
+                .unwrap()
+                .insert("thinking_levels".into(), levels);
         }
         models.push(entry);
     }
@@ -182,10 +238,22 @@ pub async fn get(State(state): State<crate::AppState>, headers: HeaderMap) -> Re
 /// `setModelAlias(model, alias)` (model sebagai key) — dipertahankan persis.
 pub async fn put(State(state): State<crate::AppState>, body: Bytes) -> Response {
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let model = parsed.get("model").and_then(Value::as_str).unwrap_or("").to_string();
-    let alias = parsed.get("alias").and_then(Value::as_str).unwrap_or("").to_string();
+    let model = parsed
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let alias = parsed
+        .get("alias")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     if model.is_empty() || alias.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Model and alias required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Model and alias required" })),
+        )
+            .into_response();
     }
 
     let model_aliases = match crate::db::repos::aliasRepo::get_model_aliases(&state.db).await {
@@ -194,16 +262,29 @@ pub async fn put(State(state): State<crate::AppState>, body: Bytes) -> Response 
     };
     let in_use = model_aliases
         .as_object()
-        .map(|obj| obj.iter().any(|(key, val)| val == &json!(alias) && key != &model))
+        .map(|obj| {
+            obj.iter()
+                .any(|(key, val)| val == &json!(alias) && key != &model)
+        })
         .unwrap_or(false);
     if in_use {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Alias already in use" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Alias already in use" })),
+        )
+            .into_response();
     }
 
     // set_model_alias(db, alias_key, model_value) — asal: setModelAlias(model, alias)
-    if let Err(e) = crate::db::repos::aliasRepo::set_model_alias(&state.db, &model, &json!(alias)).await {
+    if let Err(e) =
+        crate::db::repos::aliasRepo::set_model_alias(&state.db, &model, &json!(alias)).await
+    {
         tracing::error!("Error updating alias: {e}");
-        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to update alias" }))).into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Failed to update alias" })),
+        )
+            .into_response();
     }
     let _ = Map::new();
     Json(json!({ "success": true, "model": model, "alias": alias })).into_response()

@@ -100,10 +100,8 @@ pub mod saml_test {
 
 pub trait SettingsStore: Clone + Send + Sync + 'static {
     fn get_settings(&self) -> impl Future<Output = Result<Value, String>> + Send;
-    fn update_settings(
-        &self,
-        updates: Value,
-    ) -> impl Future<Output = Result<Value, String>> + Send;
+    fn update_settings(&self, updates: Value)
+        -> impl Future<Output = Result<Value, String>> + Send;
 }
 
 /// Jembatan ke pool Agent A.
@@ -156,13 +154,15 @@ pub fn is_loopback_hostname(value: &str) -> bool {
 
 fn is_loopback_peer(headers: &HeaderMap) -> bool {
     if crate::auth::trustedPeer::has_trusted_peer_headers(headers) {
-        let real_ip = crate::auth::trustedPeer::header_get(headers, "x-9r-real-ip")
-            .unwrap_or("");
+        let real_ip = crate::auth::trustedPeer::header_get(headers, "x-9r-real-ip").unwrap_or("");
         return is_loopback_hostname(real_ip);
     }
     // Bare `next dev` forks its server, so the wrapper never loads and no peer address
     // reaches us. Host is spoofable, so this stays confined to development.
-    if std::env::var("NODE_ENV").map(|v| v == "development").unwrap_or(false) {
+    if std::env::var("NODE_ENV")
+        .map(|v| v == "development")
+        .unwrap_or(false)
+    {
         let host = headers
             .get("host")
             .and_then(|v| v.to_str().ok())

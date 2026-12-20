@@ -1,6 +1,5 @@
 //! Port dari 9router `src/app/api/media-providers/tts/voices/route.js` (1:1).
 
-
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -19,14 +18,26 @@ pub fn object_or_empty(v: &serde_json::Value) -> serde_json::Map<String, serde_j
 }
 
 pub fn json_str(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 pub fn cors_headers() -> [(header::HeaderName, HeaderValue); 3] {
     [
-        (header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*")),
-        (header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, OPTIONS")),
-        (header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("*")),
+        (
+            header::ACCESS_CONTROL_ALLOW_ORIGIN,
+            HeaderValue::from_static("*"),
+        ),
+        (
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, OPTIONS"),
+        ),
+        (
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("*"),
+        ),
     ]
 }
 
@@ -37,10 +48,18 @@ pub fn err_json(status: axum::http::StatusCode, msg: String) -> axum::response::
 pub fn lang_display_name(code: &str) -> String {
     // ponytail: Intl.DisplayNames(["en"],{type:"language"}) JS -> small table; unknown = code (JS try/catch fallback = code).
     match code {
-        "en" => "English".to_string(), "vi" => "Vietnamese".to_string(), "zh" => "Chinese".to_string(),
-        "es" => "Spanish".to_string(), "fr" => "French".to_string(), "de" => "German".to_string(),
-        "ja" => "Japanese".to_string(), "ko" => "Korean".to_string(), "pt" => "Portuguese".to_string(),
-        "it" => "Italian".to_string(), "ru" => "Russian".to_string(), "ar" => "Arabic".to_string(),
+        "en" => "English".to_string(),
+        "vi" => "Vietnamese".to_string(),
+        "zh" => "Chinese".to_string(),
+        "es" => "Spanish".to_string(),
+        "fr" => "French".to_string(),
+        "de" => "German".to_string(),
+        "ja" => "Japanese".to_string(),
+        "ko" => "Korean".to_string(),
+        "pt" => "Portuguese".to_string(),
+        "it" => "Italian".to_string(),
+        "ru" => "Russian".to_string(),
+        "ar" => "Arabic".to_string(),
         _ => code.to_string(),
     }
 }
@@ -105,7 +124,10 @@ fn hardcoded_tts_voices_response(provider: &str, model: Option<&str>) -> Option<
     if provider == "elevenlabs" {
         return None;
     }
-    let (_, cfg) = TTS_MODELS_CONFIG.entries.iter().find(|(id, _)| *id == provider)?;
+    let (_, cfg) = TTS_MODELS_CONFIG
+        .entries
+        .iter()
+        .find(|(id, _)| *id == provider)?;
 
     let mut models: Vec<Value> = if provider == "openrouter" {
         vec![
@@ -124,7 +146,12 @@ fn hardcoded_tts_voices_response(provider: &str, model: Option<&str>) -> Option<
     let effective_model = model
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .or_else(|| models.first().and_then(|m| m.get("id")).and_then(Value::as_str))
+        .or_else(|| {
+            models
+                .first()
+                .and_then(|m| m.get("id"))
+                .and_then(Value::as_str)
+        })
         .unwrap_or("");
 
     let voices: Vec<Value> = match (provider, effective_model) {
@@ -160,15 +187,28 @@ fn hardcoded_tts_voices_response(provider: &str, model: Option<&str>) -> Option<
 
 pub async fn get(State(_state): State<crate::AppState>, Query(q): Query<VoicesQuery>) -> Response {
     // ponytail: JS default provider "edge-tts" bila param kosong (list_tts_voices menangani provider dikenal/tidak).
-    let provider = q.provider.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| "edge-tts".to_string());
+    let provider = q
+        .provider
+        .clone()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "edge-tts".to_string());
     if provider == "google-tts" {
         return (StatusCode::OK, Json(google_tts_voices_response())).into_response();
     }
     if let Some(payload) = hardcoded_tts_voices_response(&provider, q.model.as_deref()) {
         return (StatusCode::OK, Json(payload)).into_response();
     }
-    let data = crate::stub_lib_ttsVoices::list_tts_voices(&provider, q.lang.as_deref(), q.api_key.as_deref()).await;
-    let status = if data.get("error").is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+    let data = crate::stub_lib_ttsVoices::list_tts_voices(
+        &provider,
+        q.lang.as_deref(),
+        q.api_key.as_deref(),
+    )
+    .await;
+    let status = if data.get("error").is_some() {
+        StatusCode::BAD_REQUEST
+    } else {
+        StatusCode::OK
+    };
     (status, Json(data)).into_response()
 }
 
@@ -189,7 +229,8 @@ mod tests {
         assert_eq!(std["voices"].as_array().unwrap().len(), 9);
         let full = hardcoded_tts_voices_response("openai", Some("gpt-4o-mini-tts")).unwrap();
         assert_eq!(full["voices"].as_array().unwrap().len(), 13);
-        let or_el = hardcoded_tts_voices_response("openrouter", Some("elevenlabs/eleven-v4-turbo")).unwrap();
+        let or_el = hardcoded_tts_voices_response("openrouter", Some("elevenlabs/eleven-v4-turbo"))
+            .unwrap();
         assert_eq!(or_el["voices"].as_array().unwrap().len(), 21);
         let phonon_de = hardcoded_tts_voices_response("ollama-local", Some("phonon:de")).unwrap();
         assert_eq!(phonon_de["voices"][0]["id"], "default");

@@ -20,8 +20,16 @@ pub async fn get(State(_state): State<crate::AppState>) -> Response {
     let path = catalog_file_path();
     if let Ok(text) = std::fs::read_to_string(&path) {
         if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
-            let models_count = parsed.get("models").and_then(Value::as_object).map(|m| m.len()).unwrap_or(0);
-            let providers_count = parsed.get("providers").and_then(Value::as_object).map(|m| m.len()).unwrap_or(0);
+            let models_count = parsed
+                .get("models")
+                .and_then(Value::as_object)
+                .map(|m| m.len())
+                .unwrap_or(0);
+            let providers_count = parsed
+                .get("providers")
+                .and_then(Value::as_object)
+                .map(|m| m.len())
+                .unwrap_or(0);
             let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             catalog = json!({
                 "syncedAt": parsed.get("syncedAt").cloned().unwrap_or(Value::Null),
@@ -46,7 +54,11 @@ pub async fn post(State(_state): State<crate::AppState>) -> Response {
                 .and_then(Value::as_str)
                 .map(str::to_string)
                 .unwrap_or_else(|| "sync in progress".to_string());
-            (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "error": last_error }))).into_response()
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": last_error })),
+            )
+                .into_response()
         }
     }
 }

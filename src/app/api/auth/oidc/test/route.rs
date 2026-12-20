@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::auth::dashboardSession;
 use crate::auth::oidc;
 
-use super::super::{SettingsStore, request_origin};
+use super::super::{request_origin, SettingsStore};
 
 #[derive(Deserialize, Default)]
 pub struct OidcTestBody {
@@ -155,19 +155,18 @@ pub async fn post<S: SettingsStore>(
         .get("token_endpoint")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let probe = oidc::probe_oidc_client_secret(
-        token_endpoint,
-        &client_id,
-        &client_secret,
-        &redirect_uri,
-    )
-    .await;
+    let probe =
+        oidc::probe_oidc_client_secret(token_endpoint, &client_id, &client_secret, &redirect_uri)
+            .await;
 
     let authorization_endpoint = discovery
         .get("authorization_endpoint")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    let jwks_uri = discovery.get("jwks_uri").and_then(|v| v.as_str()).unwrap_or("");
+    let jwks_uri = discovery
+        .get("jwks_uri")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
 
     if probe.tested && probe.valid == Some(false) {
         return (

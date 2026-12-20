@@ -22,7 +22,11 @@ fn to_boolean(value: Option<&str>) -> Option<bool> {
 }
 
 fn str_field(body: &Value, key: &str) -> String {
-    body.get(key).and_then(Value::as_str).unwrap_or("").trim().to_string()
+    body.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 fn normalize_proxy_pool_input(body: &Value) -> Result<Value, String> {
@@ -78,37 +82,54 @@ fn build_usage_map(connections: &[Value]) -> HashMap<String, i64> {
 }
 
 /// `GET /api/proxy-pools`
-pub async fn get(State(state): State<crate::AppState>, Query(query): Query<HashMap<String, String>>) -> Response {
+pub async fn get(
+    State(state): State<crate::AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     let is_active = to_boolean(query.get("isActive").map(|s| s.as_str()));
-    let include_usage = query.get("includeUsage").map(|s| s == "true").unwrap_or(false);
+    let include_usage = query
+        .get("includeUsage")
+        .map(|s| s == "true")
+        .unwrap_or(false);
 
     let mut filter = Map::new();
     if let Some(a) = is_active {
         filter.insert("isActive".into(), Value::Bool(a));
     }
 
-    let proxy_pools = match crate::db::repos::proxyPoolsRepo::get_proxy_pools(&state.db, &Value::Object(filter)).await {
-        Ok(p) => p,
-        Err(e) => {
-            tracing::error!("Error fetching proxy pools: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to fetch proxy pools" }))).into_response();
-        }
-    };
+    let proxy_pools =
+        match crate::db::repos::proxyPoolsRepo::get_proxy_pools(&state.db, &Value::Object(filter))
+            .await
+        {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::error!("Error fetching proxy pools: {e}");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": "Failed to fetch proxy pools" })),
+                )
+                    .into_response();
+            }
+        };
 
     if !include_usage {
         return Json(json!({ "proxyPools": proxy_pools })).into_response();
     }
 
-    let connections = crate::db::repos::connectionsRepo::get_provider_connections(&state.db, &json!({}))
-        .await
-        .unwrap_or_default();
+    let connections =
+        crate::db::repos::connectionsRepo::get_provider_connections(&state.db, &json!({}))
+            .await
+            .unwrap_or_default();
     let usage_map = build_usage_map(&connections);
     let enriched: Vec<Value> = proxy_pools
         .iter()
         .map(|pool| {
             let mut obj = pool.as_object().cloned().unwrap_or_default();
             let id = pool.get("id").and_then(Value::as_str).unwrap_or("");
-            obj.insert("boundConnectionCount".into(), json!(usage_map.get(id).copied().unwrap_or(0)));
+            obj.insert(
+                "boundConnectionCount".into(),
+                json!(usage_map.get(id).copied().unwrap_or(0)),
+            );
             Value::Object(obj)
         })
         .collect();
@@ -121,18 +142,28 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         Ok(v) => v,
         Err(e) => {
             tracing::error!("Error creating proxy pool: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to create proxy pool" }))).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to create proxy pool" })),
+            )
+                .into_response();
         }
     };
     let normalized = match normalize_proxy_pool_input(&parsed) {
         Ok(n) => n,
-        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+        Err(msg) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response()
+        }
     };
     match crate::db::repos::proxyPoolsRepo::create_proxy_pool(&state.db, &normalized).await {
         Ok(pool) => (StatusCode::CREATED, Json(json!({ "proxyPool": pool }))).into_response(),
         Err(e) => {
             tracing::error!("Error creating proxy pool: {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to create proxy pool" }))).into_response()
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to create proxy pool" })),
+            )
+                .into_response()
         }
     }
 }
@@ -143,7 +174,9 @@ mod tests {
 
     #[test]
     fn normalize_defaults_http_and_trims() {
-        let out = normalize_proxy_pool_input(&json!({ "name": " a ", "proxyUrl": " http://x:8080 " })).unwrap();
+        let out =
+            normalize_proxy_pool_input(&json!({ "name": " a ", "proxyUrl": " http://x:8080 " }))
+                .unwrap();
         assert_eq!(out["name"], "a");
         assert_eq!(out["type"], "http");
         assert_eq!(out["isActive"], true);

@@ -1,6 +1,5 @@
 //! Port dari 9router `src/app/api/pxpipe/health/route.js` (1:1).
 
-
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -20,5 +19,7 @@ pub async fn post() -> Response {
 mod tests {
     use super::*;
     #[test]
-    fn batch_c_pxpipe_health_smoke() { assert!(true); }
+    fn batch_c_pxpipe_health_smoke() {
+        assert!(true);
+    }
 }

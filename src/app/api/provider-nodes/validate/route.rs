@@ -80,21 +80,48 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
             return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "valid": false, "error": "Network connection failed - check URL and network connectivity" }))).into_response()
         }
     };
-    let base_url = parsed.get("baseUrl").and_then(Value::as_str).unwrap_or("").to_string();
-    let api_key = parsed.get("apiKey").and_then(Value::as_str).unwrap_or("").to_string();
-    let node_type = parsed.get("type").and_then(Value::as_str).unwrap_or("").to_string();
-    let model_id = parsed.get("modelId").and_then(Value::as_str).map(str::to_string);
+    let base_url = parsed
+        .get("baseUrl")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let api_key = parsed
+        .get("apiKey")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let node_type = parsed
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let model_id = parsed
+        .get("modelId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
 
     if base_url.is_empty() || api_key.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Base URL and API key required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Base URL and API key required" })),
+        )
+            .into_response();
     }
     if !is_valid_url(&base_url) {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid URL format" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Invalid URL format" })),
+        )
+            .into_response();
     }
 
     if !crate::stub_dashboardGuard::is_local_request(&headers) {
         if crate::open_sse_handlers_search_callers::assert_public_url(&base_url).is_err() {
-            return (StatusCode::BAD_REQUEST, Json(json!({ "error": "URL not allowed" }))).into_response();
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "URL not allowed" })),
+            )
+                .into_response();
         }
     }
 
@@ -102,7 +129,11 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
     let validate = async || -> Result<Response, reqwest::Error> {
         // Custom Embedding: POST /embeddings langsung
         if node_type == "custom-embedding" {
-            let normalized = base_url.trim().strip_suffix('/').unwrap_or(base_url.trim()).to_string();
+            let normalized = base_url
+                .trim()
+                .strip_suffix('/')
+                .unwrap_or(base_url.trim())
+                .to_string();
             let Some(model_id) = model_id.clone().filter(|m| !m.trim().is_empty()) else {
                 return Ok(Json(json!({ "valid": false, "error": "Model ID required for embedding validation" })).into_response());
             };
@@ -127,10 +158,16 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
                     .and_then(|d| d.get("embedding"))
                     .and_then(Value::as_array)
                     .map(|a| a.len());
-                return Ok(Json(json!({ "valid": true, "method": "embeddings", "dimensions": dims })).into_response());
+                return Ok(Json(
+                    json!({ "valid": true, "method": "embeddings", "dimensions": dims }),
+                )
+                .into_response());
             }
             if status.as_u16() == 401 || status.as_u16() == 403 {
-                return Ok(Json(json!({ "valid": false, "error": "API key unauthorized" })).into_response());
+                return Ok(
+                    Json(json!({ "valid": false, "error": "API key unauthorized" }))
+                        .into_response(),
+                );
             }
             let err_body = res.text().await.unwrap_or_default();
             let truncated: String = err_body.chars().take(200).collect();
@@ -144,7 +181,11 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
 
         // Anthropic Compatible: GET /models lalu fallback chat
         if node_type == "anthropic-compatible" {
-            let mut normalized = base_url.trim().strip_suffix('/').unwrap_or(base_url.trim()).to_string();
+            let mut normalized = base_url
+                .trim()
+                .strip_suffix('/')
+                .unwrap_or(base_url.trim())
+                .to_string();
             if let Some(s) = normalized.strip_suffix("/messages") {
                 normalized = s.to_string();
             }
@@ -164,7 +205,10 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
                 return Ok(Json(json!({ "valid": true })).into_response());
             }
             if res.status().as_u16() == 401 || res.status().as_u16() == 403 {
-                return Ok(Json(json!({ "valid": false, "error": "API key unauthorized" })).into_response());
+                return Ok(
+                    Json(json!({ "valid": false, "error": "API key unauthorized" }))
+                        .into_response(),
+                );
             }
             if let Some(model_id) = model_id.clone() {
                 let chat_res = fetch_with_timeout(
@@ -191,11 +235,18 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
                 return Ok(Json(json!({ "valid": false, "error": get_chat_error_message(st), "method": "chat" })).into_response());
             }
             let st = res.status().as_u16();
-            return Ok(Json(json!({ "valid": false, "error": get_models_error_message(st) })).into_response());
+            return Ok(
+                Json(json!({ "valid": false, "error": get_models_error_message(st) }))
+                    .into_response(),
+            );
         }
 
         // OpenAI Compatible (default): GET /models lalu fallback chat
-        let normalized = base_url.trim().strip_suffix('/').unwrap_or(base_url.trim()).to_string();
+        let normalized = base_url
+            .trim()
+            .strip_suffix('/')
+            .unwrap_or(base_url.trim())
+            .to_string();
         let res = fetch_with_timeout(
             &client,
             &format!("{normalized}/models"),
@@ -208,7 +259,9 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
             return Ok(Json(json!({ "valid": true })).into_response());
         }
         if res.status().as_u16() == 401 || res.status().as_u16() == 403 {
-            return Ok(Json(json!({ "valid": false, "error": "API key unauthorized" })).into_response());
+            return Ok(
+                Json(json!({ "valid": false, "error": "API key unauthorized" })).into_response(),
+            );
         }
         if let Some(model_id) = model_id.clone() {
             let chat_res = fetch_with_timeout(
@@ -230,7 +283,10 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
                 return Ok(Json(json!({ "valid": true, "method": "chat" })).into_response());
             }
             let st = chat_res.status().as_u16();
-            return Ok(Json(json!({ "valid": false, "error": get_chat_error_message(st), "method": "chat" })).into_response());
+            return Ok(Json(
+                json!({ "valid": false, "error": get_chat_error_message(st), "method": "chat" }),
+            )
+            .into_response());
         }
         let st = res.status().as_u16();
         Ok(Json(json!({ "valid": false, "error": get_models_error_message(st) })).into_response())

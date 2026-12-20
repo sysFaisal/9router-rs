@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Redirect};
 use crate::auth::dashboardSession;
 use crate::auth::oidc;
 
-use super::super::{SettingsStore, request_origin};
+use super::super::{request_origin, SettingsStore};
 
 /// GET /api/auth/oidc/start
 pub async fn get<S: SettingsStore>(
@@ -28,18 +28,14 @@ pub async fn get<S: SettingsStore>(
         }
     };
     let Some(config) = oidc::get_oidc_runtime_config(&settings) else {
-        return Redirect::to(&format!("{origin}/login?error=oidc_not_configured"))
-            .into_response();
+        return Redirect::to(&format!("{origin}/login?error=oidc_not_configured")).into_response();
     };
 
     let discovery = match oidc::fetch_oidc_discovery(&config.issuer_url).await {
         Ok(d) => d,
         Err(e) => {
-            return Redirect::to(&format!(
-                "{origin}/login?error={}",
-                urlencoding_minimal(&e)
-            ))
-            .into_response()
+            return Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e)))
+                .into_response()
         }
     };
     let authorization_endpoint = discovery
@@ -72,12 +68,7 @@ pub async fn get<S: SettingsStore>(
             headers_out.append(axum::http::header::SET_COOKIE, hv);
         }
     }
-    (
-        StatusCode::FOUND,
-        headers_out,
-        Redirect::to(&auth_url),
-    )
-        .into_response()
+    (StatusCode::FOUND, headers_out, Redirect::to(&auth_url)).into_response()
 }
 
 fn urlencoding_minimal(s: &str) -> String {

@@ -17,10 +17,7 @@ use futures_util::StreamExt;
 
 fn cors_headers() -> HeaderMap {
     let mut h = HeaderMap::new();
-    h.insert(
-        "Access-Control-Allow-Origin",
-        HeaderValue::from_static("*"),
-    );
+    h.insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
     h.insert(
         "Access-Control-Allow-Methods",
         HeaderValue::from_static("GET, POST, OPTIONS"),
@@ -36,7 +33,10 @@ fn raw_headers_value(headers: &HeaderMap) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     for (name, value) in headers.iter() {
         if let Ok(v) = value.to_str() {
-            map.insert(name.as_str().to_string(), serde_json::Value::String(v.to_string()));
+            map.insert(
+                name.as_str().to_string(),
+                serde_json::Value::String(v.to_string()),
+            );
         }
     }
     serde_json::Value::Object(map)
@@ -50,7 +50,11 @@ pub async fn options() -> Response {
 }
 
 /// `POST /v1/api/chat` — Ollama-compatible chat (model default `llama3.2`).
-pub async fn post(State(state): State<crate::AppState>, headers: HeaderMap, body: Bytes) -> Response {
+pub async fn post(
+    State(state): State<crate::AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let mut model_name = "llama3.2".to_string();
     if let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&body) {
         if let Some(m) = parsed.get("model").and_then(|v| v.as_str()) {
@@ -86,9 +90,7 @@ pub async fn post(State(state): State<crate::AppState>, headers: HeaderMap, body
 
     let mut resp = (status, out).into_response();
     resp.headers_mut().extend(resp_headers);
-    resp.headers_mut().insert(
-        "Access-Control-Allow-Origin",
-        HeaderValue::from_static("*"),
-    );
+    resp.headers_mut()
+        .insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
     resp
 }
