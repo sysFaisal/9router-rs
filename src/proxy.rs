@@ -548,11 +548,11 @@ fn serve_spa_dir(dir: &str) -> Router<AppState> {
     )
 }
 
-/// Route gateway `/v1` + `/v1beta` di bawah `base` (`""` untuk `/v1/*`,
-/// `"/api"` untuk alias `/api/v1/*` — parity PUBLIC_PREFIXES di Next.js asal).
-fn gateway_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
+/// Route gateway `/v1` di bawah `base` (`""` untuk `/v1/*`, `"/api"` untuk
+/// alias `/api/v1/*`, `"/v1"` untuk alias `/v1/v1/*` — parity rewrites
+/// Next.js asal, termasuk `/v1/v1/:path*` → `/api/v1/:path*` #1529/#1572).
+fn gateway_v1_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
     let v1 = format!("{base}/v1");
-    let v1beta = format!("{base}/v1beta");
     let catchall_base = v1.clone();
     let bare_base = v1.clone();
     router
@@ -574,8 +574,6 @@ fn gateway_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
         .route(&format!("{v1}/videos/generations"), axum::routing::post(v1_api::videos_generations::route::post).options(v1_api::videos_generations::route::options))
         .route(&format!("{v1}/videos/{{id}}"), axum::routing::get(v1_api::videos_id::route::get).options(v1_api::videos_id::route::options))
         .route(&format!("{v1}/web/fetch"), axum::routing::post(v1_api::web_fetch::route::post).options(v1_api::web_fetch::route::options))
-        .route(&format!("{v1beta}/models"), axum::routing::get(v1beta_api::models::route::get).options(v1beta_api::models::route::options))
-        .route(&format!("{v1beta}/models/{{*path}}"), axum::routing::post(v1beta_api::models_path::route::post).options(v1beta_api::models_path::route::options))
         .route(&format!("{v1}/models"), get(v1_models::route::get).options(v1_models::route::options))
         .route(&format!("{v1}/models/info"), get(v1_models::info::route::get).options(v1_models::info::route::options))
         .route(&format!("{v1}/models/{{*rest}}"), get(v1_models::catchall::route::get).options(v1_models::catchall::route::options))
@@ -590,6 +588,20 @@ fn gateway_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
             let base = bare_base.clone();
             async move { not_implemented("gateway", &base) }
         }))
+}
+
+/// Route `/v1beta` di bawah `base` (parity rewrite `/v1beta/:path*`).
+fn gateway_v1beta_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
+    let v1beta = format!("{base}/v1beta");
+    router
+        .route(&format!("{v1beta}/models"), axum::routing::get(v1beta_api::models::route::get).options(v1beta_api::models::route::options))
+        .route(&format!("{v1beta}/models/{{*path}}"), axum::routing::post(v1beta_api::models_path::route::post).options(v1beta_api::models_path::route::options))
+}
+
+/// Route gateway `/v1` + `/v1beta` di bawah `base` (`""` untuk `/v1/*`,
+/// `"/api"` untuk alias `/api/v1/*` — parity PUBLIC_PREFIXES di Next.js asal).
+fn gateway_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
+    gateway_v1beta_routes(gateway_v1_routes(router, base), base)
 }
 
 pub fn router(state: AppState) -> Router {
@@ -782,6 +794,14 @@ pub fn router(state: AppState) -> Router {
         .route("/api/version/update", axum::routing::post(version_api::update::route::post))
         .merge(gateway_routes(Router::new(), ""))
         .merge(gateway_routes(Router::new(), "/api"))
+        // Parity rewrites next.config.mjs: `/v1/v1/:path*` → `/api/v1/:path*`
+        // (#1529/#1572) — Claude Code menempelkan `/v1/messages` ke
+        // ANTHROPIC_BASE_URL yang justru sudah berakhiran `/v1`.
+        .merge(gateway_v1_routes(Router::new(), "/v1"))
+        // Parity rewrites bare: `/responses`, `/systemone`, `/codex/:path*`.
+        .route("/responses", axum::routing::post(v1_api::responses::route::post).options(v1_api::responses::route::options))
+        .route("/systemone", axum::routing::post(v1_api::systemone::route::post).options(v1_api::systemone::route::options))
+        .route("/codex/{*path}", axum::routing::post(v1_api::responses::route::post).options(v1_api::responses::route::options))
         .route("/api", any(|| async {
             (
                 StatusCode::NOT_FOUND,
@@ -874,5 +894,29 @@ mod gateway_alias_tests {
         assert!(!plain_body.contains("gateway"), "fallback /api: {plain_body}");
         let (_, similar_body) = body_of("/api/v1betaX/__unknown").await;
         assert!(!similar_body.contains("gateway"), "/api/v1betaX bukan gateway: {similar_body}");
+    }
+
+    /// Parity rewrite `/v1/v1/:path*` → `/api/v1/:path*`: Claude Code dengan
+    /// `ANTHROPIC_BASE_URL` berakhiran `/v1` mengirim `/v1/v1/messages`; harus
+    /// sampai ke handler, bukan catchall 501.
+    #[tokio::test]
+    async fn doubled_v1_prefix_reaches_handler() {
+        let (status, body) = body_of("/v1/v1/messages").await;
+        assert!(!body.contains("not_implemented"), "/v1/v1/messages: {body}");
+        assert_eq!(status, body_of("/v1/messages").await.0);
+
+        let (count_status, count_body) = body_of("/v1/v1/messages/count_tokens").await;
+        assert!(!count_body.contains("not_implemented"), "count_tokens: {count_body}");
+        assert_eq!(count_status, body_of("/v1/messages/count_tokens").await.0);
+    }
+
+    /// Parity rewrites bare `/responses`, `/systemone`, `/codex/:path*`.
+    #[tokio::test]
+    async fn bare_alias_paths_reach_handler() {
+        for path in ["/responses", "/systemone", "/codex/v1/responses"] {
+            let (status, body) = body_of(path).await;
+            assert!(!body.contains("not_implemented"), "{path}: {body}");
+            assert_eq!(status, body_of("/v1/responses").await.0, "{path}");
+        }
     }
 }
