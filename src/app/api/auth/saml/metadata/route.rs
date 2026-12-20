@@ -9,7 +9,7 @@ use axum::response::IntoResponse;
 
 use crate::auth::saml;
 
-use super::super::{SettingsStore, request_origin};
+use super::super::{request_origin, SettingsStore};
 
 /// GET /api/auth/saml/metadata
 pub async fn get<S: SettingsStore>(

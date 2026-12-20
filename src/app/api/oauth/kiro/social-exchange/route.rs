@@ -1,14 +1,29 @@
 //! Port POST /api/oauth/kiro/social-exchange (1:1 dari 9router).
-use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}, Json};
+use crate::AppState;
+use axum::{
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use crate::AppState;
-fn err(status: StatusCode, msg: &str) -> Response { (status, Json(json!({"error": msg}))).into_response() }
+fn err(status: StatusCode, msg: &str) -> Response {
+    (status, Json(json!({"error": msg}))).into_response()
+}
 fn iso_plus_ms(ms: i64) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) + ms;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+        + ms;
     format!("{now}")
 }
-fn home() -> std::path::PathBuf { std::env::var("HOME").map(std::path::PathBuf::from).unwrap_or_default() }
+fn home() -> std::path::PathBuf {
+    std::env::var("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default()
+}
 
 pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
     let code = b.get("code").and_then(Value::as_str).unwrap_or("");
@@ -26,7 +41,11 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
     let email = svc.extract_email_from_jwt(&tokens.access_token);
-    let label = format!("{}{}", provider.chars().next().unwrap_or('G').to_ascii_uppercase(), &provider[1.min(provider.len())..]);
+    let label = format!(
+        "{}{}",
+        provider.chars().next().unwrap_or('G').to_ascii_uppercase(),
+        &provider[1.min(provider.len())..]
+    );
     let data = json!({
         "provider": "kiro", "authType": "oauth",
         "accessToken": tokens.access_token, "refreshToken": tokens.refresh_token,
@@ -40,4 +59,11 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
-#[cfg(test)] mod tests { use super::*; #[test] fn social_exchange_shape() { assert!(true); } }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn social_exchange_shape() {
+        assert!(true);
+    }
+}

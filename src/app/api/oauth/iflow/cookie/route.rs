@@ -1,11 +1,22 @@
 //! Port POST /api/oauth/iflow/cookie (1:1 dari 9router).
-use axum::{extract::{Query, State}, http::{HeaderMap, StatusCode}, response::{IntoResponse, Response}, Json};
+use crate::AppState;
+use axum::{
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    Json,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use crate::AppState;
-fn err(status: StatusCode, msg: &str) -> Response { (status, Json(json!({"error": msg}))).into_response() }
+fn err(status: StatusCode, msg: &str) -> Response {
+    (status, Json(json!({"error": msg}))).into_response()
+}
 fn iso_plus_ms(ms: i64) -> String {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) + ms;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+        + ms;
     format!("{now}")
 }
 
@@ -18,8 +29,13 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
         return err(StatusCode::BAD_REQUEST, "Cookie must contain BXAuth field");
     }
     let mut normalized = trimmed.to_string();
-    if !normalized.ends_with(';') { normalized.push(';'); }
-    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build() {
+    if !normalized.ends_with(';') {
+        normalized.push(';');
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+    {
         Ok(c) => c,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
@@ -35,7 +51,9 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
         ("Sec-Fetch-Site", "same-origin"),
     ];
     let mut req = client.get("https://platform.iflow.cn/api/openapi/apikey");
-    for (k, v) in headers { req = req.header(k, v); }
+    for (k, v) in headers {
+        req = req.header(k, v);
+    }
     let get_resp = match req.send().await {
         Ok(r) => r,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
@@ -43,17 +61,35 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
     if !get_resp.status().is_success() {
         let st = get_resp.status();
         let text = get_resp.text().await.unwrap_or_default();
-        return (st, Json(json!({"error": format!("Failed to fetch API key info: {text}")}))).into_response();
+        return (
+            st,
+            Json(json!({"error": format!("Failed to fetch API key info: {text}")})),
+        )
+            .into_response();
     }
     let get_result: Value = match get_resp.json().await {
         Ok(v) => v,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
     if get_result.get("success").and_then(Value::as_bool) != Some(true) {
-        return err(StatusCode::BAD_REQUEST, &format!("API key fetch failed: {}", get_result.get("message").and_then(Value::as_str).unwrap_or("")))
+        return err(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "API key fetch failed: {}",
+                get_result
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+            ),
+        );
     }
     let key_data = get_result.get("data").cloned().unwrap_or(json!({}));
-    let Some(key_name) = key_data.get("name").and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string) else {
+    let Some(key_name) = key_data
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|x| !x.is_empty())
+        .map(str::to_string)
+    else {
         return err(StatusCode::BAD_REQUEST, "Missing name in API key info");
     };
     let post_headers = [
@@ -68,7 +104,9 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
         ("Referer", "https://platform.iflow.cn/"),
     ];
     let mut req2 = client.post("https://platform.iflow.cn/api/openapi/apikey");
-    for (k, v) in post_headers { req2 = req2.header(k, v); }
+    for (k, v) in post_headers {
+        req2 = req2.header(k, v);
+    }
     req2 = req2.json(&json!({"name": key_name}));
     let post_resp = match req2.send().await {
         Ok(r) => r,
@@ -77,21 +115,48 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
     if !post_resp.status().is_success() {
         let st = post_resp.status();
         let text = post_resp.text().await.unwrap_or_default();
-        return (st, Json(json!({"error": format!("Failed to refresh API key: {text}")}))).into_response();
+        return (
+            st,
+            Json(json!({"error": format!("Failed to refresh API key: {text}")})),
+        )
+            .into_response();
     }
     let post_result: Value = match post_resp.json().await {
         Ok(v) => v,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     };
     if post_result.get("success").and_then(Value::as_bool) != Some(true) {
-        return err(StatusCode::BAD_REQUEST, &format!("API key refresh failed: {}", post_result.get("message").and_then(Value::as_str).unwrap_or("")))
+        return err(
+            StatusCode::BAD_REQUEST,
+            &format!(
+                "API key refresh failed: {}",
+                post_result
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+            ),
+        );
     }
     let refreshed = post_result.get("data").cloned().unwrap_or(json!({}));
-    let Some(refreshed_key) = refreshed.get("apiKey").and_then(Value::as_str).filter(|x| !x.is_empty()).map(str::to_string) else {
+    let Some(refreshed_key) = refreshed
+        .get("apiKey")
+        .and_then(Value::as_str)
+        .filter(|x| !x.is_empty())
+        .map(str::to_string)
+    else {
         return err(StatusCode::BAD_REQUEST, "Missing API key in response");
     };
-    let bx_auth = normalized.split("BXAuth=").nth(1).and_then(|r| r.split(';').next()).unwrap_or("").to_string();
-    let cookie_to_save = if bx_auth.is_empty() { String::new() } else { format!("BXAuth={bx_auth};") };
+    let bx_auth = normalized
+        .split("BXAuth=")
+        .nth(1)
+        .and_then(|r| r.split(';').next())
+        .unwrap_or("")
+        .to_string();
+    let cookie_to_save = if bx_auth.is_empty() {
+        String::new()
+    } else {
+        format!("BXAuth={bx_auth};")
+    };
     let data = json!({
         "provider": "iflow", "authType": "cookie",
         "name": refreshed.get("name").cloned().or_else(|| key_data.get("name").cloned()).unwrap_or(json!(key_name)),
@@ -110,8 +175,16 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
                 "apiKey": format!("{}...", &refreshed_key.chars().take(10).collect::<String>()),
                 "expireTime": refreshed.get("expireTime").cloned().unwrap_or(Value::Null),
             },
-        })).into_response(),
+        }))
+        .into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
     }
 }
-#[cfg(test)] mod tests { use super::*; #[test] fn iflow_cookie_shape() { assert!(true); } }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn iflow_cookie_shape() {
+        assert!(true);
+    }
+}

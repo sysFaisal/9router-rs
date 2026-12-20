@@ -22,14 +22,22 @@ use axum::{
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-const AUTH_EXPIRED_PATTERNS: &[&str] = &["expired", "authentication", "unauthorized", "401", "re-authorize"];
+const AUTH_EXPIRED_PATTERNS: &[&str] = &[
+    "expired",
+    "authentication",
+    "unauthorized",
+    "401",
+    "re-authorize",
+];
 
 fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
 fn is_auth_expired_message(usage: &Value) -> bool {
-    let Some(msg) = str_field(usage, "message") else { return false };
+    let Some(msg) = str_field(usage, "message") else {
+        return false;
+    };
     let msg = msg.to_lowercase();
     AUTH_EXPIRED_PATTERNS.iter().any(|p| msg.contains(p))
 }
@@ -38,7 +46,11 @@ fn is_auth_expired_message(usage: &Value) -> bool {
 fn usage_apikey_providers() -> Vec<String> {
     crate::registry::all()
         .iter()
-        .filter(|d| d.jget(&["features", "usageApikey"]).and_then(|v| v.as_bool()) == Some(true))
+        .filter(|d| {
+            d.jget(&["features", "usageApikey"])
+                .and_then(|v| v.as_bool())
+                == Some(true)
+        })
         .map(|d| d.id.to_string())
         .collect()
 }
@@ -49,8 +61,12 @@ fn is_usage_apikey_provider(provider: &str) -> bool {
 
 /// proxyOptions asal dengan `strictProxy: false`.
 pub async fn build_proxy_options(db: &crate::db::driver::DbPool, connection: &Value) -> Value {
-    let psd = connection.get("providerSpecificData").cloned().unwrap_or(Value::Null);
-    let cfg = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+    let psd = connection
+        .get("providerSpecificData")
+        .cloned()
+        .unwrap_or(Value::Null);
+    let cfg =
+        crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
     json!({
         "connectionProxyEnabled": cfg.get("connectionProxyEnabled").and_then(Value::as_bool) == Some(true),
         "connectionProxyUrl": cfg.get("connectionProxyUrl").and_then(Value::as_str).unwrap_or(""),
@@ -90,7 +106,10 @@ pub async fn refresh_and_update_credentials(
     }
 
     let provider = str_field(&connection, "provider").unwrap_or("").to_string();
-    let psd = connection.get("providerSpecificData").cloned().unwrap_or(Value::Null);
+    let psd = connection
+        .get("providerSpecificData")
+        .cloned()
+        .unwrap_or(Value::Null);
     let credentials = json!({
         "accessToken": connection.get("accessToken").cloned().unwrap_or(Value::Null),
         "refreshToken": connection.get("refreshToken").cloned().unwrap_or(Value::Null),
@@ -107,7 +126,10 @@ pub async fn refresh_and_update_credentials(
     });
 
     let needs_refresh = force
-        || crate::sse_services::token_refresh::should_refresh_credentials(&provider, Some(&credentials));
+        || crate::sse_services::token_refresh::should_refresh_credentials(
+            &provider,
+            Some(&credentials),
+        );
     if !needs_refresh {
         return Ok(json!({ "connection": connection, "refreshed": false }));
     }
@@ -115,17 +137,25 @@ pub async fn refresh_and_update_credentials(
     // ponytail: JS memanggil executor.refreshCredentials(credentials, console,
     // proxyOptions); seam Rust `refresh_token_by_provider` tidak menerima
     // proxyOptions secara eksplisit (global proxyFetch dipakai di bawahnya).
-    let refresh_result = crate::sse_services::token_refresh::refresh_token_by_provider(&provider, &credentials).await;
+    let refresh_result =
+        crate::sse_services::token_refresh::refresh_token_by_provider(&provider, &credentials)
+            .await;
 
-    if crate::open_sse_services_oauth_credential_manager::is_unrecoverable_refresh_error(refresh_result.as_ref()) {
-        return Err("Refresh token invalid or reused. Please re-authorize the connection.".to_string());
+    if crate::open_sse_services_oauth_credential_manager::is_unrecoverable_refresh_error(
+        refresh_result.as_ref(),
+    ) {
+        return Err(
+            "Refresh token invalid or reused. Please re-authorize the connection.".to_string(),
+        );
     }
 
     let Some(refresh_result) = refresh_result else {
         if str_field(&connection, "accessToken").is_some_and(|s| !s.is_empty()) {
             return Ok(json!({ "connection": connection, "refreshed": false }));
         }
-        return Err("Failed to refresh credentials. Please re-authorize the connection.".to_string());
+        return Err(
+            "Failed to refresh credentials. Please re-authorize the connection.".to_string(),
+        );
     };
 
     let mut update: Map<String, Value> = Map::new();
@@ -137,7 +167,10 @@ pub async fn refresh_and_update_credentials(
     }
     if let Some(expires_in) = refresh_result.get("expiresIn").and_then(Value::as_i64) {
         let at = chrono::Utc::now() + chrono::Duration::milliseconds(expires_in * 1000);
-        update.insert("expiresAt".into(), Value::String(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)));
+        update.insert(
+            "expiresAt".into(),
+            Value::String(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        );
         update.insert("expiresIn".into(), json!(expires_in));
     } else if let Some(v) = refresh_result.get("expiresAt").filter(|v| !v.is_null()) {
         update.insert("expiresAt".into(), v.clone());
@@ -151,7 +184,10 @@ pub async fn refresh_and_update_credentials(
     if let Some(v) = refresh_result.get("copilotToken").filter(|v| !v.is_null()) {
         psd_updates.insert("copilotToken".into(), v.clone());
     }
-    if let Some(v) = refresh_result.get("copilotTokenExpiresAt").filter(|v| !v.is_null()) {
+    if let Some(v) = refresh_result
+        .get("copilotTokenExpiresAt")
+        .filter(|v| !v.is_null())
+    {
         psd_updates.insert("copilotTokenExpiresAt".into(), v.clone());
     }
     if !psd_updates.is_empty() {
@@ -202,22 +238,31 @@ async fn get_inner(
 ) -> Response {
     let force_q = query.get("force").map(|s| s == "1").unwrap_or(false);
 
-    let mut connection = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, &connection_id).await {
-        Ok(Some(c)) => c,
-        _ => {
-            return (StatusCode::NOT_FOUND, Json(json!({ "error": "Connection not found" }))).into_response();
-        }
-    };
+    let mut connection =
+        match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, &connection_id)
+            .await
+        {
+            Ok(Some(c)) => c,
+            _ => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "error": "Connection not found" })),
+                )
+                    .into_response();
+            }
+        };
 
     let auth_type = str_field(&connection, "authType").unwrap_or("").to_string();
     let provider = str_field(&connection, "provider").unwrap_or("").to_string();
     let is_oauth = auth_type == "oauth";
     let is_apikey_auth = auth_type == "apikey" || auth_type == "api_key";
     let is_apikey_eligible = is_apikey_auth && is_usage_apikey_provider(&provider);
-    let is_lease = crate::open_sse_services_minimax_code_lease::is_lease_connection(Some(&connection));
+    let is_lease =
+        crate::open_sse_services_minimax_code_lease::is_lease_connection(Some(&connection));
 
     if !is_oauth && !is_apikey_eligible && !is_lease {
-        return Json(json!({ "message": "Usage not available for this connection" })).into_response();
+        return Json(json!({ "message": "Usage not available for this connection" }))
+            .into_response();
     }
 
     let proxy_options = build_proxy_options(db, &connection).await;
@@ -229,7 +274,11 @@ async fn get_inner(
             }
             Err(e) => {
                 tracing::error!("[Usage API] Credential refresh failed: {e}");
-                return (StatusCode::UNAUTHORIZED, Json(json!({ "error": format!("Credential refresh failed: {e}") }))).into_response();
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({ "error": format!("Credential refresh failed: {e}") })),
+                )
+                    .into_response();
             }
         }
     }
@@ -238,13 +287,26 @@ async fn get_inner(
     let read_force = force_q || is_rate_limited;
     let read_started_at = chrono::Utc::now().timestamp_millis();
 
-    let mut usage = crate::open_sse_services_usage::get_usage_for_provider(&connection, Some(&proxy_options), read_force).await;
+    let mut usage = crate::open_sse_services_usage::get_usage_for_provider(
+        &connection,
+        Some(&proxy_options),
+        read_force,
+    )
+    .await;
 
-    if is_oauth && is_auth_expired_message(&usage) && str_field(&connection, "refreshToken").is_some_and(|s| !s.is_empty()) {
+    if is_oauth
+        && is_auth_expired_message(&usage)
+        && str_field(&connection, "refreshToken").is_some_and(|s| !s.is_empty())
+    {
         match refresh_and_update_credentials(db, connection.clone(), true, &proxy_options).await {
             Ok(result) => {
                 connection = result.get("connection").cloned().unwrap_or(connection);
-                usage = crate::open_sse_services_usage::get_usage_for_provider(&connection, Some(&proxy_options), read_force).await;
+                usage = crate::open_sse_services_usage::get_usage_for_provider(
+                    &connection,
+                    Some(&proxy_options),
+                    read_force,
+                )
+                .await;
             }
             Err(e) => {
                 tracing::warn!("[Usage] {provider}: force refresh failed: {e}");
@@ -266,9 +328,15 @@ mod tests {
 
     #[test]
     fn auth_expired_patterns_match_js() {
-        assert!(is_auth_expired_message(&json!({ "message": "Token expired" })));
-        assert!(is_auth_expired_message(&json!({ "message": "401 Unauthorized" })));
-        assert!(!is_auth_expired_message(&json!({ "message": "quota fine" })));
+        assert!(is_auth_expired_message(
+            &json!({ "message": "Token expired" })
+        ));
+        assert!(is_auth_expired_message(
+            &json!({ "message": "401 Unauthorized" })
+        ));
+        assert!(!is_auth_expired_message(
+            &json!({ "message": "quota fine" })
+        ));
         assert!(!is_auth_expired_message(&json!({})));
     }
 }

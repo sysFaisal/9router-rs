@@ -13,15 +13,21 @@ use axum::{
     http::{header, HeaderValue},
     response::Response,
 };
+use futures_util::StreamExt;
 use serde_json::Value;
 use std::time::Duration;
-use futures_util::StreamExt;
 use tokio::sync::mpsc;
 
-async fn send_full(db: &crate::db::driver::DbPool, cached: &mut Option<Value>, tx: &mpsc::Sender<String>) -> bool {
+async fn send_full(
+    db: &crate::db::driver::DbPool,
+    cached: &mut Option<Value>,
+    tx: &mpsc::Sender<String>,
+) -> bool {
     // Lightweight quick push bila ada cache, lalu full recalc — persis asal.
     if let Some(c) = cached.clone() {
-        let quick = crate::db::repos::usageRepo::get_active_requests(db).await.unwrap_or(Value::Null);
+        let quick = crate::db::repos::usageRepo::get_active_requests(db)
+            .await
+            .unwrap_or(Value::Null);
         if quick.is_object() {
             if let (Some(obj), Some(q)) = (c.as_object(), quick.as_object()) {
                 let mut merged = obj.clone();
@@ -30,7 +36,11 @@ async fn send_full(db: &crate::db::driver::DbPool, cached: &mut Option<Value>, t
                         merged.insert(k.into(), v.clone());
                     }
                 }
-                if tx.send(format!("data: {}\n\n", Value::Object(merged))).await.is_err() {
+                if tx
+                    .send(format!("data: {}\n\n", Value::Object(merged)))
+                    .await
+                    .is_err()
+                {
                     return false;
                 }
             }
@@ -46,9 +56,15 @@ async fn send_full(db: &crate::db::driver::DbPool, cached: &mut Option<Value>, t
 }
 
 // ponytail: jalur pending asal hanya mengirim merge realtime dari cache; bila cache kosong, tidak ada yang dikirim (event update berikutnya akan mengisi). Tidak ada full recalc di jalur ini.
-async fn send_pending(db: &crate::db::driver::DbPool, cached: &mut Option<Value>, tx: &mpsc::Sender<String>) -> bool {
+async fn send_pending(
+    db: &crate::db::driver::DbPool,
+    cached: &mut Option<Value>,
+    tx: &mpsc::Sender<String>,
+) -> bool {
     let Some(c) = cached.clone() else { return true };
-    let quick = crate::db::repos::usageRepo::get_active_requests(db).await.unwrap_or(Value::Null);
+    let quick = crate::db::repos::usageRepo::get_active_requests(db)
+        .await
+        .unwrap_or(Value::Null);
     if quick.is_object() {
         if let (Some(obj), Some(q)) = (c.as_object(), quick.as_object()) {
             let mut merged = obj.clone();
@@ -57,7 +73,11 @@ async fn send_pending(db: &crate::db::driver::DbPool, cached: &mut Option<Value>
                     merged.insert(k.into(), v.clone());
                 }
             }
-            if tx.send(format!("data: {}\n\n", Value::Object(merged))).await.is_err() {
+            if tx
+                .send(format!("data: {}\n\n", Value::Object(merged)))
+                .await
+                .is_err()
+            {
                 return false;
             }
         }
@@ -124,13 +144,19 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
 
     // ponytail: `tokio-stream` tidak ada di Cargo.toml; `futures-util` sudah
     // dipakai crate. ReceiverStream manual via `stream::unfold`.
-    let stream = futures_util::StreamExt::fuse(futures_util::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|s| (s, rx))
-    }))
-    .map(|s| Ok::<_, std::convert::Infallible>(s));
+    let stream =
+        futures_util::StreamExt::fuse(futures_util::stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|s| (s, rx))
+        }))
+        .map(|s| Ok::<_, std::convert::Infallible>(s));
     let mut resp = Response::new(Body::from_stream(stream));
-    resp.headers_mut().insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    resp.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
+    resp.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    resp.headers_mut()
+        .insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
     resp
 }

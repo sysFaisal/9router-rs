@@ -9,7 +9,6 @@ pub mod shutdown {
 
     #[path = "route.rs"]
     pub mod route;
-
 }
 
 #[path = "update"]
@@ -17,5 +16,4 @@ pub mod update {
 
     #[path = "route.rs"]
     pub mod route;
-
 }

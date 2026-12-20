@@ -2,6 +2,13 @@
 <script setup>
 import { computed, ref } from "vue";
 import Button from "@/shared/components/Button.vue";
+import Toggle from "@/shared/components/Toggle.vue";
+
+// caps user-declared per model; dibaca balik resolver runtime (vision/reasoning).
+const CAPACITY_META = {
+  vision: { label: "Vision", desc: "Supports image input", title: "Kirim gambar ke model ini" },
+  reasoning: { label: "Thinking", desc: "Supports reasoning / thinking", title: "Izinkan reasoning_effort / thinking" },
+};
 
 const props = defineProps({
   providerStorageAlias: { type: String, required: true },
@@ -27,7 +34,7 @@ const allModels = computed(() => {
     const fullModel = `${props.providerStorageAlias}/${m.id}`;
     if (seen.has(fullModel)) continue;
     seen.add(fullModel);
-    rows.push({ id: m.id, name: m.name || m.id, alias: undefined, source: "custom" });
+    rows.push({ id: m.id, name: m.name || m.id, alias: undefined, source: "custom", caps: m.caps });
   }
   for (const [alias, full] of Object.entries(props.modelAliases || {})) {
     if (typeof full !== "string" || !full.startsWith(`${props.providerStorageAlias}/`)) continue;
@@ -44,6 +51,19 @@ const displayModels = allModels;
 
 const newModel = ref("");
 const adding = ref(false);
+// Hanya key yang disentuh user yang dikirim: default (false) tetap berarti
+// "tidak dideklarasikan", bukan memaksa text-only.
+const caps = ref({ vision: false, reasoning: false });
+const capsTouched = ref({ vision: false, reasoning: false });
+function setCap(key, value) {
+  caps.value[key] = value;
+  capsTouched.value[key] = true;
+}
+const capsToSend = () => {
+  const out = {};
+  for (const key of Object.keys(caps.value)) if (capsTouched.value[key]) out[key] = caps.value[key];
+  return Object.keys(out).length ? out : undefined;
+};
 const importing = ref(false);
 const testingModelId = ref(null);
 const modelTestResults = ref({});
@@ -66,9 +86,20 @@ async function handleAdd() {
   const id = newModel.value.trim();
   if (!id || adding.value) return;
   adding.value = true; sectionError.value = "";
-  try { await props.onAddCustomModel(id); newModel.value = ""; }
+  try {
+    await props.onAddCustomModel(id, capsToSend());
+    newModel.value = "";
+    caps.value = { vision: false, reasoning: false };
+    capsTouched.value = { vision: false, reasoning: false };
+  }
   catch (err) { sectionError.value = err?.message || "Failed to add model"; }
   finally { adding.value = false; }
+}
+async function handleToggleCap(row, key) {
+  if (row?.source !== "custom") return;
+  const next = { ...(row.caps || {}), [key]: !(row.caps?.[key] === true) };
+  try { await props.onAddCustomModel(row.id, next); }
+  catch (err) { sectionError.value = err?.message || "Failed to update capabilities"; }
 }
 async function handleImport() {
   const active = (props.connections || []).find((c) => c.isActive !== false);
@@ -125,6 +156,19 @@ async function handleDelete(row) {
       </Button>
     </div>
 
+    <div class="flex flex-wrap gap-4">
+      <Toggle
+        v-for="[key, meta] in Object.entries(CAPACITY_META)"
+        :key="key"
+        :checked="caps[key]"
+        :label="meta.label"
+        :description="meta.desc"
+        :title="meta.title"
+        size="sm"
+        @update:model-value="setCap(key, $event)"
+      />
+    </div>
+
     <p v-if="sectionError" class="text-xs text-red-500 break-words">{{ sectionError }}</p>
     <p v-if="!canImport" class="text-xs text-text-muted">
       Add a connection to enable importing models.
@@ -175,6 +219,17 @@ async function handleDelete(row) {
                 {{ testingModelId === row.id ? "Testing..." : "Test" }}
               </span>
             </div>
+          </div>
+          <div v-if="row.source === 'custom'" class="flex items-center gap-3 mt-1">
+            <Toggle
+              v-for="[key, meta] in Object.entries(CAPACITY_META)"
+              :key="key"
+              :model-value="row.caps?.[key] === true"
+              :label="meta.label"
+              :title="meta.title"
+              size="sm"
+              @update:model-value="handleToggleCap(row, key)"
+            />
           </div>
         </div>
         <button type="button" class="p-1 hover:bg-red-50 rounded text-red-500" title="Remove model" @click="handleDelete(row)">

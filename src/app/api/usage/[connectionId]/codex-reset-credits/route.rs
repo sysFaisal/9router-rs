@@ -11,7 +11,13 @@ use serde_json::{json, Value};
 
 use super::super::route::{build_proxy_options, refresh_and_update_credentials};
 
-const AUTH_EXPIRED_PATTERNS: &[&str] = &["expired", "authentication", "unauthorized", "401", "re-authorize"];
+const AUTH_EXPIRED_PATTERNS: &[&str] = &[
+    "expired",
+    "authentication",
+    "unauthorized",
+    "401",
+    "re-authorize",
+];
 
 fn is_auth_expired_value(value: Option<&Value>) -> bool {
     let Some(v) = value else { return false };
@@ -78,10 +84,16 @@ fn get_response_for_consume_result(result: &Value, redeem_request_id: &str) -> R
 }
 
 async fn clear_local_rate_limit_locks(db: &crate::db::driver::DbPool, connection: &Value) {
-    let mut update = crate::open_sse_services_account_fallback::build_clear_model_locks_update(connection);
+    let mut update =
+        crate::open_sse_services_account_fallback::build_clear_model_locks_update(connection);
     update.insert("testStatus".into(), json!("active"));
     let conn_id = connection.get("id").and_then(Value::as_str).unwrap_or("");
-    let _ = crate::db::repos::connectionsRepo::update_provider_connection(db, conn_id, &Value::Object(update)).await;
+    let _ = crate::db::repos::connectionsRepo::update_provider_connection(
+        db,
+        conn_id,
+        &Value::Object(update),
+    )
+    .await;
 }
 
 struct Resolved {
@@ -90,23 +102,38 @@ struct Resolved {
     proxy_options: Value,
 }
 
-async fn get_codex_connection(db: &crate::db::driver::DbPool, connection_id: &str) -> Result<Resolved, Response> {
-    let connection = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, connection_id).await {
-        Ok(Some(c)) => c,
-        _ => {
-            return Err((StatusCode::NOT_FOUND, Json(json!({ "error": "Connection not found" }))).into_response());
-        }
-    };
+async fn get_codex_connection(
+    db: &crate::db::driver::DbPool,
+    connection_id: &str,
+) -> Result<Resolved, Response> {
+    let connection =
+        match crate::db::repos::connectionsRepo::get_provider_connection_by_id(db, connection_id)
+            .await
+        {
+            Ok(Some(c)) => c,
+            _ => {
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "error": "Connection not found" })),
+                )
+                    .into_response());
+            }
+        };
 
     if connection.get("provider").and_then(Value::as_str) != Some("codex") {
         return Err((
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "Codex reset credits are only available for Codex connections." })),
+            Json(
+                json!({ "error": "Codex reset credits are only available for Codex connections." }),
+            ),
         )
             .into_response());
     }
 
-    let auth_type = connection.get("authType").and_then(Value::as_str).unwrap_or("");
+    let auth_type = connection
+        .get("authType")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let is_oauth = auth_type == "oauth";
     let is_access_token = auth_type == "access_token";
     if !is_oauth && !is_access_token {
@@ -118,7 +145,11 @@ async fn get_codex_connection(db: &crate::db::driver::DbPool, connection_id: &st
     }
 
     let proxy_options = build_proxy_options(db, &connection).await;
-    Ok(Resolved { connection, is_oauth, proxy_options })
+    Ok(Resolved {
+        connection,
+        is_oauth,
+        proxy_options,
+    })
 }
 
 async fn refresh_codex_connection(
@@ -137,7 +168,10 @@ async fn refresh_codex_connection(
 }
 
 /// `GET /api/usage/{connectionId}/codex-reset-credits`
-pub async fn get(State(state): State<crate::AppState>, AxumPath(connection_id): AxumPath<String>) -> Response {
+pub async fn get(
+    State(state): State<crate::AppState>,
+    AxumPath(connection_id): AxumPath<String>,
+) -> Response {
     let mut connection: Option<Value> = None;
     let resolved = match get_codex_connection(&state.db, &connection_id).await {
         Ok(r) => r,
@@ -158,8 +192,12 @@ pub async fn get(State(state): State<crate::AppState>, AxumPath(connection_id): 
         }
     }
 
-    let proxy_ref = crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(&proxy_options));
-    let access_token = conn.get("accessToken").and_then(Value::as_str).map(str::to_string);
+    let proxy_ref =
+        crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(&proxy_options));
+    let access_token = conn
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let psd = conn.get("providerSpecificData").cloned();
     let result = match crate::open_sse_services_usage::get_codex_rate_limit_reset_credits(
         access_token.as_deref(),
@@ -171,7 +209,10 @@ pub async fn get(State(state): State<crate::AppState>, AxumPath(connection_id): 
         Ok(v) => v,
         Err(e) => {
             if !is_oauth
-                || conn.get("refreshToken").and_then(Value::as_str).is_none_or(|s| s.is_empty())
+                || conn
+                    .get("refreshToken")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.is_empty())
                 || !is_auth_expired_error(&e)
             {
                 let provider = connection
@@ -180,12 +221,21 @@ pub async fn get(State(state): State<crate::AppState>, AxumPath(connection_id): 
                     .and_then(Value::as_str)
                     .unwrap_or("unknown");
                 tracing::warn!("[Codex Reset Credits] {provider}: {e}");
-                return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response();
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e })),
+                )
+                    .into_response();
             }
-            match refresh_and_update_credentials(&state.db, conn.clone(), true, &proxy_options).await {
+            match refresh_and_update_credentials(&state.db, conn.clone(), true, &proxy_options)
+                .await
+            {
                 Ok(retry) => {
                     conn = retry.get("connection").cloned().unwrap_or(conn);
-                    let at = conn.get("accessToken").and_then(Value::as_str).map(str::to_string);
+                    let at = conn
+                        .get("accessToken")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                     let psd2 = conn.get("providerSpecificData").cloned();
                     match crate::open_sse_services_usage::get_codex_rate_limit_reset_credits(
                         at.as_deref(),
@@ -196,12 +246,20 @@ pub async fn get(State(state): State<crate::AppState>, AxumPath(connection_id): 
                     {
                         Ok(v) => v,
                         Err(e2) => {
-                            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e2 }))).into_response();
+                            return (
+                                StatusCode::INTERNAL_SERVER_ERROR,
+                                Json(json!({ "error": e2 })),
+                            )
+                                .into_response();
                         }
                     }
                 }
                 Err(e2) => {
-                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e2 }))).into_response();
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "error": e2 })),
+                    )
+                        .into_response();
                 }
             }
         }
@@ -211,7 +269,10 @@ pub async fn get(State(state): State<crate::AppState>, AxumPath(connection_id): 
 }
 
 /// `POST /api/usage/{connectionId}/codex-reset-credits`
-pub async fn post(State(state): State<crate::AppState>, AxumPath(connection_id): AxumPath<String>) -> Response {
+pub async fn post(
+    State(state): State<crate::AppState>,
+    AxumPath(connection_id): AxumPath<String>,
+) -> Response {
     let resolved = match get_codex_connection(&state.db, &connection_id).await {
         Ok(r) => r,
         Err(resp) => return resp,
@@ -229,44 +290,66 @@ pub async fn post(State(state): State<crate::AppState>, AxumPath(connection_id):
 
     // Server-generated redeem id prevents client-controlled replay.
     let redeem_request_id = uuid::Uuid::new_v4().to_string();
-    let proxy_ref = crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(&proxy_options));
+    let proxy_ref =
+        crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(&proxy_options));
 
-    let access_token = conn.get("accessToken").and_then(Value::as_str).map(str::to_string);
-    let mut consume_result = match crate::open_sse_services_usage::consume_codex_rate_limit_reset_credit(
-        access_token.as_deref(),
-        Some(&redeem_request_id),
-        Some(&proxy_ref),
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            let provider = conn.get("provider").and_then(Value::as_str).unwrap_or("unknown");
-            tracing::warn!("[Codex Reset Credits] {provider}: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response();
-        }
-    };
+    let access_token = conn
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let mut consume_result =
+        match crate::open_sse_services_usage::consume_codex_rate_limit_reset_credit(
+            access_token.as_deref(),
+            Some(&redeem_request_id),
+            Some(&proxy_ref),
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                let provider = conn
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
+                tracing::warn!("[Codex Reset Credits] {provider}: {e}");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "error": e })),
+                )
+                    .into_response();
+            }
+        };
 
     if is_oauth
         && is_auth_expired_result(&consume_result)
-        && conn.get("refreshToken").and_then(Value::as_str).is_some_and(|s| !s.is_empty())
+        && conn
+            .get("refreshToken")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty())
     {
         match refresh_and_update_credentials(&state.db, conn.clone(), true, &proxy_options).await {
             Ok(retry) => {
                 conn = retry.get("connection").cloned().unwrap_or(conn);
-                let at = conn.get("accessToken").and_then(Value::as_str).map(str::to_string);
-                if let Ok(v) = crate::open_sse_services_usage::consume_codex_rate_limit_reset_credit(
-                    at.as_deref(),
-                    Some(&redeem_request_id),
-                    Some(&proxy_ref),
-                )
-                .await
+                let at = conn
+                    .get("accessToken")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                if let Ok(v) =
+                    crate::open_sse_services_usage::consume_codex_rate_limit_reset_credit(
+                        at.as_deref(),
+                        Some(&redeem_request_id),
+                        Some(&proxy_ref),
+                    )
+                    .await
                 {
                     consume_result = v;
                 }
             }
             Err(e) => {
-                let provider = conn.get("provider").and_then(Value::as_str).unwrap_or("unknown");
+                let provider = conn
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown");
                 tracing::warn!("[Codex Reset Credits] {provider}: force refresh failed: {e}");
             }
         }
@@ -285,8 +368,12 @@ mod tests {
 
     #[test]
     fn auth_expired_detection_matches_js() {
-        assert!(is_auth_expired_result(&json!({ "message": "authentication failed" })));
-        assert!(is_auth_expired_result(&json!({ "raw": { "detail": "401" } })));
+        assert!(is_auth_expired_result(
+            &json!({ "message": "authentication failed" })
+        ));
+        assert!(is_auth_expired_result(
+            &json!({ "raw": { "detail": "401" } })
+        ));
         assert!(!is_auth_expired_result(&json!({ "message": "all good" })));
     }
 }

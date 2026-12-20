@@ -24,12 +24,12 @@ use axum::{
 };
 use serde_json::{json, Map, Value};
 
-use crate::AppState;
 use super::super::common::*;
 use crate::stub_shared_constants_coworkPlugins::{
-    build_managed_mcp_servers, default_plugins_json, local_stdio_plugins_json,
-    DEFAULT_PLUGINS, LOCAL_STDIO_PLUGINS,
+    build_managed_mcp_servers, default_plugins_json, local_stdio_plugins_json, DEFAULT_PLUGINS,
+    LOCAL_STDIO_PLUGINS,
 };
+use crate::AppState;
 
 const PROVIDER: &str = "gateway";
 const CLI_TOKEN_HEADER: &str = "x-9r-cli-token";
@@ -45,7 +45,9 @@ fn local_mcp_prefix() -> String {
 
 fn cli_token() -> &'static str {
     static TOKEN: OnceLock<String> = OnceLock::new();
-    TOKEN.get_or_init(|| crate::stub_shared_utils_machineId::get_consistent_machine_id(Some(CLI_TOKEN_SALT)))
+    TOKEN.get_or_init(|| {
+        crate::stub_shared_utils_machineId::get_consistent_machine_id(Some(CLI_TOKEN_SALT))
+    })
 }
 
 /// `injectAuthHeaders(entries)` asal.
@@ -106,10 +108,7 @@ fn candidate_roots() -> Vec<PathBuf> {
             roaming.join("Claude"),
         ]
     } else {
-        vec![
-            jpath(&[".config/Claude-3p"]),
-            jpath(&[".config/Claude"]),
-        ]
+        vec![jpath(&[".config/Claude-3p"]), jpath(&[".config/Claude"])]
     }
 }
 
@@ -211,7 +210,9 @@ fn bootstrap_deployment_mode() -> bool {
 /// `cleanup1pLegacy()` asal.
 fn cleanup_1p_legacy() {
     let mut cfg = read_1p_config();
-    let Some(servers) = cfg.get_mut("mcpServers").and_then(Value::as_object_mut) else { return };
+    let Some(servers) = cfg.get_mut("mcpServers").and_then(Value::as_object_mut) else {
+        return;
+    };
     let managed: HashSet<&str> = LOCAL_STDIO_PLUGINS.iter().map(|p| p.name).collect();
     for k in managed.iter() {
         servers.remove(*k);
@@ -229,12 +230,18 @@ fn build_local_bridge_entries(local_plugin_names: &[Value]) -> Vec<Value> {
     let mut out = Vec::new();
     for n in local_plugin_names {
         let Some(name) = n.as_str() else { continue };
-        let Some(def) = LOCAL_STDIO_PLUGINS.iter().find(|p| p.name == name) else { continue };
+        let Some(def) = LOCAL_STDIO_PLUGINS.iter().find(|p| p.name == name) else {
+            continue;
+        };
         let mut entry = Map::new();
         entry.insert("name".to_string(), json!(def.name));
         entry.insert(
             "url".to_string(),
-            json!(format!("http://localhost:{}/api/mcp/{}/sse", app_port(), def.name)),
+            json!(format!(
+                "http://localhost:{}/api/mcp/{}/sse",
+                app_port(),
+                def.name
+            )),
         );
         entry.insert("transport".to_string(), json!("sse"));
         if !def.tool_names.is_empty() {
@@ -256,9 +263,15 @@ fn build_custom_entries(custom_plugins: &[Value]) -> Vec<Value> {
     let mut out = Vec::new();
     for p in custom_plugins {
         let (Some(name), Some(url)) = (
-            p.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()),
-            p.get("url").and_then(Value::as_str).filter(|s| !s.is_empty()),
-        ) else { continue };
+            p.get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty()),
+            p.get("url")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty()),
+        ) else {
+            continue;
+        };
         let transport = p
             .get("transport")
             .and_then(Value::as_str)
@@ -329,7 +342,11 @@ fn write_skip_approvals(managed_servers: &[Value]) -> Value {
 }
 
 fn err500(message: &str) -> Response {
-    (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": message }))).into_response()
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "error": message })),
+    )
+        .into_response()
 }
 
 /// `GET` asal.
@@ -349,7 +366,9 @@ pub async fn get(_s: State<AppState>) -> Response {
         .and_then(Value::as_str)
         .map(str::to_string);
     let config_dir = config_dir_read();
-    let config_path = applied_id.as_ref().map(|id| config_dir.join(format!("{id}.json")));
+    let config_path = applied_id
+        .as_ref()
+        .map(|id| config_dir.join(format!("{id}.json")));
     let config = config_path.as_ref().and_then(|p| read_json(p));
 
     let base_url = config
@@ -379,9 +398,9 @@ pub async fn get(_s: State<AppState>) -> Response {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let has_9router = config
-        .as_ref()
-        .is_some_and(|c| c.get("inferenceProvider").and_then(Value::as_str) == Some(PROVIDER) && base_url.is_some());
+    let has_9router = config.as_ref().is_some_and(|c| {
+        c.get("inferenceProvider").and_then(Value::as_str) == Some(PROVIDER) && base_url.is_some()
+    });
 
     let stdio_names: HashSet<&str> = LOCAL_STDIO_PLUGINS.iter().map(|p| p.name).collect();
     let is_local_bridge = |m: &Value| -> bool {
@@ -419,7 +438,11 @@ pub async fn get(_s: State<AppState>) -> Response {
         .iter()
         .filter(|m| m.get("custom").and_then(Value::as_bool) != Some(true) && !is_local_bridge(m))
         .map(|m| {
-            let name = m.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let name = m
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let prefix = format!("{name}-");
             let mut bare: Vec<String> = Vec::new();
             if let Some(policy) = m.get("toolPolicy").and_then(Value::as_object) {
@@ -471,22 +494,38 @@ pub async fn get(_s: State<AppState>) -> Response {
 /// `POST` asal.
 pub async fn post(_s: State<AppState>, Json(b): Json<Value>) -> Response {
     let Some(base_url) = get_str(&b, "baseUrl").filter(|s| !s.is_empty()) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "baseUrl and apiKey are required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "baseUrl and apiKey are required" })),
+        )
+            .into_response();
     };
     let Some(api_key) = get_str(&b, "apiKey").filter(|s| !s.is_empty()) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "baseUrl and apiKey are required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "baseUrl and apiKey are required" })),
+        )
+            .into_response();
     };
     let models_array: Vec<String> = b
         .get("models")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
-                .filter_map(|m| m.as_str().filter(|s| !s.trim().is_empty()).map(str::to_string))
+                .filter_map(|m| {
+                    m.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string)
+                })
                 .collect()
         })
         .unwrap_or_default();
     if models_array.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "At least one model is required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "At least one model is required" })),
+        )
+            .into_response();
     }
 
     // Respect empty array (user toggled all off); fallback to defaults only when undefined.
@@ -528,10 +567,7 @@ pub async fn post(_s: State<AppState>, Json(b): Json<Value>) -> Response {
         .to_string();
     let config_path = write_config_dir().join(format!("{applied_id}.json"));
 
-    let mut new_config = security_relax()
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let mut new_config = security_relax().as_object().cloned().unwrap_or_default();
     new_config.insert("inferenceProvider".to_string(), json!(PROVIDER));
     new_config.insert("inferenceGatewayBaseUrl".to_string(), json!(base_url));
     new_config.insert("inferenceGatewayApiKey".to_string(), json!(api_key));
@@ -540,7 +576,10 @@ pub async fn post(_s: State<AppState>, Json(b): Json<Value>) -> Response {
         Value::Array(models_array.iter().map(|n| json!({ "name": n })).collect()),
     );
     if !managed_mcp_servers.is_empty() {
-        new_config.insert("managedMcpServers".to_string(), Value::Array(managed_mcp_servers.clone()));
+        new_config.insert(
+            "managedMcpServers".to_string(),
+            Value::Array(managed_mcp_servers.clone()),
+        );
     }
     if write_json(&config_path, &Value::Object(new_config)).is_err() {
         return err500("Failed to apply cowork settings");
@@ -567,13 +606,18 @@ pub async fn post(_s: State<AppState>, Json(b): Json<Value>) -> Response {
 /// `DELETE` asal.
 pub async fn delete(_s: State<AppState>) -> Response {
     let Some(meta) = read_json(&meta_read()) else {
-        return Json(json!({ "success": true, "message": "No active config to reset" })).into_response();
+        return Json(json!({ "success": true, "message": "No active config to reset" }))
+            .into_response();
     };
     let Some(applied_id) = meta.get("appliedId").and_then(Value::as_str) else {
-        return Json(json!({ "success": true, "message": "No active config to reset" })).into_response();
+        return Json(json!({ "success": true, "message": "No active config to reset" }))
+            .into_response();
     };
     let config_path = config_dir_read().join(format!("{applied_id}.json"));
-    match std::fs::write(&config_path, serde_json::to_string_pretty(&json!({})).unwrap_or_default()) {
+    match std::fs::write(
+        &config_path,
+        serde_json::to_string_pretty(&json!({})).unwrap_or_default(),
+    ) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(_) => return err500("Failed to reset cowork settings"),
@@ -600,7 +644,10 @@ mod tests {
         let url = out[0]["url"].as_str().unwrap();
         assert!(url.ends_with("/api/mcp/browsermcp/sse"));
         assert_eq!(out[0]["toolPolicy"]["browser_navigate"], json!("allow"));
-        assert_eq!(out[0]["toolPolicy"]["browsermcp-browser_navigate"], json!("allow"));
+        assert_eq!(
+            out[0]["toolPolicy"]["browsermcp-browser_navigate"],
+            json!("allow")
+        );
     }
 
     #[test]
@@ -610,7 +657,9 @@ mod tests {
             json!({ "name": "remote", "url": "https://example.com/mcp" }),
         ];
         inject_auth_headers(&mut entries);
-        let tok = entries[0]["headers"][CLI_TOKEN_HEADER].as_str().unwrap_or("");
+        let tok = entries[0]["headers"][CLI_TOKEN_HEADER]
+            .as_str()
+            .unwrap_or("");
         assert!(!tok.is_empty());
         assert!(entries[1].get("headers").is_none());
     }

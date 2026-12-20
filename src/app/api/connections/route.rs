@@ -70,7 +70,9 @@ pub async fn post(
         )
             .into_response(),
         Err(e) => {
-            if let Some(conflict) = e.downcast_ref::<crate::db::repos::connectionsRepo::ProviderNameConflict>() {
+            if let Some(conflict) =
+                e.downcast_ref::<crate::db::repos::connectionsRepo::ProviderNameConflict>()
+            {
                 return (
                     StatusCode::CONFLICT,
                     [(axum::http::header::CACHE_CONTROL, "no-store")],

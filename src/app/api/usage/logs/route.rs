@@ -15,7 +15,11 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
         Ok(logs) => Json(json!(logs)).into_response(),
         Err(e) => {
             tracing::error!("Error fetching logs: {e}");
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to fetch logs" }))).into_response()
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to fetch logs" })),
+            )
+                .into_response()
         }
     }
 }

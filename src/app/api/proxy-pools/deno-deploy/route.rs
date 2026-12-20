@@ -57,8 +57,16 @@ const DENO_RELAY_CODE: &str = r#"Deno.serve(async (request) => {
 /// `POST /api/proxy-pools/deno-deploy`
 pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response {
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let deno_token = parsed.get("denoToken").and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
-    let org_domain = parsed.get("orgDomain").and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
+    let deno_token = parsed
+        .get("denoToken")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let org_domain = parsed
+        .get("orgDomain")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     let project_name = parsed
         .get("projectName")
         .and_then(Value::as_str)
@@ -67,10 +75,18 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         .unwrap_or_else(|| format!("relay-{}", chrono::Utc::now().timestamp_millis()));
 
     if org_domain.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Organization domain is required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Organization domain is required" })),
+        )
+            .into_response();
     }
     if deno_token.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Deno Deploy API token is required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Deno Deploy API token is required" })),
+        )
+            .into_response();
     }
 
     let client = reqwest::Client::new();
@@ -91,7 +107,13 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         .await
     {
         Ok(r) => r,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
     };
 
     if !create_app_res.status().is_success() {
@@ -106,13 +128,19 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         }
         return (
             status,
-            Json(json!({ "error": format!("Failed to create app ({}): {}", status.as_u16(), text) })),
+            Json(
+                json!({ "error": format!("Failed to create app ({}): {}", status.as_u16(), text) }),
+            ),
         )
             .into_response();
     }
 
     let app: Value = create_app_res.json().await.unwrap_or(Value::Null);
-    let app_id = app.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let app_id = app
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
 
     let deploy_res = match client
         .post(format!("{DENO_V2_API}/apps/{app_id}/deploy"))
@@ -127,7 +155,13 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         .await
     {
         Ok(r) => r,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
     };
 
     if !deploy_res.status().is_success() {
@@ -147,13 +181,25 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
     }
 
     let revision: Value = deploy_res.json().await.unwrap_or(Value::Null);
-    let revision_id = revision.get("id").and_then(Value::as_str).unwrap_or("").to_string();
-    let mut status = revision.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+    let revision_id = revision
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let mut status = revision
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
 
     let mut attempts = 0;
     while status == "queued" || status == "building" {
         if attempts >= 30 {
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Deploy timed out after 60 seconds" }))).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Deploy timed out after 60 seconds" })),
+            )
+                .into_response();
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
         let status_res = match client
@@ -169,7 +215,11 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
             break;
         }
         let status_data: Value = status_res.json().await.unwrap_or(Value::Null);
-        status = status_data.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+        status = status_data
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         attempts += 1;
     }
 
@@ -198,7 +248,15 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         "strictProxy": false,
     });
     match crate::db::repos::proxyPoolsRepo::create_proxy_pool(&state.db, &pool_input).await {
-        Ok(pool) => (StatusCode::CREATED, Json(json!({ "proxyPool": pool, "deployUrl": deploy_url }))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Ok(pool) => (
+            StatusCode::CREATED,
+            Json(json!({ "proxyPool": pool, "deployUrl": deploy_url })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }

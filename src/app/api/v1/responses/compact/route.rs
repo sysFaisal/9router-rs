@@ -19,7 +19,10 @@ fn raw_headers_value(headers: &HeaderMap) -> serde_json::Value {
     let mut map = serde_json::Map::new();
     for (name, value) in headers.iter() {
         if let Ok(v) = value.to_str() {
-            map.insert(name.as_str().to_string(), serde_json::Value::String(v.to_string()));
+            map.insert(
+                name.as_str().to_string(),
+                serde_json::Value::String(v.to_string()),
+            );
         }
     }
     serde_json::Value::Object(map)
@@ -27,10 +30,8 @@ fn raw_headers_value(headers: &HeaderMap) -> serde_json::Value {
 
 fn cors_response() -> Response {
     let mut resp = Response::new(axum::body::Body::empty());
-    resp.headers_mut().insert(
-        "Access-Control-Allow-Origin",
-        HeaderValue::from_static("*"),
-    );
+    resp.headers_mut()
+        .insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
     resp.headers_mut().insert(
         "Access-Control-Allow-Methods",
         HeaderValue::from_static("GET, POST, OPTIONS"),
@@ -48,10 +49,20 @@ pub async fn options() -> Response {
 }
 
 /// `POST /v1/responses/compact` — set `body._compact = true`, lalu handleChat.
-pub async fn post(State(state): State<crate::AppState>, headers: HeaderMap, body: Bytes) -> Response {
+pub async fn post(
+    State(state): State<crate::AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
     let mut parsed: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
-        Err(_) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Invalid JSON body" }))).into_response(),
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "Invalid JSON body" })),
+            )
+                .into_response()
+        }
     };
     if let Some(obj) = parsed.as_object_mut() {
         obj.insert("_compact".to_string(), Value::Bool(true));

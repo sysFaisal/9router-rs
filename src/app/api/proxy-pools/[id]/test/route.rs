@@ -53,24 +53,49 @@ async fn test_vercel_relay(relay_url: &str) -> RelayTestResult {
 }
 
 /// `POST /api/proxy-pools/{id}/test`
-pub async fn post(State(state): State<crate::AppState>, AxumPath(id): AxumPath<String>) -> Response {
+pub async fn post(
+    State(state): State<crate::AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
     let pool = match crate::db::repos::proxyPoolsRepo::get_proxy_pool_by_id(&state.db, &id).await {
         Ok(Some(p)) => p,
-        Ok(None) => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Proxy pool not found" }))).into_response(),
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "Proxy pool not found" })),
+            )
+                .into_response()
+        }
         Err(e) => {
             tracing::error!("Error testing proxy pool: {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Failed to test proxy pool" }))).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": "Failed to test proxy pool" })),
+            )
+                .into_response();
         }
     };
 
-    let proxy_url = pool.get("proxyUrl").and_then(Value::as_str).unwrap_or("").to_string();
-    let pool_type = pool.get("type").and_then(Value::as_str).unwrap_or("http").to_string();
+    let proxy_url = pool
+        .get("proxyUrl")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let pool_type = pool
+        .get("type")
+        .and_then(Value::as_str)
+        .unwrap_or("http")
+        .to_string();
 
-    let (ok, status, status_text, error, elapsed_ms) = if matches!(pool_type.as_str(), "vercel" | "cloudflare" | "deno" | "netlify") {
+    let (ok, status, status_text, error, elapsed_ms) = if matches!(
+        pool_type.as_str(),
+        "vercel" | "cloudflare" | "deno" | "netlify"
+    ) {
         let r = test_vercel_relay(&proxy_url).await;
         (r.ok, r.status, r.status_text, r.error, r.elapsed_ms)
     } else {
-        let r = crate::stub_lib_network_proxyTest::test_proxy_url(Some(&proxy_url), None, None).await;
+        let r =
+            crate::stub_lib_network_proxyTest::test_proxy_url(Some(&proxy_url), None, None).await;
         (r.ok, r.status, Some(r.status_text), r.error, r.elapsed_ms)
     };
 
@@ -78,7 +103,9 @@ pub async fn post(State(state): State<crate::AppState>, AxumPath(id): AxumPath<S
     let last_error = if ok {
         Value::Null
     } else {
-        json!(error.clone().unwrap_or_else(|| format!("Proxy test failed with status {status}")))
+        json!(error
+            .clone()
+            .unwrap_or_else(|| format!("Proxy test failed with status {status}")))
     };
     let _ = crate::db::repos::proxyPoolsRepo::update_proxy_pool(
         &state.db,

@@ -14,10 +14,7 @@ use serde_json::{json, Value};
 
 fn cors_headers() -> HeaderMap {
     let mut h = HeaderMap::new();
-    h.insert(
-        "Access-Control-Allow-Origin",
-        HeaderValue::from_static("*"),
-    );
+    h.insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
     h.insert(
         "Access-Control-Allow-Methods",
         HeaderValue::from_static("POST, OPTIONS"),
@@ -50,7 +47,9 @@ fn count_content_block_chars(block: Option<&Value>) -> i64 {
         Some(v) if !v.is_object() => count_value_chars(Some(v)),
         Some(v) => match v.get("type").and_then(Value::as_str) {
             Some("text") => count_value_chars(v.get("text")),
-            Some("tool_use") => count_value_chars(v.get("name")) + count_value_chars(v.get("input")),
+            Some("tool_use") => {
+                count_value_chars(v.get("name")) + count_value_chars(v.get("input"))
+            }
             Some("tool_result") => count_value_chars(v.get("content")),
             Some("thinking") => count_value_chars(v.get("thinking")),
             _ => count_value_chars(Some(v)),

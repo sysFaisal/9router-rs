@@ -58,8 +58,16 @@ export default {
 /// `POST /api/proxy-pools/cloudflare-deploy`
 pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response {
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let account_id = parsed.get("accountId").and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
-    let api_token = parsed.get("apiToken").and_then(Value::as_str).map(|s| s.trim().to_string()).unwrap_or_default();
+    let account_id = parsed
+        .get("accountId")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let api_token = parsed
+        .get("apiToken")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
     let project_name = parsed
         .get("projectName")
         .and_then(Value::as_str)
@@ -75,8 +83,9 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
             .into_response();
     }
 
-    let worker_script_url =
-        format!("https://api.cloudflare.com/client/v4/accounts/{account_id}/workers/scripts/{project_name}");
+    let worker_script_url = format!(
+        "https://api.cloudflare.com/client/v4/accounts/{account_id}/workers/scripts/{project_name}"
+    );
 
     let upload = crate::stub_lib_cloudflare_worker_upload::build_cloudflare_worker_upload_request(
         "index.js",
@@ -98,7 +107,13 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         .await
     {
         Ok(r) => r,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
     };
 
     if !upload_res.status().is_success() {
@@ -133,7 +148,9 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
 
     let mut deploy_url = String::new();
     if let Ok(subdomain_res) = client
-        .get(format!("https://api.cloudflare.com/client/v4/accounts/{account_id}/workers/subdomain"))
+        .get(format!(
+            "https://api.cloudflare.com/client/v4/accounts/{account_id}/workers/subdomain"
+        ))
         .header("authorization", format!("Bearer {api_token}"))
         .header("content-type", "application/json")
         .send()
@@ -141,7 +158,11 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
     {
         if subdomain_res.status().is_success() {
             let data: Value = subdomain_res.json().await.unwrap_or(Value::Null);
-            if let Some(sub) = data.get("result").and_then(|r| r.get("subdomain")).and_then(Value::as_str) {
+            if let Some(sub) = data
+                .get("result")
+                .and_then(|r| r.get("subdomain"))
+                .and_then(Value::as_str)
+            {
                 deploy_url = format!("https://{project_name}.{sub}.workers.dev");
             }
         }
@@ -166,7 +187,15 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         "strictProxy": false,
     });
     match crate::db::repos::proxyPoolsRepo::create_proxy_pool(&state.db, &pool_input).await {
-        Ok(pool) => (StatusCode::CREATED, Json(json!({ "proxyPool": pool, "deployUrl": deploy_url }))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Ok(pool) => (
+            StatusCode::CREATED,
+            Json(json!({ "proxyPool": pool, "deployUrl": deploy_url })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }

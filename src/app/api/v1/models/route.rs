@@ -68,13 +68,20 @@ pub fn provider_matches_kinds(provider_id: &str, kind_filter: &[&str]) -> bool {
         .and_then(|d| d.service_kinds())
         .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
         .unwrap_or_default();
-    let kinds = if kinds.is_empty() { vec![LLM_KIND] } else { kinds };
+    let kinds = if kinds.is_empty() {
+        vec![LLM_KIND]
+    } else {
+        kinds
+    };
     kind_filter.iter().any(|k| kinds.contains(k))
 }
 
 /// `comboMatchesKinds(combo, kindFilter)`.
 fn combo_matches_kinds(combo: &Value, kind_filter: &[&str]) -> bool {
-    let kind = combo.get("kind").and_then(Value::as_str).unwrap_or(LLM_KIND);
+    let kind = combo
+        .get("kind")
+        .and_then(Value::as_str)
+        .unwrap_or(LLM_KIND);
     kind_filter.contains(&kind)
 }
 
@@ -171,7 +178,8 @@ fn alias_to_provider_id() -> HashMap<String, String> {
         }
         if let Some(list) = def.get("aliases").and_then(|v| v.as_arr()) {
             for a in list.iter().filter_map(|v| v.as_str()) {
-                out.entry(a.to_string()).or_insert_with(|| def.id.to_string());
+                out.entry(a.to_string())
+                    .or_insert_with(|| def.id.to_string());
             }
         }
     }
@@ -250,11 +258,20 @@ fn caps_to_json(caps: &crate::providers_capabilities::Capabilities) -> Value {
     if let Some(s) = &caps.thinking_format {
         m.insert("thinkingFormat".into(), Value::String(s.clone()));
     }
-    m.insert("thinkingCanDisable".into(), Value::Bool(caps.thinking_can_disable));
+    m.insert(
+        "thinkingCanDisable".into(),
+        Value::Bool(caps.thinking_can_disable),
+    );
     if let Some(r) = caps.thinking_range {
-        m.insert("thinkingRange".into(), json!({ "min": r.min, "max": r.max }));
+        m.insert(
+            "thinkingRange".into(),
+            json!({ "min": r.min, "max": r.max }),
+        );
     }
-    m.insert("thinkingEffortSupported".into(), Value::Bool(caps.thinking_effort_supported));
+    m.insert(
+        "thinkingEffortSupported".into(),
+        Value::Bool(caps.thinking_effort_supported),
+    );
     if let Some(s) = &caps.thinking_off_type {
         m.insert("thinkingOffType".into(), Value::String(s.clone()));
     }
@@ -288,10 +305,7 @@ fn model_caps(provider_id: &str, model_id: &str, static_model: Option<&Value>) -
         Some(provider_id)
     };
     let lib = crate::providers_capabilities::get_capabilities_for_model(provider, model_id);
-    let mut caps: Map<String, Value> = caps_to_json(&lib)
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
+    let mut caps: Map<String, Value> = caps_to_json(&lib).as_object().cloned().unwrap_or_default();
     if let Some(m) = static_model {
         if let Some(inline) = m.get("capabilities").and_then(Value::as_object) {
             for (k, v) in inline {
@@ -314,7 +328,9 @@ fn model_caps(provider_id: &str, model_id: &str, static_model: Option<&Value>) -
                 caps.insert("maxOutput".into(), json!(n));
             }
         }
-        if !caps.contains_key("reasoning") && m.get("supportsReasoning").and_then(Value::as_bool) == Some(true) {
+        if !caps.contains_key("reasoning")
+            && m.get("supportsReasoning").and_then(Value::as_bool) == Some(true)
+        {
             caps.insert("reasoning".into(), Value::Bool(true));
         }
     }
@@ -362,7 +378,10 @@ fn combo_seat_limits(
     combos_by_name: &HashMap<String, Value>,
     visiting: &mut HashSet<String>,
 ) -> (Option<i64>, Option<i64>) {
-    let name = combo.get("name").and_then(Value::as_str).map(str::to_string);
+    let name = combo
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     if let Some(n) = &name {
         if visiting.contains(n) {
             return (None, None);
@@ -376,7 +395,9 @@ fn combo_seat_limits(
         .cloned()
         .unwrap_or_default();
     for seat_v in &seats {
-        let Some(seat) = seat_v.as_str() else { continue };
+        let Some(seat) = seat_v.as_str() else {
+            continue;
+        };
         let slash = seat.find('/');
         if slash.map(|s| s == 0).unwrap_or(true) {
             if slash.is_none() || slash == Some(0) {
@@ -423,7 +444,9 @@ fn aggregate_combo_capabilities(
     }
     let mut all: Vec<Value> = Vec::new();
     for full_id in combo_models {
-        let Some(full_id) = full_id.as_str() else { continue };
+        let Some(full_id) = full_id.as_str() else {
+            continue;
+        };
         if !full_id.contains('/') {
             if let Some(nested) = combo_by_name.get(full_id) {
                 let nested_seats: Vec<Value> = nested
@@ -474,10 +497,14 @@ fn aggregate_combo_capabilities(
         return None;
     }
     let flag = |key: &str| -> bool {
-        all.iter().any(|c| c.get(key).and_then(Value::as_bool) == Some(true))
+        all.iter()
+            .any(|c| c.get(key).and_then(Value::as_bool) == Some(true))
     };
     let first = &all[0];
-    let ctx_min = all.iter().filter_map(|c| caps_num(c, "contextWindow")).min();
+    let ctx_min = all
+        .iter()
+        .filter_map(|c| caps_num(c, "contextWindow"))
+        .min();
     let out_max = all.iter().filter_map(|c| caps_num(c, "maxOutput")).max();
     Some(json!({
         "vision": flag("vision"),
@@ -532,7 +559,10 @@ async fn resolve_opencode_live() -> Option<Vec<LiveModel>> {
     const DEAD: &[&str] = &["deepseek-v4-flash-free"];
     let mut models = Vec::new();
     for m in &raw {
-        let id = m.get("id").and_then(Value::as_str).or_else(|| m.get("name").and_then(Value::as_str));
+        let id = m
+            .get("id")
+            .and_then(Value::as_str)
+            .or_else(|| m.get("name").and_then(Value::as_str));
         let Some(id) = id else { continue };
         if !(id.ends_with("-free") || KNOWN_FREE.contains(&id)) {
             continue;
@@ -541,10 +571,18 @@ async fn resolve_opencode_live() -> Option<Vec<LiveModel>> {
             continue;
         }
         let mut caps = Map::new();
-        if let Some(n) = m.get("limit").and_then(|l| l.get("context")).and_then(Value::as_i64) {
+        if let Some(n) = m
+            .get("limit")
+            .and_then(|l| l.get("context"))
+            .and_then(Value::as_i64)
+        {
             caps.insert("contextWindow".into(), json!(n));
         }
-        if let Some(n) = m.get("limit").and_then(|l| l.get("output")).and_then(Value::as_i64) {
+        if let Some(n) = m
+            .get("limit")
+            .and_then(|l| l.get("output"))
+            .and_then(Value::as_i64)
+        {
             caps.insert("maxOutput".into(), json!(n));
         }
         if m.get("capabilities")
@@ -582,16 +620,31 @@ async fn resolve_opencode_live() -> Option<Vec<LiveModel>> {
 
 /// `LIVE_MODEL_RESOLVERS[providerId](conn)` asal — kredensial dari baris
 /// koneksi DB apa adanya (kolom datar), sama seperti `conn` JS.
-async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Option<Vec<LiveModel>> {
+async fn resolve_live_models(
+    db: &DbPool,
+    provider_id: &str,
+    conn: &Value,
+) -> Option<Vec<LiveModel>> {
     let creds = conn.clone();
     let models_of = |v: &Value| -> Vec<LiveModel> {
-        let arr = v.get("models").and_then(Value::as_array).cloned().unwrap_or_default();
+        let arr = v
+            .get("models")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         arr.iter()
             .filter_map(|m| {
-                let id = m.get("id").and_then(Value::as_str).or_else(|| m.get("name").and_then(Value::as_str))?;
+                let id = m
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .or_else(|| m.get("name").and_then(Value::as_str))?;
                 Some(LiveModel {
                     id: id.to_string(),
-                    kind: m.get("kind").and_then(Value::as_str).or_else(|| m.get("type").and_then(Value::as_str)).map(|_| LLM_KIND),
+                    kind: m
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .or_else(|| m.get("type").and_then(Value::as_str))
+                        .map(|_| LLM_KIND),
                     capabilities: m.get("capabilities").cloned().filter(|c| !c.is_null()),
                 })
             })
@@ -599,9 +652,18 @@ async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Op
     };
     match provider_id {
         "kiro" => {
-            let r = crate::open_sse_services_kiro_models::resolve_kiro_models(Some(&creds), false, None).await?;
+            let r = crate::open_sse_services_kiro_models::resolve_kiro_models(
+                Some(&creds),
+                false,
+                None,
+            )
+            .await?;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "qoder" | "qoder-cn" => {
             // Creds bawa provider id agar region benar (asal resolveQoderLiveModels).
@@ -609,7 +671,13 @@ async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Op
             if let Some(o) = c.as_object_mut() {
                 o.insert("provider".to_string(), json!(provider_id));
             }
-            let r = crate::open_sse_services_qoder_models::resolve_qoder_models(Some(&c), None, None, false).await?;
+            let r = crate::open_sse_services_qoder_models::resolve_qoder_models(
+                Some(&c),
+                None,
+                None,
+                false,
+            )
+            .await?;
             let routable = crate::open_sse_services_qoder_models::routable_qoder_models(Some(&r));
             if routable.is_empty() {
                 return None;
@@ -630,35 +698,73 @@ async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Op
         }
         "kimchi" => {
             let opts = crate::open_sse_services_kimchi_models::KimchiResolveOptions::default();
-            let cat = crate::open_sse_services_kimchi_models::resolve_kimchi_models(Some(&creds), &opts).await?;
+            let cat =
+                crate::open_sse_services_kimchi_models::resolve_kimchi_models(Some(&creds), &opts)
+                    .await?;
             let v: Vec<LiveModel> = cat
                 .models
                 .iter()
                 .filter_map(|m| {
-                    let id = m.get("id").and_then(Value::as_str).or_else(|| m.get("name").and_then(Value::as_str))?;
-                    Some(LiveModel { id: id.to_string(), kind: None, capabilities: m.get("capabilities").cloned().filter(|x| !x.is_null()) })
+                    let id = m
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .or_else(|| m.get("name").and_then(Value::as_str))?;
+                    Some(LiveModel {
+                        id: id.to_string(),
+                        kind: None,
+                        capabilities: m.get("capabilities").cloned().filter(|x| !x.is_null()),
+                    })
                 })
                 .collect();
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "github" => {
-            let r = crate::open_sse_services_copilot_models::resolve_copilot_models(Some(&creds), false, None).await?;
+            let r = crate::open_sse_services_copilot_models::resolve_copilot_models(
+                Some(&creds),
+                false,
+                None,
+            )
+            .await?;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "clinepass" => {
-            let r = crate::open_sse_services_clinepass_models::resolve_clinepass_models(Some(&creds)).await?;
+            let r =
+                crate::open_sse_services_clinepass_models::resolve_clinepass_models(Some(&creds))
+                    .await?;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "cline" => {
-            let r = crate::open_sse_services_clinepass_models::resolve_cline_models(Some(&creds)).await?;
+            let r = crate::open_sse_services_clinepass_models::resolve_cline_models(Some(&creds))
+                .await?;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "grok-cli" => {
-            let psd = creds.get("providerSpecificData").cloned().unwrap_or_else(|| json!({}));
-            let proxy = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+            let psd = creds
+                .get("providerSpecificData")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let proxy =
+                crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd)
+                    .await;
             let proxy_json = json!({
                 "connectionProxyEnabled": proxy.get("connectionProxyEnabled").cloned().unwrap_or(Value::Bool(false)),
                 "connectionProxyUrl": proxy.get("connectionProxyUrl").cloned().unwrap_or(Value::String(String::new())),
@@ -668,16 +774,33 @@ async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Op
             });
             let mut c = creds.clone();
             if let Some(o) = c.as_object_mut() {
-                o.insert("connectionId".to_string(), conn.get("id").cloned().unwrap_or(Value::Null));
+                o.insert(
+                    "connectionId".to_string(),
+                    conn.get("id").cloned().unwrap_or(Value::Null),
+                );
             }
-            let r = crate::open_sse_services_grok_cli_models::resolve_grok_cli_models(Some(&c), Some(&proxy_json)).await;
+            let r = crate::open_sse_services_grok_cli_models::resolve_grok_cli_models(
+                Some(&c),
+                Some(&proxy_json),
+            )
+            .await;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "cursor" => {
-            let r = crate::open_sse_services_cursor_models::resolve_cursor_models(Some(&creds), false).await?;
+            let r =
+                crate::open_sse_services_cursor_models::resolve_cursor_models(Some(&creds), false)
+                    .await?;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "zed" => {
             let opts = crate::open_sse_shared_zed_auth::ZedFetchOptions {
@@ -686,7 +809,9 @@ async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Op
                 force_refresh: false,
                 organization_id: None,
             };
-            let cat = crate::open_sse_shared_zed_auth::resolve_zed_models(&creds, &opts).await.ok()??;
+            let cat = crate::open_sse_shared_zed_auth::resolve_zed_models(&creds, &opts)
+                .await
+                .ok()??;
             // Asal: filter isDisabled + capabilities tools dari supportsTools.
             let v: Vec<LiveModel> = cat
                 .models
@@ -699,21 +824,39 @@ async fn resolve_live_models(db: &DbPool, provider_id: &str, conn: &Value) -> Op
                     } else {
                         m.get("capabilities").cloned().filter(|x| !x.is_null())
                     };
-                    Some(LiveModel { id: id.to_string(), kind: None, capabilities: caps })
+                    Some(LiveModel {
+                        id: id.to_string(),
+                        kind: None,
+                        capabilities: caps,
+                    })
                 })
                 .collect();
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "commandcode" => {
             // Account-independent: koneksi hanya perlu ada (sudah di sini).
-            let r = crate::open_sse_services_commandcode_models::resolve_command_code_models().await?;
+            let r =
+                crate::open_sse_services_commandcode_models::resolve_command_code_models().await?;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         "minimax" => {
-            let r = crate::open_sse_services_minimax_models::resolve_minimax_models(Some(&creds)).await?;
+            let r = crate::open_sse_services_minimax_models::resolve_minimax_models(Some(&creds))
+                .await?;
             let v = models_of(&r);
-            if v.is_empty() { None } else { Some(v) }
+            if v.is_empty() {
+                None
+            } else {
+                Some(v)
+            }
         }
         _ => None,
     }
@@ -733,7 +876,11 @@ fn parse_openai_style_models(data: &Value) -> Vec<Value> {
 
 /// `fetchCompatibleModelIds(connection)` asal (timeout 5s, header internal).
 async fn fetch_compatible_model_ids(connection: &Value) -> Vec<String> {
-    let Some(api_key) = connection.get("apiKey").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+    let Some(api_key) = connection
+        .get("apiKey")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
         return Vec::new();
     };
     let psd = connection
@@ -749,9 +896,13 @@ async fn fetch_compatible_model_ids(connection: &Value) -> Vec<String> {
     if base_url.is_empty() {
         return Vec::new();
     }
-    let provider = connection.get("provider").and_then(Value::as_str).unwrap_or("");
+    let provider = connection
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let mut url = format!("{base_url}/models");
-    let mut headers: Vec<(String, String)> = vec![("Content-Type".into(), "application/json".into())];
+    let mut headers: Vec<(String, String)> =
+        vec![("Content-Type".into(), "application/json".into())];
     if is_openai_compatible_provider(provider) {
         headers.push(("Authorization".into(), format!("Bearer {api_key}")));
     } else if is_anthropic_compatible_provider(provider) {
@@ -767,7 +918,10 @@ async fn fetch_compatible_model_ids(connection: &Value) -> Vec<String> {
         return Vec::new();
     }
     headers.push((INTERNAL_MODELS_FETCH_HEADER.into(), "1".into()));
-    let client = match reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+    {
         Ok(c) => c,
         Err(_) => return Vec::new(),
     };
@@ -850,7 +1004,8 @@ async fn get_allow_sets(
         .filter_map(|c| c.get("name").and_then(Value::as_str))
         .map(lower)
         .collect();
-    let (mut combo_set, mut models, mut providers) = (HashSet::new(), HashSet::new(), HashSet::new());
+    let (mut combo_set, mut models, mut providers) =
+        (HashSet::new(), HashSet::new(), HashSet::new());
     for entry in ctx.allow.clone() {
         let key = lower(&entry);
         if combo_names.contains(&key) {
@@ -873,7 +1028,10 @@ async fn get_allow_sets(
     (combo_set, models, providers)
 }
 
-pub async fn get_key_access_context(db: &DbPool, headers: &HeaderMap) -> Result<Option<KeyAccessContext>, String> {
+pub async fn get_key_access_context(
+    db: &DbPool,
+    headers: &HeaderMap,
+) -> Result<Option<KeyAccessContext>, String> {
     let Some(api_key) = extract_client_api_key(headers) else {
         return Ok(None);
     };
@@ -963,16 +1121,17 @@ pub async fn build_models_list(
     kind_filter: &[&str],
     skip_dynamic_fetch: bool,
 ) -> Result<Vec<Value>, String> {
-    let connections: Vec<Value> = match crate::db::repos::connectionsRepo::get_provider_connections(db, &json!({})).await {
-        Ok(list) => list
-            .into_iter()
-            .filter(|c| c.get("isActive").and_then(Value::as_bool) != Some(false))
-            .collect(),
-        Err(e) => {
-            tracing::info!("Could not fetch providers, returning all models: {e}");
-            Vec::new()
-        }
-    };
+    let connections: Vec<Value> =
+        match crate::db::repos::connectionsRepo::get_provider_connections(db, &json!({})).await {
+            Ok(list) => list
+                .into_iter()
+                .filter(|c| c.get("isActive").and_then(Value::as_bool) != Some(false))
+                .collect(),
+            Err(e) => {
+                tracing::info!("Could not fetch providers, returning all models: {e}");
+                Vec::new()
+            }
+        };
     let combos: Vec<Value> = match crate::db::repos::combosRepo::get_combos(db).await {
         Ok(c) => c,
         Err(e) => {
@@ -994,13 +1153,14 @@ pub async fn build_models_list(
             Value::Object(Map::new())
         }
     };
-    let disabled_by_alias: Value = match crate::db::repos::disabledModelsRepo::get_disabled_models(db).await {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::info!("Could not fetch disabled models: {e}");
-            Value::Object(Map::new())
-        }
-    };
+    let disabled_by_alias: Value =
+        match crate::db::repos::disabledModelsRepo::get_disabled_models(db).await {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::info!("Could not fetch disabled models: {e}");
+                Value::Object(Map::new())
+            }
+        };
     let is_disabled = |alias: &str, model_id: &str| -> bool {
         disabled_by_alias
             .get(alias)
@@ -1286,7 +1446,9 @@ pub async fn build_models_list(
                     continue;
                 };
                 let kind = get_model_kind(m).unwrap_or(LLM_KIND);
-                if !kind_filter.contains(&kind) && !(kind == "imageToText" && kind_filter.contains(&LLM_KIND)) {
+                if !kind_filter.contains(&kind)
+                    && !(kind == "imageToText" && kind_filter.contains(&LLM_KIND))
+                {
                     continue;
                 }
                 let Some(alias) = m.get("providerAlias").and_then(Value::as_str) else {
@@ -1321,7 +1483,11 @@ pub async fn build_models_list(
 
             let mut merged: Vec<String> = Vec::new();
             let mut seen_ids: HashSet<String> = HashSet::new();
-            for id in model_ids.iter().chain(custom_ids.iter()).chain(alias_ids.iter()) {
+            for id in model_ids
+                .iter()
+                .chain(custom_ids.iter())
+                .chain(alias_ids.iter())
+            {
                 if seen_ids.insert(id.clone()) {
                     merged.push(id.clone());
                 }
@@ -1357,15 +1523,13 @@ pub async fn build_models_list(
                 // Upstream (:633): library caps hanya untuk LLM (live/service
                 // caps di atas tetap menang untuk kind lain); tanpa ketiganya
                 // key `capabilities` tidak ditulis.
-                let caps = live_caps
-                    .or(service_caps)
-                    .or_else(|| {
-                        if kind == LLM_KIND || allow_as_llm {
-                            model_caps(provider_id, model_id, static_m)
-                        } else {
-                            None
-                        }
-                    });
+                let caps = live_caps.or(service_caps).or_else(|| {
+                    if kind == LLM_KIND || allow_as_llm {
+                        model_caps(provider_id, model_id, static_m)
+                    } else {
+                        None
+                    }
+                });
                 if let Some(c) = &caps {
                     model["capabilities"] = c.clone();
                 }
@@ -1439,10 +1603,7 @@ pub async fn build_models_list(
 
 fn cors_headers() -> HeaderMap {
     let mut h = HeaderMap::new();
-    h.insert(
-        "Access-Control-Allow-Origin",
-        HeaderValue::from_static("*"),
-    );
+    h.insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
     h.insert(
         "Access-Control-Allow-Methods",
         HeaderValue::from_static("GET, OPTIONS"),
@@ -1568,7 +1729,13 @@ mod tests {
     fn caps_to_json_skips_none_fields() {
         let v = caps_to_json(&crate::providers_capabilities::default_capabilities());
         let obj = v.as_object().expect("caps object");
-        for key in ["thinkingFormat", "thinkingRange", "thinkingOffType", "forcedToolChoice", "longDecode"] {
+        for key in [
+            "thinkingFormat",
+            "thinkingRange",
+            "thinkingOffType",
+            "forcedToolChoice",
+            "longDecode",
+        ] {
             assert!(!obj.contains_key(key), "should skip None {key}");
         }
         assert_eq!(obj["contextWindow"], json!(200_000));

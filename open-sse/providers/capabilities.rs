@@ -780,9 +780,30 @@ pub fn get_capabilities_for_model(provider: Option<&str>, model: &str) -> Capabi
 }
 
 /// Varian dengan `catalogProvider` eksplisit — di JS parameter ketiga
-/// `getCapabilitiesForModel`. Di slice ini catalog di-skip (ponytail), jadi
-/// nilainya tidak memengaruhi hasil selain diteruskan ke `refine()`.
+/// `getCapabilitiesForModel`. Deklarasi user (`customModels` kv) diterapkan
+/// terakhir sehingga bisa menimpa heuristik nama maupun tabel statis.
 pub fn get_capabilities_for_model_with_catalog(
+    provider: Option<&str>,
+    model: &str,
+    catalog_provider: Option<&str>,
+) -> Capabilities {
+    let mut caps = get_capabilities_base(provider, model, catalog_provider);
+    if let Some(declared) = crate::open_sse_providers_custom_caps_override::get_declared_caps(provider, Some(model)) {
+        apply_declared_caps(&mut caps, &declared);
+    }
+    caps
+}
+
+fn apply_declared_caps(caps: &mut Capabilities, declared: &crate::open_sse_providers_custom_caps_override::MapView) {
+    if let Some(v) = declared.get("vision") {
+        caps.vision = v;
+    }
+    if let Some(v) = declared.get("reasoning") {
+        caps.reasoning = v;
+    }
+}
+
+fn get_capabilities_base(
     provider: Option<&str>,
     model: &str,
     catalog_provider: Option<&str>,
@@ -866,6 +887,20 @@ pub fn is_gemini4_model(model: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declared_caps_override_heuristics() {
+        use crate::open_sse_providers_custom_caps_override::MapView;
+        let mut caps = get_capabilities_base(None, "llava-1.5-7b", None);
+        assert!(caps.vision);
+        assert!(!caps.reasoning);
+        let mut declared = std::collections::HashMap::new();
+        declared.insert("vision".to_string(), false);
+        declared.insert("reasoning".to_string(), true);
+        apply_declared_caps(&mut caps, &MapView::new(declared));
+        assert!(!caps.vision);
+        assert!(caps.reasoning);
+    }
 
     #[test]
     fn default_floor() {

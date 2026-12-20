@@ -19,11 +19,26 @@ pub async fn post(
     body: Bytes,
 ) -> Response {
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
-    let grant_id = parsed.get("grantId").and_then(Value::as_str).unwrap_or("").to_string();
+    let grant_id = parsed
+        .get("grantId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
 
-    let mut connection = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(&state.db, &connection_id).await {
+    let mut connection = match crate::db::repos::connectionsRepo::get_provider_connection_by_id(
+        &state.db,
+        &connection_id,
+    )
+    .await
+    {
         Ok(Some(c)) => c,
-        _ => return (StatusCode::NOT_FOUND, Json(json!({ "error": "Connection not found" }))).into_response(),
+        _ => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "error": "Connection not found" })),
+            )
+                .into_response()
+        }
     };
 
     if connection.get("provider").and_then(Value::as_str) != Some("claude")
@@ -33,23 +48,32 @@ pub async fn post(
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": "Limit reset is only available for Claude OAuth connections." })),
         )
-        .into_response();
+            .into_response();
     }
 
     let proxy_options = build_proxy_options(&state.db, &connection).await;
 
-    match refresh_and_update_credentials(&state.db, connection.clone(), false, &proxy_options).await {
+    match refresh_and_update_credentials(&state.db, connection.clone(), false, &proxy_options).await
+    {
         Ok(result) => {
             connection = result.get("connection").cloned().unwrap_or(connection);
         }
         Err(e) => {
             tracing::warn!("[Claude Reset] {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e })),
+            )
+                .into_response();
         }
     }
 
-    let access_token = connection.get("accessToken").and_then(Value::as_str).map(str::to_string);
-    let proxy_ref = crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(&proxy_options));
+    let access_token = connection
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let proxy_ref =
+        crate::open_sse_utils_proxy_fetch::ProxyOptions::from_json(Some(&proxy_options));
     let result = match crate::open_sse_services_usage::consume_claude_reset_grant(
         access_token.as_deref(),
         &grant_id,
@@ -60,15 +84,24 @@ pub async fn post(
         Ok(v) => v,
         Err(e) => {
             tracing::warn!("[Claude Reset] {e}");
-            return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e })),
+            )
+                .into_response();
         }
     };
 
     if result.get("ok").and_then(Value::as_bool) == Some(true) {
         // A consumed reset grant frees the Claude windows immediately.
-        let mut update = crate::open_sse_services_account_fallback::build_clear_model_locks_update(&connection);
+        let mut update =
+            crate::open_sse_services_account_fallback::build_clear_model_locks_update(&connection);
         update.insert("testStatus".into(), json!("active"));
-        let conn_id = connection.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+        let conn_id = connection
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         if let Err(e) = crate::db::repos::connectionsRepo::update_provider_connection(
             &state.db,
             &conn_id,

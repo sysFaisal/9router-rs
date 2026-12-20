@@ -9,7 +9,6 @@ pub mod id {
 
     #[path = "route.rs"]
     pub mod route;
-
 }
 
 #[path = "presets"]
@@ -17,5 +16,4 @@ pub mod presets {
 
     #[path = "route.rs"]
     pub mod route;
-
 }

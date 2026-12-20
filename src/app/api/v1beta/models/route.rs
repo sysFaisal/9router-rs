@@ -16,9 +16,16 @@ use std::collections::HashSet;
 
 fn cors_opt() -> Response {
     let mut resp = Response::new(axum::body::Body::empty());
-    resp.headers_mut().insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
-    resp.headers_mut().insert("Access-Control-Allow-Methods", HeaderValue::from_static("GET, OPTIONS"));
-    resp.headers_mut().insert("Access-Control-Allow-Headers", HeaderValue::from_static("*"));
+    resp.headers_mut()
+        .insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
+    resp.headers_mut().insert(
+        "Access-Control-Allow-Methods",
+        HeaderValue::from_static("GET, OPTIONS"),
+    );
+    resp.headers_mut().insert(
+        "Access-Control-Allow-Headers",
+        HeaderValue::from_static("*"),
+    );
     resp
 }
 
@@ -50,8 +57,13 @@ fn build_models() -> Vec<Value> {
         let provider = def.id;
         let Some(list) = def.models() else { continue };
         for m in list {
-            let Some(id) = m.get("id").and_then(crate::registry::Value::as_str) else { continue };
-            let display = m.get("name").and_then(crate::registry::Value::as_str).unwrap_or(id);
+            let Some(id) = m.get("id").and_then(crate::registry::Value::as_str) else {
+                continue;
+            };
+            let display = m
+                .get("name")
+                .and_then(crate::registry::Value::as_str)
+                .unwrap_or(id);
             add(
                 format!("models/{provider}/{id}"),
                 display.to_string(),

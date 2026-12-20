@@ -5,6 +5,7 @@
 //! `generate_key_pair` Rust yang saat ini Err eksplisit (kripto X25519 belum
 //! terport) — kegagalan diteruskan apa adanya, tidak dibuat URL palsu.
 //! Lease (`minimaxCodeLease`) memakai transport default Rust yang terdaftar.
+use crate::AppState;
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
@@ -13,7 +14,6 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use crate::AppState;
 
 type Params = (String, String);
 
@@ -44,15 +44,27 @@ async fn save_oauth_connection(
         .await
         .map_err(|e| e.to_string())?;
     let Some(existing) = existing else {
-        return Err("RECONNECT_NOT_FOUND:Connection to reconnect not found for this provider".into());
+        return Err(
+            "RECONNECT_NOT_FOUND:Connection to reconnect not found for this provider".into(),
+        );
     };
     if existing.get("provider").and_then(Value::as_str) != Some(provider) {
-        return Err("RECONNECT_NOT_FOUND:Connection to reconnect not found for this provider".into());
+        return Err(
+            "RECONNECT_NOT_FOUND:Connection to reconnect not found for this provider".into(),
+        );
     }
     let mut fresh = serde_json::Map::new();
     if let Some(obj) = data.as_object() {
         for (k, v) in obj {
-            if ["name", "priority", "isActive", "providerSpecificData", "expiresAt"].contains(&k.as_str()) {
+            if [
+                "name",
+                "priority",
+                "isActive",
+                "providerSpecificData",
+                "expiresAt",
+            ]
+            .contains(&k.as_str())
+            {
                 continue;
             }
             if !v.is_null() {
@@ -60,17 +72,29 @@ async fn save_oauth_connection(
             }
         }
     }
-    fresh.insert("expiresAt".into(), data.get("expiresAt").cloned().unwrap_or(Value::Null));
+    fresh.insert(
+        "expiresAt".into(),
+        data.get("expiresAt").cloned().unwrap_or(Value::Null),
+    );
     if let Some(psd) = data.get("providerSpecificData") {
         if !psd.is_null() {
-            let mut merged = existing.get("providerSpecificData").cloned().unwrap_or(json!({}));
+            let mut merged = existing
+                .get("providerSpecificData")
+                .cloned()
+                .unwrap_or(json!({}));
             if let (Some(m), Some(p)) = (merged.as_object_mut(), psd.as_object()) {
-                for (k, v) in p { m.insert(k.clone(), v.clone()); }
+                for (k, v) in p {
+                    m.insert(k.clone(), v.clone());
+                }
             }
             fresh.insert("providerSpecificData".into(), merged);
         }
     }
-    let eid = existing.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+    let eid = existing
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     crate::db::repos::connectionsRepo::update_provider_connection(db, &eid, &Value::Object(fresh))
         .await
         .map_err(|e| e.to_string())?
@@ -97,27 +121,59 @@ fn auth_data_json(ad: &crate::oauth::providers::index::AuthData) -> Value {
         "fixedPort": ad.fixed_port,
         "callbackPath": ad.callback_path,
     });
-    if let Some(s) = &ad.system_id { o["systemId"] = json!(s); }
-    if let Some(n) = &ad.nonce { o["nonce"] = json!(n); }
+    if let Some(s) = &ad.system_id {
+        o["systemId"] = json!(s);
+    }
+    if let Some(n) = &ad.nonce {
+        o["nonce"] = json!(n);
+    }
     o
 }
 
 fn proxy_json(r: &crate::oauth::utils::server::ProxyStartResult) -> Value {
     let mut o = json!({"success": r.success});
-    if let Some(p) = r.port { o["port"] = json!(p); }
-    if let Some(u) = &r.callback_url { o["callbackUrl"] = json!(u); }
-    if let Some(reason) = &r.reason { o["reason"] = json!(reason); }
+    if let Some(p) = r.port {
+        o["port"] = json!(p);
+    }
+    if let Some(u) = &r.callback_url {
+        o["callbackUrl"] = json!(u);
+    }
+    if let Some(reason) = &r.reason {
+        o["reason"] = json!(reason);
+    }
     o
 }
 
 const NO_PKCE_DEVICE: &[&str] = &[
-    "github", "kiro", "kimi", "kimi-coding", "kilocode", "codebuddy-cn", "codebuddy-intl",
-    "qoder", "qoder-cn", "grok-cli", "muse", "glm", "nous", "opencode-go", "opencode-zen",
+    "github",
+    "kiro",
+    "kimi",
+    "kimi-coding",
+    "kilocode",
+    "codebuddy-cn",
+    "codebuddy-intl",
+    "qoder",
+    "qoder-cn",
+    "grok-cli",
+    "muse",
+    "glm",
+    "nous",
+    "opencode-go",
+    "opencode-zen",
     "opendesign-go",
 ];
 const NO_PKCE_POLL: &[&str] = &[
-    "github", "kimi", "kimi-coding", "kilocode", "codebuddy-cn", "codebuddy-intl", "glm",
-    "nous", "opencode-go", "opencode-zen", "opendesign-go",
+    "github",
+    "kimi",
+    "kimi-coding",
+    "kilocode",
+    "codebuddy-cn",
+    "codebuddy-intl",
+    "glm",
+    "nous",
+    "opencode-go",
+    "opencode-zen",
+    "opendesign-go",
 ];
 const NO_PKCE_EXCHANGE: &[&str] = &["cline", "clinepass", "kimchi"];
 const LEASE_PROVIDERS: &[&str] = &["minimax-code", "minimax-code-global"];
@@ -130,24 +186,48 @@ pub async fn get(
     match action.as_str() {
         "authorize" => {
             if provider == "xiaomi-mimo" {
-                let state = q.get("state").cloned().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let state = q
+                    .get("state")
+                    .cloned()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 let kp = match crate::oauth::providers::xiaomi_mimo::generate_key_pair() {
                     Ok(v) => v,
                     Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
                 };
-                let public_key = kp.get("publicKey").and_then(Value::as_str).unwrap_or("").to_string();
-                let private_der = kp.get("privateKeyDer").and_then(Value::as_str).unwrap_or("").to_string();
+                let public_key = kp
+                    .get("publicKey")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let private_der = kp
+                    .get("privateKeyDer")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
                 let proxy = crate::oauth::utils::server::start_xiaomi_mimo_proxy().await;
                 if !proxy.success {
-                    return err(StatusCode::INTERNAL_SERVER_ERROR, &format!("Failed to start callback server: {}", proxy.reason.unwrap_or_default()));
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        &format!(
+                            "Failed to start callback server: {}",
+                            proxy.reason.unwrap_or_default()
+                        ),
+                    );
                 }
                 crate::oauth::utils::server::register_xiaomi_mimo_session(&state, &private_der);
                 let callback = proxy.callback_url.clone().unwrap_or_default();
                 let key_name = crate::oauth::providers::xiaomi_mimo::get_key_name();
-                let authorize_url = crate::oauth::providers::xiaomi_mimo::build_authorize_url(&public_key, &callback, Some(&key_name));
+                let authorize_url = crate::oauth::providers::xiaomi_mimo::build_authorize_url(
+                    &public_key,
+                    &callback,
+                    Some(&key_name),
+                );
                 return Json(json!({"state": state, "authorizeUrl": authorize_url, "redirectUri": callback, "port": proxy.port})).into_response();
             }
-            let redirect_uri = q.get("redirect_uri").cloned().unwrap_or_else(|| "http://localhost:8080/callback".to_string());
+            let redirect_uri = q
+                .get("redirect_uri")
+                .cloned()
+                .unwrap_or_else(|| "http://localhost:8080/callback".to_string());
             let mut meta = serde_json::Map::new();
             for (k, v) in &q {
                 if k != "redirect_uri" {
@@ -166,12 +246,22 @@ pub async fn get(
             if provider == "chatgpt" && !meta.contains_key("clientId") {
                 let mut known = crate::oauth::utils::server::get_chat_gpt_client_id();
                 if known.is_empty() {
-                    if let Ok(conns) = crate::db::repos::connectionsRepo::get_provider_connections(&s.db, &json!({"provider": "chatgpt"})).await {
+                    if let Ok(conns) = crate::db::repos::connectionsRepo::get_provider_connections(
+                        &s.db,
+                        &json!({"provider": "chatgpt"}),
+                    )
+                    .await
+                    {
                         if let Some(c) = conns.iter().find(|c| {
                             c.get("providerSpecificData")
                                 .and_then(|p| p.get("clientId"))
                                 .and_then(Value::as_str)
-                                .map(|id| id.starts_with("oaiapp_") && id[7..].chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'))
+                                .map(|id| {
+                                    id.starts_with("oaiapp_")
+                                        && id[7..].chars().all(|ch| {
+                                            ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'
+                                        })
+                                })
                                 .unwrap_or(false)
                         }) {
                             known = c
@@ -188,7 +278,13 @@ pub async fn get(
                 }
             }
             let meta_val = Value::Object(meta);
-            match crate::oauth::providers::index::generate_auth_data(&provider, &redirect_uri, &meta_val).await {
+            match crate::oauth::providers::index::generate_auth_data(
+                &provider,
+                &redirect_uri,
+                &meta_val,
+            )
+            .await
+            {
                 Ok(ad) => Json(auth_data_json(&ad)).into_response(),
                 Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             }
@@ -315,7 +411,10 @@ pub async fn get(
         }
         "ide-status" => {
             if provider != "trae" && provider != "windsurf" {
-                return err(StatusCode::BAD_REQUEST, "ide-status only supported for trae/windsurf");
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "ide-status only supported for trae/windsurf",
+                );
             }
             let st = crate::oauth::utils::ideDetect::detect_ide_installed(&provider).await;
             Json(json!({"installed": st.installed, "path": st.path})).into_response()
@@ -326,22 +425,44 @@ pub async fn get(
                 Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             };
             if pid.flow_type() != "device_code" {
-                return err(StatusCode::BAD_REQUEST, "Provider does not support device code flow");
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "Provider does not support device code flow",
+                );
             }
-            let auth_data = match crate::oauth::providers::index::generate_auth_data(&provider, "", &json!({})).await {
-                Ok(a) => a,
-                Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-            };
+            let auth_data =
+                match crate::oauth::providers::index::generate_auth_data(&provider, "", &json!({}))
+                    .await
+                {
+                    Ok(a) => a,
+                    Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+                };
             let mut device_options = serde_json::Map::new();
             if provider == "kiro" {
-                if let Some(v) = q.get("start_url") { device_options.insert("startUrl".into(), json!(v)); }
-                if let Some(v) = q.get("region") { device_options.insert("region".into(), json!(v)); }
-                if let Some(v) = q.get("auth_method") { device_options.insert("authMethod".into(), json!(v)); }
+                if let Some(v) = q.get("start_url") {
+                    device_options.insert("startUrl".into(), json!(v));
+                }
+                if let Some(v) = q.get("region") {
+                    device_options.insert("region".into(), json!(v));
+                }
+                if let Some(v) = q.get("auth_method") {
+                    device_options.insert("authMethod".into(), json!(v));
+                }
             }
             let device_options = Value::Object(device_options);
             let no_pkce = NO_PKCE_DEVICE.contains(&provider.as_str());
-            let challenge = if no_pkce { "" } else { &auth_data.code_challenge };
-            match crate::oauth::providers::index::request_device_code(&provider, challenge, &device_options).await {
+            let challenge = if no_pkce {
+                ""
+            } else {
+                &auth_data.code_challenge
+            };
+            match crate::oauth::providers::index::request_device_code(
+                &provider,
+                challenge,
+                &device_options,
+            )
+            .await
+            {
                 Ok(mut data) => {
                     let verifier = data
                         .get("codeVerifier")
@@ -358,9 +479,15 @@ pub async fn get(
         }
         "lease-status" => {
             if !LEASE_PROVIDERS.contains(&provider.as_str()) {
-                return err(StatusCode::BAD_REQUEST, "lease-status only supported for minimax-code/minimax-code-global");
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "lease-status only supported for minimax-code/minimax-code-global",
+                );
             }
-            let override_dir = q.get("data_dir").map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+            let override_dir = q
+                .get("data_dir")
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty());
             let data_dir = match &override_dir {
                 Some(o) => std::path::PathBuf::from(o),
                 None => crate::open_sse_services_minimax_code_lease::resolve_mcode_data_dir(None),
@@ -390,31 +517,61 @@ pub async fn post(
     match action.as_str() {
         "lease-connect" => {
             if !LEASE_PROVIDERS.contains(&provider.as_str()) {
-                return err(StatusCode::BAD_REQUEST, "lease-connect only supported for minimax-code/minimax-code-global");
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "lease-connect only supported for minimax-code/minimax-code-global",
+                );
             }
-            let data_dir_raw = body.get("dataDir").and_then(Value::as_str).map(|x| x.trim().to_string()).filter(|x| !x.is_empty());
+            let data_dir_raw = body
+                .get("dataDir")
+                .and_then(Value::as_str)
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty());
             let data_dir = match &data_dir_raw {
                 Some(o) => std::path::PathBuf::from(o),
                 None => crate::open_sse_services_minimax_code_lease::resolve_mcode_data_dir(None),
             };
-            if let Err(e) = crate::open_sse_services_minimax_code_lease::request_lease(&data_dir, None).await {
-                return (StatusCode::CONFLICT, Json(json!({"error": e.message, "code": e.code}))).into_response();
+            if let Err(e) =
+                crate::open_sse_services_minimax_code_lease::request_lease(&data_dir, None).await
+            {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": e.message, "code": e.code})),
+                )
+                    .into_response();
             }
-            if let Err(e) = crate::open_sse_services_minimax_code_lease::resolve_lease_endpoint(&data_dir, std::env::consts::OS) {
-                return (StatusCode::CONFLICT, Json(json!({"error": e.message, "code": e.code}))).into_response();
+            if let Err(e) = crate::open_sse_services_minimax_code_lease::resolve_lease_endpoint(
+                &data_dir,
+                std::env::consts::OS,
+            ) {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(json!({"error": e.message, "code": e.code})),
+                )
+                    .into_response();
             }
-            let all = match crate::db::repos::connectionsRepo::get_provider_connections(&s.db, &json!({"provider": provider})).await {
+            let all = match crate::db::repos::connectionsRepo::get_provider_connections(
+                &s.db,
+                &json!({"provider": provider}),
+            )
+            .await
+            {
                 Ok(c) => c,
                 Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             };
             let existing = all.iter().find(|c| {
                 c.get("authType").and_then(Value::as_str) == Some("mcode-lease")
-                    && crate::open_sse_services_minimax_code_lease::resolve_mcode_data_dir(Some(c)) == data_dir
+                    && crate::open_sse_services_minimax_code_lease::resolve_mcode_data_dir(Some(c))
+                        == data_dir
             });
             if let Some(existing) = existing {
                 return Json(json!({"success": true, "connection": {"id": existing.get("id").cloned().unwrap_or(Value::Null), "provider": existing.get("provider").cloned().unwrap_or(Value::Null)}, "reused": true})).into_response();
             }
-            let name = if provider == "minimax-code-global" { "MiniMax Desktop (Lease, Global)" } else { "MiniMax Desktop (Lease)" };
+            let name = if provider == "minimax-code-global" {
+                "MiniMax Desktop (Lease, Global)"
+            } else {
+                "MiniMax Desktop (Lease)"
+            };
             let data = json!({
                 "provider": provider, "authType": "mcode-lease", "name": name,
                 "providerSpecificData": {"mcodeDataDir": data_dir.display().to_string()}, "testStatus": "active",
@@ -426,7 +583,11 @@ pub async fn post(
         }
         "register-session" => {
             use crate::oauth::utils::server as srv;
-            let state = body.get("state").and_then(Value::as_str).map(str::to_string).unwrap_or_default();
+            let state = body
+                .get("state")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_default();
             if state.is_empty() {
                 return err(StatusCode::BAD_REQUEST, "Missing state");
             }
@@ -435,54 +596,96 @@ pub async fn post(
                 "windsurf" => srv::register_windsurf_session(&state),
                 "zed" => srv::register_zed_session(
                     &state,
-                    body.get("codeVerifier").and_then(Value::as_str).unwrap_or(""),
+                    body.get("codeVerifier")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
                     body.get("systemId").and_then(Value::as_str),
                 ),
                 "google-ai-plan" => srv::register_google_ai_plan_session(
                     &state,
-                    body.get("codeVerifier").and_then(Value::as_str).unwrap_or(""),
-                    body.get("redirectUri").and_then(Value::as_str).unwrap_or(""),
+                    body.get("codeVerifier")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
+                    body.get("redirectUri")
+                        .and_then(Value::as_str)
+                        .unwrap_or(""),
                     body.get("reconnectConnectionId").and_then(Value::as_str),
                 ),
-                _ => return err(StatusCode::BAD_REQUEST, "register-session only supported for trae/windsurf/zed/google-ai-plan"),
+                _ => {
+                    return err(
+                        StatusCode::BAD_REQUEST,
+                        "register-session only supported for trae/windsurf/zed/google-ai-plan",
+                    )
+                }
             };
             Json(json!({"success": ok})).into_response()
         }
         "manual-code" => {
             if provider != "xai" {
-                return err(StatusCode::BAD_REQUEST, "Manual code only supported for xai");
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "Manual code only supported for xai",
+                );
             }
             use crate::oauth::utils::server as srv;
-            let code = body.get("code").and_then(Value::as_str).unwrap_or("").trim().to_string();
-            let state = body.get("state").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let code = body
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let state = body
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
             let session = srv::get_xai_session_status(&state);
             let Some(session) = session else {
                 srv::clear_xai_session(&state);
                 srv::stop_xai_proxy();
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "xAI OAuth session not found; restart the login flow and paste the code again");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "xAI OAuth session not found; restart the login flow and paste the code again",
+                );
             };
             if code.is_empty() {
-                return err(StatusCode::INTERNAL_SERVER_ERROR, "Missing xAI authorization code");
+                return err(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Missing xAI authorization code",
+                );
             }
             // ponytail: SessionStatus Rust tidak membawa redirectUri/codeVerifier
             // (JS menyimpannya di sesi) — exchange memakai state saja; bila
             // provider membutuhkan verifier, exchange_tokens akan gagal eksplisit.
             let meta = json!({});
-            match crate::oauth::providers::index::exchange_tokens("xai", &code, "", "", &state, &meta).await {
+            match crate::oauth::providers::index::exchange_tokens(
+                "xai", &code, "", "", &state, &meta,
+            )
+            .await
+            {
                 Ok(token_data) => {
                     let expires = token_data.get("expiresIn").and_then(Value::as_i64);
                     let mut data = token_data.clone();
                     if let Some(obj) = data.as_object_mut() {
                         obj.insert("provider".into(), json!("xai"));
                         obj.insert("authType".into(), json!("oauth"));
-                        obj.insert("expiresAt".into(), expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null));
+                        obj.insert(
+                            "expiresAt".into(),
+                            expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null),
+                        );
                         obj.insert("testStatus".into(), json!("active"));
                     }
-                    match crate::db::repos::connectionsRepo::create_provider_connection(&s.db, &data).await {
+                    match crate::db::repos::connectionsRepo::create_provider_connection(
+                        &s.db, &data,
+                    )
+                    .await
+                    {
                         Ok(c) => {
                             srv::clear_xai_session(&state);
                             srv::stop_xai_proxy();
-                            Json(json!({"success": true, "connection": conn_summary(&c)})).into_response()
+                            Json(json!({"success": true, "connection": conn_summary(&c)}))
+                                .into_response()
                         }
                         Err(e) => {
                             srv::clear_xai_session(&state);
@@ -499,30 +702,61 @@ pub async fn post(
             }
         }
         "exchange" => {
-            let code = body.get("code").and_then(Value::as_str).unwrap_or("").to_string();
-            let redirect_uri = body.get("redirectUri").and_then(Value::as_str).unwrap_or("").to_string();
-            let code_verifier = body.get("codeVerifier").and_then(Value::as_str).unwrap_or("").to_string();
-            let state = body.get("state").and_then(Value::as_str).unwrap_or("").to_string();
+            let code = body
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let redirect_uri = body
+                .get("redirectUri")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let code_verifier = body
+                .get("codeVerifier")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let state = body
+                .get("state")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let meta_in = body.get("meta").cloned().unwrap_or(json!({}));
-            let system_id = body.get("systemId").and_then(Value::as_str).map(str::to_string);
-            let reconnect = body.get("reconnectConnectionId").and_then(Value::as_str).map(str::to_string);
+            let system_id = body
+                .get("systemId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let reconnect = body
+                .get("reconnectConnectionId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
 
             if provider == "xiaomi-mimo" {
                 if state.is_empty() {
                     return err(StatusCode::BAD_REQUEST, "Missing state");
                 }
                 let session = crate::oauth::utils::server::get_xiaomi_mimo_session_status(&state);
-                let done = session.as_ref().map(|se| se.status == "done" && se.result.is_some()).unwrap_or(false);
+                let done = session
+                    .as_ref()
+                    .map(|se| se.status == "done" && se.result.is_some())
+                    .unwrap_or(false);
                 if !done {
-                    let msg = session.and_then(|se| se.error).unwrap_or_else(|| "OAuth session not completed. Please restart the login flow.".into());
+                    let msg = session.and_then(|se| se.error).unwrap_or_else(|| {
+                        "OAuth session not completed. Please restart the login flow.".into()
+                    });
                     return err(StatusCode::BAD_REQUEST, &msg);
                 }
                 let result = session.unwrap().result.unwrap_or(json!({}));
-                let uid = result.get("uid").and_then(Value::as_str).map(str::to_string);
+                let uid = result
+                    .get("uid")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
                 // passToken sesi akun dari cookie store MiMo Desktop (model
                 // Preview eksklusif Desktop hanya hidup di sana) — persis asal:
                 // gagal baca = null, login tetap lanjut.
-                let desktop_pt = crate::open_sse_executors::mimo_account::read_desktop_pass_token().await;
+                let desktop_pt =
+                    crate::open_sse_executors::mimo_account::read_desktop_pass_token().await;
                 let data = json!({
                     "provider": "xiaomi-mimo", "authType": "oauth",
                     "accessToken": result.get("accessToken").cloned().unwrap_or(Value::Null),
@@ -541,8 +775,13 @@ pub async fn post(
                 });
                 crate::oauth::utils::server::clear_xiaomi_mimo_session(&state);
                 crate::oauth::utils::server::stop_xiaomi_mimo_proxy();
-                return match crate::db::repos::connectionsRepo::create_provider_connection(&s.db, &data).await {
-                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)})).into_response(),
+                return match crate::db::repos::connectionsRepo::create_provider_connection(
+                    &s.db, &data,
+                )
+                .await
+                {
+                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)}))
+                        .into_response(),
                     Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
                 };
             }
@@ -552,7 +791,16 @@ pub async fn post(
                 if token.is_empty() {
                     return err(StatusCode::BAD_REQUEST, "Missing token or callback URL");
                 }
-                let token_data = match crate::oauth::providers::index::exchange_tokens(&provider, &token, "", "", &state, &json!({})).await {
+                let token_data = match crate::oauth::providers::index::exchange_tokens(
+                    &provider,
+                    &token,
+                    "",
+                    "",
+                    &state,
+                    &json!({}),
+                )
+                .await
+                {
                     Ok(t) => t,
                     Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
                 };
@@ -560,12 +808,27 @@ pub async fn post(
                 let mut data = token_data.clone();
                 if let Some(obj) = data.as_object_mut() {
                     obj.insert("provider".into(), json!(provider.clone()));
-                    obj.insert("authType".into(), json!(if provider == "windsurf" { "api_key" } else { "oauth" }));
-                    obj.insert("expiresAt".into(), expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null));
+                    obj.insert(
+                        "authType".into(),
+                        json!(if provider == "windsurf" {
+                            "api_key"
+                        } else {
+                            "oauth"
+                        }),
+                    );
+                    obj.insert(
+                        "expiresAt".into(),
+                        expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null),
+                    );
                     obj.insert("testStatus".into(), json!("active"));
                 }
-                return match crate::db::repos::connectionsRepo::create_provider_connection(&s.db, &data).await {
-                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)})).into_response(),
+                return match crate::db::repos::connectionsRepo::create_provider_connection(
+                    &s.db, &data,
+                )
+                .await
+                {
+                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)}))
+                        .into_response(),
                     Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
                 };
             }
@@ -573,7 +836,11 @@ pub async fn post(
             let is_raw_jwt = code.starts_with("eyJ") && code.contains('.');
             // ChatGPT SIWC: verifier/nonce dari sesi server (bukan client)
             if provider == "chatgpt" && !is_raw_jwt {
-                let session = if state.is_empty() { None } else { crate::oauth::utils::server::get_chat_gpt_session_status(&state) };
+                let session = if state.is_empty() {
+                    None
+                } else {
+                    crate::oauth::utils::server::get_chat_gpt_session_status(&state)
+                };
                 let Some(session) = session else {
                     return err(StatusCode::BAD_REQUEST, "This ChatGPT sign-in expired or was already completed. Start sign-in again.");
                 };
@@ -584,28 +851,47 @@ pub async fn post(
                     return err(StatusCode::BAD_REQUEST, "No authorization code received");
                 }
                 let mut meta = meta_in.clone();
-                if let Some(cid) = meta_in.get("clientId").and_then(Value::as_str).filter(|x| !x.is_empty()) {
+                if let Some(cid) = meta_in
+                    .get("clientId")
+                    .and_then(Value::as_str)
+                    .filter(|x| !x.is_empty())
+                {
                     crate::oauth::utils::server::remember_chat_gpt_client_id(cid);
                 }
                 if let Some(m) = meta.as_object_mut() {
                     if !m.contains_key("clientId") {
                         let known = crate::oauth::utils::server::get_chat_gpt_client_id();
-                        if !known.is_empty() { m.insert("clientId".into(), json!(known)); }
+                        if !known.is_empty() {
+                            m.insert("clientId".into(), json!(known));
+                        }
                     }
                 }
                 // Nonce/verifier/redirect WAJIB dari sesi server-side
                 // (bukan nilai client): sesi mentah diambil di sini dan
                 // hanya dipakai lokal untuk panggilan exchange.
-                let (eff_redirect, eff_verifier) = match crate::oauth::utils::server::get_chat_gpt_session_raw(&state) {
-                    Some(raw) => {
-                        if let Some(m) = meta.as_object_mut() {
-                            m.insert("nonce".into(), json!(raw.nonce.clone().unwrap_or_default()));
+                let (eff_redirect, eff_verifier) =
+                    match crate::oauth::utils::server::get_chat_gpt_session_raw(&state) {
+                        Some(raw) => {
+                            if let Some(m) = meta.as_object_mut() {
+                                m.insert(
+                                    "nonce".into(),
+                                    json!(raw.nonce.clone().unwrap_or_default()),
+                                );
+                            }
+                            (raw.redirect_uri.clone(), raw.code_verifier.clone())
                         }
-                        (raw.redirect_uri.clone(), raw.code_verifier.clone())
-                    }
-                    None => (redirect_uri.clone(), code_verifier.clone()),
-                };
-                let token_data = match crate::oauth::providers::index::exchange_tokens(&provider, &code, &eff_redirect, &eff_verifier, &state, &meta).await {
+                        None => (redirect_uri.clone(), code_verifier.clone()),
+                    };
+                let token_data = match crate::oauth::providers::index::exchange_tokens(
+                    &provider,
+                    &code,
+                    &eff_redirect,
+                    &eff_verifier,
+                    &state,
+                    &meta,
+                )
+                .await
+                {
                     Ok(t) => t,
                     Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
                 };
@@ -615,13 +901,26 @@ pub async fn post(
                 if let Some(obj) = data.as_object_mut() {
                     obj.insert("provider".into(), json!(provider.clone()));
                     obj.insert("authType".into(), json!("oauth"));
-                    obj.insert("expiresAt".into(), expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null));
-                    obj.insert("testStatus".into(), json!(if inactive { "unavailable" } else { "active" }));
+                    obj.insert(
+                        "expiresAt".into(),
+                        expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null),
+                    );
+                    obj.insert(
+                        "testStatus".into(),
+                        json!(if inactive { "unavailable" } else { "active" }),
+                    );
                 }
-                return match save_oauth_connection(&s.db, &provider, &data, reconnect.as_deref()).await {
-                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)})).into_response(),
+                return match save_oauth_connection(&s.db, &provider, &data, reconnect.as_deref())
+                    .await
+                {
+                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)}))
+                        .into_response(),
                     Err(e) => {
-                        let status = if e.starts_with("RECONNECT_NOT_FOUND") { StatusCode::NOT_FOUND } else { StatusCode::INTERNAL_SERVER_ERROR };
+                        let status = if e.starts_with("RECONNECT_NOT_FOUND") {
+                            StatusCode::NOT_FOUND
+                        } else {
+                            StatusCode::INTERNAL_SERVER_ERROR
+                        };
                         err(status, &e.trim_start_matches("RECONNECT_NOT_FOUND:"))
                     }
                 };
@@ -629,32 +928,71 @@ pub async fn post(
 
             if is_raw_jwt {
                 let info = crate::oauth::providerHelpers::extract_codex_account_info(&code);
-                let direct = crate::oauth::providerHelpers::decode_jwt_payload(&code).unwrap_or(json!({}));
-                let account_id = info.chatgpt_account_id.or_else(|| direct.get("account_id").and_then(Value::as_str).map(str::to_string));
-                let plan_type = info.chatgpt_plan_type.or_else(|| direct.get("plan_type").and_then(Value::as_str).map(str::to_string));
-                let email = info.email.or_else(|| direct.get("email").and_then(Value::as_str).map(str::to_string));
+                let direct =
+                    crate::oauth::providerHelpers::decode_jwt_payload(&code).unwrap_or(json!({}));
+                let account_id = info.chatgpt_account_id.or_else(|| {
+                    direct
+                        .get("account_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+                let plan_type = info.chatgpt_plan_type.or_else(|| {
+                    direct
+                        .get("plan_type")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+                let email = info.email.or_else(|| {
+                    direct
+                        .get("email")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
                 let mut psd = json!({"authMethod": "access_token"});
-                if let Some(a) = &account_id { psd["chatgptAccountId"] = json!(a); }
-                if let Some(p) = &plan_type { psd["chatgptPlanType"] = json!(p); }
+                if let Some(a) = &account_id {
+                    psd["chatgptAccountId"] = json!(a);
+                }
+                if let Some(p) = &plan_type {
+                    psd["chatgptPlanType"] = json!(p);
+                }
                 let data = json!({
                     "provider": provider, "authType": "access_token", "accessToken": code,
                     "email": email, "providerSpecificData": psd, "testStatus": "active",
                 });
-                return match crate::db::repos::connectionsRepo::create_provider_connection(&s.db, &data).await {
-                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)})).into_response(),
+                return match crate::db::repos::connectionsRepo::create_provider_connection(
+                    &s.db, &data,
+                )
+                .await
+                {
+                    Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)}))
+                        .into_response(),
                     Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
                 };
             }
 
             let no_pkce_ok = NO_PKCE_EXCHANGE.contains(&provider.as_str());
-            if code.is_empty() || redirect_uri.is_empty() || (code_verifier.is_empty() && !no_pkce_ok) {
+            if code.is_empty()
+                || redirect_uri.is_empty()
+                || (code_verifier.is_empty() && !no_pkce_ok)
+            {
                 return err(StatusCode::BAD_REQUEST, "Missing required fields");
             }
             let mut meta = meta_in.clone();
             if let Some(sid) = &system_id {
-                if let Some(m) = meta.as_object_mut() { m.insert("systemId".into(), json!(sid)); }
+                if let Some(m) = meta.as_object_mut() {
+                    m.insert("systemId".into(), json!(sid));
+                }
             }
-            let token_data = match crate::oauth::providers::index::exchange_tokens(&provider, &code, &redirect_uri, &code_verifier, &state, &meta).await {
+            let token_data = match crate::oauth::providers::index::exchange_tokens(
+                &provider,
+                &code,
+                &redirect_uri,
+                &code_verifier,
+                &state,
+                &meta,
+            )
+            .await
+            {
                 Ok(t) => t,
                 Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             };
@@ -663,52 +1001,92 @@ pub async fn post(
             if let Some(obj) = data.as_object_mut() {
                 obj.insert("provider".into(), json!(provider.clone()));
                 obj.insert("authType".into(), json!("oauth"));
-                obj.insert("expiresAt".into(), expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null));
+                obj.insert(
+                    "expiresAt".into(),
+                    expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null),
+                );
                 obj.insert("testStatus".into(), json!("active"));
             }
             match save_oauth_connection(&s.db, &provider, &data, reconnect.as_deref()).await {
-                Ok(c) => Json(json!({"success": true, "connection": conn_summary(&c)})).into_response(),
+                Ok(c) => {
+                    Json(json!({"success": true, "connection": conn_summary(&c)})).into_response()
+                }
                 Err(e) => {
-                    let status = if e.starts_with("RECONNECT_NOT_FOUND") { StatusCode::NOT_FOUND } else { StatusCode::INTERNAL_SERVER_ERROR };
+                    let status = if e.starts_with("RECONNECT_NOT_FOUND") {
+                        StatusCode::NOT_FOUND
+                    } else {
+                        StatusCode::INTERNAL_SERVER_ERROR
+                    };
                     err(status, &e.trim_start_matches("RECONNECT_NOT_FOUND:"))
                 }
             }
         }
         "poll" => {
-            let device_code = body.get("deviceCode").and_then(Value::as_str).unwrap_or("").to_string();
+            let device_code = body
+                .get("deviceCode")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             if device_code.is_empty() {
                 return err(StatusCode::BAD_REQUEST, "Missing device code");
             }
-            let code_verifier = body.get("codeVerifier").and_then(Value::as_str).unwrap_or("").to_string();
+            let code_verifier = body
+                .get("codeVerifier")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
             let extra = body.get("extraData").cloned().unwrap_or(json!({}));
-            let reconnect = body.get("reconnectConnectionId").and_then(Value::as_str).map(str::to_string);
+            let reconnect = body
+                .get("reconnectConnectionId")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             let no_pkce = NO_PKCE_POLL.contains(&provider.as_str());
             let result = if no_pkce || provider == "kiro" {
-                crate::oauth::providers::index::poll_for_token(&provider, &device_code, "", &extra).await
+                crate::oauth::providers::index::poll_for_token(&provider, &device_code, "", &extra)
+                    .await
             } else if provider == "qoder" || provider == "qoder-cn" {
                 if code_verifier.is_empty() {
                     return err(StatusCode::BAD_REQUEST, "Missing code verifier");
                 }
-                crate::oauth::providers::index::poll_for_token(&provider, &device_code, &code_verifier, &extra).await
+                crate::oauth::providers::index::poll_for_token(
+                    &provider,
+                    &device_code,
+                    &code_verifier,
+                    &extra,
+                )
+                .await
             } else {
                 if code_verifier.is_empty() {
                     return err(StatusCode::BAD_REQUEST, "Missing code verifier");
                 }
-                crate::oauth::providers::index::poll_for_token(&provider, &device_code, &code_verifier, &json!({})).await
+                crate::oauth::providers::index::poll_for_token(
+                    &provider,
+                    &device_code,
+                    &code_verifier,
+                    &json!({}),
+                )
+                .await
             };
             let result = match result {
                 Ok(r) => r,
                 Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             };
             if result.get("success").and_then(Value::as_bool) == Some(true) {
-                let provider_id = if provider == "kimi-coding" { "kimi".to_string() } else { provider.clone() };
+                let provider_id = if provider == "kimi-coding" {
+                    "kimi".to_string()
+                } else {
+                    provider.clone()
+                };
                 let tokens = result.get("tokens").cloned().unwrap_or(json!({}));
                 let expires = tokens.get("expiresIn").and_then(Value::as_i64);
                 let mut data = tokens.clone();
                 if let Some(obj) = data.as_object_mut() {
                     obj.insert("provider".into(), json!(provider_id.clone()));
                     obj.insert("authType".into(), json!("oauth"));
-                    obj.insert("expiresAt".into(), expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null));
+                    obj.insert(
+                        "expiresAt".into(),
+                        expires.map(|e| json!(iso_plus(e))).unwrap_or(Value::Null),
+                    );
                     obj.insert("testStatus".into(), json!("active"));
                 }
                 return match save_oauth_connection(&s.db, &provider_id, &data, reconnect.as_deref()).await {

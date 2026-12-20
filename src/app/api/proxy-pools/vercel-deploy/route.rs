@@ -51,7 +51,11 @@ export default async function handler(req) {
 // ponytail: regex replace asal tercantum di konstanta di atas dengan escape
 // yang selamat untuk raw string Rust; isi deploy identik secara perilaku.
 
-async fn poll_deployment(client: &reqwest::Client, deployment_id: &str, token: &str) -> Result<Value, String> {
+async fn poll_deployment(
+    client: &reqwest::Client,
+    deployment_id: &str,
+    token: &str,
+) -> Result<Value, String> {
     let start = std::time::Instant::now();
     loop {
         if start.elapsed().as_millis() > 120_000 {
@@ -79,7 +83,11 @@ async fn poll_deployment(client: &reqwest::Client, deployment_id: &str, token: &
 /// `POST /api/proxy-pools/vercel-deploy`
 pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response {
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let vercel_token = parsed.get("vercelToken").and_then(Value::as_str).unwrap_or("").to_string();
+    let vercel_token = parsed
+        .get("vercelToken")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let project_name = parsed
         .get("projectName")
         .and_then(Value::as_str)
@@ -88,7 +96,11 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         .unwrap_or_else(|| format!("relay-{}", chrono::Utc::now().timestamp_millis()));
 
     if vercel_token.is_empty() {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Vercel API token is required" }))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Vercel API token is required" })),
+        )
+            .into_response();
     }
 
     let client = reqwest::Client::new();
@@ -112,7 +124,13 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         .await
     {
         Ok(r) => r,
-        Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": e.to_string() })),
+            )
+                .into_response()
+        }
     };
 
     if !deploy_res.status().is_success() {
@@ -150,9 +168,18 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
 
     let ready = match poll_deployment(&client, &deployment_id, &vercel_token).await {
         Ok(v) => v,
-        Err(msg) => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": msg }))).into_response(),
+        Err(msg) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": msg })),
+            )
+                .into_response()
+        }
     };
-    let deploy_url = format!("https://{}", ready.get("url").and_then(Value::as_str).unwrap_or(""));
+    let deploy_url = format!(
+        "https://{}",
+        ready.get("url").and_then(Value::as_str).unwrap_or("")
+    );
 
     let pool_input = json!({
         "name": project_name,
@@ -163,7 +190,15 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         "strictProxy": false,
     });
     match crate::db::repos::proxyPoolsRepo::create_proxy_pool(&state.db, &pool_input).await {
-        Ok(pool) => (StatusCode::CREATED, Json(json!({ "proxyPool": pool, "deployUrl": deploy_url }))).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+        Ok(pool) => (
+            StatusCode::CREATED,
+            Json(json!({ "proxyPool": pool, "deployUrl": deploy_url })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        )
+            .into_response(),
     }
 }

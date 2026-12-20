@@ -88,7 +88,14 @@ pub async fn get<S: SettingsStore>(
             s.get_bool("oidc"),
             s.get_bool("saml"),
         ),
-        None => (String::new(), String::new(), String::new(), String::new(), false, false),
+        None => (
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            false,
+            false,
+        ),
     };
 
     let display_name = if !saml_name.is_empty() {

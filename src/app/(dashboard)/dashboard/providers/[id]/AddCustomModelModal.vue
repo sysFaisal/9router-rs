@@ -26,6 +26,7 @@ const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META_LOCAL).ma
 
 const modelId = ref("");
 const caps = ref(defaultCaps());
+const capsTouched = ref({});
 const modelType = ref("llm");
 const transport = ref("");
 
@@ -35,11 +36,24 @@ watch(
     if (open) {
       modelId.value = "";
       caps.value = defaultCaps();
+      capsTouched.value = {};
       modelType.value = "llm";
       transport.value = "";
     }
   },
 );
+
+// Hanya key yang disentuh user yang dikirim: default false = "tidak
+// dideklarasikan", bukan memaksa text-only.
+const capsToSend = () => {
+  const out = {};
+  for (const key of Object.keys(caps.value)) if (capsTouched.value[key]) out[key] = caps.value[key];
+  return Object.keys(out).length ? out : undefined;
+};
+function setCap(key, value) {
+  caps.value[key] = value;
+  capsTouched.value[key] = true;
+}
 
 const stripAlias = (id) => {
   const prefix = `${props.providerAlias}/`;
@@ -50,6 +64,7 @@ const cleanId = computed(() => stripAlias(modelId.value.trim()));
 function onModelTypeChange(event) {
   modelType.value = event.target.value;
   caps.value = defaultCaps();
+  capsTouched.value = {};
   transport.value = "";
 }
 
@@ -71,7 +86,7 @@ async function handleTest() {
 async function handleSave() {
   if (!cleanId.value || saving.value) return;
   saving.value = true;
-  try { await props.onSave(cleanId.value, modelType.value, modelType.value === "llm" ? caps.value : undefined, modelType.value === "stt" ? transport.value : null); }
+  try { await props.onSave(cleanId.value, modelType.value, modelType.value === "llm" ? capsToSend() : undefined, modelType.value === "stt" ? transport.value : null); }
   finally { saving.value = false; }
 }
 </script>
@@ -129,8 +144,8 @@ async function handleSave() {
             :label="meta.label"
             :description="meta.desc"
             size="sm"
-            @update:model-value="caps[key] = $event"
-            @change="caps[key] = $event"
+            @update:model-value="setCap(key, $event)"
+            @change="setCap(key, $event)"
           />
         </div>
       </div>

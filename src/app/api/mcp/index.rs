@@ -1,6 +1,5 @@
 //! Port dari 9router `src/app/api/mcp/index.js` (1:1).
 
-
 //! Tree root `/mcp` (pola v1/models).
 #[path = "[plugin]"]
 pub mod plugin {

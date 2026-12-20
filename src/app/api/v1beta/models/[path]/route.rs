@@ -23,7 +23,9 @@ use std::time::Duration;
 const GEMINI_NATIVE_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/models";
 // Gemini model id charset (matches sanitizeGeminiFunctionName); blocks path traversal in upstream URL.
 const GEMINI_NATIVE_MODEL_PATTERN_OK: fn(&str) -> bool = |m| {
-    !m.is_empty() && m.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
+    !m.is_empty()
+        && m.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
 };
 // GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS — runtimeConfig asal: env-or-45s
 // (`env_ms`), dibaca sekali via OnceLock karena const tidak bisa memanggil fn.
@@ -36,9 +38,16 @@ fn gemini_native_tts_fetch_timeout_ms() -> u64 {
 
 fn cors_opt() -> Response {
     let mut resp = Response::new(axum::body::Body::empty());
-    resp.headers_mut().insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
-    resp.headers_mut().insert("Access-Control-Allow-Methods", HeaderValue::from_static("GET, POST, OPTIONS"));
-    resp.headers_mut().insert("Access-Control-Allow-Headers", HeaderValue::from_static("*"));
+    resp.headers_mut()
+        .insert("Access-Control-Allow-Origin", HeaderValue::from_static("*"));
+    resp.headers_mut().insert(
+        "Access-Control-Allow-Methods",
+        HeaderValue::from_static("GET, POST, OPTIONS"),
+    );
+    resp.headers_mut().insert(
+        "Access-Control-Allow-Headers",
+        HeaderValue::from_static("*"),
+    );
     resp
 }
 
@@ -47,7 +56,10 @@ pub async fn options() -> Response {
     cors_opt()
 }
 
-fn extract_gemini_client_api_key(headers: &HeaderMap, query: &HashMap<String, String>) -> Option<String> {
+fn extract_gemini_client_api_key(
+    headers: &HeaderMap,
+    query: &HashMap<String, String>,
+) -> Option<String> {
     if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
         if let Some(k) = auth.strip_prefix("Bearer ") {
             return Some(k.to_string());
@@ -77,7 +89,10 @@ fn get_gemini_tts_model_ids() -> HashSet<String> {
         if let Some(def) = crate::registry::by_id(provider) {
             if let Some(list) = def.models() {
                 for m in list {
-                    let kind = m.get("kind").or_else(|| m.get("type")).and_then(crate::registry::Value::as_str);
+                    let kind = m
+                        .get("kind")
+                        .or_else(|| m.get("type"))
+                        .and_then(crate::registry::Value::as_str);
                     if provider == "gemini-tts-models" || kind == Some("tts") {
                         if let Some(id) = m.get("id").and_then(crate::registry::Value::as_str) {
                             ids.insert(id.to_string());
@@ -94,7 +109,10 @@ fn has_audio_response_modality(body: &Value) -> bool {
     body.get("generationConfig")
         .and_then(|g| g.get("responseModalities"))
         .and_then(Value::as_array)
-        .is_some_and(|arr| arr.iter().any(|m| m.as_str().is_some_and(|s| s.eq_ignore_ascii_case("AUDIO"))))
+        .is_some_and(|arr| {
+            arr.iter()
+                .any(|m| m.as_str().is_some_and(|s| s.eq_ignore_ascii_case("AUDIO")))
+        })
 }
 
 fn is_gemini_native_tts_request(model: &str, body: &Value) -> bool {
@@ -106,7 +124,10 @@ fn is_gemini_native_tts_request(model: &str, body: &Value) -> bool {
 }
 
 fn build_gemini_native_url(query: &HashMap<String, String>, model: &str, action: &str) -> String {
-    let mut url = format!("{GEMINI_NATIVE_BASE_URL}/{}{action}", normalize_gemini_native_model(model));
+    let mut url = format!(
+        "{GEMINI_NATIVE_BASE_URL}/{}{action}",
+        normalize_gemini_native_model(model)
+    );
     let mut first = true;
     for (k, v) in query {
         if k == "key" {
@@ -129,9 +150,15 @@ fn cors_headers_from(headers: &HeaderMap) -> HeaderMap {
 }
 
 fn get_safe_gemini_connection_label(credentials: &Value) -> String {
-    let connection_id = credentials.get("connectionId").and_then(Value::as_str).unwrap_or("unknown");
+    let connection_id = credentials
+        .get("connectionId")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
     let short_id: String = connection_id.chars().take(8).collect();
-    let connection_name = credentials.get("connectionName").and_then(Value::as_str).unwrap_or("");
+    let connection_name = credentials
+        .get("connectionName")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     if connection_name.is_empty() || connection_name.contains('@') {
         short_id
     } else {
@@ -144,32 +171,46 @@ async fn validate_gemini_native_client_key(
     headers: &HeaderMap,
     query: &HashMap<String, String>,
 ) -> Option<Response> {
-    let settings = crate::db::repos::settingsRepo::get_settings(db).await.ok()?;
+    let settings = crate::db::repos::settingsRepo::get_settings(db)
+        .await
+        .ok()?;
     if settings.get("requireApiKey").and_then(Value::as_bool) != Some(true) {
         return None;
     }
     let Some(api_key) = extract_gemini_client_api_key(headers, query) else {
-        return Some((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": { "message": "Missing API key" } })),
-        )
-            .into_response());
+        return Some(
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": { "message": "Missing API key" } })),
+            )
+                .into_response(),
+        );
     };
     match crate::sse_services::auth::is_valid_api_key(db, &api_key).await {
         Ok(true) => None,
-        _ => Some((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({ "error": { "message": "Invalid API key" } })),
-        )
-            .into_response()),
+        _ => Some(
+            (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": { "message": "Invalid API key" } })),
+            )
+                .into_response(),
+        ),
     }
 }
 
 fn build_gemini_native_auth_headers(credentials: &Value) -> Option<Vec<(String, String)>> {
-    if let Some(k) = credentials.get("apiKey").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(k) = credentials
+        .get("apiKey")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         return Some(vec![("x-goog-api-key".into(), k.to_string())]);
     }
-    if let Some(t) = credentials.get("accessToken").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(t) = credentials
+        .get("accessToken")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         return Some(vec![("authorization".into(), format!("Bearer {t}"))]);
     }
     None
@@ -216,9 +257,16 @@ async fn forward_gemini_native_request(
     .await
     {
         Ok(Some(denied)) => {
-            let mut resp = (StatusCode::from_u16(denied.status).unwrap_or(StatusCode::FORBIDDEN), denied.body.to_string()).into_response();
+            let mut resp = (
+                StatusCode::from_u16(denied.status).unwrap_or(StatusCode::FORBIDDEN),
+                denied.body.to_string(),
+            )
+                .into_response();
             for (k, v) in &denied.headers {
-                if let (Ok(n), Ok(vv)) = (axum::http::HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
+                if let (Ok(n), Ok(vv)) = (
+                    axum::http::HeaderName::from_bytes(k.as_bytes()),
+                    HeaderValue::from_str(v),
+                ) {
                     resp.headers_mut().insert(n, vv);
                 }
             }
@@ -250,11 +298,21 @@ async fn forward_gemini_native_request(
             || credentials.get("allRateLimited").and_then(Value::as_bool) == Some(true)
         {
             let status = last_status
-                .or_else(|| credentials.get("lastErrorCode").and_then(Value::as_u64).map(|n| n as u16))
+                .or_else(|| {
+                    credentials
+                        .get("lastErrorCode")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as u16)
+                })
                 .unwrap_or(503);
             let message = last_error
                 .clone()
-                .or_else(|| credentials.get("lastError").and_then(Value::as_str).map(str::to_string))
+                .or_else(|| {
+                    credentials
+                        .get("lastError")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
                 .unwrap_or_else(|| "No active credentials for provider: gemini".to_string());
             return (
                 StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE),
@@ -274,14 +332,19 @@ async fn forward_gemini_native_request(
         let safe_connection = get_safe_gemini_connection_label(&credentials);
         let started = std::time::Instant::now();
         let upstream_url = build_gemini_native_url(query, &model_id, action);
-        let connection_id = credentials.get("connectionId").and_then(Value::as_str).unwrap_or("").to_string();
+        let connection_id = credentials
+            .get("connectionId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
 
-        let mut req = reqwest::Client::new()
-            .post(&upstream_url)
-            .header(
-                "content-type",
-                headers.get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json"),
-            );
+        let mut req = reqwest::Client::new().post(&upstream_url).header(
+            "content-type",
+            headers
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/json"),
+        );
         for (k, v) in &auth_headers {
             req = req.header(k.as_str(), v.as_str());
         }
@@ -300,12 +363,19 @@ async fn forward_gemini_native_request(
                 resp_headers.remove("content-length");
                 resp_headers.remove("transfer-encoding");
                 if status.is_success() {
-                    crate::sse_handlers::embeddings::clear_account_error(db, &connection_id, &credentials, Some(&model_id)).await;
+                    crate::sse_handlers::embeddings::clear_account_error(
+                        db,
+                        &connection_id,
+                        &credentials,
+                        Some(&model_id),
+                    )
+                    .await;
                     let bytes = resp.bytes().await.unwrap_or_default();
                     let mut out = Response::new(axum::body::Body::from(bytes));
                     *out.status_mut() = status;
                     out.headers_mut().extend(cors_headers_from(&resp_headers));
-                    out.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+                    out.headers_mut()
+                        .insert("access-control-allow-origin", HeaderValue::from_static("*"));
                     return out;
                 }
                 let error_text = resp.text().await.unwrap_or_default();
@@ -328,7 +398,8 @@ async fn forward_gemini_native_request(
                 let mut out = Response::new(axum::body::Body::from(error_text));
                 *out.status_mut() = status;
                 out.headers_mut().extend(cors_headers_from(&resp_headers));
-                out.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+                out.headers_mut()
+                    .insert("access-control-allow-origin", HeaderValue::from_static("*"));
                 return out;
             }
             Err(e) => {
@@ -336,7 +407,15 @@ async fn forward_gemini_native_request(
                 let _ = started;
                 let _ = safe_connection;
                 let status: u16 = if timed_out { 504 } else { 502 };
-                let error_text = format!("{} ({})", e, if timed_out { "HeadersTimeoutError" } else { "UNKNOWN" });
+                let error_text = format!(
+                    "{} ({})",
+                    e,
+                    if timed_out {
+                        "HeadersTimeoutError"
+                    } else {
+                        "UNKNOWN"
+                    }
+                );
                 let should_fallback = crate::sse_handlers::embeddings::mark_account_unavailable(
                     db,
                     &connection_id,
@@ -421,7 +500,11 @@ const FINISH_REASON_MAP: &[(&str, &str)] = &[
 
 fn gemini_finish_reason(openai: Option<&str>) -> &'static str {
     match openai {
-        Some(k) => FINISH_REASON_MAP.iter().find(|(a, _)| *a == k).map(|(_, v)| *v).unwrap_or("STOP"),
+        Some(k) => FINISH_REASON_MAP
+            .iter()
+            .find(|(a, _)| *a == k)
+            .map(|(_, v)| *v)
+            .unwrap_or("STOP"),
         None => "STOP",
     }
 }
@@ -450,21 +533,37 @@ fn transform_openai_sse_to_gemini_sse(body: &[u8], model: &str) -> Vec<u8> {
     let text = String::from_utf8_lossy(body);
     let mut out: Vec<u8> = Vec::new();
     for line in text.split('\n') {
-        let Some(data) = line.strip_prefix("data:") else { continue };
+        let Some(data) = line.strip_prefix("data:") else {
+            continue;
+        };
         let data = data.trim();
         if data.is_empty() || data == "[DONE]" {
             continue;
         }
-        let Ok(parsed) = serde_json::from_str::<Value>(data) else { continue };
-        let Some(choice) = parsed.get("choices").and_then(Value::as_array).and_then(|a| a.first()) else {
+        let Ok(parsed) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        let Some(choice) = parsed
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+        else {
             continue;
         };
         let delta = choice.get("delta").cloned().unwrap_or(Value::Null);
         let mut parts: Vec<Value> = Vec::new();
-        if let Some(rc) = delta.get("reasoning_content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(rc) = delta
+            .get("reasoning_content")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
             parts.push(json!({ "text": rc, "thought": true }));
         }
-        if let Some(c) = delta.get("content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        if let Some(c) = delta
+            .get("content")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
             parts.push(json!({ "text": c }));
         }
         let finish_reason = choice.get("finish_reason").and_then(Value::as_str);
@@ -479,16 +578,22 @@ fn transform_openai_sse_to_gemini_sse(body: &[u8], model: &str) -> Vec<u8> {
             "index": 0,
         });
         if let Some(fr) = finish_reason {
-            candidate.as_object_mut().unwrap().insert("finishReason".into(), json!(gemini_finish_reason(Some(fr))));
+            candidate
+                .as_object_mut()
+                .unwrap()
+                .insert("finishReason".into(), json!(gemini_finish_reason(Some(fr))));
         }
         let mut chunk = json!({ "candidates": [candidate] });
         if finish_reason.is_some() {
             if let Some(usage) = parsed.get("usage") {
-                chunk.as_object_mut().unwrap().insert("usageMetadata".into(), usage_metadata(usage));
                 chunk
                     .as_object_mut()
                     .unwrap()
-                    .insert("modelVersion".into(), json!(parsed.get("model").and_then(Value::as_str).unwrap_or(model)));
+                    .insert("usageMetadata".into(), usage_metadata(usage));
+                chunk.as_object_mut().unwrap().insert(
+                    "modelVersion".into(),
+                    json!(parsed.get("model").and_then(Value::as_str).unwrap_or(model)),
+                );
             }
         }
         out.extend_from_slice(format!("data: {}\r\n\r\n", chunk).as_bytes());
@@ -500,22 +605,34 @@ fn transform_openai_sse_to_gemini_sse(body: &[u8], model: &str) -> Vec<u8> {
 fn convert_openai_response_to_gemini(status: StatusCode, body: &Value, model: &str) -> Response {
     if body.get("candidates").is_some() {
         let mut resp = Json(body.clone()).into_response();
-        resp.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+        resp.headers_mut()
+            .insert("access-control-allow-origin", HeaderValue::from_static("*"));
         return resp;
     }
     if body.get("error").is_some() {
         let mut resp = (status, Json(body.clone())).into_response();
-        resp.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+        resp.headers_mut()
+            .insert("access-control-allow-origin", HeaderValue::from_static("*"));
         return resp;
     }
-    let Some(choice) = body.get("choices").and_then(Value::as_array).and_then(|a| a.first()).cloned() else {
+    let Some(choice) = body
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .cloned()
+    else {
         let mut resp = Json(body.clone()).into_response();
-        resp.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+        resp.headers_mut()
+            .insert("access-control-allow-origin", HeaderValue::from_static("*"));
         return resp;
     };
     let message = choice.get("message").cloned().unwrap_or(Value::Null);
     let mut parts: Vec<Value> = Vec::new();
-    if let Some(rc) = message.get("reasoning_content").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+    if let Some(rc) = message
+        .get("reasoning_content")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    {
         parts.push(json!({ "text": rc, "thought": true }));
     }
     parts.push(json!({ "text": message.get("content").and_then(Value::as_str).unwrap_or("") }));
@@ -528,10 +645,14 @@ fn convert_openai_response_to_gemini(status: StatusCode, body: &Value, model: &s
         "modelVersion": body.get("model").and_then(Value::as_str).unwrap_or(model),
     });
     if let Some(usage) = body.get("usage") {
-        gemini.as_object_mut().unwrap().insert("usageMetadata".into(), usage_metadata(usage));
+        gemini
+            .as_object_mut()
+            .unwrap()
+            .insert("usageMetadata".into(), usage_metadata(usage));
     }
     let mut resp = Json(gemini).into_response();
-    resp.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+    resp.headers_mut()
+        .insert("access-control-allow-origin", HeaderValue::from_static("*"));
     resp
 }
 
@@ -563,7 +684,9 @@ pub async fn post(
             ":generateContent"
         };
         (
-            first.replace(":streamGenerateContent", "").replace(":generateContent", ""),
+            first
+                .replace(":streamGenerateContent", "")
+                .replace(":generateContent", ""),
             action,
         )
     } else {
@@ -582,7 +705,15 @@ pub async fn post(
     };
 
     if is_gemini_native_tts_request(&model, &parsed_body) {
-        return forward_gemini_native_request(&state.db, &headers, &query, &parsed_body, &model, action).await;
+        return forward_gemini_native_request(
+            &state.db,
+            &headers,
+            &query,
+            &parsed_body,
+            &model,
+            action,
+        )
+        .await;
     }
 
     let stream = action == ":streamGenerateContent";
@@ -630,9 +761,14 @@ pub async fn post(
         let transformed = transform_openai_sse_to_gemini_sse(&upstream_body, &model);
         let mut resp = Response::new(axum::body::Body::from(transformed));
         *resp.status_mut() = StatusCode::OK;
-        resp.headers_mut().insert("content-type", HeaderValue::from_static("text/event-stream"));
-        resp.headers_mut().insert("cache-control", HeaderValue::from_static("no-cache"));
-        resp.headers_mut().insert("access-control-allow-origin", HeaderValue::from_static("*"));
+        resp.headers_mut().insert(
+            "content-type",
+            HeaderValue::from_static("text/event-stream"),
+        );
+        resp.headers_mut()
+            .insert("cache-control", HeaderValue::from_static("no-cache"));
+        resp.headers_mut()
+            .insert("access-control-allow-origin", HeaderValue::from_static("*"));
         resp
     } else {
         if !status.is_success() {

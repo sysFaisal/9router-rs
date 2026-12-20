@@ -13,8 +13,8 @@ use axum::{
 use serde_json::{json, Value};
 
 use super::super::route::{
-    build_models_list, filter_models_list_for_key, get_key_access_context, options as route_options,
-    LLM_KIND,
+    build_models_list, filter_models_list_for_key, get_key_access_context,
+    options as route_options, LLM_KIND,
 };
 
 /// `KIND_SLUG_MAP` (slug URL → service kinds).
@@ -102,7 +102,10 @@ pub async fn get(
                 }
             };
             let list = filter_models_list_for_key(db, &mut key_ctx, list).await;
-            match list.iter().find(|m| m.get("id").and_then(Value::as_str) == Some(identifier.as_str())) {
+            match list
+                .iter()
+                .find(|m| m.get("id").and_then(Value::as_str) == Some(identifier.as_str()))
+            {
                 Some(matched) => json_resp(matched.clone(), StatusCode::OK),
                 None => json_resp(
                     json!({

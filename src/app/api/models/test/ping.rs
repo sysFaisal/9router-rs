@@ -17,7 +17,8 @@ fn create_silent_wav_file() -> Vec<u8> {
     const BITS_PER_SAMPLE: u16 = 16;
     const DURATION_MS: u32 = 250;
     let sample_count = ((SAMPLE_RATE * DURATION_MS) / 1000).max(1);
-    let data_size = sample_count * u32::from(CHANNELS) * u32::from(bits_per_sample_div8(BITS_PER_SAMPLE));
+    let data_size =
+        sample_count * u32::from(CHANNELS) * u32::from(bits_per_sample_div8(BITS_PER_SAMPLE));
     let mut buf = vec![0u8; (44 + data_size) as usize];
     fn put(buf: &mut [u8], offset: usize, bytes: &[u8]) {
         buf[offset..offset + bytes.len()].copy_from_slice(bytes);
@@ -30,7 +31,10 @@ fn create_silent_wav_file() -> Vec<u8> {
     buf[20..22].copy_from_slice(&1u16.to_le_bytes());
     buf[22..24].copy_from_slice(&CHANNELS.to_le_bytes());
     buf[24..28].copy_from_slice(&SAMPLE_RATE.to_le_bytes());
-    buf[28..32].copy_from_slice(&(SAMPLE_RATE * u32::from(CHANNELS) * u32::from(bits_per_sample_div8(BITS_PER_SAMPLE))).to_le_bytes());
+    buf[28..32].copy_from_slice(
+        &(SAMPLE_RATE * u32::from(CHANNELS) * u32::from(bits_per_sample_div8(BITS_PER_SAMPLE)))
+            .to_le_bytes(),
+    );
     buf[32..34].copy_from_slice(&2u16.to_le_bytes());
     buf[34..36].copy_from_slice(&BITS_PER_SAMPLE.to_le_bytes());
     put(&mut buf, 36, b"data");
@@ -43,13 +47,22 @@ fn bits_per_sample_div8(bits: u16) -> u16 {
 }
 
 async fn get_internal_headers(db: &crate::db::driver::DbPool) -> Vec<(String, String)> {
-    let mut headers: Vec<(String, String)> = vec![("content-type".into(), "application/json".into())];
+    let mut headers: Vec<(String, String)> =
+        vec![("content-type".into(), "application/json".into())];
     let mut api_key: Option<String> = None;
     if let Ok(keys) = crate::db::repos::apiKeysRepo::get_api_keys(db).await {
-        let active: Vec<&Value> = keys.iter().filter(|k| k.get("isActive").and_then(Value::as_bool) != Some(false)).collect();
+        let active: Vec<&Value> = keys
+            .iter()
+            .filter(|k| k.get("isActive").and_then(Value::as_bool) != Some(false))
+            .collect();
         let chosen = active
             .iter()
-            .find(|k| k.get("access").and_then(|a| a.get("restricted")).and_then(Value::as_bool) != Some(true))
+            .find(|k| {
+                k.get("access")
+                    .and_then(|a| a.get("restricted"))
+                    .and_then(Value::as_bool)
+                    != Some(true)
+            })
             .or_else(|| active.first());
         if let Some(k) = chosen.and_then(|k| k.get("key")).and_then(Value::as_str) {
             if !k.is_empty() {
@@ -72,7 +85,10 @@ fn get_model_meta_payload_shape(provider: &str, model: &str) -> Option<String> {
     let list = def.models()?;
     for m in list {
         if m.get("id").and_then(crate::registry::Value::as_str) == Some(model) {
-            return m.get("payloadShape").and_then(crate::registry::Value::as_str).map(str::to_string);
+            return m
+                .get("payloadShape")
+                .and_then(crate::registry::Value::as_str)
+                .map(str::to_string);
         }
     }
     None
@@ -146,7 +162,14 @@ pub async fn ping_model_by_kind(
     let base_url = base_url.trim_end_matches('/');
     if kind == "embedding" {
         let url = format!("{base_url}/v1/embeddings");
-        let (status, raw_text) = match post_json(&client, &url, &headers, &json!({ "model": model, "input": "test" })).await {
+        let (status, raw_text) = match post_json(
+            &client,
+            &url,
+            &headers,
+            &json!({ "model": model, "input": "test" }),
+        )
+        .await
+        {
             Ok(v) => v,
             Err(e) => return fail(start.elapsed().as_millis() as u64, 0, e),
         };
@@ -154,7 +177,18 @@ pub async fn ping_model_by_kind(
         let parsed = parse_body(&raw_text);
         if !(200..300).contains(&status) {
             let detail = detail_of(&parsed, &raw_text, 240);
-            return fail(latency_ms, status, format!("HTTP {status}{}", if detail.is_empty() { String::new() } else { format!(": {detail}") }));
+            return fail(
+                latency_ms,
+                status,
+                format!(
+                    "HTTP {status}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {detail}")
+                    }
+                ),
+            );
         }
         let has_embedding = parsed
             .as_ref()
@@ -165,14 +199,25 @@ pub async fn ping_model_by_kind(
             .and_then(Value::as_array)
             .is_some();
         if !has_embedding {
-            return fail(latency_ms, status, "Provider returned no embedding data".to_string());
+            return fail(
+                latency_ms,
+                status,
+                "Provider returned no embedding data".to_string(),
+            );
         }
         return ok(latency_ms, status);
     }
 
     if kind == "image" {
         let url = format!("{base_url}/v1/images/generations");
-        let (status, raw_text) = match post_json(&client, &url, &headers, &json!({ "model": model, "prompt": "test" })).await {
+        let (status, raw_text) = match post_json(
+            &client,
+            &url,
+            &headers,
+            &json!({ "model": model, "prompt": "test" }),
+        )
+        .await
+        {
             Ok(v) => v,
             Err(e) => return fail(start.elapsed().as_millis() as u64, 0, e),
         };
@@ -180,7 +225,18 @@ pub async fn ping_model_by_kind(
         let parsed = parse_body(&raw_text);
         if !(200..300).contains(&status) {
             let detail = detail_of(&parsed, &raw_text, 240);
-            return fail(latency_ms, status, format!("HTTP {status}{}", if detail.is_empty() { String::new() } else { format!(": {detail}") }));
+            return fail(
+                latency_ms,
+                status,
+                format!(
+                    "HTTP {status}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {detail}")
+                    }
+                ),
+            );
         }
         let has_images = parsed
             .as_ref()
@@ -188,7 +244,11 @@ pub async fn ping_model_by_kind(
             .and_then(Value::as_array)
             .is_some_and(|a| !a.is_empty());
         if !has_images {
-            return fail(latency_ms, status, "Provider returned no image data for this model".to_string());
+            return fail(
+                latency_ms,
+                status,
+                "Provider returned no image data for this model".to_string(),
+            );
         }
         return ok(latency_ms, status);
     }
@@ -202,10 +262,10 @@ pub async fn ping_model_by_kind(
         body.extend_from_slice(&wav);
         body.extend_from_slice(format!("\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n--{boundary}--\r\n").as_bytes());
 
-        let mut req = client
-            .post(&url)
-            .timeout(Duration::from_secs(15))
-            .header("content-type", format!("multipart/form-data; boundary={boundary}"));
+        let mut req = client.post(&url).timeout(Duration::from_secs(15)).header(
+            "content-type",
+            format!("multipart/form-data; boundary={boundary}"),
+        );
         for (k, v) in &headers {
             if k.eq_ignore_ascii_case("content-type") {
                 continue;
@@ -224,11 +284,30 @@ pub async fn ping_model_by_kind(
         let parsed = parse_body(&raw_text);
         if !(200..300).contains(&status) {
             let detail = detail_of(&parsed, &raw_text, 240);
-            return fail(latency_ms, status, format!("HTTP {status}{}", if detail.is_empty() { String::new() } else { format!(": {detail}") }));
+            return fail(
+                latency_ms,
+                status,
+                format!(
+                    "HTTP {status}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {detail}")
+                    }
+                ),
+            );
         }
-        let text = parsed.as_ref().and_then(|p| p.get("text")).and_then(Value::as_str).unwrap_or("");
+        let text = parsed
+            .as_ref()
+            .and_then(|p| p.get("text"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
         if text.trim().is_empty() {
-            return fail(latency_ms, status, "Provider returned no transcription text for this model".to_string());
+            return fail(
+                latency_ms,
+                status,
+                "Provider returned no transcription text for this model".to_string(),
+            );
         }
         return ok(latency_ms, status);
     }
@@ -273,11 +352,25 @@ pub async fn ping_model_by_kind(
         let parsed = parse_body(&raw_text);
         if !(200..300).contains(&status) {
             let detail = detail_of(&parsed, &raw_text, 240);
-            return fail(latency_ms, status, format!("HTTP {status}{}", if detail.is_empty() { String::new() } else { format!(": {detail}") }));
+            return fail(
+                latency_ms,
+                status,
+                format!(
+                    "HTTP {status}{}",
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {detail}")
+                    }
+                ),
+            );
         }
         let answer_map = parsed.as_ref().and_then(|p| {
             if is_fields_shape {
-                p.get("fields").or_else(|| p.get("values")).or_else(|| p.get("answers")).or_else(|| p.get("result"))
+                p.get("fields")
+                    .or_else(|| p.get("values"))
+                    .or_else(|| p.get("answers"))
+                    .or_else(|| p.get("result"))
             } else {
                 p.get("answers")
             }
@@ -311,13 +404,18 @@ pub async fn ping_model_by_kind(
     };
     let latency_ms = start.elapsed().as_millis() as u64;
     let parsed0 = parse_body(&raw_text);
-    let provider_id = crate::sse_services::auth::resolve_provider_id(model.split('/').next().unwrap_or(""));
-    let parsed = parsed0
-        .as_ref()
-        .map(|p| crate::open_sse_shared_cline_envelope::unwrap_cline_envelope(p, Some(&provider_id)).clone());
+    let provider_id =
+        crate::sse_services::auth::resolve_provider_id(model.split('/').next().unwrap_or(""));
+    let parsed = parsed0.as_ref().map(|p| {
+        crate::open_sse_shared_cline_envelope::unwrap_cline_envelope(p, Some(&provider_id)).clone()
+    });
 
     if !(200..300).contains(&status) {
-        let detail = detail_of(&parsed.clone().unwrap_or(Value::Null).into(), &raw_text, 500);
+        let detail = detail_of(
+            &parsed.clone().unwrap_or(Value::Null).into(),
+            &raw_text,
+            500,
+        );
         // detail_of expects Option; recompute directly:
         let _ = detail;
         let detail2 = parsed
@@ -332,11 +430,26 @@ pub async fn ping_model_by_kind(
             })
             .unwrap_or_else(|| raw_text.clone());
         let detail2: String = detail2.chars().take(500).collect();
-        return fail(latency_ms, status, format!("HTTP {status}{}", if detail2.is_empty() { String::new() } else { format!(": {detail2}") }));
+        return fail(
+            latency_ms,
+            status,
+            format!(
+                "HTTP {status}{}",
+                if detail2.is_empty() {
+                    String::new()
+                } else {
+                    format!(": {detail2}")
+                }
+            ),
+        );
     }
 
     let Some(parsed) = parsed else {
-        return fail(latency_ms, status, "Provider returned no completion choices for this model".to_string());
+        return fail(
+            latency_ms,
+            status,
+            "Provider returned no completion choices for this model".to_string(),
+        );
     };
 
     if let Some(provider_status) = parsed.get("status").filter(|v| !v.is_null()) {
@@ -353,7 +466,11 @@ pub async fn ping_model_by_kind(
                 .chars()
                 .take(240)
                 .collect();
-                return fail(latency_ms, status, format!("Provider status {status_str}: {msg_str}"));
+                return fail(
+                    latency_ms,
+                    status,
+                    format!("Provider status {status_str}: {msg_str}"),
+                );
             }
         }
     }
@@ -371,21 +488,51 @@ pub async fn ping_model_by_kind(
         return fail(latency_ms, status, text);
     }
 
-    let has_choices = parsed.get("choices").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
-    let first_choice = parsed.get("choices").and_then(Value::as_array).and_then(|a| a.first()).cloned().unwrap_or(Value::Null);
+    let has_choices = parsed
+        .get("choices")
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty());
+    let first_choice = parsed
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+        .cloned()
+        .unwrap_or(Value::Null);
     let message = first_choice.get("message").cloned().unwrap_or(Value::Null);
-    let has_reasoning = ["reasoning", "reasoning_content", "thinking", "thinking_content"]
-        .iter()
-        .any(|k| message.get(*k).is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty())));
-    let content_empty = message.get("content").and_then(Value::as_str).unwrap_or("").trim().is_empty();
-    if has_choices && first_choice.get("finish_reason").and_then(Value::as_str) == Some("length") && content_empty && has_reasoning {
+    let has_reasoning = [
+        "reasoning",
+        "reasoning_content",
+        "thinking",
+        "thinking_content",
+    ]
+    .iter()
+    .any(|k| {
+        message
+            .get(*k)
+            .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty()))
+    });
+    let content_empty = message
+        .get("content")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .is_empty();
+    if has_choices
+        && first_choice.get("finish_reason").and_then(Value::as_str) == Some("length")
+        && content_empty
+        && has_reasoning
+    {
         return json!({
             "ok": true, "latencyMs": latency_ms, "error": Value::Null, "status": status,
             "note": "reasoning-only response (length-limited)"
         });
     }
     if !has_choices {
-        return fail(latency_ms, status, "Provider returned no completion choices for this model".to_string());
+        return fail(
+            latency_ms,
+            status,
+            "Provider returned no completion choices for this model".to_string(),
+        );
     }
     ok(latency_ms, status)
 }

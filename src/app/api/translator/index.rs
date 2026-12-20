@@ -1,6 +1,5 @@
 //! Port dari 9router `src/app/api/translator/index.js` (1:1).
 
-
 //! Tree root `/translator` (pola v1/models).
 #[path = "load"]
 pub mod load {

@@ -14,7 +14,7 @@ use serde_json::json;
 use crate::auth::dashboardSession;
 use crate::auth::saml;
 
-use super::super::{SettingsStore, request_origin};
+use super::super::{request_origin, SettingsStore};
 
 #[derive(Deserialize, Default)]
 pub struct SamlTestBody {

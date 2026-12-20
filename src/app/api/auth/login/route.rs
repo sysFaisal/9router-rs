@@ -18,7 +18,7 @@ use crate::auth::loginLimiter;
 use crate::auth::oidc;
 use crate::auth::saml;
 
-use super::super::{SettingsStore, resolve_local_request};
+use super::super::{resolve_local_request, SettingsStore};
 
 const RESET_HINT: &str =
     "Forgot password? Reset to default via 9Router CLI → Settings → Reset Password to Default.";
@@ -71,7 +71,11 @@ fn is_tunnel_request(headers: &HeaderMap, settings: &serde_json::Value) -> bool 
 }
 
 fn json_resp(status: StatusCode, body: serde_json::Value) -> impl IntoResponse {
-    (status, [(axum::http::header::CACHE_CONTROL, NO_STORE)], Json(body))
+    (
+        status,
+        [(axum::http::header::CACHE_CONTROL, NO_STORE)],
+        Json(body),
+    )
 }
 
 fn locked_resp(retry_after: i64) -> impl IntoResponse {
@@ -115,7 +119,10 @@ pub async fn post<S: SettingsStore>(
 
     // Block login via tunnel/tailscale if dashboard access is disabled
     if is_tunnel_request(&headers, &settings)
-        && settings.get("tunnelDashboardAccess").and_then(|v| v.as_bool()) != Some(true)
+        && settings
+            .get("tunnelDashboardAccess")
+            .and_then(|v| v.as_bool())
+            != Some(true)
     {
         return (
             StatusCode::FORBIDDEN,
@@ -174,9 +181,8 @@ pub async fn post<S: SettingsStore>(
             .await
             .unwrap_or(false)
     } else {
-        let initial = std::env::var("INITIAL_PASSWORD").unwrap_or_else(|_| {
-            dashboardSession::DEFAULT_PASSWORD.to_string()
-        });
+        let initial = std::env::var("INITIAL_PASSWORD")
+            .unwrap_or_else(|_| dashboardSession::DEFAULT_PASSWORD.to_string());
         let initial_ref = if initial.is_empty() {
             dashboardSession::DEFAULT_PASSWORD
         } else {

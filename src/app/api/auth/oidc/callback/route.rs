@@ -12,7 +12,7 @@ use serde_json::json;
 use crate::auth::dashboardSession;
 use crate::auth::oidc;
 
-use super::super::{SettingsStore, request_origin};
+use super::super::{request_origin, SettingsStore};
 
 fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
     let raw = headers.get("cookie")?.to_str().ok()?;
@@ -61,14 +61,16 @@ pub async fn get<S: SettingsStore>(
 ) -> impl IntoResponse {
     let origin = request_origin(&headers, "");
     if let Some(error) = query.get("error") {
-        return Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(error)))
-            .into_response();
+        return Redirect::to(&format!(
+            "{origin}/login?error={}",
+            urlencoding_minimal(error)
+        ))
+        .into_response();
     }
     let code = query.get("code").cloned().unwrap_or_default();
     let state_param = query.get("state").cloned().unwrap_or_default();
     if code.is_empty() || state_param.is_empty() {
-        return Redirect::to(&format!("{origin}/login?error=oidc_missing_code"))
-            .into_response();
+        return Redirect::to(&format!("{origin}/login?error=oidc_missing_code")).into_response();
     }
 
     let stored_state = cookie_value(&headers, oidc::OIDC_COOKIE_STATE).unwrap_or_default();
@@ -82,7 +84,11 @@ pub async fn get<S: SettingsStore>(
     {
         let mut out = HeaderMap::new();
         clear_oidc_headers(&mut out);
-        return (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/login?error=oidc_invalid_state")))
+        return (
+            StatusCode::FOUND,
+            out,
+            Redirect::to(&format!("{origin}/login?error=oidc_invalid_state")),
+        )
             .into_response();
     }
 
@@ -91,14 +97,22 @@ pub async fn get<S: SettingsStore>(
         Err(_) => {
             let mut out = HeaderMap::new();
             clear_oidc_headers(&mut out);
-            return (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/login?error=oidc_not_configured")))
+            return (
+                StatusCode::FOUND,
+                out,
+                Redirect::to(&format!("{origin}/login?error=oidc_not_configured")),
+            )
                 .into_response();
         }
     };
     let Some(config) = oidc::get_oidc_runtime_config(&settings) else {
         let mut out = HeaderMap::new();
         clear_oidc_headers(&mut out);
-        return (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/login?error=oidc_not_configured")))
+        return (
+            StatusCode::FOUND,
+            out,
+            Redirect::to(&format!("{origin}/login?error=oidc_not_configured")),
+        )
             .into_response();
     };
 
@@ -107,7 +121,11 @@ pub async fn get<S: SettingsStore>(
         Err(e) => {
             let mut out = HeaderMap::new();
             clear_oidc_headers(&mut out);
-            return (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e))))
+            return (
+                StatusCode::FOUND,
+                out,
+                Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e))),
+            )
                 .into_response();
         }
     };
@@ -134,20 +152,37 @@ pub async fn get<S: SettingsStore>(
         Err(e) => {
             let mut out = HeaderMap::new();
             clear_oidc_headers(&mut out);
-            return (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e))))
+            return (
+                StatusCode::FOUND,
+                out,
+                Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e))),
+            )
                 .into_response();
         }
     };
 
-    let id_token = token_data.get("id_token").and_then(|v| v.as_str()).unwrap_or("");
+    let id_token = token_data
+        .get("id_token")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     if id_token.is_empty() {
         let mut out = HeaderMap::new();
         clear_oidc_headers(&mut out);
-        return (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal("OIDC provider did not return an id_token"))))
+        return (
+            StatusCode::FOUND,
+            out,
+            Redirect::to(&format!(
+                "{origin}/login?error={}",
+                urlencoding_minimal("OIDC provider did not return an id_token")
+            )),
+        )
             .into_response();
     }
 
-    let jwks_uri = discovery.get("jwks_uri").and_then(|v| v.as_str()).unwrap_or("");
+    let jwks_uri = discovery
+        .get("jwks_uri")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     let payload = match oidc::verify_oidc_id_token(
         id_token,
         discovered_issuer,
@@ -161,7 +196,11 @@ pub async fn get<S: SettingsStore>(
         Err(e) => {
             let mut out = HeaderMap::new();
             clear_oidc_headers(&mut out);
-            return (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e))))
+            return (
+                StatusCode::FOUND,
+                out,
+                Redirect::to(&format!("{origin}/login?error={}", urlencoding_minimal(&e))),
+            )
                 .into_response();
         }
     };
@@ -170,12 +209,19 @@ pub async fn get<S: SettingsStore>(
     claims.insert("oidc".to_string(), json!(true));
     claims.insert(
         "oidcSub".to_string(),
-        payload.get("sub").cloned().unwrap_or(serde_json::Value::Null),
+        payload
+            .get("sub")
+            .cloned()
+            .unwrap_or(serde_json::Value::Null),
     );
     let email = oidc::pick_oidc_email(&payload);
     claims.insert(
         "oidcEmail".to_string(),
-        if email.is_empty() { serde_json::Value::Null } else { json!(email) },
+        if email.is_empty() {
+            serde_json::Value::Null
+        } else {
+            json!(email)
+        },
     );
     claims.insert(
         "oidcName".to_string(),
@@ -189,5 +235,10 @@ pub async fn get<S: SettingsStore>(
     if let Ok(hv) = axum::http::HeaderValue::from_str(&cookie) {
         out.append(axum::http::header::SET_COOKIE, hv);
     }
-    (StatusCode::FOUND, out, Redirect::to(&format!("{origin}/dashboard"))).into_response()
+    (
+        StatusCode::FOUND,
+        out,
+        Redirect::to(&format!("{origin}/dashboard")),
+    )
+        .into_response()
 }

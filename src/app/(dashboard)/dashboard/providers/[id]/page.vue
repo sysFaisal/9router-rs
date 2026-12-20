@@ -196,10 +196,16 @@ const CAPACITY_META_LOCAL = {
   reasoning: { icon: "neurology", label: "Reasoning", desc: "Supports reasoning / thinking", color: "text-amber-500" },
 };
 function capsForModel(modelId) {
+  const declared = customModels.value.find(
+    (m) => m.providerAlias === providerStorageAlias.value && m.id === modelId && (m.kind || m.type || "llm") === "llm",
+  )?.caps;
   const id = String(modelId || "").toLowerCase();
   const vision = /(vision|gpt-4o|gpt-5|gemini|claude|qwen.*vl|llava)/.test(id);
   const reasoning = /(reason|thinking|o1|o3|o4|r1|deepseek|claude|gpt-5|gemini-2\.5|kimi|glm|qwen3)/.test(id);
-  return { vision, reasoning };
+  return {
+    vision: typeof declared?.vision === "boolean" ? declared.vision : vision,
+    reasoning: typeof declared?.reasoning === "boolean" ? declared.reasoning : reasoning,
+  };
 }
 // ponytail: thinkingLevels asal dari open-sse registry; preview lokal berdasarkan pola model umum (claude/gpt/gemini/deepseek/kimi).
 function previewThinkingLevels(modelId) {
@@ -1124,7 +1130,7 @@ const activeModelIds = computed(() => allModelIds.value.filter((id) => !disabled
         :copied="copied"
         :on-copy="copy"
         :on-delete-alias="handleDeleteAliasPage"
-        :on-add-custom-model="(modelId) => handleAddCustomModelPage(modelId, 'llm', providerStorageAlias)"
+        :on-add-custom-model="(modelId, caps) => handleAddCustomModelPage(modelId, 'llm', providerStorageAlias, caps)"
         :on-delete-custom-model="(modelId) => handleDeleteCustomModelPage(modelId, 'llm', providerStorageAlias)"
         :connections="connections"
         :is-anthropic="isAnthropicCompatible"
