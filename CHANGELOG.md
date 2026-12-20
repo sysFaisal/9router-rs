@@ -6,6 +6,14 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
 
 ## Unreleased
 
+- **Gateway:** normalize wrapped Responses SSE frames in passthrough
+  (`{"event":…,"data":…}` → `event: <name>` + `data: <json>`), so clients that
+  only accept that framing (Codex CLI/desktop) no longer stop at
+  `response.created` and retry. Reuses `format_sse`; fail-open for other frames.
+  Also classify `codex_exec`/`codex_cli_rs` UAs as native Responses clients.
+- **Gateway:** non-streaming `/v1/messages` now routes through
+  `handle_non_streaming_response`, returning one Message object instead of a
+  JSON array of SSE events (Claude Code "body is JSON but not a Message").
 - **Gateway:** add missing Next.js rewrite parity — `/v1/v1/:path*` and `/v1/v1`
   alias `/v1/*` (upstream #1529/#1572), plus bare `/responses`, `/systemone`
   and `/codex/:path*` aliases. Claude Code appends `/v1/messages` to

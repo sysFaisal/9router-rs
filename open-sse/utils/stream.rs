@@ -365,6 +365,42 @@ impl SseStream {
             let data_str = trimmed["data:".len()..].trim();
             match serde_json::from_str::<Value>(data_str) {
                 Ok(mut parsed) => {
+                    // Upstream Responses SSE dapat datang terbungkus
+                    // `{"event":"<nama>","data":{...}}`. Passthrough dulu
+                    // meneruskan byte itu apa adanya, sehingga client yang hanya
+                    // menerima framing `event: <nama>` + `data:` (Codex) putus
+                    // setelah response.created lalu reconnect. Re-frame generik
+                    // lewat `format_sse` — fail-open: hanya bentuk wrapper yang
+                    // berubah, frame lain diteruskan seperti sebelumnya.
+                    let wrapper_event = parsed
+                        .get("event")
+                        .and_then(Value::as_str)
+                        .filter(|e| !e.is_empty())
+                        .map(str::to_string);
+                    if let Some(event_name) =
+                        wrapper_event.filter(|_| parsed.get("data").is_some_and(Value::is_object))
+                    {
+                        self.current_open_ai_responses_event = Some(event_name.clone());
+                        let payload = parsed.get("data").cloned().unwrap_or(Value::Null);
+                        if let Some(extracted) = extract_usage(&payload) {
+                            self.usage = merge_usage(self.usage.as_ref(), Some(&extracted));
+                        }
+                        let responses_terminal =
+                            is_openai_responses_terminal_event(Some(&event_name), Some(&payload));
+                        if responses_terminal {
+                            self.open_ai_responses_terminal_seen = true;
+                        }
+                        let output = format_sse(Some(&parsed), FORMATS::OPENAI_RESPONSES);
+                        if let Some(logger) = &self.req_logger {
+                            logger.append_converted_chunk(&output);
+                        }
+                        out.extend_from_slice(output.as_bytes());
+                        if responses_terminal {
+                            self.finalize_stream();
+                        }
+                        return;
+                    }
+
                     let id_fixed = fix_invalid_id(&mut parsed);
                     let tool_call_id_fixed = ensure_stream_tool_call_ids(&mut parsed, &mut self.seen_tool_call_ids);
 
@@ -1137,6 +1173,49 @@ mod tests {
         );
         let tail = stream.flush();
         assert!(tail.is_empty(), "gemini family must not get [DONE]: {:?}", String::from_utf8_lossy(&tail));
+    }
+
+    #[test]
+    fn passthrough_normalizes_responses_wrapper_frames() {
+        let mut stream = create_passthrough_stream_with_logger(
+            Some("natu"),
+            None,
+            Some("m"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let chunk = b"data: {\"event\":\"response.created\",\"sequence_number\":1,\"data\":{\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\"}}}\n";
+        let out = String::from_utf8_lossy(&stream.push_chunk(chunk)).to_string();
+        assert!(out.contains("event: response.created\n"), "frame harus di-re-frame: {out}");
+        assert!(out.contains("\"type\":\"response.created\""), "payload dipertahankan: {out}");
+        assert!(!out.contains("\"event\":\"response.created\""), "wrapper tidak boleh lolos: {out}");
+
+        let done = b"data: {\"event\":\"response.completed\",\"data\":{\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"status\":\"completed\"}}}\n";
+        let tail = String::from_utf8_lossy(&stream.push_chunk(done)).to_string();
+        assert!(tail.contains("event: response.completed"), "event terminal: {tail}");
+        // response.completed menutup stream (Codex berhenti di event ini).
+        assert!(stream.finalized, "terminal event harus finalize stream");
+    }
+
+    #[test]
+    fn passthrough_leaves_plain_frames_untouched() {
+        let mut stream = create_passthrough_stream_with_logger(
+            Some("natu"),
+            None,
+            Some("m"),
+            None,
+            None,
+            None,
+            None,
+            None,
+        );
+        let chunk = b"data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}\n";
+        let out = String::from_utf8_lossy(&stream.push_chunk(chunk)).to_string();
+        assert!(!out.contains("event:"), "frame tanpa wrapper tidak diubah: {out}");
+        assert!(out.contains("\"delta\":\"hi\""), "payload diteruskan: {out}");
     }
 
     #[test]

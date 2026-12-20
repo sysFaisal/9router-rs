@@ -46,6 +46,9 @@ use crate::open_sse_translator::{
 use crate::open_sse_handlers_chat_core_sse_to_json_handler::{
     handle_forced_sse_to_json, SseToJsonContext, SseToJsonOutcome,
 };
+use crate::open_sse_handlers_chat_core_non_streaming_handler::{
+    handle_non_streaming_response, NonStreamingContext,
+};
 use crate::open_sse_handlers_chat_core_streaming_handler::CoreUpstreamResponse;
 
 // clientDetector terdaftar sekali di crate root (`open_sse_utils_client_detector`).
@@ -1339,6 +1342,37 @@ pub async fn handle_chat_core_with_abort<E: ChatExecutor>(
                 .status(status)
                 .header(header::CONTENT_TYPE, upstream_type.as_str());
             return Ok(builder.body(Body::from(bytes)).expect("valid response builder"));
+        }
+        // `if (!stream) handleNonStreamingResponse(...)` asal (chatCore.js:551):
+        // buffer upstream (SSE atau JSON), agregasi per-format, balas SATU
+        // respons client-format. Jalur manual di bawah hanya untuk client yang
+        // meminta streaming tapi upstream membalas non-SSE; sebelumnya jalur
+        // non-stream memakai agregasi manual itu sehingga Claude menerima array
+        // event ("body is JSON but not a Message" di Claude Code).
+        if !stream {
+            let upstream = CoreUpstreamResponse {
+                status: status.as_u16(),
+                headers: Vec::new(),
+                content_type: if ct_missing { String::new() } else { upstream_type.clone() },
+                body: bytes.to_vec(),
+            };
+            let ctx = NonStreamingContext {
+                provider: provider.to_string(),
+                model: model.to_string(),
+                source_format: source_format.to_string(),
+                target_format: provider_response_format.clone(),
+                on_request_success: false,
+                tool_name_map: (!tool_name_map.is_empty()).then(|| tool_name_map.clone()),
+                custom_tool_names: custom_tool_names.clone(),
+            };
+            let outcome = handle_non_streaming_response(&upstream, &ctx);
+            let status_out = StatusCode::from_u16(outcome.status).unwrap_or(StatusCode::BAD_GATEWAY);
+            let body_bytes = serde_json::to_vec(&outcome.body).unwrap_or_default();
+            let builder = Response::builder()
+                .status(status_out)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+            return Ok(builder.body(Body::from(body_bytes)).expect("valid response builder"));
         }
         let text = String::from_utf8_lossy(&bytes).to_string();
         let mut state = translator_init_state(source_format);
