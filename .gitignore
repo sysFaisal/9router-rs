@@ -114,4 +114,5 @@ vue-dist/
 
 # local-only: not part of this repo
 dist/alpine-arm64/
+.toolchains/
 .opencode/skills/unslop/

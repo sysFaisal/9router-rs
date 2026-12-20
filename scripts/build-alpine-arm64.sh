@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Build aarch64 (ARM64) Alpine Linux / musl release binary.
+#
+# Toolchain: musl.cc aarch64-linux-musl cross GCC, kept inside the project at
+# .toolchains/ (gitignored). Re-downloaded automatically when missing.
+# Output: target/aarch64-unknown-linux-musl/release/9router-rs
+#         plus a copy at target/release/9router-rs-aarch64-musl
+#
+# Usage: scripts/build-alpine-arm64.sh [extra cargo args, e.g. --bin 9router-rs]
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TC_DIR="$ROOT/.toolchains/aarch64-linux-musl-cross"
+TC_TGZ="$ROOT/.toolchains/aarch64-linux-musl-cross.tgz"
+TARGET="aarch64-unknown-linux-musl"
+
+if [ ! -x "$TC_DIR/bin/aarch64-linux-musl-gcc" ]; then
+  echo "toolchain missing, downloading musl.cc aarch64 cross GCC -> .toolchains/"
+  mkdir -p "$ROOT/.toolchains"
+  curl -fSL --retry 3 -o "$TC_TGZ" https://musl.cc/aarch64-linux-musl-cross.tgz
+  tar -xzf "$TC_TGZ" -C "$ROOT/.toolchains"
+  rm -f "$TC_TGZ"
+fi
+
+export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="$TC_DIR/bin/aarch64-linux-musl-gcc"
+export CC_aarch64_unknown_linux_musl="$TC_DIR/bin/aarch64-linux-musl-gcc"
+export AR_aarch64_unknown_linux_musl="$TC_DIR/bin/aarch64-linux-musl-ar"
+# wreq -> btls-sys builds BoringSSL and generates bindings with bindgen
+# (libclang). Without a sysroot it picks the host glibc headers and dies with
+# "__float128 is not supported on this target". Point it at the musl sysroot.
+export BORING_BSSL_SYSROOT="$TC_DIR/aarch64-linux-musl"
+
+cd "$ROOT"
+cargo build --release --target "$TARGET" "$@"
+
+mkdir -p "$ROOT/target/release"
+cp "$ROOT/target/$TARGET/release/9router-rs" "$ROOT/target/release/9router-rs-aarch64-musl"
+echo "built: target/release/9router-rs-aarch64-musl"
