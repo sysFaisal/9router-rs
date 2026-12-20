@@ -71,10 +71,12 @@ pub fn detect_client_tool(
     }
 
     // Codex CLI/Desktop — codex-tui is the current Rust CLI, codex-cli/codex_cli_rs legacy;
-    // Codex Desktop identifies via UA "Codex Desktop" or originator "codex_work_desktop"
+    // `codex_exec/<ver>` is the Codex 0.179+ exec UA; Desktop identifies via UA
+    // "Codex Desktop" or originator "codex_work_desktop".
     if ua.contains("codex-tui")
         || ua.contains("codex-cli")
         || ua.contains("codex_cli_rs")
+        || ua.contains("codex_exec")
         || ua.contains("codex desktop")
         || originator.starts_with("codex_")
     {

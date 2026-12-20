@@ -145,9 +145,18 @@ pub fn build_transform_stream(
     credentials: Option<Value>,
 ) -> crate::open_sse_utils_stream::SseStream {
     let ua_lower = user_agent.map(|u| u.to_lowercase());
+    // Client yang sudah bicara Responses native (Droid, Codex CLI/TUI/exec):
+    // jangan diterjemahkan lagi. UA Codex 0.179+ = `codex_exec/<ver>`, yang
+    // lebih baru = `codex_cli_rs/<ver>`; `codex-cli` hanya UA lama.
     let is_droid_cli = ua_lower
         .as_ref()
-        .map(|u| u.contains("droid") || u.contains("codex-cli"))
+        .map(|u| {
+            u.contains("droid")
+                || u.contains("codex-cli")
+                || u.contains("codex_cli_rs")
+                || u.contains("codex_exec")
+                || u.contains("codex-tui")
+        })
         .unwrap_or(false);
     let is_responses_provider = provider_format(provider) == Some(FORMATS::OPENAI_RESPONSES);
     let needs_codex_translation = is_responses_provider
