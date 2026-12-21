@@ -49,6 +49,9 @@ pub fn connect_options(file: &Path) -> SqliteConnectOptions {
         .pragma("cache_size", "-64000")
         .foreign_keys(true)
         .busy_timeout(Duration::from_millis(5000))
+        // Default sqlx-sqlite is 50 rows; raise to 2048 so multi-thousand-row
+        // usage/chart reads don't stall the sqlite worker thread per batch.
+        .row_buffer_size(2048)
 }
 
 /// `getAdapter()` — buat pool baru ke DATA_FILE default (paths::data_file)
