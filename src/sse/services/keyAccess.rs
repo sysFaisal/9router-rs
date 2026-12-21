@@ -127,11 +127,13 @@ pub use crate::stub_shared_utils_keyLimits::{format_limit_amount, is_key_expired
 /// Komponen kalender diambil dari waktu lokal (persis JS server-local).
 fn limit_period_end_ms(reset: &str, now_ms: i64) -> Option<i64> {
     use chrono::TimeZone;
-    let dt = chrono::DateTime::from_timestamp_millis(now_ms)?;
-    let naive_now = dt.naive_local();
-    let (_, end) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, naive_now);
+    // `now_ms` adalah instant epoch; komponen kalender harus diambil di zona
+    // lokal server, bukan UTC (JS `new Date()` server-local).
+    let local_now = chrono::DateTime::from_timestamp_millis(now_ms)?.with_timezone(&chrono::Local);
+    let (_, end) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, local_now.naive_local());
     let end = end?;
-    chrono::Utc.from_local_datetime(&end).single().map(|d| d.timestamp_millis())
+    // `end` adalah waktu dinding lokal; ubah ke instant UTC, bukan ditandai Z.
+    chrono::Local.from_local_datetime(&end).earliest().map(|d| d.timestamp_millis())
 }
 
 /// Status limit ringkas untuk gate `check_key_limits` (subset

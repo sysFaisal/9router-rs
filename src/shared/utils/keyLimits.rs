@@ -108,9 +108,14 @@ pub fn usage_for_limit(limit: Option<&Value>, usage: Option<&Value>) -> f64 {
 }
 
 fn naive_to_iso_z(nd: chrono::NaiveDateTime) -> String {
-    // JS `Date.toISOString()` selalu UTC dengan akhiran Z.
-    let utc = DateTime::<chrono::Utc>::from_naive_utc_and_offset(nd, chrono::Utc);
-    utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    // `nd` adalah waktu dinding LOKAL (komponen `new Date()` JS), bukan UTC.
+    // `toISOString()` mengonversi ke instant UTC (mengurangi offset zona),
+    // bukan menempelkan "Z" apa adanya. Menempel Z membuat `resetsAt`
+    // bergeser sebesar offset (mis. WIB +7 jam).
+    match Local.from_local_datetime(&nd).earliest() {
+        Some(dt) => dt.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        None => String::new(),
+    }
 }
 
 /// Limit state for one key, or null when it has neither a limit nor an expiry.

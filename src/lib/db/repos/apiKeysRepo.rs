@@ -300,7 +300,9 @@ fn limit_period_start_iso(reset: &str) -> Option<String> {
     let now = Local::now().naive_local();
     let (start, _) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, now);
     let start = start?;
-    let utc = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(start, chrono::Utc);
+    // `start` adalah waktu dinding lokal; ubah ke instant UTC seperti
+    // `new Date(...).toISOString()` upstream (bukan menempel "Z" apa adanya).
+    let utc = Local.from_local_datetime(&start).earliest()?.with_timezone(&chrono::Utc);
     Some(utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
