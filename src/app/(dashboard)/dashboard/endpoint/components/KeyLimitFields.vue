@@ -1,10 +1,11 @@
 <!-- ponytail: port 1:1 dari 9router endpoint/components/KeyLimitFields.js. Select/SegmentedControl shared dipakai langsung. Konstanta apiKeys + formatLimitAmount diduplikasi lokal. -->
 <script setup>
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import Input from "@/shared/components/Input.vue";
 import Select from "@/shared/components/Select.vue";
 import SegmentedControl from "@/shared/components/SegmentedControl.vue";
 import Button from "@/shared/components/Button.vue";
+import ModelSelectModal from "@/shared/components/ModelSelectModal.vue";
 import { cn } from "@/shared/utils/cn.js";
 
 const KEY_LIMIT_RESETS = [
@@ -30,6 +31,27 @@ function formatLimitAmount(type, n, { unit = true } = {}) {
     return unit ? `${compact} tokens` : compact;
   }
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
+}
+
+// Tampilkan angka di input dengan pemisah ribuan titik (1000 → "1.000"),
+// desimal pakai koma (1500.5 → "1.500,5"). Nilai mentah tetap disimpan tanpa pemisah.
+function formatAmountInput(value) {
+  const raw = String(value ?? "");
+  if (!raw) return "";
+  const [intPart, decPart] = raw.split(".");
+  const grouped = (intPart || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  return decPart !== undefined ? `${grouped},${decPart}` : grouped;
+}
+
+// Kebalikan formatAmountInput: buang titik ribuan, koma → titik desimal,
+// hasilkan string aman untuk Number(). Kosong tetap kosong.
+function parseAmountInput(input) {
+  const cleaned = String(input ?? "").replace(/[^\d.,]/g, "").replace(/\./g, "");
+  if (!cleaned) return "";
+  const [intPart, ...decParts] = cleaned.split(",");
+  const int = intPart.replace(/^0+(?=\d)/, "") || "0";
+  const dec = decParts.join("");
+  return dec ? `${int}.${dec}` : int;
 }
 
 const NO_LIMIT = "none";
@@ -93,6 +115,19 @@ const MODEL_MODE_OPTIONS = [
   { value: "tokens", label: "Tokens" },
 ];
 const modelLimits = computed(() => props.value.modelLimits || []);
+const showModelSelect = ref(false);
+const pickerIndex = ref(-1);
+const usedModelValues = computed(() => modelLimits.value.map((entry) => entry.model).filter(Boolean));
+
+function openModelPicker(index) {
+  pickerIndex.value = index;
+  showModelSelect.value = true;
+}
+
+function onModelPicked(model) {
+  const value = model?.value;
+  if (value && pickerIndex.value >= 0) setModelLimit(pickerIndex.value, { model: value });
+}
 const modelLimitCountLabel = computed(() =>
   modelLimits.value.length === 0
     ? "No per-model limits. The usage limit above applies to every model."
@@ -129,14 +164,13 @@ function removeModelLimit(index) {
       <Input
         :id="`${idPrefix}-limit-amount`"
         :label="value.mode === 'usd' ? 'Amount (USD)' : 'Amount (tokens)'"
-        type="number"
+        type="text"
         :input-mode="value.mode === 'usd' ? 'decimal' : 'numeric'"
-        min="0"
-        :step="value.mode === 'usd' ? '0.01' : '1000'"
         :icon="value.mode === 'usd' ? 'attach_money' : 'data_usage'"
-        :placeholder="value.mode === 'usd' ? '10.00' : '1000000'"
-        :model-value="value.amount"
-        @input="set({ amount: $event.target.value })"
+        :placeholder="value.mode === 'usd' ? '10,00' : '1.000.000'"
+        hint="Leave empty for no usage limit (per-model limits still apply)."
+        :model-value="formatAmountInput(value.amount)"
+        @input="set({ amount: parseAmountInput($event.target.value) })"
       />
       <Select :id="`${idPrefix}-limit-reset`" label="Resets" :options="RESET_OPTIONS" :value="value.reset" @change="(v) => set({ reset: v })" />
     </div>
@@ -150,45 +184,61 @@ function removeModelLimit(index) {
         <Button size="sm" variant="secondary" icon="add" @click="addModelLimit">Add</Button>
       </div>
       <p v-if="modelLimits.length === 0" class="text-xs text-text-muted">{{ modelLimitCountLabel }}</p>
-      <div v-for="(entry, index) in modelLimits" :key="index" class="grid grid-cols-1 gap-2 rounded-lg border border-black/5 p-3 sm:grid-cols-[minmax(0,2fr)_110px_120px_110px_auto] dark:border-white/10">
-        <Input
-          :id="`${idPrefix}-model-${index}`"
-          label="Model"
-          placeholder="provider/model"
-          :model-value="entry.model"
-          @input="setModelLimit(index, { model: $event.target.value })"
-        />
-        <Select
-          :id="`${idPrefix}-model-type-${index}`"
-          label="Type"
-          :options="MODEL_MODE_OPTIONS"
-          :value="entry.mode"
-          @change="(v) => setModelLimit(index, { mode: v, amount: v === entry.mode ? entry.amount : '' })"
-        />
+      <div v-for="(entry, index) in modelLimits" :key="index" class="flex flex-col gap-3 rounded-lg border border-black/5 p-3 dark:border-white/10">
+        <div class="flex items-end gap-2">
+          <div class="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span class="text-sm font-medium text-text-main">Model</span>
+            <button
+              type="button"
+              :id="`${idPrefix}-model-${index}`"
+              :class="cn(
+                'flex w-full min-w-0 items-center justify-between gap-2 py-2.5 px-3.5 text-left text-sm text-text-main',
+                'lg-inset rounded-[14px] appearance-none',
+                'transition-all duration-200 lg-interactive hover:border-brand-500/40',
+                !entry.model && 'text-text-muted',
+              )"
+              @click="openModelPicker(index)"
+            >
+              <span class="truncate">{{ entry.model || "Select model" }}</span>
+              <span class="material-symbols-outlined shrink-0 text-[18px] text-text-muted">expand_more</span>
+            </button>
+          </div>
+          <Select
+            :id="`${idPrefix}-model-type-${index}`"
+            class-name="w-28 shrink-0"
+            label="Type"
+            :options="MODEL_MODE_OPTIONS"
+            :value="entry.mode"
+            @change="(v) => setModelLimit(index, { mode: v, amount: v === entry.mode ? entry.amount : '' })"
+          />
+        </div>
         <Input
           :id="`${idPrefix}-model-amount-${index}`"
           label="Amount"
-          type="number"
-          min="0"
-          :step="entry.mode === 'usd' ? '0.01' : '1000'"
-          :model-value="entry.amount"
-          @input="setModelLimit(index, { amount: $event.target.value })"
+          type="text"
+          :input-mode="entry.mode === 'usd' ? 'decimal' : 'numeric'"
+          :placeholder="entry.mode === 'usd' ? '10,00' : '1.000.000'"
+          :model-value="formatAmountInput(entry.amount)"
+          @input="setModelLimit(index, { amount: parseAmountInput($event.target.value) })"
         />
-        <Select
-          :id="`${idPrefix}-model-reset-${index}`"
-          label="Resets"
-          :options="RESET_OPTIONS"
-          :value="entry.reset"
-          @change="(v) => setModelLimit(index, { reset: v })"
-        />
-        <button
-          type="button"
-          aria-label="Remove model limit"
-          class="mt-auto flex size-8 items-center justify-center rounded-full text-red-500 transition-colors hover:bg-red-500/10"
-          @click="removeModelLimit(index)"
-        >
-          <span class="material-symbols-outlined text-[18px]">delete</span>
-        </button>
+        <div class="flex items-end gap-2">
+          <Select
+            :id="`${idPrefix}-model-reset-${index}`"
+            class-name="w-40 shrink-0"
+            label="Resets"
+            :options="RESET_OPTIONS"
+            :value="entry.reset"
+            @change="(v) => setModelLimit(index, { reset: v })"
+          />
+          <button
+            type="button"
+            aria-label="Remove model limit"
+            class="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full text-red-500 transition-colors hover:bg-red-500/10"
+            @click="removeModelLimit(index)"
+          >
+            <span class="material-symbols-outlined text-[18px]">delete</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -206,6 +256,16 @@ function removeModelLimit(index) {
     </div>
 
     <p class="text-xs text-text-muted">{{ summaryText }}</p>
+
+    <ModelSelectModal
+      :is-open="showModelSelect"
+      title="Select Model for Limit"
+      :added-model-values="usedModelValues"
+      @select="onModelPicked"
+      @deselect="onModelPicked"
+      @close="showModelSelect = false"
+      @update:is-open="showModelSelect = $event"
+    />
   </div>
 </template>
 
@@ -221,7 +281,10 @@ const KEY_EXPIRY_PRESETS = [
   { value: "custom", label: "Custom date", days: null },
 ];
 
-function formatLimitAmount(type, n, { unit = true } = {}) {
+const pad = (n) => String(n).padStart(2, "0");
+const toDateInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+export function formatLimitAmount(type, n, { unit = true } = {}) {
   const value = Number(n) || 0;
   if (type === "tokens") {
     const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(value);
@@ -229,9 +292,6 @@ function formatLimitAmount(type, n, { unit = true } = {}) {
   }
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
 }
-
-const pad = (n) => String(n).padStart(2, "0");
-const toDateInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 export function limitFormFromKey(key) {
   const expires = key?.expiresAt ? new Date(key.expiresAt) : null;
@@ -261,12 +321,22 @@ function expiryDate(form) {
   return new Date(y, m - 1, d, 23, 59, 59, 999);
 }
 
+// Limit global hanya berlaku bila mode != none dan amount > 0.
+// Amount kosong/0 = tanpa limit global (per-model limit boleh berdiri sendiri).
+function globalLimitValue(form) {
+  if (form.mode === NO_LIMIT) return null;
+  const n = Number(form.amount);
+  if (form.amount === "" || !Number.isFinite(n) || n <= 0) return null;
+  return n;
+}
+
 export function limitFormError(form) {
   if (form.mode !== NO_LIMIT) {
     const n = Number(form.amount);
-    if (form.amount === "" || !Number.isFinite(n) || n <= 0) return "Enter a limit greater than 0.";
-    if (form.mode === "tokens" && !Number.isInteger(n)) return "Token limit must be a whole number.";
-    if (n > KEY_LIMIT_MAX[form.mode]) return `Limit must be at most ${formatLimitAmount(form.mode, KEY_LIMIT_MAX[form.mode])}.`;
+    if (form.amount !== "" && Number.isFinite(n) && n > 0) {
+      if (form.mode === "tokens" && !Number.isInteger(n)) return "Token limit must be a whole number.";
+      if (n > KEY_LIMIT_MAX[form.mode]) return `Limit must be at most ${formatLimitAmount(form.mode, KEY_LIMIT_MAX[form.mode])}.`;
+    }
   }
   const seen = new Set();
   for (const entry of form.modelLimits || []) {
@@ -290,8 +360,9 @@ export function limitFormError(form) {
 
 export function limitPayloadFromForm(form) {
   const expires = expiryDate(form);
+  const limitValue = globalLimitValue(form);
   return {
-    limit: form.mode === NO_LIMIT ? null : { type: form.mode, value: Number(form.amount), reset: form.reset },
+    limit: limitValue === null ? null : { type: form.mode, value: limitValue, reset: form.reset },
     modelLimits: (form.modelLimits || []).map((entry) => ({
       model: entry.model.trim(),
       type: entry.mode,
