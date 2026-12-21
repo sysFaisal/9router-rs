@@ -666,7 +666,7 @@ pub async fn save_request_usage(db: &DbPool, entry: &Value, base_pricing: &Value
     tx.commit().await?;
 
     push_to_ring(&entry);
-    stats_emitter().emit("update", 250);
+    stats_emitter().emit("update", 2000);
     Ok(())
 }
 
@@ -1064,29 +1064,54 @@ pub async fn get_usage_stats(db: &DbPool, period: &str) -> Result<Value> {
         } else {
             (Local::now() - chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true).replace("+00:00", "Z")
         };
-        let filtered = sqlx::query("SELECT timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, tokens FROM usageHistory WHERE timestamp >= ?")
-            .bind(cutoff_iso)
-            .fetch_all(db)
-            .await?;
+        // Aggregate live 24h/today rows in SQL by the finest grouping tuple
+        // (provider, model, connectionId, apiKey, endpoint) instead of
+        // pulling thousands of raw rows + JSON blobs across sqlx's channel.
+        // json_valid + json_type(..., ...) = 'integer' matches serde_json's
+        // Value::as_i64() fallback semantics verbatim.
+        let filtered = sqlx::query(
+            "SELECT \
+                 provider, model, connectionId, apiKey, endpoint, \
+                 COUNT(*) AS requests, \
+                 MAX(timestamp) AS lastTs, \
+                 COALESCE(SUM(CASE \
+                     WHEN json_valid(tokens) AND json_type(tokens, '$.prompt_tokens') = 'integer' AND json_extract(tokens, '$.prompt_tokens') != 0 \
+                         THEN json_extract(tokens, '$.prompt_tokens') \
+                     WHEN json_valid(tokens) AND json_type(tokens, '$.input_tokens') = 'integer' AND json_extract(tokens, '$.input_tokens') != 0 \
+                         THEN json_extract(tokens, '$.input_tokens') \
+                     ELSE COALESCE(promptTokens, 0) \
+                 END), 0) AS promptTokens, \
+                 COALESCE(SUM(CASE \
+                     WHEN json_valid(tokens) AND json_type(tokens, '$.completion_tokens') = 'integer' AND json_extract(tokens, '$.completion_tokens') != 0 \
+                         THEN json_extract(tokens, '$.completion_tokens') \
+                     WHEN json_valid(tokens) AND json_type(tokens, '$.output_tokens') = 'integer' AND json_extract(tokens, '$.output_tokens') != 0 \
+                         THEN json_extract(tokens, '$.output_tokens') \
+                     ELSE COALESCE(completionTokens, 0) \
+                 END), 0) AS completionTokens, \
+                 COALESCE(SUM(CASE \
+                     WHEN json_valid(tokens) AND json_type(tokens, '$.cached_tokens') = 'integer' \
+                         THEN json_extract(tokens, '$.cached_tokens') \
+                     WHEN json_valid(tokens) AND json_type(tokens, '$.cache_read_input_tokens') = 'integer' \
+                         THEN json_extract(tokens, '$.cache_read_input_tokens') \
+                     ELSE 0 \
+                 END), 0) AS cachedTokens, \
+                 COALESCE(SUM(COALESCE(cost, 0.0)), 0.0) AS cost \
+             FROM usageHistory \
+             WHERE timestamp >= ? \
+             GROUP BY provider, model, connectionId, apiKey, endpoint",
+        )
+        .bind(cutoff_iso)
+        .fetch_all(db)
+        .await?;
         for r in &filtered {
-            let tokens = parse_json(r.get::<Option<String>, _>("tokens").as_deref(), json!({}));
-            let prompt_tokens = {
-                let a = tokens.get("prompt_tokens").and_then(Value::as_i64).unwrap_or(0);
-                let b = tokens.get("input_tokens").and_then(Value::as_i64).unwrap_or(0);
-                let c = r.get::<i64, _>("promptTokens");
-                if a != 0 { a } else if b != 0 { b } else { c }
-            };
-            let completion_tokens = {
-                let a = tokens.get("completion_tokens").and_then(Value::as_i64).unwrap_or(0);
-                let b = tokens.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
-                let c = r.get::<i64, _>("completionTokens");
-                if a != 0 { a } else if b != 0 { b } else { c }
-            };
-            let cached_tokens = tok_i64(&tokens, "cached_tokens", "cache_read_input_tokens");
+            let req_count = r.get::<i64, _>("requests") as f64;
+            let prompt_tokens = r.get::<i64, _>("promptTokens");
+            let completion_tokens = r.get::<i64, _>("completionTokens");
+            let cached_tokens = r.get::<i64, _>("cachedTokens");
             let entry_cost = r.get::<f64, _>("cost");
             let provider_raw = r.get::<Option<String>, _>("provider").unwrap_or_default();
             let provider_display = node_names.get(&provider_raw).cloned().unwrap_or_else(|| provider_raw.clone());
-            let ts: String = r.get("timestamp");
+            let ts: String = r.get::<Option<String>, _>("lastTs").unwrap_or_default();
             let model = r.get::<Option<String>, _>("model").unwrap_or_default();
 
             let add_total = |stats: &mut Value, field: &str, delta: f64| {
@@ -1103,7 +1128,7 @@ pub async fn get_usage_stats(db: &DbPool, period: &str) -> Result<Value> {
                 let entry = target.entry(key.to_string()).or_insert(init);
                 let obj = entry.as_object_mut().unwrap();
                 let cur = obj.get("requests").and_then(Value::as_f64).unwrap_or(0.0);
-                obj.insert("requests".into(), json!(cur + 1.0));
+                obj.insert("requests".into(), json!(cur + req_count));
                 for (f, d) in [("promptTokens", prompt_tokens as f64), ("completionTokens", completion_tokens as f64), ("cachedTokens", cached_tokens as f64), ("cost", entry_cost)] {
                     let cur = obj.get(f).and_then(Value::as_f64).unwrap_or(0.0);
                     obj.insert(f.into(), json!(cur + d));
@@ -1352,6 +1377,68 @@ mod tests {
         assert!(rx.recv_timeout(Duration::from_millis(10)).is_err());
         assert_eq!(rx.recv_timeout(Duration::from_millis(500)).unwrap(), "update");
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    }
+
+    #[tokio::test]
+    async fn get_usage_stats_today_sql_aggregation_handles_token_fallbacks() {
+        let dir = std::env::temp_dir().join(format!("9road-usage-agg-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::driver::opts_pool(dir.join("data.sqlite")).await.unwrap();
+        for (name, def) in crate::db::schema::tables() {
+            sqlx::query(&crate::db::schema::build_create_table_sql(name, &def))
+                .execute(&db)
+                .await
+                .unwrap();
+            for idx in &def.indexes {
+                sqlx::query(idx).execute(&db).await.unwrap();
+            }
+        }
+
+        let now = chrono::Utc::now();
+        let ts1 = (now - chrono::Duration::seconds(30))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            .replace("+00:00", "Z");
+        let ts2 = (now - chrono::Duration::seconds(10))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            .replace("+00:00", "Z");
+        let ts3 = (now - chrono::Duration::seconds(5))
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            .replace("+00:00", "Z");
+
+        // Row 1: prompt_tokens / completion_tokens / cached_tokens in JSON
+        sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, 'openai', 'gpt-4o', 'c1', 'sk-1234567890abcdef', '/v1/chat/completions', 1, 2, 0.5, 'ok', '{\"prompt_tokens\":100,\"completion_tokens\":20,\"cached_tokens\":40}', '{}')")
+            .bind(&ts1)
+            .execute(&db)
+            .await
+            .unwrap();
+        // Row 2: same tuple, input_tokens/output_tokens fallback + cached_tokens:null fallback to cache_read_input_tokens
+        sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, 'openai', 'gpt-4o', 'c1', 'sk-1234567890abcdef', '/v1/chat/completions', 9, 9, 0.25, 'ok', '{\"prompt_tokens\":0,\"input_tokens\":50,\"output_tokens\":10,\"cached_tokens\":null,\"cache_read_input_tokens\":15}', '{}')")
+            .bind(&ts2)
+            .execute(&db)
+            .await
+            .unwrap();
+        // Row 3: malformed JSON + NULL apiKey/endpoint/provider falls back to columns
+        sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, NULL, 'm-x', NULL, NULL, NULL, 7, 3, 0.1, 'ok', '{bad-json', '{}')")
+            .bind(&ts3)
+            .execute(&db)
+            .await
+            .unwrap();
+
+        let stats = get_usage_stats(&db, "24h").await.unwrap();
+        assert_eq!(stats["totalRequests"], json!(3.0));
+        assert_eq!(stats["totalPromptTokens"], json!(157.0));
+        assert_eq!(stats["totalCompletionTokens"], json!(33.0));
+        assert_eq!(stats["totalCachedTokens"], json!(55.0));
+        assert!((stats["totalCost"].as_f64().unwrap() - 0.85).abs() < 1e-9);
+        assert_eq!(stats["byModel"]["gpt-4o (openai)"]["requests"], json!(2.0));
+        assert_eq!(stats["byModel"]["gpt-4o (openai)"]["promptTokens"], json!(150.0));
+        assert_eq!(stats["byModel"]["gpt-4o (openai)"]["completionTokens"], json!(30.0));
+        assert_eq!(stats["byModel"]["gpt-4o (openai)"]["cachedTokens"], json!(55.0));
+        assert_eq!(stats["byModel"]["gpt-4o (openai)"]["lastUsed"], json!(ts2));
+        assert_eq!(stats["byApiKey"]["local-no-key"]["promptTokens"], json!(7.0));
+        assert_eq!(stats["byEndpoint"]["Unknown|m-x|unknown"]["completionTokens"], json!(3.0));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
