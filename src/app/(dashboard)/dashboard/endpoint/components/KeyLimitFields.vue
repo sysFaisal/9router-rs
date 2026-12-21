@@ -39,14 +39,17 @@ function formatAmountInput(value) {
   const raw = String(value ?? "");
   if (!raw) return "";
   const [intPart, decPart] = raw.split(".");
-  const grouped = (intPart || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+  // Only group the leading integer when actually there is an integer part;
+  // an empty leading part (input like ".5") stays untouched.
+  const grouped = raw.startsWith(".") ? intPart : (intPart || "0").replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   return decPart !== undefined ? `${grouped},${decPart}` : grouped;
 }
 
 // Kebalikan formatAmountInput. Menerima format Indonesia (1.000.000,5) dan
-// US (1,000,000.5) tanpa salah tebak: bila dua jenis separator muncul,
-// separator terakhir = desimal. Bila hanya titik, grup 3 digit = ribuan;
-// selain itu titik = desimal (mis. "1.5" tetap 1,5 bukan 15).
+// US (1,000,000.5). Aturan tebak: bila dua jenis separator muncul, separator
+// terakhir = desimal. Sebaliknya: separator yang tepat didiikuti 3 digit =
+// ribuan (mis. "3.000" = 3000, walau ketik "3000" lalu sisip "0"), selain itu
+// = desimal (mis. "1.5" = 1,5).
 function parseAmountInput(input) {
   let raw = String(input ?? "").replace(/[^\d.,-]/g, "");
   const negative = raw.startsWith("-");
@@ -61,11 +64,17 @@ function parseAmountInput(input) {
     decimalSep = ",";
   } else if (lastDot !== -1) {
     const parts = raw.split(".");
+    const three = (p) => p.length === 3;
+    // Field terkendali: ketik "0" di field yang menampilkan "3.000" menghasilkan
+    // "3.0000" — grup terakhir jadi 4 digit. Itu ribuan yang sedang diketik,
+    // bukan desimal. Grup pertama 1–3 digit (hasil formatAmountInput), grup
+    // tengah tepat 3 digit, grup terakhir 3–4 digit => ribuan. Selain itu
+    // (mis. "3.5", "10.25") titik = desimal.
     const thousands =
       parts.length > 1 &&
-      parts[0].length > 0 &&
-      parts[0].length <= 3 &&
-      parts.slice(1).every((p) => p.length === 3);
+      parts[0].length >= 1 && parts[0].length <= 3 &&
+      parts.slice(1, -1).every(three) &&
+      (three(parts[parts.length - 1]) || parts[parts.length - 1].length === 4);
     decimalSep = thousands ? "" : ".";
   }
   let intPart;
@@ -77,9 +86,12 @@ function parseAmountInput(input) {
   } else {
     intPart = raw.replace(/[.,]/g, "");
   }
-  intPart = intPart.replace(/^0+(?=\d)/, "") || "0";
-  const value = decPart ? `${intPart}.${decPart}` : intPart;
-  return negative && value !== "0" ? `-${value}` : value;
+  intPart = intPart.replace(/^0+(?=\d)/, "") || "";
+  // Pertahankan separator desimal di ujung ("3," -> "3.") agar ketikan USD
+  // "3,5" tidak berubah jadi "35" saat field terformat ulang.
+  const trailingSep = decimalSep && raw.endsWith(decimalSep);
+  const value = decPart ? `${intPart}.${decPart}` : trailingSep ? `${intPart}.` : intPart;
+  return negative && value !== "" && value !== "." ? `-${value}` : value;
 }
 
 const NO_LIMIT = "none";

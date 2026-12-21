@@ -75,14 +75,15 @@ panic = "unwind"
 incremental = true
 
 # Profil build cepat (mis. cross-compile Alpine aarch64/musl): tanpa LTO,
-# satu codegen unit, tanpa incremental, symbol dihapus. Peak memori rustc jauh
-# lebih rendah daripada `release` (fat LTO), jadi bisa build di mesin RAM kecil.
+# satu codegen unit, incremental aktif (sesi dibatasi prune-incremental,
+# maksimal 2), symbol dihapus. Peak memori rustc jauh lebih rendah daripada
+# `release` (fat LTO), jadi bisa build di mesin RAM kecil.
 [profile.release-fast]
 inherits = "release"
 opt-level = 3
 lto = false
 codegen-units = 1
-incremental = false
+incremental = true
 debug = false
 strip = "symbols"
 
