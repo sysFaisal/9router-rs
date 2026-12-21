@@ -437,6 +437,20 @@ pub async fn run_migration_once(db: &DbPool) -> Result<()> {
     // 2. Additive sync (auto add missing columns/indexes declared in TABLES)
     sync_schema_from_tables(db).await?;
 
+    // Refresh SQLite planner stats after schema/index changes (or when
+    // sqlite_stat1 is still missing) so covering indexes are chosen accurately.
+    let has_stat1 = sqlx::query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'")
+        .fetch_optional(db)
+        .await
+        .ok()
+        .flatten()
+        .is_some();
+    if schema_changing || (!fresh && !has_stat1) {
+        if let Err(e) = sqlx::query("ANALYZE").execute(db).await {
+            eprintln!("[DB][migrate] ANALYZE failed (continuing): {e}");
+        }
+    }
+
     // Stamp the schema version we just reached so future boots skip re-backup.
     set_meta_sync(db, "backupSchemaVersion", &schema::SCHEMA_VERSION.to_string()).await?;
 

@@ -8,7 +8,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 pub const PRAGMA_SQL: &str = "\
 PRAGMA journal_mode = WAL;
@@ -149,6 +149,8 @@ pub fn tables() -> Vec<(&'static str, TableDef)> {
             primary_key: None,
             indexes: vec![
                 "CREATE INDEX IF NOT EXISTS idx_uh_ts ON usageHistory(timestamp DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_uh_ts_cover ON usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint)",
+                "CREATE INDEX IF NOT EXISTS idx_uh_ts_chart ON usageHistory(timestamp, promptTokens, completionTokens, cost)",
                 "CREATE INDEX IF NOT EXISTS idx_uh_provider ON usageHistory(provider)",
                 "CREATE INDEX IF NOT EXISTS idx_uh_model ON usageHistory(model)",
                 "CREATE INDEX IF NOT EXISTS idx_uh_conn ON usageHistory(connectionId)",
@@ -191,4 +193,63 @@ pub fn build_create_table_sql(name: &str, def: &TableDef) -> String {
 
 pub fn module_name() -> &'static str {
     "src/lib/db/schema.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::Row;
+
+    #[tokio::test]
+    async fn usage_history_covering_indexes_cover_overlay_and_chart_queries() {
+        let dir = std::env::temp_dir().join(format!("9road-schema-idx-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = crate::db::driver::opts_pool(dir.join("data.sqlite")).await.unwrap();
+
+        let (name, def) = tables()
+            .into_iter()
+            .find(|(n, _)| *n == "usageHistory")
+            .unwrap();
+        sqlx::query(&build_create_table_sql(name, &def))
+            .execute(&db)
+            .await
+            .unwrap();
+        for idx in &def.indexes {
+            sqlx::query(idx).execute(&db).await.unwrap();
+        }
+        sqlx::query("ANALYZE").execute(&db).await.unwrap();
+
+        let overlay_plan: Vec<String> = sqlx::query(
+            "EXPLAIN QUERY PLAN SELECT provider, model, connectionId, apiKey, endpoint, MAX(timestamp) AS lastTs \
+             FROM usageHistory WHERE timestamp >= '2026-12-19T00:00:00.000Z' \
+             GROUP BY provider, model, connectionId, apiKey, endpoint",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get::<String, _>("detail"))
+        .collect();
+        assert!(
+            overlay_plan.iter().any(|d| d.contains("COVERING INDEX idx_uh_ts_cover")),
+            "expected COVERING INDEX idx_uh_ts_cover, got: {overlay_plan:?}"
+        );
+
+        let chart_plan: Vec<String> = sqlx::query(
+            "EXPLAIN QUERY PLAN SELECT timestamp, promptTokens, completionTokens, cost \
+             FROM usageHistory WHERE timestamp >= '2026-12-20T17:00:00.000Z'",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get::<String, _>("detail"))
+        .collect();
+        assert!(
+            chart_plan.iter().any(|d| d.contains("COVERING INDEX idx_uh_ts_chart")),
+            "expected COVERING INDEX idx_uh_ts_chart, got: {chart_plan:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
