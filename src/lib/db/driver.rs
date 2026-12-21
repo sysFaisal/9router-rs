@@ -86,6 +86,9 @@ pub async fn opts_pool(file: PathBuf) -> Result<DbPool> {
         // 64MB diterapkan per koneksi (lihat connect_options), jadi plafon
         // memori cache naik 64MB -> 128MB.
         .max_connections(2)
+        // Keep both connections warm so their 64MB page caches and PRAGMAs
+        // aren't thrown away after default 10m idle timeout.
+        .idle_timeout(None)
         .connect_with(connect_options(&file))
         .await
         .with_context(|| format!("[DB] open sqlite: {}", file.display()))
