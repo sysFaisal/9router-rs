@@ -32,10 +32,6 @@ export BORING_BSSL_SYSROOT="$TC_DIR/aarch64-linux-musl"
 
 cd "$ROOT"
 PROFILE="${PROFILE:-release}"
-# Cross builds are usually one-shot (build once, ship the binary): incremental
-# off by default for the fastest first build and no session dirs. Use
-# CARGO_INCREMENTAL=1 when iterating with repeated cross builds.
-export CARGO_INCREMENTAL="${CARGO_INCREMENTAL:-0}"
 cargo build --profile "$PROFILE" --target "$TARGET" "$@"
 
 mkdir -p "$ROOT/target/release"
