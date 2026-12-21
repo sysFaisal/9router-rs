@@ -347,12 +347,16 @@ pub async fn get_api_key_period_usage(db: &DbPool, key: &str, reset: &str) -> Re
 }
 
 /// `getApiKeyPeriodUsage` dibatasi ke model tertentu (per-model limit).
-/// `models` = kandidat nama model (case-insensitive, mis. `cx/gpt-5` + `gpt-5`).
+/// `models` = kandidat nama model (case-insensitive).
+/// `provider` = bila `Some`, usage hanya dihitung untuk provider itu
+/// (limit yang ditulis `provider/model` tidak boleh menjumlahkan model
+/// berjenis sama dari provider lain). `None` = model-wide lintas provider.
 pub async fn get_api_key_model_period_usage(
     db: &DbPool,
     key: &str,
     reset: &str,
     models: &[String],
+    provider: Option<&str>,
 ) -> Result<Value> {
     let mut candidates: Vec<String> = models.iter().map(|m| m.trim().to_lowercase()).filter(|m| !m.is_empty()).collect();
     candidates.sort();
@@ -361,17 +365,22 @@ pub async fn get_api_key_model_period_usage(
         return Ok(json!({ "cost": 0.0, "tokens": 0 }));
     }
     let placeholders = vec!["?"; candidates.len()].join(", ");
+    let provider_filter = provider.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
     let start = limit_period_start_iso(reset);
-    let (sql, params): (String, Vec<String>) = match &start {
-        Some(s) => (
-            format!("SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens FROM usageHistory WHERE apiKey = ? AND timestamp >= ? AND LOWER(model) IN ({placeholders})"),
-            std::iter::once(key.to_string()).chain(std::iter::once(s.clone())).chain(candidates.iter().cloned()).collect(),
-        ),
-        None => (
-            format!("SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens FROM usageHistory WHERE apiKey = ? AND LOWER(model) IN ({placeholders})"),
-            std::iter::once(key.to_string()).chain(candidates.iter().cloned()).collect(),
-        ),
-    };
+    let mut sql = String::from(
+        "SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens FROM usageHistory WHERE apiKey = ?",
+    );
+    let mut params: Vec<String> = vec![key.to_string()];
+    if let Some(s) = &start {
+        sql.push_str(" AND timestamp >= ?");
+        params.push(s.clone());
+    }
+    if let Some(p) = provider_filter {
+        sql.push_str(" AND LOWER(COALESCE(provider, '')) = ?");
+        params.push(p);
+    }
+    sql.push_str(&format!(" AND LOWER(model) IN ({placeholders})"));
+    params.extend(candidates.iter().cloned());
     let mut q = sqlx::query(&sql);
     for p in &params {
         q = q.bind(p);
@@ -380,6 +389,44 @@ pub async fn get_api_key_model_period_usage(
         return Ok(json!({ "cost": 0.0, "tokens": 0 }));
     };
     Ok(json!({ "cost": agg_f64(&row, "cost"), "tokens": agg_f64(&row, "tokens").round() as i64 }))
+}
+
+/// Usage agregat per (provider, model) dalam satu periode — dipakai listing
+/// `/api/keys` supaya status semua `modelLimits` satu key cukup satu query per
+/// jenis reset (bukan satu query per entri).
+pub async fn get_api_key_usage_by_model_period(
+    db: &DbPool,
+    key: &str,
+    reset: &str,
+) -> Result<Vec<(String, String, f64, f64)>> {
+    let start = limit_period_start_iso(reset);
+    let mut sql = String::from(
+        "SELECT LOWER(COALESCE(provider, '')) AS provider, LOWER(COALESCE(model, '')) AS model, \
+         COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens \
+         FROM usageHistory WHERE apiKey = ?",
+    );
+    let mut params: Vec<String> = vec![key.to_string()];
+    if let Some(s) = &start {
+        sql.push_str(" AND timestamp >= ?");
+        params.push(s.clone());
+    }
+    sql.push_str(" GROUP BY LOWER(COALESCE(provider, '')), LOWER(COALESCE(model, ''))");
+    let mut q = sqlx::query(&sql);
+    for p in &params {
+        q = q.bind(p);
+    }
+    let rows = q.fetch_all(db).await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r.try_get::<String, _>("provider").unwrap_or_default(),
+                r.try_get::<String, _>("model").unwrap_or_default(),
+                agg_f64(r, "cost"),
+                agg_f64(r, "tokens"),
+            )
+        })
+        .collect())
 }
 
 // ─── generateApiKeyWithMachine (inline dari src/shared/utils/apiKey.js) ─

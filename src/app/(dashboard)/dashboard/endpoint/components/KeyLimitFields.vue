@@ -43,15 +43,43 @@ function formatAmountInput(value) {
   return decPart !== undefined ? `${grouped},${decPart}` : grouped;
 }
 
-// Kebalikan formatAmountInput: buang titik ribuan, koma → titik desimal,
-// hasilkan string aman untuk Number(). Kosong tetap kosong.
+// Kebalikan formatAmountInput. Menerima format Indonesia (1.000.000,5) dan
+// US (1,000,000.5) tanpa salah tebak: bila dua jenis separator muncul,
+// separator terakhir = desimal. Bila hanya titik, grup 3 digit = ribuan;
+// selain itu titik = desimal (mis. "1.5" tetap 1,5 bukan 15).
 function parseAmountInput(input) {
-  const cleaned = String(input ?? "").replace(/[^\d.,]/g, "").replace(/\./g, "");
-  if (!cleaned) return "";
-  const [intPart, ...decParts] = cleaned.split(",");
-  const int = intPart.replace(/^0+(?=\d)/, "") || "0";
-  const dec = decParts.join("");
-  return dec ? `${int}.${dec}` : int;
+  let raw = String(input ?? "").replace(/[^\d.,-]/g, "");
+  const negative = raw.startsWith("-");
+  raw = raw.replace(/-/g, "");
+  if (!raw) return "";
+  const lastDot = raw.lastIndexOf(".");
+  const lastComma = raw.lastIndexOf(",");
+  let decimalSep = "";
+  if (lastDot !== -1 && lastComma !== -1) {
+    decimalSep = lastDot > lastComma ? "." : ",";
+  } else if (lastComma !== -1) {
+    decimalSep = ",";
+  } else if (lastDot !== -1) {
+    const parts = raw.split(".");
+    const thousands =
+      parts.length > 1 &&
+      parts[0].length > 0 &&
+      parts[0].length <= 3 &&
+      parts.slice(1).every((p) => p.length === 3);
+    decimalSep = thousands ? "" : ".";
+  }
+  let intPart;
+  let decPart = "";
+  if (decimalSep) {
+    const idx = raw.lastIndexOf(decimalSep);
+    intPart = raw.slice(0, idx).replace(/[.,]/g, "");
+    decPart = raw.slice(idx + 1).replace(/[.,]/g, "");
+  } else {
+    intPart = raw.replace(/[.,]/g, "");
+  }
+  intPart = intPart.replace(/^0+(?=\d)/, "") || "0";
+  const value = decPart ? `${intPart}.${decPart}` : intPart;
+  return negative && value !== "0" ? `-${value}` : value;
 }
 
 const NO_LIMIT = "none";
@@ -130,7 +158,7 @@ function onModelPicked(model) {
 }
 const modelLimitCountLabel = computed(() =>
   modelLimits.value.length === 0
-    ? "No per-model limits. The usage limit above applies to every model."
+    ? "No per-model limits. Any usage limit above applies to every model."
     : `${modelLimits.value.length} model-specific limit${modelLimits.value.length === 1 ? "" : "s"} configured.`,
 );
 
