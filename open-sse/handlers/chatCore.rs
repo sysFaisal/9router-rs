@@ -740,6 +740,43 @@ fn flush_sse_terminal(
     }
 }
 
+/// Passthrough (`source_format == target_format`) tidak menerjemahkan chunk,
+/// tapi tetap butuh heartbeat: upstream yang idle lama (model "thinking")
+/// membuat Cloudflare/nginx/cloudflared memutus stream. Bungkus stream upstream
+/// dengan `timeout` yang sama seperti jalur translate dan kirim
+/// `SSE_KEEPALIVE_FRAME` saat idle. Item/tipe error tetap sama, jadi
+/// `Body::from_stream` menerima hasilnya apa adanya.
+fn keepalive_stream(
+    upstream: impl futures_util::Stream<Item = Result<axum::body::Bytes, reqwest::Error>>
+        + Send
+        + 'static,
+) -> impl futures_util::Stream<Item = Result<axum::body::Bytes, reqwest::Error>> + Send {
+    let upstream: futures_util::stream::BoxStream<'static, Result<axum::body::Bytes, reqwest::Error>> =
+        upstream.boxed();
+    let keepalive =
+        std::time::Duration::from_millis(crate::open_sse_utils_sse_constants::sse_keepalive_interval_ms());
+    futures_util::StreamExt::fuse(futures_util::stream::unfold(
+        Some(upstream),
+        move |state| async move {
+            let mut upstream = state?;
+            match tokio::time::timeout(keepalive, upstream.next()).await {
+                // Idle upstream: kirim komentar SSE, stream tetap hidup.
+                Err(_) => Some((
+                    Ok(axum::body::Bytes::from_static(
+                        crate::open_sse_utils_sse_constants::SSE_KEEPALIVE_FRAME.as_bytes(),
+                    )),
+                    Some(upstream),
+                )),
+                Ok(Some(Ok(bytes))) => Some((Ok(bytes), Some(upstream))),
+                Ok(Some(Err(e))) => Some((Err(e), None)),
+                // EOF: selesai, tidak ada framing tambahan (passthrough sudah
+                // meneruskan `[DONE]` upstream apa adanya).
+                Ok(None) => None,
+            }
+        },
+    ))
+}
+
 /// Stream SSE upstream -> stream SSE client dengan `translate_response`
 /// per event. Buffer teks dipecah per baris; event multi-baris digabung
 /// per konvensi SSE (`data:` lines digabung `\n`). Event yang payload-nya
@@ -1393,10 +1430,11 @@ pub async fn handle_chat_core_with_abort<E: ChatExecutor>(
             .header(header::CACHE_CONTROL, "no-cache");
         if source_format == target_format {
             // Passthrough identik asal (translateResponse same-format):
-            // chunk upstream diteruskan tanpa buffer ulang.
+            // chunk upstream diteruskan tanpa buffer ulang, tapi tetap dibungkus
+            // heartbeat agar idle panjang tidak diputus proxy/tunnel.
             let body = match &forced_buffered_body {
                 Some(bytes) => Body::from(bytes.to_vec()),
-                None => Body::from_stream(resp.bytes_stream()),
+                None => Body::from_stream(keepalive_stream(resp.bytes_stream())),
             };
             return Ok(builder.body(body).expect("valid response builder"));
         }
@@ -1760,6 +1798,33 @@ mod format_checks {
         let openai = collect(FORMATS::OPENAI).await;
         assert!(openai.contains("data: "), "{openai}");
         assert!(openai.contains("data: [DONE]"), "{openai}");
+    }
+
+    // Jalur passthrough (source == target) juga harus heartbeat: tanpa ini
+    // provider same-format yang idle lama tetap diputus proxy/tunnel.
+    #[tokio::test]
+    async fn keepalive_stream_emits_keepalive_when_idle() {
+        std::env::set_var("SSE_KEEPALIVE_INTERVAL_MS", "10");
+        let upstream =
+            futures_util::stream::pending::<Result<axum::body::Bytes, reqwest::Error>>();
+        let mut stream = Box::pin(keepalive_stream(upstream));
+        let first = stream.next().await.expect("item").expect("ok");
+        let text = String::from_utf8_lossy(&first);
+        assert_eq!(text, ": keepalive\n\n", "{text}");
+    }
+
+    // Heartbeat tidak boleh menyisipkan apa pun setelah EOF: passthrough
+    // meneruskan `[DONE]` apa adanya lalu stream harus selesai.
+    #[tokio::test]
+    async fn keepalive_stream_passes_chunks_and_ends_on_eof() {
+        std::env::set_var("SSE_KEEPALIVE_INTERVAL_MS", "10");
+        let upstream = futures_util::stream::iter(vec![Ok::<_, reqwest::Error>(
+            axum::body::Bytes::from_static(b"data: [DONE]\n\n"),
+        )]);
+        let mut stream = Box::pin(keepalive_stream(upstream));
+        let first = stream.next().await.expect("item").expect("ok");
+        assert_eq!(&first[..], b"data: [DONE]\n\n");
+        assert!(stream.next().await.is_none());
     }
 
     // Stream translate harus mengirim heartbeat saat upstream idle, supaya

@@ -30,6 +30,14 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
   idle (`SSE_KEEPALIVE_INTERVAL_MS`, default 15s), so proxies/tunnels in front
   (Cloudflare, nginx) stop treating a thinking model as a dead stream; stream
   responses also set `X-Accel-Buffering: no` and `Cache-Control: no-cache`.
+  The passthrough path (`source_format == target_format`) gets the same
+  heartbeat instead of forwarding raw chunks, so same-format providers are no
+  longer the only streams a proxy can still cut mid-thinking.
+- **Logging:** console timestamps follow the server local time zone instead of
+  UTC: the tracing timer is now `ChronoLocal` (was `SystemTime`) and the MITM
+  logger formats `HH:MM:SS` with `chrono::Local` (was hardcoded UTC). Dashboard
+  chart labels, usage day keys and API-key limit reset windows already derive
+  from `chrono::Local`, so one `TZ` setting now covers all of them.
 - **Gateway:** normalize wrapped Responses SSE frames in passthrough
   (`{"event":…,"data":…}` → `event: <name>` + `data: <json>`), so clients that
   only accept that framing (Codex CLI/desktop) no longer stop at
