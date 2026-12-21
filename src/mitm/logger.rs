@@ -16,14 +16,8 @@ fn dump_dir() -> PathBuf {
 
 fn time_str() -> String {
     // JS: `new Date().toLocaleTimeString("en-US", {hour12:false})` → HH:MM:SS
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    // Local offset tak tersedia tanpa crate; pakai UTC HH:MM:SS (format sama).
-    let s = secs % 86400;
-    format!("{:02}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    // lokal. chrono::Local menghormati TZ (lihat Cargo.toml/.env), bukan UTC.
+    chrono::Local::now().format("%H:%M:%S").to_string()
 }
 
 pub fn log_msg(msg: &str) {

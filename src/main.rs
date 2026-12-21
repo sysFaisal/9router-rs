@@ -836,6 +836,10 @@ async fn async_main() -> anyhow::Result<()> {
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "info".into()),
         )
+        // Timer lokal: default tracing memakai SystemTime (UTC RFC3339) yang
+        // tidak terpengaruh TZ. Dashboard/chart/limit key memakai chrono::Local,
+        // jadi log ikut zona yang sama agar timestamp bisa dibandingkan langsung.
+        .with_timer(tracing_subscriber::fmt::time::ChronoLocal::rfc_3339())
         .with_writer(ConsoleCaptureWriter)
         .init();
     crate::stub_lib_consoleLogBuffer::init_console_log_capture();
