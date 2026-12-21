@@ -703,10 +703,41 @@ fn sse_to_json_outcome_response(outcome: SseToJsonOutcome) -> Response {
         .expect("valid response builder")
 }
 
-/// Render satu hasil `translate_response` sebagai frame SSE client
-/// (satu `data: {...}\n\n` per item, mengikuti konvensi streaming asal).
-fn sse_frame(value: &JsonValue) -> String {
-    format!("data: {}\n\n", value)
+/// Render satu hasil `translate_response` sebagai frame SSE client lewat
+/// `format_sse` (sama seperti `open-sse/utils/stream.rs`): target Claude
+/// mendapat `event: <type>`, target Responses mendapat frame
+/// `event: <nama>` + payload `data` telanjang (bukan wrapper
+/// `{event,data}` milik translator). Tanpa ini Codex putus setelah
+/// `response.created` dan Claude kehilangan nama event.
+fn sse_frame(value: &JsonValue, client_format: &str) -> String {
+    crate::open_sse_utils_stream_helpers::format_sse(Some(value), client_format)
+}
+
+/// Payload mentah non-JSON (mis. `[DONE]` upstream): `[DONE]` hanya valid
+/// untuk client OpenAI Chat Completions; Claude/Responses berhenti pada
+/// `message_stop`/`response.completed`.
+fn raw_sse_payload(payload: &str, client_format: &str) -> Option<String> {
+    if payload == "[DONE]" && client_format != FORMATS::OPENAI {
+        return None;
+    }
+    Some(format!("data: {payload}\n\n"))
+}
+
+/// Tutup stream lewat translator (`translate_response` dengan chunk null =
+/// sinyal selesai): mengeluarkan `message_stop`/`response.completed` yang
+/// tertunda bila upstream tidak sempat mengirim chunk `finish_reason`.
+fn flush_sse_terminal(
+    target_format: &str,
+    source_format: &str,
+    state: &mut TranslatorState,
+    out: &mut String,
+) {
+    for item in translate_response(target_format, source_format, &JsonValue::Null, state) {
+        if item.is_null() {
+            continue;
+        }
+        out.push_str(&sse_frame(&item, source_format));
+    }
 }
 
 /// Stream SSE upstream -> stream SSE client dengan `translate_response`
@@ -743,11 +774,16 @@ fn translate_sse_stream(
                             match serde_json::from_str::<JsonValue>(&payload) {
                                 Ok(chunk) => {
                                     for item in translate_response(&target_format, source_format, &chunk, &mut state) {
-                                        out.push_str(&sse_frame(&item));
+                                        out.push_str(&sse_frame(&item, source_format));
                                     }
                                 }
                                 Err(_) => {
-                                    out.push_str(&format!("data: {payload}\n\n"));
+                                    if payload == "[DONE]" {
+                                        flush_sse_terminal(&target_format, source_format, &mut state, &mut out);
+                                    }
+                                    if let Some(frame) = raw_sse_payload(&payload, source_format) {
+                                        out.push_str(&frame);
+                                    }
                                 }
                             }
                         }
@@ -795,15 +831,20 @@ fn translate_sse_stream(
                             match serde_json::from_str::<JsonValue>(&payload) {
                                 Ok(chunk) => {
                                     for item in translate_response(&target_format, source_format, &chunk, &mut state) {
-                                        out.push_str(&sse_frame(&item));
+                                        out.push_str(&sse_frame(&item, source_format));
                                     }
                                 }
                                 Err(_) => {
-                                    out.push_str(&format!("data: {payload}\n\n"));
+                                    if let Some(frame) = raw_sse_payload(&payload, source_format) {
+                                        out.push_str(&frame);
+                                    }
                                 }
                             }
                         }
                         let flushed_now = true;
+                        // Pastikan event penutup format klien terkirim walau
+                        // upstream berhenti tanpa chunk `finish_reason`.
+                        flush_sse_terminal(&target_format, source_format, &mut state, &mut out);
                         if out.is_empty() {
                             return None;
                         }
@@ -1296,6 +1337,39 @@ pub async fn handle_chat_core_with_abort<E: ChatExecutor>(
     // Accept memaksa jalur JSON di bawah walau format sumber selalu-stream.
     // Body yang sudah ter-buffer gate (`handled=false`) di-stream dari
     // buffer itu (tiruan tee asal), bukan dari `resp` yang sudah habis.
+    // Provider yang mengabaikan `stream:true` membalas satu JSON utuh. Tanpa
+    // cabang ini jalur stream menerjemahkan body JSON sebagai SSE -> nol
+    // event, klien menerima stream kosong ("Streaming response ended before
+    // any complete data was received" di Claude Code). Diterjemahkan utuh lalu
+    // dibungkus frame SSE sesuai format klien.
+    if stream
+        && !is_sse
+        && forced_buffered_body.is_none()
+        && upstream_type.contains("application/json")
+    {
+        let bytes = resp.bytes().await.map_err(|e| anyhow!("read upstream body: {e}"))?;
+        let mut state = translator_init_state(source_format);
+        state.tool_name_map = tool_name_map;
+        let items: Vec<JsonValue> = serde_json::from_slice::<JsonValue>(&bytes)
+            .ok()
+            .map(|chunk| translate_response(&target_format, source_format, &chunk, &mut state))
+            .unwrap_or_default();
+        if !items.is_empty() {
+            let mut body = String::new();
+            for item in &items {
+                body.push_str(&sse_frame(item, source_format));
+            }
+            let builder = Response::builder()
+                .status(status)
+                .header(header::CONTENT_TYPE, "text/event-stream");
+            return Ok(builder.body(Body::from(body)).expect("valid response builder"));
+        }
+        let builder = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, upstream_type.as_str());
+        return Ok(builder.body(Body::from(bytes)).expect("valid response builder"));
+    }
+
     if stream {
         let mut state = translator_init_state(source_format);
         state.tool_name_map = tool_name_map;
@@ -1620,6 +1694,55 @@ mod format_checks {
             content: None,
         });
         assert_eq!(err.status(), StatusCode::GATEWAY_TIMEOUT);
+    }
+
+    // Framing SSE jalur stream live: target Responses/Claude harus memakai
+    // `event:` (Codex putus setelah response.created tanpa itu) dan payload
+    // wrapper `{event,data}` tidak boleh bocor ke `data:`.
+    #[tokio::test]
+    async fn translate_sse_stream_framing() {
+        init_translators();
+        let body = concat!(
+            "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",",
+            "\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi\"},\"finish_reason\":null}]}\n\n",
+            // Chunk penutup seperti upstream OpenAI sungguhan (tanpa ini Claude
+            // tidak pernah melihat message_stop).
+            "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"m\",",
+            "\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],",
+            "\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        // Argumen mengikuti pemanggil live: (target = format provider upstream
+        // = OpenAI, source = format klien).
+        let collect = |client: &'static str| {
+            let upstream = futures_util::stream::iter(vec![Ok::<_, reqwest::Error>(
+                axum::body::Bytes::from(body),
+            )]);
+            let state = translator_init_state(client);
+            let stream = translate_sse_stream(upstream, FORMATS::OPENAI.to_string(), client, state);
+            async move {
+                let mut out = Vec::new();
+                let mut stream = Box::pin(stream);
+                while let Some(item) = stream.next().await {
+                    out.extend_from_slice(&item.expect("stream item"));
+                }
+                String::from_utf8_lossy(&out).to_string()
+            }
+        };
+
+        let responses = collect(FORMATS::OPENAI_RESPONSES).await;
+        assert!(responses.contains("event: response.created"), "{responses}");
+        assert!(responses.contains("event: response.completed"), "{responses}");
+        assert!(!responses.contains("data: {\"data\""), "{responses}");
+
+        let claude = collect(FORMATS::CLAUDE).await;
+        assert!(claude.contains("event: message_start"), "{claude}");
+        assert!(claude.contains("event: message_stop"), "{claude}");
+        assert!(!claude.contains("data: [DONE]"), "{claude}");
+
+        let openai = collect(FORMATS::OPENAI).await;
+        assert!(openai.contains("data: "), "{openai}");
+        assert!(openai.contains("data: [DONE]"), "{openai}");
     }
 
     // Keputusan stream (chatCore.js:145-169): `(client_requested, stream)`.

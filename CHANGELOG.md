@@ -16,6 +16,16 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
   period instead of one query per entry. UI amount parsing now accepts both
   `1.500,5` and `1,500.5` instead of turning `1.5` into `15`; schema version
   bumped to 3 so the pre-migration backup runs.
+- **Gateway:** the live translated stream (`/v1/messages`, `/v1/responses`) now
+  frames events with `format_sse` instead of a bare `data:` line: Claude gets
+  `event: <type>`, Responses gets `event: <name>` + unwrapped payload (the
+  translator's `{event,data}` wrapper no longer leaks into `data:`, which made
+  Codex CLI fail with `stream closed before response.completed`). `[DONE]` is
+  dropped for non-OpenAI clients, and a null-chunk flush emits `message_stop` /
+  `response.completed` when upstream never sends `finish_reason`. Streaming
+  clients also now get SSE frames when a provider ignores `stream:true` and
+  returns one JSON body (previously an empty stream → Claude Code "Streaming
+  response ended before any complete data was received").
 - **Gateway:** normalize wrapped Responses SSE frames in passthrough
   (`{"event":…,"data":…}` → `event: <name>` + `data: <json>`), so clients that
   only accept that framing (Codex CLI/desktop) no longer stop at
