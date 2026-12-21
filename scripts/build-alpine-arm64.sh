@@ -31,8 +31,14 @@ export AR_aarch64_unknown_linux_musl="$TC_DIR/bin/aarch64-linux-musl-ar"
 export BORING_BSSL_SYSROOT="$TC_DIR/aarch64-linux-musl"
 
 cd "$ROOT"
-cargo build --release --target "$TARGET" "$@"
+PROFILE="${PROFILE:-release}"
+cargo build --profile "$PROFILE" --target "$TARGET" "$@"
 
 mkdir -p "$ROOT/target/release"
-cp "$ROOT/target/$TARGET/release/9router-rs" "$ROOT/target/release/9router-rs-aarch64-musl"
-echo "built: target/release/9router-rs-aarch64-musl"
+cp "$ROOT/target/$TARGET/$PROFILE/9router-rs" "$ROOT/target/release/9router-rs-aarch64-musl"
+echo "built: target/release/9router-rs-aarch64-musl (profile=$PROFILE)"
+
+# Keep incremental session dirs from piling up (no-op if the helper is absent).
+if command -v prune-incremental >/dev/null 2>&1; then
+  KEEP="${KEEP:-2}" prune-incremental "$ROOT/target" >/dev/null 2>&1 || true
+fi
