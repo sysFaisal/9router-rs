@@ -1,14 +1,6 @@
-//! Port dari 9router `src/lib/db/repos/pricingRepo.js`:
-//! getPricing, getPricingForModel, updatePricing, resetPricing,
-//! resetAllPricing. Mapping snake_case seperti repo lain.
+//! Pricing repository with a 5-second in-process cache.
 //!
-//! JS mengimpor PROVIDER_PRICING statis dari
-//! `open-sse/providers/pricing.js` (kini terport penuh di
-//! `crate::providers_pricing`). Tabel statis diterima sebagai argumen
-//! `base_pricing: &Value` dari pemanggil —
-//! `get_pricing(db, base)` / `get_pricing_for_model(db, provider, model, base)`.
-//! Merge user-pricing (kv scope pricing) persis seperti asal.
-//! Cache TTL 5s dipertahankan (cache dalam proses).
+//! Merges caller-supplied `base_pricing` with user overrides stored in KV scope `"pricing"`.
 #![allow(dead_code)]
 
 use std::sync::Mutex;
@@ -43,8 +35,7 @@ async fn get_user_pricing(db: &DbPool) -> Result<Value> {
     make_kv("pricing").get_all(db).await
 }
 
-/// `getPricing()` — merged PROVIDER_PRICING + user pricing, cache 5s.
-/// `base_pricing` = PROVIDER_PRICING ({} sampai Agent E port selesai).
+/// Returns merged `base_pricing` + user overrides, cached for 5s.
 pub async fn get_pricing(db: &DbPool, base_pricing: &Value) -> Result<Value> {
     {
         let lock = CACHE.lock().unwrap();
@@ -106,9 +97,8 @@ pub async fn get_pricing(db: &DbPool, base_pricing: &Value) -> Result<Value> {
     Ok(merged)
 }
 
-/// `getPricingForModel(provider, model)` — user pricing menang; lalu katalog
-/// statis (base_pricing). ponytail: branch catalogOverride/models.dev dari
-/// asal butuh Agent E; placeholder None bila tidak ditemukan.
+/// Returns pricing for a provider/model, preferring user overrides over `base_pricing`.
+/// Note: catalogOverride/models.dev fallback is not implemented here; returns `None`.
 pub async fn get_pricing_for_model(db: &DbPool, provider: Option<&str>, model: Option<&str>, base_pricing: &Value) -> Result<Option<Value>> {
     let Some(model) = model else { return Ok(None) };
     if model.is_empty() {
@@ -125,12 +115,11 @@ pub async fn get_pricing_for_model(db: &DbPool, provider: Option<&str>, model: O
             return Ok(Some(v.clone()));
         }
     }
-    // ponytail: getCatalogPricing (catalogOverride.js) + resolveConst
-    // (pricing.js) belum di-port — Agent E. Return None untuk sekarang.
+    // Catalog override / models.dev fallback is not implemented yet.
     Ok(None)
 }
 
-/// `updatePricing(pricingData)` — atomic merge per-provider dalam tx.
+/// Atomically merges per-provider pricing updates inside a transaction.
 pub async fn update_pricing(db: &DbPool, pricing_data: &Value) -> Result<Value> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     if let Some(obj) = pricing_data.as_object() {
@@ -164,7 +153,7 @@ pub async fn update_pricing(db: &DbPool, pricing_data: &Value) -> Result<Value> 
     get_user_pricing(db).await
 }
 
-/// `resetPricing(provider, model)` — tanpa provider → user pricing apa adanya.
+/// Clears user pricing for a provider or single model; returns current overrides unchanged if `provider` is empty.
 pub async fn reset_pricing(db: &DbPool, provider: &str, model: Option<&str>) -> Result<Value> {
     if provider.is_empty() {
         return get_user_pricing(db).await;
@@ -203,7 +192,7 @@ pub async fn reset_pricing(db: &DbPool, provider: &str, model: Option<&str>) -> 
     get_user_pricing(db).await
 }
 
-/// `resetAllPricing()` → {}.
+/// Clears all user pricing overrides and returns an empty object.
 pub async fn reset_all_pricing(db: &DbPool) -> Result<Value> {
     make_kv("pricing").clear(db).await?;
     invalidate();

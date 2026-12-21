@@ -1,7 +1,4 @@
-//! Port dari 9router `src/lib/db/repos/aliasRepo.js`:
-//! getModelAliases, setModelAlias, deleteModelAlias, getCustomModels,
-//! addCustomModel, deleteCustomModel, getMitmAlias, setMitmAliasAll.
-//! Mapping snake_case seperti repo lain.
+//! Model aliases, custom models, and MITM alias mappings stored in `kv`.
 #![allow(dead_code)]
 
 use anyhow::Result;
@@ -13,17 +10,14 @@ use super::super::helpers::jsonCol::{get_str, obj_or_empty, parse_json, stringif
 use super::super::helpers::kvStore::make_kv;
 use super::super::helpers::nullBytes::strip_null_bytes;
 
-/// `getModelAliases()`
 pub async fn get_model_aliases(db: &DbPool) -> Result<Value> {
     make_kv("modelAliases").get_all(db).await
 }
 
-/// `setModelAlias(alias, model)`
 pub async fn set_model_alias(db: &DbPool, alias: &str, model: &Value) -> Result<()> {
     make_kv("modelAliases").set(db, alias, model).await
 }
 
-/// `deleteModelAlias(alias)`
 pub async fn delete_model_alias(db: &DbPool, alias: &str) -> Result<()> {
     make_kv("modelAliases").remove(db, alias).await
 }
@@ -32,13 +26,11 @@ fn custom_key(provider_alias: &str, id: &str, typ: &str) -> String {
     format!("{provider_alias}|{id}|{typ}")
 }
 
-/// `getCustomModels()` — Object.values(getAll()).
 pub async fn get_custom_models(db: &DbPool) -> Result<Vec<Value>> {
     let all = make_kv("customModels").get_all(db).await?;
     Ok(all.as_object().map(|m| m.values().cloned().collect()).unwrap_or_default())
 }
 
-/// NewCustomModel — argumen addCustomModel destructured JS.
 #[derive(Debug, Clone)]
 pub struct NewCustomModel {
     pub provider_alias: String,
@@ -50,8 +42,7 @@ pub struct NewCustomModel {
     pub upstream_model_id: Option<String>,
 }
 
-/// `addCustomModel({...})` → bool added (false bila update existing).
-/// Atomic upsert inside transaction.
+/// Insert or update a custom model atomically; returns `true` if newly inserted.
 pub async fn add_custom_model(db: &DbPool, input: &NewCustomModel) -> Result<bool> {
     let typ = input.typ.clone().unwrap_or_else(|| "llm".to_string());
     let k = custom_key(&input.provider_alias, &input.id, &typ);
@@ -126,14 +117,12 @@ pub async fn add_custom_model(db: &DbPool, input: &NewCustomModel) -> Result<boo
     Ok(true)
 }
 
-/// `deleteCustomModel({providerAlias, id, type})`
 pub async fn delete_custom_model(db: &DbPool, provider_alias: &str, id: &str, typ: Option<&str>) -> Result<()> {
     let t = typ.unwrap_or("llm");
     make_kv("customModels").remove(db, &custom_key(provider_alias, id, t)).await
 }
 
-/// `getMitmAlias(toolName?)` — dengan toolName → mappings atau {};
-/// tanpa → semua.
+/// Return MITM alias mappings for `tool_name`, or all tools if omitted.
 pub async fn get_mitm_alias(db: &DbPool, tool_name: Option<&str>) -> Result<Value> {
     let kv = make_kv("mitmAlias");
     match tool_name {
@@ -145,7 +134,6 @@ pub async fn get_mitm_alias(db: &DbPool, tool_name: Option<&str>) -> Result<Valu
     }
 }
 
-/// `setMitmAliasAll(toolName, mappings)`
 pub async fn set_mitm_alias_all(db: &DbPool, tool_name: &str, mappings: &Value) -> Result<()> {
     let v = if mappings.is_null() { json!({}) } else { mappings.clone() };
     make_kv("mitmAlias").set(db, tool_name, &v).await

@@ -1,19 +1,6 @@
-//! Port dari 9router `src/lib/db/repos/connectionsRepo.js`:
-//! getProviderConnections, getProviderConnectionById, createProviderConnection,
-//! updateProviderConnection, deleteProviderConnection,
-//! deleteProviderConnectionsByProvider, reorderProviderConnections,
-//! cleanupProviderConnections.
+//! Provider connection repository.
 //!
-//! Mapping JS → Rust: getProviderConnections→get_provider_connections,
-//! getProviderConnectionById→get_provider_connection_by_id,
-//! createProviderConnection→create_provider_connection,
-//! updateProviderConnection→update_provider_connection,
-//! deleteProviderConnection→delete_provider_connection,
-//! deleteProviderConnectionsByProvider→delete_provider_connections_by_provider,
-//! reorderProviderConnections→reorder_provider_connections,
-//! cleanupProviderConnections→cleanup_provider_connections.
-//!
-//! Error typed: ProviderNameConflict (code PROVIDER_NAME_CONFLICT).
+//! Typed error: `ProviderNameConflict` (JS error code `PROVIDER_NAME_CONFLICT`).
 #![allow(dead_code)]
 
 use std::collections::HashSet;
@@ -36,8 +23,7 @@ const OPTIONAL_FIELDS: &[&str] = &[
 
 const MODEL_LOCK_PREFIX: &str = "modelLock_";
 
-/// Error dari createProviderConnection saat allowOverwrite === false
-/// (err.code = "PROVIDER_NAME_CONFLICT" di JS).
+/// Conflict returned by `create_provider_connection` when `allowOverwrite` is false.
 #[derive(Debug)]
 pub struct ProviderNameConflict {
     pub message: String,
@@ -142,7 +128,7 @@ fn conn_to_row(c: &Value) -> (String, String, String, Option<String>, Option<Str
     )
 }
 
-// upsert(db, c) — di dalam transaction.
+// Must run inside a transaction.
 async fn upsert(tx: &mut Transaction<'_, Sqlite>, c: &Value) -> Result<()> {
     let (id, provider, auth_type, name, email, priority, is_active, data, created_at, updated_at) = conn_to_row(c);
     sqlx::query(
@@ -187,7 +173,7 @@ fn derive_connection_name(data: &Value, fallback_name: &str) -> String {
     fallback_name.to_string()
 }
 
-/// Internal sync reorder — must be called INSIDE a transaction.
+/// Must run inside a transaction.
 async fn reorder_in_tx(tx: &mut Transaction<'_, Sqlite>, provider_id: &str) -> Result<()> {
     let rows = sqlx::query(&format!("SELECT {COLUMNS} FROM providerConnections WHERE provider = ?"))
         .bind(provider_id)
@@ -220,7 +206,7 @@ async fn reorder_in_tx(tx: &mut Transaction<'_, Sqlite>, provider_id: &str) -> R
     Ok(())
 }
 
-/// `getProviderConnections(filter = {})` — filter.provider / filter.isActive.
+/// Lists connections, optionally filtered by `provider` and `isActive`.
 pub async fn get_provider_connections(db: &DbPool, filter: &Value) -> Result<Vec<Value>> {
     let mut where_clauses: Vec<&str> = Vec::new();
     let mut params: Vec<Value> = Vec::new();
@@ -253,7 +239,7 @@ pub async fn get_provider_connections(db: &DbPool, filter: &Value) -> Result<Vec
     Ok(list)
 }
 
-/// `getProviderConnectionById(id)`
+/// Returns a connection by ID.
 pub async fn get_provider_connection_by_id(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerConnections WHERE id = ?"))
         .bind(id)
@@ -262,10 +248,8 @@ pub async fn get_provider_connection_by_id(db: &DbPool, id: &str) -> Result<Opti
     Ok(row.as_ref().map(|r| row_to_conn_sqlite(&map_row(r))))
 }
 
-/// `createProviderConnection(data)` — dedup oauth/apikey seperti asal.
-/// ponytail: dedup oauth (Codex/workspace/username) dipersingkat ke email +
-/// chatgptAccountId + username check; lihat komentar inline. allowOverwrite
-/// === false → ProviderNameConflict (JS err.code PROVIDER_NAME_CONFLICT).
+/// Creates or overwrites a connection, deduplicating OAuth by email/workspace/username
+/// and API key by name. Returns `ProviderNameConflict` when `allowOverwrite` is false.
 pub async fn create_provider_connection(db: &DbPool, data: &Value) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
     let now = now_iso();
     let mut tx = begin_immediate(db).await?;
@@ -404,7 +388,7 @@ pub async fn create_provider_connection(db: &DbPool, data: &Value) -> Result<Val
     Ok(conn)
 }
 
-/// `updateProviderConnection(id, data)` — atomic merge inside transaction.
+/// Atomically merges updates into an existing connection.
 pub async fn update_provider_connection(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
     let mut tx = begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerConnections WHERE id = ?"))
@@ -429,7 +413,7 @@ pub async fn update_provider_connection(db: &DbPool, id: &str, data: &Value) -> 
     Ok(Some(merged))
 }
 
-/// `deleteProviderConnection(id)`
+/// Deletes a connection by ID and reorders remaining siblings.
 pub async fn delete_provider_connection(db: &DbPool, id: &str) -> Result<bool> {
     let mut tx = begin_immediate(db).await?;
     let row = sqlx::query("SELECT provider FROM providerConnections WHERE id = ?")
@@ -447,7 +431,7 @@ pub async fn delete_provider_connection(db: &DbPool, id: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// `deleteProviderConnectionsByProvider(providerId)` → count deleted.
+/// Deletes all connections for a provider and returns the deleted count.
 pub async fn delete_provider_connections_by_provider(db: &DbPool, provider_id: &str) -> Result<i64> {
     let before = sqlx::query("SELECT COUNT(*) AS n FROM providerConnections WHERE provider = ?")
         .bind(provider_id)
@@ -461,7 +445,7 @@ pub async fn delete_provider_connections_by_provider(db: &DbPool, provider_id: &
     Ok(n)
 }
 
-/// `reorderProviderConnections(providerId)`
+/// Recomputes sequential priority values for a provider.
 pub async fn reorder_provider_connections(db: &DbPool, provider_id: &str) -> Result<()> {
     let mut tx = begin_immediate(db).await?;
     reorder_in_tx(&mut tx, provider_id).await?;
@@ -469,7 +453,7 @@ pub async fn reorder_provider_connections(db: &DbPool, provider_id: &str) -> Res
     Ok(())
 }
 
-/// `cleanupProviderConnections()` → jumlah field dibersihkan.
+/// Removes null optional fields and empty `providerSpecificData`; returns the number removed.
 pub async fn cleanup_provider_connections(db: &DbPool) -> Result<i64> {
     const FIELDS: &[&str] = &[
         "displayName", "email", "globalPriority", "defaultModel",

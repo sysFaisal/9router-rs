@@ -1,11 +1,7 @@
-//! Port dari 9router `src/lib/db/repos/requestDetailsRepo.js`:
-//! saveRequestDetail, getRequestDetails, getRequestDetailById,
-//! getDistinctProviders (+ __test__.sanitizeHeaders).
-//! Mapping snake_case seperti repo lain.
+//! Request details repository with buffered async flushing.
 //!
-//! ponytail: buffer + timer flush (JS setTimeout) menjadi Mutex<Vec<Value>>
-//! + spawn task tokio yang tidur flush_interval lalu flush loop — tanpa
-//! shutdown handler proses. Config observability di-cache 5s seperti asal.
+//! Uses an in-process buffer flushed by a spawned Tokio task with no shutdown hook.
+//! Observability config is cached for 5s.
 #![allow(dead_code)]
 
 use std::sync::Mutex;
@@ -57,8 +53,7 @@ async fn get_observability_config(db: &DbPool) -> ObservabilityConfig {
             }
         }
     }
-    // Cache dicek dulu sebelum query settings, persis asal: habis TTL dan
-    // settings gagal dibaca -> observability dimatikan (bukan error).
+    // On cache miss, a settings read error disables observability rather than failing.
     let config = match settingsRepo::get_settings(db).await {
         Ok(settings) => build_config(&settings),
         Err(_) => ObservabilityConfig {
@@ -101,7 +96,7 @@ fn build_config(settings: &Value) -> ObservabilityConfig {
     }
 }
 
-/// `__test__.sanitizeHeaders(headers)` — hapus key sensitif.
+/// Strips sensitive header keys before persistence.
 pub fn sanitize_headers(headers: &Value) -> Value {
     let Some(obj) = headers.as_object() else { return json!({}) };
     let sensitive = ["authorization", "x-api-key", "cookie", "token", "api-key"];
@@ -246,8 +241,7 @@ async fn flush_to_database(db: &DbPool) -> Result<()> {
     Ok(())
 }
 
-/// `saveRequestDetail(detail)` — buffer, flush saat batch penuh / timer.
-/// Membutuhkan DbPool untuk spawn flush task (JS: getAdapter global).
+/// Buffers a request detail record and flushes when batch size or interval is reached.
 pub async fn save_request_detail(db: &DbPool, detail: &Value) -> Result<()> {
     let config = get_observability_config(db).await;
     if !config.enabled {
@@ -269,7 +263,7 @@ pub fn buffer_len_for_test() -> usize {
     WRITE_BUFFER.lock().unwrap().len()
 }
 
-/// Filter untuk getRequestDetails (kunci sama seperti JS filter object).
+/// Filter options for `get_request_details`.
 #[derive(Debug, Clone, Default)]
 pub struct RequestDetailsFilter {
     pub provider: Option<String>,
@@ -282,7 +276,7 @@ pub struct RequestDetailsFilter {
     pub page_size: Option<i64>,
 }
 
-/// `getRequestDetails(filter = {})` → { details, pagination }
+/// Returns paginated request details (`{ details, pagination }`).
 pub async fn get_request_details(db: &DbPool, filter: &RequestDetailsFilter) -> Result<Value> {
     let mut conds: Vec<String> = Vec::new();
     let mut binds: Vec<Value> = Vec::new();
@@ -344,7 +338,7 @@ pub async fn get_request_details(db: &DbPool, filter: &RequestDetailsFilter) -> 
     }))
 }
 
-/// `getDistinctProviders()`
+/// Returns sorted distinct provider names from stored request details.
 pub async fn get_distinct_providers(db: &DbPool) -> Result<Vec<String>> {
     let rows = sqlx::query("SELECT DISTINCT provider FROM requestDetails WHERE provider IS NOT NULL ORDER BY provider ASC")
         .fetch_all(db)
@@ -352,7 +346,7 @@ pub async fn get_distinct_providers(db: &DbPool) -> Result<Vec<String>> {
     Ok(rows.iter().map(|r| r.get::<String, _>("provider")).collect())
 }
 
-/// `getRequestDetailById(id)`
+/// Returns a request detail record by ID.
 pub async fn get_request_detail_by_id(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let row = sqlx::query("SELECT data FROM requestDetails WHERE id = ?").bind(id).fetch_optional(db).await?;
     Ok(match row {

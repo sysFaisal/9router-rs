@@ -1,13 +1,7 @@
-//! Port 1:1 dari 9router `src/lib/db/schema.js` — salin persis TABLES +
-//! PRAGMA_SQL + buildCreateTableSql + SCHEMA_VERSION. Nama tabel/kolom/index
-//! camelCase dipertahankan apa adanya (nama kolom SQLite, bukan gaya Rust).
+//! SQLite schema definition. CamelCase table/column/index names match SQLite columns.
 #![allow(dead_code)]
 
-// ⚠️ AGENT/DEV: Bump this by +1 EVERY TIME you change the schema below
-// (add/remove/alter a table, column, or index in TABLES). It drives the
-// pre-change safety backup in migrate.js: when the stored version is lower,
-// one lightweight DB backup is taken before applying schema changes. Forgetting
-// to bump only skips that backup — it does NOT break the additive auto-sync.
+// Bump by +1 on any schema change below to trigger the pre-change backup in migrate.rs.
 pub const SCHEMA_VERSION: i64 = 5;
 
 pub const PRAGMA_SQL: &str = "\
@@ -27,9 +21,7 @@ pub struct TableDef {
     pub indexes: Vec<&'static str>,
 }
 
-// Declarative current schema. Used by syncSchemaFromTables() to
-// auto-add missing tables/columns/indexes after versioned migrations.
-// For destructive changes (drop/rename/type-change), write a migration file.
+// Current schema for additive sync. Use a migration file for destructive changes.
 pub fn tables() -> Vec<(&'static str, TableDef)> {
     vec![
         ("_meta", TableDef {
@@ -97,8 +89,7 @@ pub fn tables() -> Vec<(&'static str, TableDef)> {
                 ("machineId", "TEXT"),
                 ("isActive", "INTEGER DEFAULT 1"),
                 ("createdAt", "TEXT NOT NULL"),
-                // Per-key access control. Additive columns, picked up by
-                // syncSchemaFromTables() on boot; existing rows read as unrestricted (0).
+                // Per-key access control; existing rows default to unrestricted (0).
                 ("accessRestricted", "INTEGER DEFAULT 0"),
                 ("accessAllow", "TEXT"),
                 ("note", "TEXT"),

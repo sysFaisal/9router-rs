@@ -1,6 +1,4 @@
-//! Port dari 9router `src/lib/db/repos/disabledModelsRepo.js`:
-//! getDisabledModels, getDisabledByProvider, disableModels, enableModels.
-//! Mapping snake_case seperti repo lain. Scope kv: "disabledModels".
+//! Disabled models repository (KV scope: `"disabledModels"`).
 #![allow(dead_code)]
 
 use anyhow::Result;
@@ -13,7 +11,7 @@ use super::super::helpers::nullBytes::strip_null_bytes;
 
 const SCOPE: &str = "disabledModels";
 
-/// `getDisabledModels()` → { providerAlias: [ids] }
+/// Returns all disabled models keyed by provider alias.
 pub async fn get_disabled_models(db: &DbPool) -> Result<Value> {
     let rows = sqlx::query("SELECT key, value FROM kv WHERE scope = ?")
         .bind(SCOPE)
@@ -28,7 +26,7 @@ pub async fn get_disabled_models(db: &DbPool) -> Result<Value> {
     Ok(Value::Object(out))
 }
 
-/// `getDisabledByProvider(providerAlias)` → [ids]
+/// Returns disabled model IDs for a provider alias.
 pub async fn get_disabled_by_provider(db: &DbPool, provider_alias: &str) -> Result<Vec<Value>> {
     let row = sqlx::query("SELECT value FROM kv WHERE scope = ? AND key = ?")
         .bind(SCOPE)
@@ -44,7 +42,7 @@ pub async fn get_disabled_by_provider(db: &DbPool, provider_alias: &str) -> Resu
     })
 }
 
-/// `disableModels(providerAlias, ids)` — atomic merge dalam transaction.
+/// Adds model IDs to a provider's disabled list inside a transaction.
 pub async fn disable_models(db: &DbPool, provider_alias: &str, ids: &[Value]) -> Result<()> {
     if provider_alias.is_empty() {
         return Ok(());
@@ -62,7 +60,7 @@ pub async fn disable_models(db: &DbPool, provider_alias: &str, ids: &[Value]) ->
         }
         None => Vec::new(),
     };
-    // [...new Set([...current, ...ids])] — dedup berdasarkan JSON string.
+    // Deduplicate by serialized JSON value.
     let mut seen: Vec<String> = Vec::new();
     let mut deduped: Vec<Value> = Vec::new();
     for v in merged.iter().chain(ids.iter()) {
@@ -83,7 +81,7 @@ pub async fn disable_models(db: &DbPool, provider_alias: &str, ids: &[Value]) ->
     Ok(())
 }
 
-/// `enableModels(providerAlias, ids)`
+/// Removes model IDs from a provider's disabled list (or clears all if `ids` is empty).
 pub async fn enable_models(db: &DbPool, provider_alias: &str, ids: &[Value]) -> Result<()> {
     if provider_alias.is_empty() {
         return Ok(());

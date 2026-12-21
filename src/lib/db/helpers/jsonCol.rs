@@ -1,14 +1,10 @@
-//! Port dari 9router `src/lib/db/helpers/jsonCol.js`:
-//! parseJson/stringifyJson (fallback null bila gagal parse).
-//! Ditambah helper nilai kecil yang dipakai berulang di repos (baca field
-//! dari serde_json::Value tanpa mengubah key JSON apa pun).
+//! JSON column serialization and small `serde_json::Value` helpers.
 #![allow(dead_code)]
 
 use chrono::{SecondsFormat, Utc};
 use serde_json::{Map, Value};
 
-/// `parseJson(str, fallback = null)`: null input → fallback; non-string
-/// diteruskan apa adanya; gagal parse → fallback.
+/// Parse a JSON string, returning `fallback` on null or parse error.
 pub fn parse_json(input: Option<&str>, fallback: Value) -> Value {
     let Some(s) = input else { return fallback };
     parse_json_value(&Value::String(s.to_string()), fallback)
@@ -22,12 +18,12 @@ pub fn parse_json_value(input: &Value, fallback: Value) -> Value {
     }
 }
 
-/// `stringifyJson(value)`: JSON.stringify(value ?? null).
+/// Serialize to JSON, returning `"null"` on error.
 pub fn stringify_json(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "null".to_string())
 }
 
-/// JS `new Date().toISOString()` — UTC, milidetik, akhiran Z.
+/// Current UTC timestamp as ISO 8601 with milliseconds (`Z` suffix).
 pub fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)
 }
@@ -40,8 +36,7 @@ pub fn obj_or_empty(value: &Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
 }
 
-/// Shallow merge `{ ...base, ...patch }` seperti spread JS (kunci patch
-/// menimpa base, termasuk null eksplisit).
+/// Shallow merge where `patch` keys (including explicit nulls) overwrite `base`.
 pub fn merge_obj(base: &Value, patch: &Value) -> Value {
     let mut out = obj_or_empty(base);
     if let Some(p) = patch.as_object() {
@@ -52,8 +47,7 @@ pub fn merge_obj(base: &Value, patch: &Value) -> Value {
     Value::Object(out)
 }
 
-/// `{ id, provider, ..., ...rest }` destructure JS: buang field kolom,
-/// sisakan sisanya sebagai objek JSON (kolom `data`).
+/// Return a copy of `value` with the listed keys removed.
 pub fn strip_fields(value: &Value, fields: &[&str]) -> Value {
     let mut out = Map::new();
     if let Some(m) = value.as_object() {

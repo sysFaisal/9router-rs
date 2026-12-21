@@ -1,6 +1,4 @@
-//! Port dari 9router `src/lib/db/repos/combosRepo.js`:
-//! getCombos, getComboById, getComboByName, createCombo, updateCombo,
-//! deleteCombo. Mapping snake_case seperti repo lain.
+//! Model combos repository.
 #![allow(dead_code)]
 
 use anyhow::Result;
@@ -25,25 +23,22 @@ fn row_to_combo(row: &sqlx::sqlite::SqliteRow) -> Value {
 
 const COLUMNS: &str = "id, name, kind, models, createdAt, updatedAt";
 
-/// `getCombos()` — ORDER BY createdAt ASC.
+/// List combos ordered by `createdAt` ascending.
 pub async fn get_combos(db: &DbPool) -> Result<Vec<Value>> {
     let rows = sqlx::query(&format!("SELECT {COLUMNS} FROM combos ORDER BY createdAt ASC")).fetch_all(db).await?;
     Ok(rows.iter().map(row_to_combo).collect())
 }
 
-/// `getComboById(id)`
 pub async fn get_combo_by_id(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM combos WHERE id = ?")).bind(id).fetch_optional(db).await?;
     Ok(row.as_ref().map(row_to_combo))
 }
 
-/// `getComboByName(name)`
 pub async fn get_combo_by_name(db: &DbPool, name: &str) -> Result<Option<Value>> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM combos WHERE name = ?")).bind(name).fetch_optional(db).await?;
     Ok(row.as_ref().map(row_to_combo))
 }
 
-/// `createCombo(data)`
 pub async fn create_combo(db: &DbPool, data: &Value) -> Result<Value> {
     let now = now_iso();
     let combo = json!({
@@ -66,7 +61,6 @@ pub async fn create_combo(db: &DbPool, data: &Value) -> Result<Value> {
     Ok(combo)
 }
 
-/// `updateCombo(id, data)`
 pub async fn update_combo(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM combos WHERE id = ?")).bind(id).fetch_optional(&mut *tx).await?;
@@ -92,7 +86,7 @@ pub async fn update_combo(db: &DbPool, id: &str, data: &Value) -> Result<Option<
     Ok(Some(merged))
 }
 
-/// `deleteCombo(id)` → bool.
+/// Delete a combo; returns `true` if a row was removed.
 pub async fn delete_combo(db: &DbPool, id: &str) -> Result<bool> {
     let res = sqlx::query("DELETE FROM combos WHERE id = ?").bind(id).execute(db).await?;
     Ok(res.rows_affected() > 0)

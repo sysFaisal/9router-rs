@@ -1,18 +1,7 @@
-//! Port dari 9router `src/lib/db/repos/usageRepo.js`:
-//! statsEmitter, trackPendingRequest, getActiveRequests, saveRequestUsage,
-//! getUsageHistory, getUsageStats, getChartData, appendRequestLog (no-op),
-//! getRecentLogs. Mapping snake_case seperti repo lain.
+//! Usage repository: stats events, pending tracking, usage history/stats, charts, and logs.
 //!
-//! ponytail #1: state in-memory JS (global._pendingRequests dll) menjadi
-//! static Mutex — satu proses, sama seperti asal.
-//! ponytail #2: timer pending 60s JS menjadi lazy-prune saat
-//! getActiveRequests/track dipanggil (tidak ada task background).
-//! ponytail #3: calculateCost — user-pricing dari pricingRepo menang,
-//! lalu katalog statis `providers_pricing::get_pricing_for_model`
-//! (MODEL/PRICING patterns) + `get_default_pricing()` sebagai base
-//! fallback persis asal. Rumus calculateCostFromTokens di-port 1:1 di bawah.
-//! ponytail #4: statsEmitter (EventEmitter JS) menjadi broadcast mpsc
-//! sederhana tanpa dependensi baru; debounce 150ms dipertahankan.
+//! In-memory state lives in process-wide statics; pending requests are lazily pruned after 60s
+//! on read/track (no background timer). `stats_emitter` provides trailing-debounced mpsc events.
 #![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
@@ -52,7 +41,7 @@ pub fn mask_api_key(key: Option<&str>) -> Option<String> {
     Some(format!("{head}***{tail}"))
 }
 
-// ── statsEmitter (ponytail #4) ────────────────────────────────────────────
+// ── statsEmitter ──────────────────────────────────────────────────────────
 pub struct StatsEmitter {
     senders: Mutex<Vec<std::sync::mpsc::Sender<String>>>,
     scheduled: Mutex<HashSet<String>>,
@@ -71,9 +60,7 @@ impl StatsEmitter {
         let mut senders = self.senders.lock().unwrap();
         senders.retain(|tx| tx.send(event.to_string()).is_ok());
     }
-    /// `scheduleStatsEvent(event, delayMs)` asal: trailing debounce — timer
-    /// pertama dijadwalkan, event berikut dalam window diabaikan (bukan
-    /// leading throttle).
+    /// Trailing debounce: schedules the first event and ignores repeats within the window.
     pub fn emit(self: &std::sync::Arc<Self>, event: &str, debounce_ms: u64) {
         {
             let mut scheduled = self.scheduled.lock().unwrap();
@@ -104,7 +91,7 @@ pub fn stats_emitter() -> std::sync::Arc<StatsEmitter> {
     STATS_EMITTER.get_or_init(|| std::sync::Arc::new(StatsEmitter::new())).clone()
 }
 
-// ── pending requests (ponytail #1, #2) ────────────────────────────────────
+// ── pending requests ──────────────────────────────────────────────────────
 #[derive(Default)]
 struct PendingState {
     by_model: HashMap<String, i64>,
@@ -143,7 +130,7 @@ fn prune_expired(state: &mut PendingState) {
     state.by_model.retain(|_, v| *v != 0);
 }
 
-/// `trackPendingRequest(model, provider, connectionId, started, error=false)`
+/// Updates in-flight request counters and records the latest error provider.
 pub fn track_pending_request(model: &str, provider: &str, connection_id: &str, started: bool, error: bool) {
     let model_key = if !provider.is_empty() { format!("{model} ({provider})") } else { model.to_string() };
     let timer_key = format!("{connection_id}|{model_key}");
@@ -268,7 +255,7 @@ async fn ensure_ring_initialized(db: &DbPool) {
 }
 
 fn re_split_model_key(model_key: &str) -> (String, String) {
-    // modelKey.match(/^(.*) \((.*)\)$/)
+    // Split "model (provider)" into (model, provider).
     if let Some(open) = model_key.rfind(" (") {
         if model_key.ends_with(')') {
             return (model_key[..open].to_string(), model_key[open + 2..model_key.len() - 1].to_string());
@@ -277,7 +264,7 @@ fn re_split_model_key(model_key: &str) -> (String, String) {
     (model_key.to_string(), "unknown".to_string())
 }
 
-/// `getActiveRequests()` → { activeRequests, recentRequests, errorProvider }
+/// Returns active requests, deduplicated recent requests, and the latest error provider.
 pub async fn get_active_requests(db: &DbPool) -> Result<Value> {
     let connection_map = get_connection_map_cached(db).await;
     let (by_account, error_provider) = {
@@ -354,7 +341,7 @@ pub async fn get_active_requests(db: &DbPool) -> Result<Value> {
     }))
 }
 
-// ── cost (calculateCostFromTokens 1:1 dari open-sse/providers/pricing.js) ──
+// ── cost ──────────────────────────────────────────────────────────────────
 pub fn calculate_cost_from_tokens(tokens: &Value, pricing: &Value) -> f64 {
     let g = |k: &str| tokens.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let input_tokens = {
@@ -417,10 +404,7 @@ pub fn calculate_cost_from_tokens(tokens: &Value, pricing: &Value) -> f64 {
     cost
 }
 
-/// `PROVIDER_PRICING` statis (`getDefaultPricing()`) sebagai JSON
-/// `{provider: {model: {input,output,cached,reasoning,cache_creation}}}` —
-/// bentuk yang sama dengan argumen `base_pricing` pemanggil lama (`{}`).
-/// ponytail: dibangun sekali via OnceLock (katalog kecil, linear scan).
+/// Builds static `PROVIDER_PRICING` once as `{provider: {model: {input,output,cached,reasoning,cache_creation}}}`.
 fn default_base_pricing_json() -> &'static Value {
     static CACHE: OnceLock<Value> = OnceLock::new();
     CACHE.get_or_init(|| {
@@ -447,8 +431,7 @@ async fn calculate_cost(db: &DbPool, provider: Option<&str>, model: Option<&str>
     if tokens.as_object().map(|o| o.is_empty()).unwrap_or(true) || provider.is_empty() || model.is_empty() {
         return 0.0;
     }
-    // Urutan asal: user pricing -> base_pricing pemanggil -> katalog default.
-    // Pemanggil lama mengirim `{}` sehingga katalog default yang dipakai.
+    // Precedence: user pricing -> caller base_pricing -> default catalog.
     let effective = if base_pricing.as_object().map(|o| !o.is_empty()).unwrap_or(false) {
         base_pricing
     } else {
@@ -457,7 +440,7 @@ async fn calculate_cost(db: &DbPool, provider: Option<&str>, model: Option<&str>
     if let Ok(Some(pricing)) = pricingRepo::get_pricing_for_model(db, Some(provider), Some(model), effective).await {
         return calculate_cost_from_tokens(tokens, &pricing);
     }
-    // Fallback katalog penuh (MODEL_PRICING/PATTERN, bukan hanya PROVIDER).
+    // Fallback to full catalog (MODEL_PRICING / patterns), not only PROVIDER_PRICING.
     if let Some(p) = crate::providers_pricing::get_pricing_for_model(Some(provider), Some(model)) {
         let mut entry = Map::new();
         if let Some(v) = p.input { entry.insert("input".into(), json!(v)); }
@@ -571,9 +554,8 @@ fn aggregate_entry_to_day(day: &mut Map<String, Value>, entry: &Value) {
     }
 }
 
-/// `saveRequestUsage(entry)` — 3 writes dalam SATU transaction.
-/// `base_pricing` = PROVIDER_PRICING statis; `{}` dari pemanggil lama jatuh
-/// ke `get_default_pricing()` + katalog `get_pricing_for_model` di calculate_cost.
+/// Writes usage history, daily aggregate, and lifetime counter in a single transaction.
+/// Falls back to default pricing when `base_pricing` is empty.
 pub async fn save_request_usage(db: &DbPool, entry: &Value, base_pricing: &Value) -> Result<()> {
     let mut entry = entry.clone();
     if get_str(&entry, "timestamp").is_none() {
@@ -670,7 +652,7 @@ pub async fn save_request_usage(db: &DbPool, entry: &Value, base_pricing: &Value
     Ok(())
 }
 
-/// `getUsageHistory(filter = {})`
+/// Returns usage history rows matching optional provider, model, and date filters.
 pub async fn get_usage_history(db: &DbPool, filter: &Value) -> Result<Vec<Value>> {
     let mut conds: Vec<String> = Vec::new();
     let mut binds: Vec<Value> = Vec::new();
@@ -756,8 +738,7 @@ fn split_key2(key: &str) -> (String, String) {
     }
 }
 
-/// `getUsageStats(period = "all")` — port agregasi harian + overlay lastUsed.
-/// Periode "24h"/"today" dari history live persis seperti asal.
+/// Aggregates usage stats for `period`; `"24h"`/`"today"` query live history directly.
 pub async fn get_usage_stats(db: &DbPool, period: &str) -> Result<Value> {
     let connection_map = get_connection_map_cached(db).await;
     let mut node_names: HashMap<String, String> = HashMap::new();
@@ -1009,15 +990,8 @@ pub async fn get_usage_stats(db: &DbPool, period: &str) -> Result<Value> {
         let cutoff_iso = chrono::DateTime::from_timestamp_millis(overlay_cutoff_ms)
             .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true).replace("+00:00", "Z"))
             .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string());
-        // ponytail: overlay asal (usageRepo.js) mengambil SEMUA baris periode
-        // lalu mem-bandingkan satu per satu hanya untuk mendapat timestamp
-        // maksimum per grup. Di sini agregasi itu dipindah ke SQL: satu baris
-        // per tuple (provider, model, connectionId, apiKey, endpoint) dengan
-        // MAX(timestamp). Hasilnya identik — yang dipakai dari tiap baris cuma
-        // timestamp, dan MAX per tuple halus = MAX per grup kasar (byModel,
-        // byAccount, byApiKey, byEndpoint) — tapi 5.373 baris jadi 44 baris.
-        // Komentar upstream juga sudah menunjuk arah ini ("Upgrade to a
-        // materialized per-key MAX(timestamp) table").
+        // Aggregate MAX(timestamp) in SQL per finest grouping tuple so we only scan
+        // distinct tuples instead of every history row in the period.
         let hist_rows = sqlx::query(
             "SELECT provider, model, connectionId, apiKey, endpoint, MAX(timestamp) AS lastTs \
              FROM usageHistory WHERE timestamp >= ? \
@@ -1181,7 +1155,7 @@ fn hour_label(ts_ms: i64) -> String {
     format!("{:02}:00", dt.hour())
 }
 
-/// `getChartData(period = "7d")` → [{label, tokens, cost, requests}]
+/// Returns chart buckets (`{label, tokens, cost, requests}`) for the requested period.
 pub async fn get_chart_data(db: &DbPool, period: &str) -> Result<Vec<Value>> {
     let now_ms = chrono::Utc::now().timestamp_millis();
 
@@ -1306,7 +1280,7 @@ fn format_log_date(ts_str: &str) -> String {
 /// usageHistory table on read.
 pub async fn append_request_log() {}
 
-/// `getRecentLogs(limit = 200)` → string baris log.
+/// Returns formatted recent request log lines (defaults to limit 200 when `limit <= 0`).
 pub async fn get_recent_logs(db: &DbPool, limit: i64) -> Result<Vec<String>> {
     let lim = if limit <= 0 { 200 } else { limit };
     let rows = sqlx::query("SELECT timestamp, provider, model, connectionId, promptTokens, completionTokens, status, tokens FROM usageHistory ORDER BY id DESC LIMIT ?")

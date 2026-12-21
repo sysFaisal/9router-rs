@@ -1,19 +1,7 @@
-//! Public API barrel — port dari 9router `src/lib/db/index.js`
-//! (getSettings, getProviderConnections, createProviderConnection,
-//! getApiKeys, validateApiKey, getCombos, dst.).
-//!
-//! Semua fungsi publik menerima `&DbPool` sebagai argumen pertama
-//! (pengganti getAdapter() global JS) — nama fungsi Rust snake_case,
-//! mapping ke nama JS didokumentasikan per grup di bawah. exportDb /
-//! importDb dipertahankan persis (wipe tables, urutan insert sama).
-// ponytail: #![allow] inner attribute tidak valid di sini (modul db
-// di-include via #[path] di main.rs, bukan crate root) — allow dipindah
-// per-file bila perlu. File yang sudah punya #![allow(...)] di baris atas
-// (schema/paths/dll, di bawah //! doc) tetap valid karena file itu modul
-// daunnya sendiri.
+//! Database public API. Functions take `&DbPool` as their first argument.
+// Inner `#![allow]` is invalid here because `db` is included via `#[path]` in main.rs.
 
-// Subtree deklarasi (koordinator: satu `mod db` di main.rs via
-// #[path = "lib/db/index.rs"]; path di dalam tree memakai super:: relatif).
+// Included from main.rs via `#[path = "lib/db/index.rs"]`.
 #[path = "schema.rs"]
 pub mod schema;
 #[path = "paths.rs"]
@@ -97,59 +85,59 @@ use self::helpers::jsonCol::{get_str, now_iso, parse_json, stringify_json};
 use self::helpers::nullBytes::strip_null_bytes;
 use self::repos::keyAccess::{key_access_from_columns, key_access_to_columns, key_access_unrestricted, validate_key_access_input};
 
-// ── Settings (getSettings, updateSettings, isCloudEnabled, getCloudUrl, exportSettings)
+// Settings
 pub use self::repos::settingsRepo::{export_settings, get_cloud_url, get_settings, is_cloud_enabled, update_settings};
 
-// ── Provider connections
+// Provider connections
 pub use self::repos::connectionsRepo::{
     cleanup_provider_connections, create_provider_connection, delete_provider_connection,
     delete_provider_connections_by_provider, get_provider_connection_by_id, get_provider_connections,
     reorder_provider_connections, update_provider_connection, ProviderNameConflict,
 };
 
-// ── Provider nodes
+// Provider nodes
 pub use self::repos::nodesRepo::{
     create_provider_node, delete_provider_node, get_provider_node_by_id, get_provider_nodes, update_provider_node,
 };
 
-// ── Proxy pools
+// Proxy pools
 pub use self::repos::proxyPoolsRepo::{
     create_proxy_pool, delete_proxy_pool, get_proxy_pool_by_id, get_proxy_pools, update_proxy_pool,
 };
 
-// ── API keys
+// API keys
 pub use self::repos::apiKeysRepo::{
     create_api_key, delete_api_key, get_api_key_by_id, get_api_key_by_key, get_api_key_period_usage, get_api_keys,
     update_api_key, validate_api_key,
 };
 
-// ── Combos
+// Combos
 pub use self::repos::combosRepo::{create_combo, delete_combo, get_combo_by_id, get_combo_by_name, get_combos, update_combo};
 
-// ── Aliases (model + custom + mitm)
+// Aliases (model, custom, mitm)
 pub use self::repos::aliasRepo::{
     add_custom_model, delete_custom_model, delete_model_alias, get_custom_models, get_mitm_alias, get_model_aliases,
     set_mitm_alias_all, set_model_alias, NewCustomModel,
 };
 
-// ── Pricing (base_pricing = PROVIDER_PRICING statis; {} sampai Agent E selesai)
+// Pricing
 pub use self::repos::pricingRepo::{get_pricing, get_pricing_for_model, reset_all_pricing, reset_pricing, update_pricing};
 
-// ── Disabled models
+// Disabled models
 pub use self::repos::disabledModelsRepo::{disable_models, enable_models, get_disabled_by_provider, get_disabled_models};
 
-// ── Usage (statsEmitter → stats_emitter())
+// Usage
 pub use self::repos::usageRepo::{
     append_request_log, get_active_requests, get_chart_data, get_recent_logs, get_usage_history, get_usage_stats,
     save_request_usage, stats_emitter, track_pending_request,
 };
 
-// ── Request details
+// Request details
 pub use self::repos::requestDetailsRepo::{
     get_distinct_providers, get_request_detail_by_id, get_request_details, save_request_detail, RequestDetailsFilter,
 };
 
-// ── Driver / init
+// Driver
 pub use self::driver::{connect_options, connect_pool_options, get_adapter};
 
 const CONN_COLUMNS: &str = "id, provider, authType, name, email, priority, isActive, data, createdAt, updatedAt";
@@ -166,7 +154,7 @@ fn extra_with_cols(row_data: &str, cols: &[(&str, Value)]) -> Value {
     Value::Object(out)
 }
 
-/// `exportDb()` — port 1:1 dari index.js asal.
+/// Export all config tables as a JSON object.
 pub async fn export_db(db: &DbPool) -> Result<Value> {
     let settings = export_settings(db).await?;
 
@@ -292,7 +280,7 @@ fn strip_import_fields(v: &Value, fields: &[&str]) -> Map<String, Value> {
     self::helpers::jsonCol::strip_fields(v, fields).as_object().cloned().unwrap_or_default()
 }
 
-/// `importDb(payload)` — port 1:1; transaction wipe + insert, lalu exportDb().
+/// Replace all config tables from `payload` in a transaction, then return `export_db`.
 pub async fn import_db(db: &DbPool, payload: &Value) -> Result<Value> {
     if !payload.is_object() {
         return Err(anyhow!("Invalid database payload"));
@@ -469,7 +457,7 @@ pub async fn import_db(db: &DbPool, payload: &Value) -> Result<Value> {
     export_db(db).await
 }
 
-/// `initDb()` — eager init helper (getAdapter).
+/// Run database migrations eagerly.
 pub async fn init_db(db: &DbPool) -> Result<()> {
     self::migrate::run_migration_once(db).await
 }

@@ -1,7 +1,4 @@
-//! Port dari 9router `src/lib/db/repos/nodesRepo.js`:
-//! getProviderNodes, getProviderNodeById, createProviderNode,
-//! updateProviderNode, deleteProviderNode.
-//! Mapping: getProviderNodes→get_provider_nodes, dst. (snake_case).
+//! Provider nodes repository.
 #![allow(dead_code)]
 
 use anyhow::Result;
@@ -62,7 +59,7 @@ async fn upsert(tx: &mut Transaction<'_, Sqlite>, n: &Value) -> Result<()> {
 
 const COLUMNS: &str = "id, type, name, data, createdAt, updatedAt";
 
-/// `getProviderNodes(filter = {})` — filter.type.
+/// Lists provider nodes, optionally filtered by `type`.
 pub async fn get_provider_nodes(db: &DbPool, filter: &Value) -> Result<Vec<Value>> {
     let (sql, rows) = if let Some(t) = filter.get("type").and_then(Value::as_str) {
         if !t.is_empty() {
@@ -81,7 +78,7 @@ pub async fn get_provider_nodes(db: &DbPool, filter: &Value) -> Result<Vec<Value
     Ok(rows.iter().map(map_row).map(|r| row_to_node(&r)).collect())
 }
 
-/// `getProviderNodeById(id)`
+/// Returns a provider node by ID.
 pub async fn get_provider_node_by_id(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerNodes WHERE id = ?"))
         .bind(id)
@@ -90,7 +87,7 @@ pub async fn get_provider_node_by_id(db: &DbPool, id: &str) -> Result<Option<Val
     Ok(row.as_ref().map(|r| row_to_node(&map_row(r))))
 }
 
-/// `createProviderNode(data)`
+/// Creates a provider node.
 pub async fn create_provider_node(db: &DbPool, data: &Value) -> Result<Value> {
     let now = now_iso();
     let mut node = Map::new();
@@ -112,7 +109,7 @@ pub async fn create_provider_node(db: &DbPool, data: &Value) -> Result<Value> {
     Ok(node)
 }
 
-/// `updateProviderNode(id, data)`
+/// Atomically merges updates into an existing provider node.
 pub async fn update_provider_node(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerNodes WHERE id = ?"))
@@ -135,7 +132,7 @@ pub async fn update_provider_node(db: &DbPool, id: &str, data: &Value) -> Result
     Ok(Some(merged))
 }
 
-/// `deleteProviderNode(id)` — juga hapus kv customModels milik node.
+/// Deletes a provider node and its `customModels` KV entries.
 pub async fn delete_provider_node(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM providerNodes WHERE id = ?"))

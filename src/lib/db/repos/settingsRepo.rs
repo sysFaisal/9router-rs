@@ -1,10 +1,4 @@
-//! Port dari 9router `src/lib/db/repos/settingsRepo.js`:
-//! getSettings, updateSettings, isCloudEnabled, getCloudUrl, exportSettings
-//! (+ mergeWithDefaults). Pengembalian `Value` agar key JSON apa pun utuh.
-//!
-//! Mapping nama JS → Rust (snake_case): getSettings→get_settings,
-//! updateSettings→update_settings, isCloudEnabled→is_cloud_enabled,
-//! getCloudUrl→get_cloud_url, exportSettings→export_settings.
+//! Settings repository returning raw JSON `Value` to preserve arbitrary keys.
 #![allow(dead_code)]
 
 use anyhow::Result;
@@ -15,7 +9,7 @@ use super::super::driver::DbPool;
 use super::super::helpers::jsonCol::{now_iso, parse_json, stringify_json};
 use super::super::helpers::nullBytes::strip_null_bytes;
 
-// ponytail: kontrak 9router-rs memakai port runtime 20228 untuk router lokal.
+// Default local router port for 9router-rs.
 const DEFAULT_MITM_ROUTER_BASE: &str = "http://localhost:20228";
 
 fn cap_entry(enabled: bool) -> Value {
@@ -108,7 +102,7 @@ async fn read_raw(db: &DbPool) -> Result<Value> {
     })
 }
 
-/// `mergeWithDefaults(raw)` — merge raw settings with defaults.
+/// Merges raw settings with defaults.
 pub fn merge_with_defaults(raw: &Value) -> Value {
     let defaults = default_settings();
     let mut merged = defaults.as_object().cloned().unwrap_or_default();
@@ -147,13 +141,13 @@ pub fn merge_with_defaults(raw: &Value) -> Value {
     Value::Object(merged)
 }
 
-/// `getSettings()`
+/// Returns settings merged with defaults.
 pub async fn get_settings(db: &DbPool) -> Result<Value> {
     let raw = read_raw(db).await?;
     Ok(merge_with_defaults(&raw))
 }
 
-/// `updateSettings(updates)` — atomic read-merge-write inside transaction.
+/// Atomically merges updates into persisted settings.
 pub async fn update_settings(db: &DbPool, updates: &Value) -> Result<Value> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query("SELECT data FROM settings WHERE id = 1")
@@ -179,13 +173,13 @@ pub async fn update_settings(db: &DbPool, updates: &Value) -> Result<Value> {
     Ok(merge_with_defaults(&next))
 }
 
-/// `isCloudEnabled()`
+/// Returns whether cloud mode is enabled.
 pub async fn is_cloud_enabled(db: &DbPool) -> Result<bool> {
     let s = get_settings(db).await?;
     Ok(s.get("cloudEnabled").and_then(Value::as_bool) == Some(true))
 }
 
-/// `getCloudUrl()`
+/// Returns the cloud URL from settings or env (`CLOUD_URL`, `NEXT_PUBLIC_CLOUD_URL`).
 pub async fn get_cloud_url(db: &DbPool) -> Result<String> {
     let s = get_settings(db).await?;
     if let Some(u) = s.get("cloudUrl").and_then(Value::as_str) {
@@ -206,7 +200,7 @@ pub async fn get_cloud_url(db: &DbPool) -> Result<String> {
     Ok(String::new())
 }
 
-/// `exportSettings()` — raw, tanpa defaults.
+/// Returns raw persisted settings without defaults applied.
 pub async fn export_settings(db: &DbPool) -> Result<Value> {
     read_raw(db).await
 }

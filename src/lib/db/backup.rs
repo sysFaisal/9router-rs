@@ -1,7 +1,5 @@
-//! Port dari 9router `src/lib/db/backup.js` — DB safety backups, diambil
-//! ONLY sebelum schema change (lihat migrate.js). Tanpa automated restore.
-//! Backups intentionally EXCLUDE tabel `requestDetails`. Hanya KEEP_BACKUPS
-//! terbaru yang disimpan.
+//! Safety backups taken before schema changes. No automated restore.
+//! Excludes `requestDetails` and keeps only the newest `KEEP_BACKUPS`.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -19,7 +17,7 @@ pub const KEEP_BACKUPS: usize = 3;
 // Tables excluded from safety backups (large, non-critical, reproducible).
 pub const BACKUP_EXCLUDE_TABLES: &[&str] = &["requestDetails"];
 
-/// `makeBackupDir(label)` → BACKUPS_DIR/{label}-{ver}-{slug}
+/// Create `BACKUPS_DIR/{label}-{ver}-{slug}`.
 pub fn make_backup_dir(label: &str) -> PathBuf {
     paths::ensure_dirs();
     let slug = format!("{}-{}-{}", label, get_app_version(), timestamp_slug());
@@ -28,7 +26,6 @@ pub fn make_backup_dir(label: &str) -> PathBuf {
     dir
 }
 
-/// `backupFile(srcPath, destDir, destName = null)`
 pub fn backup_file(src: &Path, dest_dir: &Path, dest_name: Option<&str>) -> Option<PathBuf> {
     if !src.exists() {
         return None;
@@ -41,9 +38,7 @@ pub fn backup_file(src: &Path, dest_dir: &Path, dest_name: Option<&str>) -> Opti
     Some(dest)
 }
 
-/// `backupDbLite(adapter, destDir, destName = "data.sqlite")` — ATTACH,
-/// copy semua tabel kecuali yang di-exclude. Di Rust satu koneksi khusus
-/// dari pool dipakai agar ATTACH tidak bocor antar-koneksi pool.
+/// Copy all non-excluded tables via ATTACH on a dedicated connection so ATTACH doesn't leak across the pool.
 pub async fn backup_db_lite(db: &DbPool, dest_dir: &Path, dest_name: &str) -> Result<PathBuf> {
     let dest = dest_dir.join(dest_name);
     let _ = std::fs::remove_file(&dest);
@@ -74,7 +69,7 @@ pub async fn backup_db_lite(db: &DbPool, dest_dir: &Path, dest_name: &str) -> Re
                 if let Some(pos) = lower.find("create table") {
                     let after = &sql[pos + "create table".len()..];
                     let after_trim = after.trim_start();
-                    // Ganti "CREATE TABLE x" → "CREATE TABLE bak.x" (regex /CREATE TABLE\s+/i di JS)
+                    // Rewrite "CREATE TABLE x" to "CREATE TABLE bak.x".
                     format!("CREATE TABLE bak.{}", after_trim)
                 } else {
                     sql.clone()
@@ -96,7 +91,7 @@ pub async fn backup_db_lite(db: &DbPool, dest_dir: &Path, dest_name: &str) -> Re
     result
 }
 
-/// `pruneOldBackups()` — keep newest KEEP_BACKUPS by mtime.
+/// Keep only the newest KEEP_BACKUPS directories by mtime.
 pub fn prune_old_backups() {
     let dir = paths::backups_dir();
     if !dir.exists() {

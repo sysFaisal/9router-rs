@@ -1,8 +1,5 @@
-//! Shim re-export — implementasi kanonik kini di lokasi upstream:
-//! `src/shared/utils/keyAccess.js` (`stub_shared_utils_keyAccess`) dan
-//! `src/shared/constants/keyAccess.js` (`stub_shared_constants_keyAccess`).
-//! File ini mempertahankan jalur `crate::db::repos::keyAccess::*` yang
-//! dipakai pemanggil lama (apiKeysRepo, barrel db/index) tanpa duplikasi.
+//! Re-exports key access helpers and constants from `stub_shared_utils_keyAccess`
+//! and `stub_shared_constants_keyAccess` for backwards-compatible paths.
 #![allow(dead_code)]
 
 pub use crate::stub_shared_constants_keyAccess::{
@@ -14,7 +11,7 @@ pub use crate::stub_shared_utils_keyAccess::{
     validate_key_access_input,
 };
 
-/// `KEY_ACCESS_UNRESTRICTED` asal — re-export fungsi factory konstanta.
+/// Factory for the unrestricted key access value.
 pub use crate::stub_shared_constants_keyAccess::key_access_unrestricted;
 
 pub fn module_name() -> &'static str {

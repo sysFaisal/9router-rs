@@ -1,16 +1,4 @@
-//! Port dari 9router `src/lib/db/repos/apiKeysRepo.js`:
-//! getApiKeys, getApiKeyById, getApiKeyByKey, createApiKey, updateApiKey,
-//! deleteApiKey, validateApiKey, getApiKeyPeriodUsage.
-//! Mapping: getApiKeys→get_api_keys, getApiKeyById→get_api_key_by_id,
-//! getApiKeyByKey→get_api_key_by_key, createApiKey→create_api_key,
-//! updateApiKey→update_api_key, deleteApiKey→delete_api_key,
-//! validateApiKey→validate_api_key,
-//! getApiKeyPeriodUsage→get_api_key_period_usage.
-//!
-//! ponytail: generateApiKeyWithMachine (src/shared/utils/apiKey.js,
-//! HMAC-SHA256 sk-{machineId}-{keyId}-{crc8}) di-inline di sini karena
-//! folder db/ harus mandiri dan Cargo.toml tidak boleh diubah agent ini.
-//! SHA-256 ditulis tangan (~80 baris) — format & secret sama persis.
+//! API key repository and inline `generate_api_key_with_machine` (HMAC-SHA256).
 #![allow(dead_code)]
 
 use anyhow::{anyhow, Result};
@@ -54,7 +42,7 @@ fn limit_from_columns(row: &ApiKeyRow) -> Option<Value> {
     }))
 }
 
-/// `modelLimits` column (JSON TEXT) → array; null/invalid → [].
+/// Parse `modelLimits` JSON column; defaults to `[]`.
 fn model_limits_from_json(raw: Option<&str>) -> Value {
     raw.and_then(|s| serde_json::from_str::<Value>(s).ok())
         .and_then(|v| v.as_array().cloned())
@@ -62,7 +50,7 @@ fn model_limits_from_json(raw: Option<&str>) -> Value {
         .unwrap_or_else(|| Value::Array(vec![]))
 }
 
-/// Entri model limit yang tersimpan di record (`modelLimits` array).
+/// Extract `modelLimits` array from a key record.
 pub fn model_limits_from_record(record: &Value) -> Vec<Value> {
     record
         .get("modelLimits")
@@ -117,7 +105,7 @@ fn map_row(row: &sqlx::sqlite::SqliteRow) -> ApiKeyRow {
 
 const COLUMNS: &str = "id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, modelLimits, expiresAt";
 
-/// `getApiKeys()` — ORDER BY createdAt ASC.
+/// List API keys ordered by `createdAt` ascending.
 pub async fn get_api_keys(db: &DbPool) -> Result<Vec<Value>> {
     let rows = sqlx::query(&format!("SELECT {COLUMNS} FROM apiKeys ORDER BY createdAt ASC"))
         .fetch_all(db)
@@ -125,7 +113,6 @@ pub async fn get_api_keys(db: &DbPool) -> Result<Vec<Value>> {
     Ok(rows.iter().map(map_row).map(|r| row_to_key(&r)).collect())
 }
 
-/// `getApiKeyById(id)`
 pub async fn get_api_key_by_id(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM apiKeys WHERE id = ?"))
         .bind(id)
@@ -134,7 +121,6 @@ pub async fn get_api_key_by_id(db: &DbPool, id: &str) -> Result<Option<Value>> {
     Ok(row.as_ref().map(|r| row_to_key(&map_row(r))))
 }
 
-/// `getApiKeyByKey(key)` — dipakai /v1 handlers.
 pub async fn get_api_key_by_key(db: &DbPool, key: &str) -> Result<Option<Value>> {
     if key.is_empty() {
         return Ok(None);
@@ -146,7 +132,6 @@ pub async fn get_api_key_by_key(db: &DbPool, key: &str) -> Result<Option<Value>>
     Ok(row.as_ref().map(|r| row_to_key(&map_row(r))))
 }
 
-/// `createApiKey(name, machineId, limits = {})` — limits: {limit, expiresAt}.
 pub async fn create_api_key(db: &DbPool, name: Option<&str>, machine_id: &str, limits: &Value) -> Result<Value> {
     if machine_id.is_empty() {
         return Err(anyhow!("machineId is required"));
@@ -173,7 +158,7 @@ pub async fn create_api_key(db: &DbPool, name: Option<&str>, machine_id: &str, l
         "modelLimits": limits.get("modelLimits").cloned().unwrap_or_else(|| Value::Array(vec![])),
         "expiresAt": expires_at_str.clone().unwrap_or_default(),
     });
-    // expiresAt null di JS bila tidak ada; samakan bentuk JSON kembalian:
+    // Return expiresAt as null when unset.
     let mut api_key = api_key;
     if expires_at_str.is_none() {
         api_key.as_object_mut().unwrap().insert("expiresAt".into(), Value::Null);
@@ -199,7 +184,7 @@ pub async fn create_api_key(db: &DbPool, name: Option<&str>, machine_id: &str, l
     Ok(api_key)
 }
 
-/// `modelLimits` (array) → JSON TEXT; empty/invalid → None (NULL).
+/// Serialize non-empty `modelLimits` array to JSON, or `None`.
 fn model_limits_to_column(limits: &Value) -> Option<String> {
     let arr = limits.get("modelLimits").and_then(Value::as_array)?;
     if arr.is_empty() {
@@ -219,7 +204,7 @@ fn limit_to_columns(limit: &Value) -> (Option<String>, Option<f64>, Option<Strin
     )
 }
 
-/// `updateApiKey(id, data)` — merge { ...rowToKey, ...data }.
+/// Merge `data` into the existing API key row and persist it.
 pub async fn update_api_key(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM apiKeys WHERE id = ?"))
@@ -263,21 +248,19 @@ pub async fn update_api_key(db: &DbPool, id: &str, data: &Value) -> Result<Optio
     Ok(fresh.as_ref().map(|r| row_to_key(&map_row(r))))
 }
 
-/// `deleteApiKey(id)` → bool (changes > 0).
+/// Delete an API key; returns `true` if a row was removed.
 pub async fn delete_api_key(db: &DbPool, id: &str) -> Result<bool> {
     let res = sqlx::query("DELETE FROM apiKeys WHERE id = ?").bind(id).execute(db).await?;
     Ok(res.rows_affected() > 0)
 }
 
-/// `isKeyExpired(key, now)` dari keyLimits.js — kini di modul upstream-nya
-/// (`stub_shared_utils_keyLimits`); di sini hanya adaptor kolom DB.
+/// Check expiry via `stub_shared_utils_keyLimits`.
 fn is_key_expired(expires_at: Option<&str>) -> bool {
     let Some(s) = expires_at else { return false };
     let key = json!({ "expiresAt": s });
     crate::stub_shared_utils_keyLimits::is_key_expired_now(&key)
 }
 
-/// `validateApiKey(key)`
 pub async fn validate_api_key(db: &DbPool, key: &str) -> Result<bool> {
     let row = sqlx::query("SELECT isActive, expiresAt FROM apiKeys WHERE key = ?")
         .bind(key)
@@ -291,27 +274,17 @@ pub async fn validate_api_key(db: &DbPool, key: &str) -> Result<bool> {
     Ok(row.get::<i64, _>("isActive") == 1)
 }
 
-/// `limitPeriodBounds(reset, now)` dari keyLimits.js → start (ISO) atau None
-/// untuk "never"/lainnya. Minggu dimulai Senin, waktu lokal server.
-/// Kini memakai `limit_period_bounds` modul upstream
-/// (`stub_shared_utils_keyLimits`) — start naive lokal diformat ISO UTC
-/// sama seperti `start.toISOString()` asal.
+/// Start of the current reset period as UTC RFC3339 (weeks start Monday, local time).
 fn limit_period_start_iso(reset: &str) -> Option<String> {
     let now = Local::now().naive_local();
     let (start, _) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, now);
     let start = start?;
-    // `start` adalah waktu dinding lokal; ubah ke instant UTC seperti
-    // `new Date(...).toISOString()` upstream (bukan menempel "Z" apa adanya).
+    // Convert local wall time to a UTC instant instead of appending "Z".
     let utc = Local.from_local_datetime(&start).earliest()?.with_timezone(&chrono::Utc);
     Some(utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
-/// `getApiKeyPeriodUsage(key, reset, now)` → { cost, tokens }.
-///
-/// `SUM(cost)` dan `SUM(promptTokens + completionTokens)` bisa kembali REAL
-/// atau INTEGER tergantung driver/afinitas kolom, dan `Row::get::<i64>` panic
-/// ("mismatched types") bila nilainya REAL. Decode toleran: REAL dulu, lalu
-/// INTEGER, terakhir 0.
+/// Decode a SQLite SUM aggregate tolerantly (driver may return REAL or INTEGER).
 fn agg_f64(row: &sqlx::sqlite::SqliteRow, name: &str) -> f64 {
     row.try_get::<f64, _>(name)
         .or_else(|_| row.try_get::<i64, _>(name).map(|v| v as f64))
@@ -346,11 +319,8 @@ pub async fn get_api_key_period_usage(db: &DbPool, key: &str, reset: &str) -> Re
     Ok(json!({ "cost": cost, "tokens": tokens }))
 }
 
-/// `getApiKeyPeriodUsage` dibatasi ke model tertentu (per-model limit).
-/// `models` = kandidat nama model (case-insensitive).
-/// `provider` = bila `Some`, usage hanya dihitung untuk provider itu
-/// (limit yang ditulis `provider/model` tidak boleh menjumlahkan model
-/// berjenis sama dari provider lain). `None` = model-wide lintas provider.
+/// Period usage restricted to `models` (case-insensitive) and optional `provider`.
+/// When `provider` is `Some`, rows from other providers are excluded.
 pub async fn get_api_key_model_period_usage(
     db: &DbPool,
     key: &str,
@@ -391,9 +361,7 @@ pub async fn get_api_key_model_period_usage(
     Ok(json!({ "cost": agg_f64(&row, "cost"), "tokens": agg_f64(&row, "tokens").round() as i64 }))
 }
 
-/// Usage agregat per (provider, model) dalam satu periode — dipakai listing
-/// `/api/keys` supaya status semua `modelLimits` satu key cukup satu query per
-/// jenis reset (bukan satu query per entri).
+/// Aggregate usage per `(provider, model)` in one period to avoid per-limit queries.
 pub async fn get_api_key_usage_by_model_period(
     db: &DbPool,
     key: &str,
@@ -429,10 +397,8 @@ pub async fn get_api_key_usage_by_model_period(
         .collect())
 }
 
-// ─── generateApiKeyWithMachine (inline dari src/shared/utils/apiKey.js) ─
-/// Format: sk-{machineId}-{keyId}-{crc8}; crc = HMAC-SHA256(secret,
-/// machineId+keyId) hex 8 char pertama. Secret sama seperti asal:
-/// env API_KEY_SECRET atau "endpoint-proxy-api-key-secret".
+/// Format: `sk-{machineId}-{keyId}-{crc8}` (first 8 hex chars of HMAC-SHA256).
+/// Uses `API_KEY_SECRET` or defaults to `"endpoint-proxy-api-key-secret"`.
 pub fn generate_api_key_with_machine(machine_id: &str) -> (String, String) {
     let key_id = generate_key_id();
     let crc = generate_crc(machine_id, &key_id);
@@ -443,7 +409,7 @@ fn generate_key_id() -> String {
     const CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
     let mut s = String::with_capacity(6);
     for _ in 0..6 {
-        // ponytail: Math.random() JS juga non-crypto; pakai waktu+pid mix.
+        // Non-crypto time + pid mix (mirrors JS Math.random()).
         let n = (std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos() as u64 ^ (d.as_secs() << 32) ^ std::process::id() as u64)
@@ -476,7 +442,7 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     sha256(&outer)
 }
 
-// SHA-256 tangan (FIPS 180-4) — cukup untuk HMAC di atas.
+// Minimal FIPS 180-4 SHA-256 for HMAC above.
 fn sha256(data: &[u8]) -> [u8; 32] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,

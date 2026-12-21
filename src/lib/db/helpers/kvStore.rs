@@ -1,6 +1,4 @@
-//! Port dari 9router `src/lib/db/helpers/kvStore.js`: makeKv(scope)
-//! → struct KvStore { get, get_all, set, set_many, remove, clear }.
-//! Nilai disimpan sebagai TEXT JSON (stringifyJson), dibaca parseJson.
+//! Scoped JSON key-value store backed by the `kv` table.
 #![allow(dead_code)]
 
 use anyhow::Result;
@@ -25,7 +23,6 @@ impl KvStore {
         make_kv(scope)
     }
 
-    /// `get(key, fallback = null)`
     pub async fn get(&self, db: &DbPool, key: &str, fallback: Value) -> Result<Value> {
         let row = sqlx::query("SELECT value FROM kv WHERE scope = ? AND key = ?")
             .bind(strip_null_bytes(&self.scope))
@@ -38,7 +35,7 @@ impl KvStore {
         })
     }
 
-    /// `getAll()` → objek { key: parsedValue }
+    /// Return all `{ key: parsedValue }` entries in this scope.
     pub async fn get_all(&self, db: &DbPool) -> Result<Value> {
         let rows = sqlx::query("SELECT key, value FROM kv WHERE scope = ?")
             .bind(strip_null_bytes(&self.scope))
@@ -53,7 +50,6 @@ impl KvStore {
         Ok(Value::Object(out))
     }
 
-    /// `set(key, value)`
     pub async fn set(&self, db: &DbPool, key: &str, value: &Value) -> Result<()> {
         sqlx::query("INSERT INTO kv(scope, key, value) VALUES(?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value")
             .bind(strip_null_bytes(&self.scope))
@@ -64,7 +60,7 @@ impl KvStore {
         Ok(())
     }
 
-    /// `setMany(obj)` — satu transaction.
+    /// Write all entries from an object in a single transaction.
     pub async fn set_many(&self, db: &DbPool, obj: &Value) -> Result<()> {
         let mut tx = crate::db::driver::begin_immediate(db).await?;
         if let Some(m) = obj.as_object() {
@@ -76,7 +72,6 @@ impl KvStore {
         Ok(())
     }
 
-    /// `remove(key)`
     pub async fn remove(&self, db: &DbPool, key: &str) -> Result<()> {
         sqlx::query("DELETE FROM kv WHERE scope = ? AND key = ?")
             .bind(strip_null_bytes(&self.scope))
@@ -86,7 +81,6 @@ impl KvStore {
         Ok(())
     }
 
-    /// `clear()`
     pub async fn clear(&self, db: &DbPool) -> Result<()> {
         sqlx::query("DELETE FROM kv WHERE scope = ?")
             .bind(strip_null_bytes(&self.scope))
@@ -96,9 +90,7 @@ impl KvStore {
     }
 }
 
-/// Upsert kv generik untuk pemakaian di dalam transaction lintas repo
-/// (migrate.js import legacy, aliasRepo). Executor generik agar bisa
-/// menerima &mut Transaction maupun &Pool.
+/// Generic upsert usable with either a pool or an active transaction.
 pub async fn upsert_kv<'e, E>(exec: E, scope: &str, key: &str, value_json: &str) -> Result<()>
 where
     E: Executor<'e, Database = Sqlite>,

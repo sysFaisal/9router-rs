@@ -1,6 +1,4 @@
-//! Port dari 9router `src/lib/db/repos/proxyPoolsRepo.js`:
-//! getProxyPools, getProxyPoolById, createProxyPool, updateProxyPool,
-//! deleteProxyPool. Mapping snake_case seperti repo lain.
+//! Proxy pools repository.
 #![allow(dead_code)]
 
 use anyhow::Result;
@@ -61,7 +59,7 @@ async fn upsert(tx: &mut Transaction<'_, Sqlite>, p: &Value) -> Result<()> {
 
 const COLUMNS: &str = "id, isActive, testStatus, data, createdAt, updatedAt";
 
-/// `getProxyPools(filter = {})` — isActive / testStatus; sort updatedAt DESC.
+/// Lists proxy pools filtered by `isActive` / `testStatus`, sorted by `updatedAt` DESC.
 pub async fn get_proxy_pools(db: &DbPool, filter: &Value) -> Result<Vec<Value>> {
     let mut where_clauses: Vec<&str> = Vec::new();
     let mut binds: Vec<Value> = Vec::new();
@@ -96,7 +94,7 @@ pub async fn get_proxy_pools(db: &DbPool, filter: &Value) -> Result<Vec<Value>> 
     Ok(list)
 }
 
-/// `getProxyPoolById(id)`
+/// Returns a proxy pool by ID.
 pub async fn get_proxy_pool_by_id(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM proxyPools WHERE id = ?"))
         .bind(id)
@@ -105,7 +103,7 @@ pub async fn get_proxy_pool_by_id(db: &DbPool, id: &str) -> Result<Option<Value>
     Ok(row.as_ref().map(|r| row_to_pool(&map_row(r))))
 }
 
-/// `createProxyPool(data)`
+/// Creates a proxy pool.
 pub async fn create_proxy_pool(db: &DbPool, data: &Value) -> Result<Value> {
     let now = now_iso();
     let mut pool = Map::new();
@@ -146,7 +144,7 @@ pub async fn create_proxy_pool(db: &DbPool, data: &Value) -> Result<Value> {
     Ok(pool)
 }
 
-/// `updateProxyPool(id, data)`
+/// Atomically merges updates into an existing proxy pool.
 pub async fn update_proxy_pool(db: &DbPool, id: &str, data: &Value) -> Result<Option<Value>> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM proxyPools WHERE id = ?"))
@@ -169,7 +167,7 @@ pub async fn update_proxy_pool(db: &DbPool, id: &str, data: &Value) -> Result<Op
     Ok(Some(merged))
 }
 
-/// `deleteProxyPool(id)`
+/// Deletes a proxy pool by ID and returns the removed record.
 pub async fn delete_proxy_pool(db: &DbPool, id: &str) -> Result<Option<Value>> {
     let mut tx = crate::db::driver::begin_immediate(db).await?;
     let row = sqlx::query(&format!("SELECT {COLUMNS} FROM proxyPools WHERE id = ?"))

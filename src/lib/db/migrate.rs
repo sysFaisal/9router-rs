@@ -1,15 +1,7 @@
-//! Port dari 9router `src/lib/db/migrate.js`: runMigrationOnce —
-//! bootstrap _meta, backup bila schemaVersion lebih rendah, sync aditif
-//! (CREATE TABLE IF NOT EXISTS + tambah kolom hilang), import legacy JSON
-//! dengan marker .migrated-from-json.
+//! One-time database migration: bootstrap `_meta`, pre-schema backup, additive
+//! sync, and legacy JSON import guarded by `.migrated-from-json`.
 //!
-//! ponytail: WeakSet "sudah migrasi untuk adapter ini" (JS) diganti flag
-//! proses `MIGRATED` — pool di Rust dibuat sekali per proses. Naikkan ke
-//! per-pool set bila kelak ada pool kedua.
-//!
-//! ponytail: `MIGRATED_MARKER`/`LEGACY_FILES` mengikuti paths::db_dir() /
-//! paths::legacy_files() (default DATA_DIR) seperti JS; test dengan
-//! DATA_DIR env repo sudah di-set sebelum panggil API publik.
+//! Uses a process-wide `MIGRATED` flag (switch to a per-pool set if multiple pools are added).
 #![allow(dead_code)]
 
 use std::collections::HashSet;
@@ -32,8 +24,7 @@ use super::version::get_app_version;
 
 static MIGRATED: AtomicBool = AtomicBool::new(false);
 
-/// Thrown when row-count assertion fails. Outer transaction rolls back,
-/// legacy db.json kept intact, marker not written → next boot retries.
+/// Returned when a row-count check fails; rolls back and leaves legacy JSON/marker intact for retry.
 #[derive(Debug)]
 pub struct MigrationAborted {
     pub message: String,
@@ -51,8 +42,7 @@ fn migrated_marker() -> std::path::PathBuf {
     paths::db_dir().join(".migrated-from-json")
 }
 
-/// Insert rows one-by-one, collect failures, then assert COUNT(*) matches
-/// input length. (importWithAssertion)
+/// Insert rows one by one and fail if COUNT(*) does not match `rows.len()`.
 async fn import_with_assertion<F>(
     tx: &mut Transaction<'_, Sqlite>,
     table_name: &str,
@@ -100,16 +90,16 @@ fn read_json_safe(file: &std::path::Path) -> Option<Value> {
 }
 
 async fn is_fresh_db(db: &DbPool) -> bool {
-    // Table _meta may not exist yet on truly fresh DB
+    // _meta may not exist on a fresh DB.
     match sqlx::query("SELECT COUNT(*) as c FROM _meta").fetch_optional(db).await {
         Ok(Some(row)) => row.get::<i64, _>("c") == 0,
         _ => true,
     }
 }
 
-/// ─── Versioned migrations runner (skip-version safe) ─────────────────────
+/// Run pending versioned migrations in order.
 async fn run_versioned_migrations(db: &DbPool) -> Result<(usize, i64, i64)> {
-    // Bootstrap _meta first so we can read schemaVersion
+    // Bootstrap _meta first so schemaVersion can be read.
     let meta_def = schema::tables().into_iter().find(|(n, _)| *n == "_meta").unwrap();
     sqlx::query(&schema::build_create_table_sql(meta_def.0, &meta_def.1))
         .execute(db)
@@ -137,21 +127,20 @@ async fn run_versioned_migrations(db: &DbPool) -> Result<(usize, i64, i64)> {
     Ok((pending.len(), current, last_applied))
 }
 
-/// ─── Auto-sync (additive only): add missing tables/columns/indexes ───────
+/// Additively create missing tables, columns, and indexes.
 async fn sync_schema_from_tables(db: &DbPool) -> Result<()> {
     for (table_name, def) in schema::tables() {
-        // Create table if absent
+        // Create table if missing.
         sqlx::query(&schema::build_create_table_sql(table_name, &def)).execute(db).await?;
 
-        // Diff columns
+        // Add missing columns.
         let existing = sqlx::query(&format!("PRAGMA table_info({table_name})"))
             .fetch_all(db)
             .await?;
         let existing_names: HashSet<String> = existing.iter().map(|r| r.get::<String, _>("name")).collect();
         for (col_name, col_def) in &def.columns {
             if !existing_names.contains(*col_name) {
-                // SQLite ADD COLUMN restrictions: no PRIMARY KEY / UNIQUE w/o NULL ok.
-                // We strip PRIMARY KEY / UNIQUE since those are only valid at create time.
+                // SQLite ADD COLUMN rejects PRIMARY KEY / UNIQUE constraints.
                 let safe_def = strip_pk_unique(col_def);
                 match sqlx::query(&format!("ALTER TABLE {table_name} ADD COLUMN {col_name} {safe_def}")).execute(db).await {
                     Ok(_) => println!("[DB][sync] +column {table_name}.{col_name}"),
@@ -160,7 +149,7 @@ async fn sync_schema_from_tables(db: &DbPool) -> Result<()> {
             }
         }
 
-        // Indexes (idempotent)
+        // Create missing indexes.
         for idx in &def.indexes {
             let _ = sqlx::query(idx).execute(db).await;
         }
@@ -169,7 +158,7 @@ async fn sync_schema_from_tables(db: &DbPool) -> Result<()> {
 }
 
 fn strip_pk_unique(col_def: &str) -> String {
-    // .replace(/PRIMARY KEY( AUTOINCREMENT)?/i, "").replace(/UNIQUE/i, "").trim()
+    // Strip PRIMARY KEY [AUTOINCREMENT] and UNIQUE clauses.
     let mut s = col_def.to_string();
     let lower = s.to_ascii_lowercase();
     if let Some(pos) = lower.find("primary key") {
@@ -186,7 +175,7 @@ fn strip_pk_unique(col_def: &str) -> String {
     s.trim().to_string()
 }
 
-// ─── Legacy JSON import (one-time) ───────────────────────────────────────
+// Legacy JSON import (one-time)
 fn strip_conn_fields(value: &Value) -> Map<String, Value> {
     super::helpers::jsonCol::strip_fields(value, &["id", "provider", "authType", "name", "email", "priority", "isActive", "createdAt", "updatedAt"])
         .as_object()
@@ -395,25 +384,23 @@ async fn import_legacy_details(tx: &mut Transaction<'_, Sqlite>, data: &Value) -
     Ok(())
 }
 
-/// ─── Main entry: runMigrationOnce(adapter) ───────────────────────────────
+/// Run migrations, additive schema sync, and optional legacy JSON import once.
 pub async fn run_migration_once(db: &DbPool) -> Result<()> {
     if MIGRATED.swap(true, Ordering::SeqCst) {
         return Ok(());
     }
 
-    // Capture freshness BEFORE migrations stamp _meta (otherwise we'd misclassify
-    // a brand-new DB as non-fresh once schemaVersion is written).
+    // Check freshness before writing _meta.
     let fresh = is_fresh_db(db).await;
 
-    // Prune stale backups every boot so old oversized backups shrink to KEEP.
+    // Prune stale backups on boot.
     prune_old_backups();
 
-    // Bootstrap _meta so we can read the stored backup schema version below
+    // Bootstrap _meta to read backupSchemaVersion.
     let meta_def = schema::tables().into_iter().find(|(n, _)| *n == "_meta").unwrap();
     sqlx::query(&schema::build_create_table_sql(meta_def.0, &meta_def.1)).execute(db).await?;
 
-    // Detect a pending schema change via the central SCHEMA_VERSION const.
-    // A lightweight backup is taken BEFORE any schema mutation below.
+    // Back up the DB before mutating an existing schema.
     let stored_schema_ver: i64 = get_meta_sync(db, "backupSchemaVersion")
         .await?
         .and_then(|v| v.parse().ok())
@@ -431,14 +418,13 @@ pub async fn run_migration_once(db: &DbPool) -> Result<()> {
         }
     }
 
-    // 1. Always run versioned migrations chain (skip-version safe)
+    // 1. Versioned migrations.
     let _mig_info = run_versioned_migrations(db).await?;
 
-    // 2. Additive sync (auto add missing columns/indexes declared in TABLES)
+    // 2. Additive schema sync.
     sync_schema_from_tables(db).await?;
 
-    // Refresh SQLite planner stats after schema/index changes (or when
-    // sqlite_stat1 is still missing) so covering indexes are chosen accurately.
+    // Refresh planner stats after schema changes or if sqlite_stat1 is missing.
     let has_stat1 = sqlx::query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'")
         .fetch_optional(db)
         .await
@@ -451,10 +437,10 @@ pub async fn run_migration_once(db: &DbPool) -> Result<()> {
         }
     }
 
-    // Stamp the schema version we just reached so future boots skip re-backup.
+    // Record schema version so subsequent boots skip the backup.
     set_meta_sync(db, "backupSchemaVersion", &schema::SCHEMA_VERSION.to_string()).await?;
 
-    // 3. One-time legacy JSON import (only if DB was fresh on entry)
+    // 3. One-time legacy JSON import (fresh DB only).
     let legacy = paths::legacy_files();
     let already_imported = migrated_marker().exists();
     let legacy_main = read_json_safe(&legacy.main);
@@ -500,7 +486,7 @@ pub async fn run_migration_once(db: &DbPool) -> Result<()> {
                 return Ok(());
             }
             Err(e) => {
-                // Outer transaction rolls back; legacy JSON kept; marker not written.
+                // Roll back; keep legacy JSON and omit marker.
                 let _ = tx.rollback().await;
                 if e.message.contains("row-count mismatch") {
                     eprintln!("[DB][migrate] aborted: {} | legacy JSON kept | backup: {}", e.message, backup_dir.display());
@@ -511,8 +497,7 @@ pub async fn run_migration_once(db: &DbPool) -> Result<()> {
         }
     }
 
-    // Track app version for informational purposes only. App version bumps no
-    // longer trigger a DB backup — only real schema changes (SCHEMA_VERSION) do.
+    // Informational only; app version bumps do not trigger backups.
     let new_ver = get_app_version();
     let old_ver = get_meta_sync(db, "appVersion").await?;
     if old_ver.as_deref() != Some(new_ver) {

@@ -1,7 +1,5 @@
-//! Port dari 9router `src/lib/db/paths.js` + `src/lib/dataDir.js`.
-//! Kontrak: DATA_DIR default `~/.9router-rs`, sejajar dengan `~/.9router` (9router).
-//! Env DATA_DIR tetap menang bila di-set. Tidak ada pembacaan otomatis
-//! dari `~/.9router`; DB tidak dipakai bergantian.
+//! Data and DB path helpers. Defaults to `~/.9router-rs` unless `DATA_DIR` is set.
+//! Never reads from `~/.9router`.
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
@@ -28,9 +26,7 @@ fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// `getDataDir()` + `DATA_DIR` dari dataDir.js asal, digabung paths.js:
-/// env DATA_DIR else default; pada Windows path Unix diabaikan; dir yang
-/// tidak bisa ditulis (EACCES/EPERM) fallback ke default.
+/// Resolve `DATA_DIR` (or default). Ignores Unix paths on Windows and falls back on permission errors.
 pub fn data_dir() -> PathBuf {
     let configured = match std::env::var("DATA_DIR") {
         Ok(v) if !v.trim().is_empty() => v,
@@ -58,7 +54,7 @@ pub fn data_file() -> PathBuf {
     db_dir().join("data.sqlite")
 }
 
-/// Variant eksplisit untuk test/bin dengan DATA_DIR root tertentu.
+/// Path to `data.sqlite` under an explicit root directory.
 pub fn data_file_in(root: &Path) -> PathBuf {
     root.join("db").join("data.sqlite")
 }
@@ -93,7 +89,7 @@ pub fn legacy_files_in(root: &Path) -> LegacyFiles {
     }
 }
 
-/// `ensureDirs()` dari paths.js: buat DATA_DIR, DB_DIR, BACKUPS_DIR.
+/// Create `DATA_DIR`, `db`, and `db/backups` if missing.
 pub fn ensure_dirs() {
     ensure_dirs_in(&data_dir());
 }
