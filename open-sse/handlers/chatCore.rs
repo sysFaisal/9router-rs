@@ -762,6 +762,8 @@ fn translate_sse_stream(
                 return None;
             }
             let mut out = String::new();
+            let keepalive =
+                std::time::Duration::from_millis(crate::open_sse_utils_sse_constants::sse_keepalive_interval_ms());
             loop {
                 // Ada event lengkap di buffer? Pecah sebelum tarik chunk lagi.
                 while let Some(nl) = buffer.find('\n') {
@@ -805,17 +807,22 @@ fn translate_sse_stream(
                         (upstream, buffer, pending_data, state, target_format, source_format, flushed),
                     ));
                 }
-                match upstream.next().await {
-                    Some(Ok(bytes)) => {
+                match tokio::time::timeout(keepalive, upstream.next()).await {
+                    // Upstream idle (model thinking / provider lambat): kirim
+                    // komentar SSE supaya tunnel/proxy tidak memutus stream.
+                    Err(_) => {
+                        out.push_str(crate::open_sse_utils_sse_constants::SSE_KEEPALIVE_FRAME);
+                    }
+                    Ok(Some(Ok(bytes))) => {
                         buffer.push_str(&String::from_utf8_lossy(&bytes));
                     }
-                    Some(Err(e)) => {
+                    Ok(Some(Err(e))) => {
                         return Some((
                             Err(std::io::Error::new(std::io::ErrorKind::Other, e.to_string())),
                             (upstream, buffer, pending_data, state, target_format, source_format, true),
                         ));
                     }
-                    None => {
+                    Ok(None) => {
                         // EOF: flush sisa buffer + pending payload tanpa newline akhir.
                         if !buffer.trim().is_empty() {
                             if let Some(rest) = buffer.trim().strip_prefix("data:") {
@@ -835,6 +842,9 @@ fn translate_sse_stream(
                                     }
                                 }
                                 Err(_) => {
+                                    if payload == "[DONE]" {
+                                        flush_sse_terminal(&target_format, source_format, &mut state, &mut out);
+                                    }
                                     if let Some(frame) = raw_sse_payload(&payload, source_format) {
                                         out.push_str(&frame);
                                     }
@@ -1361,7 +1371,10 @@ pub async fn handle_chat_core_with_abort<E: ChatExecutor>(
             }
             let builder = Response::builder()
                 .status(status)
-                .header(header::CONTENT_TYPE, "text/event-stream");
+                .header(header::CONTENT_TYPE, "text/event-stream")
+                // Proxy HTTP di depan gateway (nginx/VPS) jangan men-buffer.
+                .header("X-Accel-Buffering", "no")
+                .header(header::CACHE_CONTROL, "no-cache");
             return Ok(builder.body(Body::from(body)).expect("valid response builder"));
         }
         let builder = Response::builder()
@@ -1373,7 +1386,11 @@ pub async fn handle_chat_core_with_abort<E: ChatExecutor>(
     if stream {
         let mut state = translator_init_state(source_format);
         state.tool_name_map = tool_name_map;
-        let builder = Response::builder().status(status).header(header::CONTENT_TYPE, "text/event-stream");
+        let builder = Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .header("X-Accel-Buffering", "no")
+            .header(header::CACHE_CONTROL, "no-cache");
         if source_format == target_format {
             // Passthrough identik asal (translateResponse same-format):
             // chunk upstream diteruskan tanpa buffer ulang.
@@ -1743,6 +1760,27 @@ mod format_checks {
         let openai = collect(FORMATS::OPENAI).await;
         assert!(openai.contains("data: "), "{openai}");
         assert!(openai.contains("data: [DONE]"), "{openai}");
+    }
+
+    // Stream translate harus mengirim heartbeat saat upstream idle, supaya
+    // Cloudflare/nginx tidak memutus stream yang sedang "thinking".
+    #[tokio::test]
+    async fn translate_sse_stream_emits_keepalive_when_idle() {
+        init_translators();
+        std::env::set_var("SSE_KEEPALIVE_INTERVAL_MS", "10");
+        let upstream =
+            futures_util::stream::pending::<Result<axum::body::Bytes, reqwest::Error>>();
+        let state = translator_init_state(FORMATS::CLAUDE);
+        let mut stream = Box::pin(translate_sse_stream(
+            upstream,
+            FORMATS::OPENAI.to_string(),
+            FORMATS::CLAUDE,
+            state,
+        ));
+        let first = stream.next().await.expect("item").expect("ok");
+        std::env::remove_var("SSE_KEEPALIVE_INTERVAL_MS");
+        let text = String::from_utf8_lossy(&first);
+        assert!(text.contains(": keepalive"), "{text}");
     }
 
     // Keputusan stream (chatCore.js:145-169): `(client_requested, stream)`.

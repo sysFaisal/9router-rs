@@ -26,6 +26,10 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
   clients also now get SSE frames when a provider ignores `stream:true` and
   returns one JSON body (previously an empty stream → Claude Code "Streaming
   response ended before any complete data was received").
+- **Gateway:** SSE streams now send a `: keepalive` comment when the upstream is
+  idle (`SSE_KEEPALIVE_INTERVAL_MS`, default 15s), so proxies/tunnels in front
+  (Cloudflare, nginx) stop treating a thinking model as a dead stream; stream
+  responses also set `X-Accel-Buffering: no` and `Cache-Control: no-cache`.
 - **Gateway:** normalize wrapped Responses SSE frames in passthrough
   (`{"event":…,"data":…}` → `event: <name>` + `data: <json>`), so clients that
   only accept that framing (Codex CLI/desktop) no longer stop at
