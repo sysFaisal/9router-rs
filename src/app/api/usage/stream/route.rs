@@ -15,8 +15,34 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde_json::Value;
-use std::time::Duration;
-use tokio::sync::mpsc;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tokio::sync::{mpsc, Mutex};
+
+const SSE_STATS_CACHE_TTL: Duration = Duration::from_secs(4);
+
+type StatsCache = Mutex<Option<(Instant, Value)>>;
+
+fn shared_stats_cache() -> &'static StatsCache {
+    static CACHE: OnceLock<StatsCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+async fn get_cached_usage_stats(
+    db: &crate::db::driver::DbPool,
+    cache: &StatsCache,
+    ttl: Duration,
+) -> anyhow::Result<Value> {
+    let mut guard = cache.lock().await;
+    if let Some((at, ref stats)) = *guard {
+        if at.elapsed() < ttl {
+            return Ok(stats.clone());
+        }
+    }
+    let stats = crate::db::repos::usageRepo::get_usage_stats(db, "all").await?;
+    *guard = Some((Instant::now(), stats.clone()));
+    Ok(stats)
+}
 
 async fn send_full(
     db: &crate::db::driver::DbPool,
@@ -46,7 +72,7 @@ async fn send_full(
             }
         }
     }
-    match crate::db::repos::usageRepo::get_usage_stats(db, "all").await {
+    match get_cached_usage_stats(db, shared_stats_cache(), SSE_STATS_CACHE_TTL).await {
         Ok(stats) => {
             *cached = Some(stats.clone());
             tx.send(format!("data: {stats}\n\n")).await.is_ok()
@@ -159,4 +185,38 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
     resp.headers_mut()
         .insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cached_usage_stats_reuses_snapshot_until_ttl_expires() {
+        let dir = std::env::temp_dir().join(format!("9road-sse-cache-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_file = dir.join("data.sqlite");
+        let db = crate::db::driver::connect_pool_options(db_file).await.unwrap();
+        let cache = Mutex::new(None);
+
+        let first = get_cached_usage_stats(&db, &cache, Duration::from_millis(200))
+            .await
+            .unwrap();
+        let cached_at_first = cache.lock().await.as_ref().unwrap().0;
+        let second = get_cached_usage_stats(&db, &cache, Duration::from_millis(200))
+            .await
+            .unwrap();
+        let cached_at_second = cache.lock().await.as_ref().unwrap().0;
+        assert_eq!(cached_at_first, cached_at_second);
+        assert_eq!(first["totalRequests"], second["totalRequests"]);
+
+        tokio::time::sleep(Duration::from_millis(220)).await;
+        let _third = get_cached_usage_stats(&db, &cache, Duration::from_millis(200))
+            .await
+            .unwrap();
+        let cached_at_third = cache.lock().await.as_ref().unwrap().0;
+        assert!(cached_at_third > cached_at_second);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
