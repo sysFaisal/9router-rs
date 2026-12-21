@@ -6,6 +6,16 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
 
 ## Unreleased
 
+- **Per-model quotas:** enforce the cap on resolved combo/fusion members and
+  capacity-adapter models (was skipped when a request entered through a combo),
+  and on search/fetch provider-as-model routes. Matching is now
+  provider-aware (`provider/model` limits no longer aggregate or block the same
+  model id from another provider; bare model names stay model-wide), and alias
+  entries are resolved to the same provider/model ids stored in `usageHistory`.
+  `/api/keys` computes all per-model statuses in one grouped query per reset
+  period instead of one query per entry. UI amount parsing now accepts both
+  `1.500,5` and `1,500.5` instead of turning `1.5` into `15`; schema version
+  bumped to 3 so the pre-migration backup runs.
 - **Gateway:** normalize wrapped Responses SSE frames in passthrough
   (`{"event":…,"data":…}` → `event: <name>` + `data: <json>`), so clients that
   only accept that framing (Codex CLI/desktop) no longer stop at

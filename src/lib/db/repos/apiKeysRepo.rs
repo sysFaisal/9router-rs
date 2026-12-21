@@ -37,6 +37,7 @@ pub struct ApiKeyRow {
     pub limit_type: Option<String>,
     pub limit_value: Option<f64>,
     pub limit_reset: Option<String>,
+    pub model_limits: Option<String>,
     pub expires_at: Option<String>,
 }
 
@@ -51,6 +52,23 @@ fn limit_from_columns(row: &ApiKeyRow) -> Option<Value> {
         "value": limit_value,
         "reset": row.limit_reset.clone().unwrap_or_else(|| "never".to_string()),
     }))
+}
+
+/// `modelLimits` column (JSON TEXT) → array; null/invalid → [].
+fn model_limits_from_json(raw: Option<&str>) -> Value {
+    raw.and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .and_then(|v| v.as_array().cloned())
+        .map(Value::Array)
+        .unwrap_or_else(|| Value::Array(vec![]))
+}
+
+/// Entri model limit yang tersimpan di record (`modelLimits` array).
+pub fn model_limits_from_record(record: &Value) -> Vec<Value> {
+    record
+        .get("modelLimits")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
 }
 
 fn row_to_key(row: &ApiKeyRow) -> Value {
@@ -70,6 +88,7 @@ fn row_to_key(row: &ApiKeyRow) -> Value {
         key_access_from_columns(row.access_restricted, row.access_allow.as_deref()),
     );
     out.insert("limit".into(), limit_from_columns(row).unwrap_or(Value::Null));
+    out.insert("modelLimits".into(), model_limits_from_json(row.model_limits.as_deref()));
     out.insert(
         "expiresAt".into(),
         row.expires_at.clone().filter(|s| !s.is_empty()).map(Value::String).unwrap_or(Value::Null),
@@ -91,11 +110,12 @@ fn map_row(row: &sqlx::sqlite::SqliteRow) -> ApiKeyRow {
         limit_type: row.get::<Option<String>, _>("limitType"),
         limit_value: row.get::<Option<f64>, _>("limitValue"),
         limit_reset: row.get::<Option<String>, _>("limitReset"),
+        model_limits: row.get::<Option<String>, _>("modelLimits"),
         expires_at: row.get::<Option<String>, _>("expiresAt"),
     }
 }
 
-const COLUMNS: &str = "id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, expiresAt";
+const COLUMNS: &str = "id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, modelLimits, expiresAt";
 
 /// `getApiKeys()` — ORDER BY createdAt ASC.
 pub async fn get_api_keys(db: &DbPool) -> Result<Vec<Value>> {
@@ -134,6 +154,7 @@ pub async fn create_api_key(db: &DbPool, name: Option<&str>, machine_id: &str, l
     let (key, _key_id) = generate_api_key_with_machine(machine_id);
     let limit = limits.get("limit").cloned().unwrap_or(Value::Null);
     let (limit_type, limit_value, limit_reset) = limit_to_columns(&limit);
+    let model_limits = model_limits_to_column(limits);
     let expires_at = limits.get("expiresAt").cloned().unwrap_or(Value::Null);
     let expires_at_str: Option<String> = expires_at.as_str().map(|s| s.to_string());
 
@@ -149,6 +170,7 @@ pub async fn create_api_key(db: &DbPool, name: Option<&str>, machine_id: &str, l
         "createdAt": created_at,
         "access": { "restricted": false, "allow": [] },
         "limit": limit,
+        "modelLimits": limits.get("modelLimits").cloned().unwrap_or_else(|| Value::Array(vec![])),
         "expiresAt": expires_at_str.clone().unwrap_or_default(),
     });
     // expiresAt null di JS bila tidak ada; samakan bentuk JSON kembalian:
@@ -157,7 +179,7 @@ pub async fn create_api_key(db: &DbPool, name: Option<&str>, machine_id: &str, l
         api_key.as_object_mut().unwrap().insert("expiresAt".into(), Value::Null);
     }
     let (restricted, allow) = key_access_to_columns(&key_access_unrestricted());
-    sqlx::query("INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    sqlx::query("INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, note, limitType, limitValue, limitReset, modelLimits, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .bind(strip_null_bytes(&id))
         .bind(strip_null_bytes(&key))
         .bind(name.map(strip_null_bytes))
@@ -170,10 +192,20 @@ pub async fn create_api_key(db: &DbPool, name: Option<&str>, machine_id: &str, l
         .bind(limit_type.map(|s| strip_null_bytes(&s)))
         .bind(limit_value)
         .bind(limit_reset.map(|s| strip_null_bytes(&s)))
+        .bind(model_limits.as_deref().map(strip_null_bytes))
         .bind(expires_at_str.as_deref().map(strip_null_bytes))
         .execute(db)
         .await?;
     Ok(api_key)
+}
+
+/// `modelLimits` (array) → JSON TEXT; empty/invalid → None (NULL).
+fn model_limits_to_column(limits: &Value) -> Option<String> {
+    let arr = limits.get("modelLimits").and_then(Value::as_array)?;
+    if arr.is_empty() {
+        return None;
+    }
+    serde_json::to_string(arr).ok()
 }
 
 fn limit_to_columns(limit: &Value) -> (Option<String>, Option<f64>, Option<String>) {
@@ -206,7 +238,8 @@ pub async fn update_api_key(db: &DbPool, id: &str, data: &Value) -> Result<Optio
     let access = merged.get("access").cloned().unwrap_or(Value::Null);
     let (restricted, allow) = key_access_to_columns(&access);
     let (limit_type, limit_value, limit_reset) = limit_to_columns(&merged.get("limit").cloned().unwrap_or(Value::Null));
-    sqlx::query("UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, expiresAt = ? WHERE id = ?")
+    let model_limits = model_limits_to_column(&merged);
+    sqlx::query("UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, note = ?, limitType = ?, limitValue = ?, limitReset = ?, modelLimits = ?, expiresAt = ? WHERE id = ?")
         .bind(get_str(&merged, "key").map(strip_null_bytes))
         .bind(get_str(&merged, "name").map(strip_null_bytes))
         .bind(get_str(&merged, "machineId").map(strip_null_bytes))
@@ -217,6 +250,7 @@ pub async fn update_api_key(db: &DbPool, id: &str, data: &Value) -> Result<Optio
         .bind(limit_type.as_deref().map(strip_null_bytes))
         .bind(limit_value)
         .bind(limit_reset.as_deref().map(strip_null_bytes))
+        .bind(model_limits.as_deref().map(strip_null_bytes))
         .bind(merged.get("expiresAt").and_then(Value::as_str).map(strip_null_bytes))
         .bind(id)
         .execute(&mut *tx)
@@ -266,7 +300,9 @@ fn limit_period_start_iso(reset: &str) -> Option<String> {
     let now = Local::now().naive_local();
     let (start, _) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, now);
     let start = start?;
-    let utc = chrono::DateTime::<chrono::Utc>::from_naive_utc_and_offset(start, chrono::Utc);
+    // `start` adalah waktu dinding lokal; ubah ke instant UTC seperti
+    // `new Date(...).toISOString()` upstream (bukan menempel "Z" apa adanya).
+    let utc = Local.from_local_datetime(&start).earliest()?.with_timezone(&chrono::Utc);
     Some(utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
@@ -308,6 +344,89 @@ pub async fn get_api_key_period_usage(db: &DbPool, key: &str, reset: &str) -> Re
         }
     };
     Ok(json!({ "cost": cost, "tokens": tokens }))
+}
+
+/// `getApiKeyPeriodUsage` dibatasi ke model tertentu (per-model limit).
+/// `models` = kandidat nama model (case-insensitive).
+/// `provider` = bila `Some`, usage hanya dihitung untuk provider itu
+/// (limit yang ditulis `provider/model` tidak boleh menjumlahkan model
+/// berjenis sama dari provider lain). `None` = model-wide lintas provider.
+pub async fn get_api_key_model_period_usage(
+    db: &DbPool,
+    key: &str,
+    reset: &str,
+    models: &[String],
+    provider: Option<&str>,
+) -> Result<Value> {
+    let mut candidates: Vec<String> = models.iter().map(|m| m.trim().to_lowercase()).filter(|m| !m.is_empty()).collect();
+    candidates.sort();
+    candidates.dedup();
+    if candidates.is_empty() {
+        return Ok(json!({ "cost": 0.0, "tokens": 0 }));
+    }
+    let placeholders = vec!["?"; candidates.len()].join(", ");
+    let provider_filter = provider.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
+    let start = limit_period_start_iso(reset);
+    let mut sql = String::from(
+        "SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens FROM usageHistory WHERE apiKey = ?",
+    );
+    let mut params: Vec<String> = vec![key.to_string()];
+    if let Some(s) = &start {
+        sql.push_str(" AND timestamp >= ?");
+        params.push(s.clone());
+    }
+    if let Some(p) = provider_filter {
+        sql.push_str(" AND LOWER(COALESCE(provider, '')) = ?");
+        params.push(p);
+    }
+    sql.push_str(&format!(" AND LOWER(model) IN ({placeholders})"));
+    params.extend(candidates.iter().cloned());
+    let mut q = sqlx::query(&sql);
+    for p in &params {
+        q = q.bind(p);
+    }
+    let Some(row) = q.fetch_optional(db).await? else {
+        return Ok(json!({ "cost": 0.0, "tokens": 0 }));
+    };
+    Ok(json!({ "cost": agg_f64(&row, "cost"), "tokens": agg_f64(&row, "tokens").round() as i64 }))
+}
+
+/// Usage agregat per (provider, model) dalam satu periode — dipakai listing
+/// `/api/keys` supaya status semua `modelLimits` satu key cukup satu query per
+/// jenis reset (bukan satu query per entri).
+pub async fn get_api_key_usage_by_model_period(
+    db: &DbPool,
+    key: &str,
+    reset: &str,
+) -> Result<Vec<(String, String, f64, f64)>> {
+    let start = limit_period_start_iso(reset);
+    let mut sql = String::from(
+        "SELECT LOWER(COALESCE(provider, '')) AS provider, LOWER(COALESCE(model, '')) AS model, \
+         COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens \
+         FROM usageHistory WHERE apiKey = ?",
+    );
+    let mut params: Vec<String> = vec![key.to_string()];
+    if let Some(s) = &start {
+        sql.push_str(" AND timestamp >= ?");
+        params.push(s.clone());
+    }
+    sql.push_str(" GROUP BY LOWER(COALESCE(provider, '')), LOWER(COALESCE(model, ''))");
+    let mut q = sqlx::query(&sql);
+    for p in &params {
+        q = q.bind(p);
+    }
+    let rows = q.fetch_all(db).await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            (
+                r.try_get::<String, _>("provider").unwrap_or_default(),
+                r.try_get::<String, _>("model").unwrap_or_default(),
+                agg_f64(r, "cost"),
+                agg_f64(r, "tokens"),
+            )
+        })
+        .collect())
 }
 
 // ─── generateApiKeyWithMachine (inline dari src/shared/utils/apiKey.js) ─

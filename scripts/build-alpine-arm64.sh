@@ -42,4 +42,3 @@ echo "built: target/release/9router-rs-aarch64-musl (profile=$PROFILE)"
 if command -v prune-incremental >/dev/null 2>&1; then
   KEEP="${KEEP:-2}" prune-incremental "$ROOT/target" >/dev/null 2>&1 || true
 fi
-

@@ -108,9 +108,14 @@ pub fn usage_for_limit(limit: Option<&Value>, usage: Option<&Value>) -> f64 {
 }
 
 fn naive_to_iso_z(nd: chrono::NaiveDateTime) -> String {
-    // JS `Date.toISOString()` selalu UTC dengan akhiran Z.
-    let utc = DateTime::<chrono::Utc>::from_naive_utc_and_offset(nd, chrono::Utc);
-    utc.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+    // `nd` adalah waktu dinding LOKAL (komponen `new Date()` JS), bukan UTC.
+    // `toISOString()` mengonversi ke instant UTC (mengurangi offset zona),
+    // bukan menempelkan "Z" apa adanya. Menempel Z membuat `resetsAt`
+    // bergeser sebesar offset (mis. WIB +7 jam).
+    match Local.from_local_datetime(&nd).earliest() {
+        Some(dt) => dt.with_timezone(&chrono::Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        None => String::new(),
+    }
 }
 
 /// Limit state for one key, or null when it has neither a limit nor an expiry.
@@ -257,6 +262,44 @@ pub fn parse_limit(input: &Value) -> Result<Value, String> {
     Ok(json!({ "type": type_, "value": n, "reset": reset }))
 }
 
+/// Validates the optional `modelLimits` array:
+/// `[{ model, type, value, reset }]`. Model names are trimmed, duplicates
+/// (case-insensitive) rejected. `null` clears to `[]`.
+pub fn parse_model_limits(input: &Value) -> Result<Value, String> {
+    if input.is_null() {
+        return Ok(Value::Array(vec![]));
+    }
+    let Some(arr) = input.as_array() else {
+        return Err("modelLimits must be an array or null".to_string());
+    };
+    if arr.len() > 100 {
+        return Err("modelLimits must contain at most 100 entries".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(arr.len());
+    for (idx, entry) in arr.iter().enumerate() {
+        let Some(obj) = entry.as_object() else {
+            return Err(format!("modelLimits[{idx}] must be an object"));
+        };
+        let model = obj.get("model").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if model.is_empty() {
+            return Err(format!("modelLimits[{idx}].model is required"));
+        }
+        if model.chars().count() > 200 {
+            return Err(format!("modelLimits[{idx}].model is too long"));
+        }
+        let key = model.to_lowercase();
+        if !seen.insert(key) {
+            return Err(format!("Duplicate model limit for \"{model}\""));
+        }
+        let limit = parse_limit(entry)?;
+        let mut out_obj = limit.as_object().cloned().unwrap_or_default();
+        out_obj.insert("model".into(), Value::String(model));
+        out.push(Value::Object(out_obj));
+    }
+    Ok(Value::Array(out))
+}
+
 /// Validates `limit` / `expiresAt` from a create/update body. Only present
 /// fields are returned. Mengembalikan `{ ok, value }` asal dipangkas Rust
 /// menjadi `Result` — pola repo (`parse_limit` lama).
@@ -282,6 +325,9 @@ pub fn validate_key_limit_input(body: &Value) -> Result<Value, String> {
             let dt = DateTime::from_timestamp_millis(ms).unwrap_or_default();
             value.insert("expiresAt".into(), json!(dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)));
         }
+    }
+    if let Some(model_limits) = body.get("modelLimits") {
+        value.insert("modelLimits".into(), parse_model_limits(model_limits)?);
     }
     Ok(Value::Object(value))
 }

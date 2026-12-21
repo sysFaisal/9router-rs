@@ -112,6 +112,18 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
                 if let Some(obj) = k.as_object_mut() {
                     obj.insert("limitStatus".into(), status);
                 }
+                // Status per-model: usage dihitung per provider/model; gate yang
+                // sama dipakai enforcement (lihat key_access::model_limit_statuses).
+                match crate::sse_services::key_access::model_limit_statuses(&state.db, k).await {
+                    Ok(statuses) => {
+                        if let Some(obj) = k.as_object_mut() {
+                            obj.insert("modelLimitStatuses".into(), Value::Array(statuses));
+                        }
+                    }
+                    Err(e) => {
+                        tracing::info!("Error computing model limits: {e}");
+                    }
+                }
             }
             Json(json!({ "keys": keys })).into_response()
         }

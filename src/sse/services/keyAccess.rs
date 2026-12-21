@@ -127,11 +127,13 @@ pub use crate::stub_shared_utils_keyLimits::{format_limit_amount, is_key_expired
 /// Komponen kalender diambil dari waktu lokal (persis JS server-local).
 fn limit_period_end_ms(reset: &str, now_ms: i64) -> Option<i64> {
     use chrono::TimeZone;
-    let dt = chrono::DateTime::from_timestamp_millis(now_ms)?;
-    let naive_now = dt.naive_local();
-    let (_, end) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, naive_now);
+    // `now_ms` adalah instant epoch; komponen kalender harus diambil di zona
+    // lokal server, bukan UTC (JS `new Date()` server-local).
+    let local_now = chrono::DateTime::from_timestamp_millis(now_ms)?.with_timezone(&chrono::Local);
+    let (_, end) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, local_now.naive_local());
     let end = end?;
-    chrono::Utc.from_local_datetime(&end).single().map(|d| d.timestamp_millis())
+    // `end` adalah waktu dinding lokal; ubah ke instant UTC, bukan ditandai Z.
+    chrono::Local.from_local_datetime(&end).earliest().map(|d| d.timestamp_millis())
 }
 
 /// Status limit ringkas untuk gate `check_key_limits` (subset
@@ -235,9 +237,13 @@ pub async fn check_key_limits(db: &DbPool, record: &Value, now_ms: i64) -> Optio
 pub struct KeyAccessContext {
     pub key_id: String,
     pub key_name: String,
+    /// Nilai key mentah — dipakai query usage per-model.
+    pub key_str: String,
     pub restricted: bool,
     pub denied: Option<DeniedResponse>,
     pub allow: Vec<String>,
+    /// `[{ model, type, value, reset }]` dari kolom modelLimits.
+    pub model_limits: Vec<Value>,
     sets: Option<AllowSets>,
 }
 
@@ -279,7 +285,8 @@ pub async fn get_key_access_context(
     };
     let denied = check_key_limits(db, &record, now_ms()).await;
     let restricted = record.get("access").and_then(|a| a.get("restricted")).and_then(Value::as_bool) == Some(true);
-    if !restricted && denied.is_none() {
+    let model_limits = apiKeysRepo::model_limits_from_record(&record);
+    if !restricted && denied.is_none() && model_limits.is_empty() {
         return Ok(None);
     }
     let id = record.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -287,6 +294,7 @@ pub async fn get_key_access_context(
         .or_else(|| record.get("id").and_then(Value::as_str))
         .unwrap_or("")
         .to_string();
+    let key_str = record.get("key").and_then(Value::as_str).unwrap_or("").to_string();
     let allow: Vec<String> = record
         .get("access")
         .and_then(|a| a.get("allow"))
@@ -296,9 +304,11 @@ pub async fn get_key_access_context(
     Ok(Some(KeyAccessContext {
         key_id: id,
         key_name: name,
+        key_str,
         restricted,
         denied,
         allow,
+        model_limits,
         sets: None,
     }))
 }
@@ -374,6 +384,279 @@ pub fn key_access_denied_response(ctx: &KeyAccessContext, requested: &str) -> De
     }
 }
 
+/// Target satu entri `modelLimits` setelah di-resolve.
+///
+/// `provider: Some(..)` = limit khusus provider itu (entri `provider/model`
+/// atau alias yang resolve ke provider tertentu); `provider: None` = limit
+/// model-wide lintas provider (entri tanpa `/`).
+struct ModelLimitTarget {
+    raw: String,
+    provider: Option<String>,
+    model: String,
+}
+
+fn canonical_provider(provider: &str) -> String {
+    lower(&resolve_provider_id(provider))
+}
+
+/// Provider yang sudah dikenal registry (id atau alias) — bisa dipakai tanpa
+/// query katalog. Prefix custom node (mis. `natu/`) dikembalikan `None` dan
+/// di-resolve lewat `get_model_info`.
+fn known_provider_id(provider: &str) -> Option<String> {
+    let canon = resolve_provider_id(provider);
+    if canon != provider || crate::registry::by_id(provider).is_some() {
+        Some(canon.to_lowercase())
+    } else {
+        None
+    }
+}
+
+/// Resolve entri limit ke (provider, model) kanonik seperti yang disimpan
+/// `usageHistory`. Entri tanpa `/` tetap model-wide (tidak di-resolve ke satu
+/// provider) walau model itu ada di katalog.
+async fn resolve_model_limit_target(db: &DbPool, raw: &str) -> ModelLimitTarget {
+    let raw = raw.trim().to_string();
+    let raw_lower = raw.to_lowercase();
+    if let Some((provider, model)) = raw.split_once('/') {
+        if !model.is_empty() {
+            if let Some(pid) = known_provider_id(provider) {
+                return ModelLimitTarget {
+                    raw: raw_lower,
+                    provider: Some(pid),
+                    model: lower(model),
+                };
+            }
+            if let Ok(info) = get_model_info(db, &raw).await {
+                if let (Some(p), Some(m)) = (info.provider, info.model) {
+                    if !p.is_empty() && !m.is_empty() {
+                        return ModelLimitTarget {
+                            raw: raw_lower,
+                            provider: Some(lower(&p)),
+                            model: lower(&m),
+                        };
+                    }
+                }
+            }
+            return ModelLimitTarget {
+                raw: raw_lower,
+                provider: Some(lower(provider)),
+                model: lower(model),
+            };
+        }
+    }
+    ModelLimitTarget {
+        raw: raw_lower,
+        provider: None,
+        model: lower(&raw),
+    }
+}
+
+/// Identitas model yang diminta (beberapa bentuk, untuk pencocokan
+/// provider-aware dan lookup usageHistory).
+#[derive(Debug, Default)]
+struct RequestModelIds {
+    pairs: std::collections::HashSet<(String, String)>,
+    models: std::collections::HashSet<String>,
+    raws: std::collections::HashSet<String>,
+}
+
+fn add_request_pair(ids: &mut RequestModelIds, provider: &str, model: &str) {
+    let model = lower(model.trim());
+    if model.is_empty() {
+        return;
+    }
+    ids.models.insert(model.clone());
+    ids.pairs.insert((lower(provider.trim()), model));
+}
+
+async fn request_model_ids(
+    db: &DbPool,
+    requested: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> RequestModelIds {
+    let mut ids = RequestModelIds::default();
+    let requested = requested.trim();
+    if !requested.is_empty() {
+        ids.raws.insert(requested.to_lowercase());
+    }
+    if let Some((p, m)) = requested.split_once('/') {
+        if !m.is_empty() {
+            add_request_pair(&mut ids, &canonical_provider(p), m);
+            add_request_pair(&mut ids, p, m);
+        }
+    }
+    if let (Some(p), Some(m)) = (provider, model) {
+        add_request_pair(&mut ids, &canonical_provider(p), m);
+        add_request_pair(&mut ids, p, m);
+    } else if !requested.is_empty() {
+        if let Ok(info) = get_model_info(db, requested).await {
+            if let (Some(p), Some(m)) = (info.provider, info.model) {
+                add_request_pair(&mut ids, &canonical_provider(&p), &m);
+                add_request_pair(&mut ids, &p, &m);
+            }
+        }
+    }
+    ids
+}
+
+fn target_applies(target: &ModelLimitTarget, ids: &RequestModelIds) -> bool {
+    if ids.raws.contains(&target.raw) {
+        return true;
+    }
+    match &target.provider {
+        Some(p) => ids.pairs.contains(&(p.clone(), target.model.clone())),
+        None => ids.models.contains(&target.model),
+    }
+}
+
+async fn target_usage(db: &DbPool, key: &str, reset: &str, target: &ModelLimitTarget) -> Value {
+    apiKeysRepo::get_api_key_model_period_usage(db, key, reset, &[target.model.clone()], target.provider.as_deref())
+        .await
+        .ok()
+        .unwrap_or(Value::Null)
+}
+
+/// `checkModelLimits` — limit per-model untuk key ini. `None` bila tidak ada
+/// entri yang cocok atau belum terlampaui.
+async fn check_model_limits(
+    db: &DbPool,
+    ctx: &KeyAccessContext,
+    requested: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<DeniedResponse>> {
+    if ctx.model_limits.is_empty() || ctx.key_str.is_empty() {
+        return Ok(None);
+    }
+    let ids = request_model_ids(db, requested, provider, model).await;
+    if ids.pairs.is_empty() && ids.models.is_empty() && ids.raws.is_empty() {
+        return Ok(None);
+    }
+    for entry in &ctx.model_limits {
+        let Some(obj) = entry.as_object() else { continue };
+        let entry_model = obj.get("model").and_then(Value::as_str).unwrap_or("").trim();
+        if entry_model.is_empty() {
+            continue;
+        }
+        let target = resolve_model_limit_target(db, entry_model).await;
+        if !target_applies(&target, &ids) {
+            continue;
+        }
+        let limit_type = obj.get("type").and_then(Value::as_str).unwrap_or("usd");
+        let value = obj.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+        if !(value > 0.0) {
+            continue;
+        }
+        let reset = obj.get("reset").and_then(Value::as_str).unwrap_or("never");
+        let usage = target_usage(db, &ctx.key_str, reset, &target).await;
+        let used = if limit_type == "tokens" {
+            usage.get("tokens").and_then(Value::as_f64).unwrap_or(0.0)
+        } else {
+            usage.get("cost").and_then(Value::as_f64).unwrap_or(0.0)
+        };
+        if used < value {
+            continue;
+        }
+        let period = if reset == "never" { "total" } else { reset };
+        let used_s = format_limit_amount(limit_type, used);
+        let limit_s = format_limit_amount(limit_type, value);
+        tracing::warn!(
+            "[AUTH] key-limits: key \"{}\" reached its {period} limit {limit_s} for model \"{entry_model}\" ({used_s} used)",
+            ctx.key_name
+        );
+        let (tail, retry_after_sec) = match limit_period_end_ms(reset, now_ms) {
+            Some(end) => {
+                let resets_at = chrono::DateTime::from_timestamp_millis(end)
+                    .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .unwrap_or_default();
+                let secs = ((end - now_ms) as f64 / 1000.0).ceil().max(1.0) as i64;
+                (format!(" Resets at {resets_at}."), Some(secs))
+            }
+            None => (" Raise the limit in the dashboard to continue.".to_string(), None),
+        };
+        return Ok(Some(key_limit_response(
+            429,
+            "rate_limit_error",
+            "model_quota_exceeded",
+            &format!("API key \"{}\" reached its {period} limit of {limit_s} for model \"{entry_model}\" ({used_s} used).{tail}", ctx.key_name),
+            retry_after_sec,
+        )));
+    }
+    Ok(None)
+}
+
+/// Entry point untuk handler yang sudah me-resolve model (combo member,
+/// adapter, image/video/stt) — hanya limit per-model, tanpa allow-list.
+pub async fn enforce_model_limits(
+    db: &DbPool,
+    ctx: Option<&KeyAccessContext>,
+    requested: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Result<Option<DeniedResponse>> {
+    let Some(ctx) = ctx else { return Ok(None) };
+    if let Some(denied) = &ctx.denied {
+        return Ok(Some(denied.clone()));
+    }
+    check_model_limits(db, ctx, requested, provider, model, now_ms()).await
+}
+
+/// Status semua entri `modelLimits` satu key (untuk listing `/api/keys`).
+/// Usage diambil sekali per jenis reset (GROUP BY provider/model), bukan satu
+/// query per entri.
+pub async fn model_limit_statuses(db: &DbPool, record: &Value) -> Result<Vec<Value>> {
+    let limits = apiKeysRepo::model_limits_from_record(record);
+    if limits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let key_str = record.get("key").and_then(Value::as_str).unwrap_or("").to_string();
+    if key_str.is_empty() {
+        return Ok(Vec::new());
+    }
+    // reset -> (provider, model) -> (cost, tokens)
+    let mut usage_by_reset: std::collections::HashMap<String, std::collections::HashMap<(String, String), (f64, f64)>> =
+        std::collections::HashMap::new();
+    for entry in &limits {
+        let reset = entry.get("reset").and_then(Value::as_str).unwrap_or("");
+        if !usage_by_reset.contains_key(reset) {
+            let rows = apiKeysRepo::get_api_key_usage_by_model_period(db, &key_str, reset).await?;
+            let map = rows
+                .into_iter()
+                .map(|(p, m, cost, tokens)| ((p, m), (cost, tokens)))
+                .collect();
+            usage_by_reset.insert(reset.to_string(), map);
+        }
+    }
+    let mut out = Vec::with_capacity(limits.len());
+    for entry in &limits {
+        let Some(model) = entry.get("model").and_then(Value::as_str) else { continue };
+        let reset = entry.get("reset").and_then(Value::as_str).unwrap_or("");
+        let target = resolve_model_limit_target(db, model).await;
+        let usage = match usage_by_reset.get(reset) {
+            Some(map) => {
+                let (cost, tokens) = match &target.provider {
+                    Some(p) => map.get(&(p.clone(), target.model.clone())).copied().unwrap_or((0.0, 0.0)),
+                    None => map
+                        .iter()
+                        .filter(|((_, m), _)| m == &target.model)
+                        .fold((0.0, 0.0), |acc, (_, (c, t))| (acc.0 + c, acc.1 + t)),
+                };
+                json!({ "cost": cost, "tokens": tokens.round() as i64 })
+            }
+            None => json!({ "cost": 0.0, "tokens": 0 }),
+        };
+        let probe = json!({ "limit": entry, "expiresAt": Value::Null });
+        let mut status = crate::stub_shared_utils_keyLimits::key_limit_status_now(&probe, Some(&usage));
+        if let Some(obj) = status.as_object_mut() {
+            obj.insert("model".into(), json!(model));
+        }
+        out.push(status);
+    }
+    Ok(out)
+}
+
 /// `enforceKeyAccess(ctx, requested)` asal — model bisa combo atau model.
 pub async fn enforce_key_access(
     db: &DbPool,
@@ -383,6 +666,9 @@ pub async fn enforce_key_access(
     let Some(ctx) = ctx else { return Ok(None) };
     if let Some(denied) = &ctx.denied {
         return Ok(Some(denied.clone()));
+    }
+    if let Some(denied) = check_model_limits(db, ctx, requested, None, None, now_ms()).await? {
+        return Ok(Some(denied));
     }
     if !ctx.restricted {
         return Ok(None);
@@ -410,6 +696,9 @@ pub async fn enforce_key_access_resolved(
     let Some(ctx) = ctx else { return Ok(None) };
     if let Some(denied) = &ctx.denied {
         return Ok(Some(denied.clone()));
+    }
+    if let Some(denied) = check_model_limits(db, ctx, requested, provider, model, now_ms()).await? {
+        return Ok(Some(denied));
     }
     if !ctx.restricted {
         return Ok(None);
@@ -446,6 +735,9 @@ pub async fn enforce_key_access_provider(
     let Some(ctx) = ctx else { return Ok(None) };
     if let Some(denied) = &ctx.denied {
         return Ok(Some(denied.clone()));
+    }
+    if let Some(denied) = check_model_limits(db, ctx, requested, None, None, now_ms()).await? {
+        return Ok(Some(denied));
     }
     if !ctx.restricted {
         return Ok(None);
@@ -566,5 +858,51 @@ mod tests {
         assert_eq!(wildcard_provider("openrouter/*").as_deref(), Some("openrouter"));
         assert_eq!(wildcard_provider("/*"), None);
         assert_eq!(wildcard_provider("openrouter/openrouter/free"), None);
+    }
+
+    fn ids_with(pair: (&str, &str), raw: &str) -> RequestModelIds {
+        let mut ids = RequestModelIds::default();
+        ids.pairs.insert((pair.0.to_string(), pair.1.to_string()));
+        ids.models.insert(pair.1.to_string());
+        ids.raws.insert(raw.to_string());
+        ids
+    }
+
+    #[test]
+    fn model_limit_match_is_provider_aware() {
+        let ids = ids_with(("openai", "gpt-5"), "openai/gpt-5");
+        let qualified = ModelLimitTarget {
+            raw: "openai/gpt-5".into(),
+            provider: Some("openai".into()),
+            model: "gpt-5".into(),
+        };
+        assert!(target_applies(&qualified, &ids));
+        // Provider lain dengan model id sama tidak boleh terkena limit ini.
+        let other_provider = ModelLimitTarget {
+            raw: "azure/gpt-5".into(),
+            provider: Some("azure".into()),
+            model: "gpt-5".into(),
+        };
+        assert!(!target_applies(&other_provider, &ids));
+        // Entri tanpa provider tetap model-wide.
+        let model_wide = ModelLimitTarget {
+            raw: "gpt-5".into(),
+            provider: None,
+            model: "gpt-5".into(),
+        };
+        assert!(target_applies(&model_wide, &ids));
+    }
+
+    #[test]
+    fn model_limit_alias_entry_matches_raw_and_resolved() {
+        // Custom node prefix: entri mentah sama dengan model yang diminta.
+        let mut ids = ids_with(("node-abc", "deepseek-v4"), "natu/deepseek-v4");
+        ids.pairs.insert(("natu".into(), "deepseek-v4".into()));
+        let alias = ModelLimitTarget {
+            raw: "natu/deepseek-v4".into(),
+            provider: Some("node-abc".into()),
+            model: "deepseek-v4".into(),
+        };
+        assert!(target_applies(&alias, &ids));
     }
 }

@@ -16,7 +16,7 @@ import SecurityWarning from "./components/SecurityWarning.vue";
 import KeyAccessControls from "./components/KeyAccessControls.vue";
 import { loadProviderCatalog } from "@/shared/constants/providers.js";
 import { PROVIDER_MODELS, loadProviderModels } from "@/shared/constants/models.js";
-import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./components/KeyLimitFields.vue";
+import KeyLimitFields, { limitFormFromKey, limitFormError, limitPayloadFromForm, formatLimitAmount } from "./components/KeyLimitFields.vue";
 import KeyLimitStatus from "./components/KeyLimitStatus.vue";
 import Loading from "@/shared/components/Loading.vue";
 
@@ -44,6 +44,37 @@ const editLimits = ref(limitFormFromKey(null));
 const pageError = ref("");
 const creating = ref(false);
 const savingEdit = ref(false);
+
+// Panel "More info" per key: tampilkan sisa kuota per model sebagai bar.
+const moreInfoKeys = ref({});
+
+function toggleMoreInfo(id) {
+  moreInfoKeys.value = { ...moreInfoKeys.value, [id]: !moreInfoKeys.value[id] };
+}
+
+function modelUsagePercent(status) {
+  const ratio = Number(status?.ratio) || 0;
+  return Math.min(100, Math.max(0, Math.round(ratio * 100)));
+}
+
+function modelLimitType(status) {
+  return status?.limit?.type || "usd";
+}
+
+function modelLimitTotal(status) {
+  return formatLimitAmount(modelLimitType(status), Number(status?.limit?.value) || 0);
+}
+
+function modelRemaining(status) {
+  const total = Number(status?.limit?.value) || 0;
+  const used = Number(status?.used) || 0;
+  return formatLimitAmount(modelLimitType(status), Math.max(0, total - used));
+}
+
+function modelResetsLabel(status) {
+  if (!status?.resetsAt) return "Never resets";
+  return `Resets ${new Date(status.resetsAt).toLocaleDateString()}`;
+}
 
 const requireApiKeyManaged = ref(false);
 const requireLogin = ref(false);
@@ -1070,6 +1101,21 @@ watch(
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
               <span class="text-xs text-text-muted">Created {{ new Date(key.createdAt).toLocaleDateString() }}</span>
               <KeyLimitStatus variant="meter" :status="key.limitStatus" />
+              <button
+                type="button"
+                class="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-xs font-medium text-text-muted transition-colors hover:bg-black/5 hover:text-primary dark:hover:bg-white/5"
+                :aria-expanded="!!moreInfoKeys[key.id]"
+                @click="toggleMoreInfo(key.id)"
+              >
+                More info
+                <span class="material-symbols-outlined text-[15px]">{{ moreInfoKeys[key.id] ? 'expand_less' : 'expand_more' }}</span>
+              </button>
+            </div>
+            <div v-if="key.modelLimitStatuses?.length" class="flex flex-col gap-y-1">
+              <div v-for="(ms, index) in key.modelLimitStatuses" :key="index" class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span class="text-xs font-medium text-text-main">{{ ms.model }}</span>
+                <KeyLimitStatus variant="meter" :status="ms" />
+              </div>
             </div>
             <KeyAccessControls
               inline
@@ -1084,6 +1130,25 @@ watch(
               @change="handleUpdateKeyAccess(key.id, $event)"
               @request-restrict="confirmState = { title: 'Restrict API Key', message: `Restrict API key &quot;${key.name}&quot;?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`, variant: 'danger', onConfirm: () => { confirmState = null; handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] }); } }"
             />
+            <div v-if="moreInfoKeys[key.id]" class="mt-2 flex w-full flex-col gap-3 rounded-lg border border-black/5 bg-black/[0.015] p-3 dark:border-white/10 dark:bg-white/[0.02]">
+              <template v-if="key.modelLimitStatuses?.length">
+                <div v-for="(ms, index) in key.modelLimitStatuses" :key="index" class="flex flex-col gap-1">
+                  <div class="flex min-w-0 items-center justify-between gap-2">
+                    <span class="truncate text-xs font-medium text-text-main" :title="ms.model">{{ ms.model }}</span>
+                    <span class="shrink-0 text-[11px] text-text-muted">
+                      {{ modelUsagePercent(ms) }}% used · {{ modelRemaining(ms) }} left of {{ modelLimitTotal(ms) }}
+                    </span>
+                  </div>
+                  <div class="h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                    <div class="h-full rounded-full bg-orange-500 transition-all duration-300" :style="{ width: `${modelUsagePercent(ms)}%` }" />
+                  </div>
+                  <span class="text-[10px] text-text-muted">{{ modelResetsLabel(ms) }}</span>
+                </div>
+              </template>
+              <p v-else class="text-xs text-text-muted">
+                No per-model caps yet. Add one from Edit to track remaining tokens/USD per model.
+              </p>
+            </div>
           </div>
         </div>
       </div>

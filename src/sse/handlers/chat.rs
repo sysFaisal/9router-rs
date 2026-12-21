@@ -785,6 +785,27 @@ async fn handle_single_model_chat_ctx(
         return Ok(error_response(StatusCode::BAD_REQUEST, "Invalid model format"));
     };
 
+    // Per-model quota juga berlaku untuk member combo/fusion dan model adapter
+    // yang sudah ter-resolve. Sebelumnya gate hanya dicek pada nama model yang
+    // diminta di `handle_chat_with_db_and_raw_headers`, sehingga combo bisa
+    // melewati limit per-model.
+    match crate::sse_services::key_access::enforce_model_limits(
+        db,
+        ctx.key_ctx.as_ref(),
+        model_str,
+        Some(&provider),
+        Some(&model),
+    )
+    .await
+    {
+        Ok(Some(denied)) => return Ok(denied.to_axum()),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("[AUTH] enforceModelLimits failed: {e}");
+            return Ok(error_response(StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error"));
+        }
+    }
+
     // Account fallback loop asal: markAccountUnavailable (model lock DB)
     // menentukan shouldFallback; clearAccountError di onRequestSuccess.
     // Token direfresh proaktif sebelum dispatch (checkAndRefreshToken asal):
