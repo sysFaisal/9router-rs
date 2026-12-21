@@ -1009,12 +1009,25 @@ pub async fn get_usage_stats(db: &DbPool, period: &str) -> Result<Value> {
         let cutoff_iso = chrono::DateTime::from_timestamp_millis(overlay_cutoff_ms)
             .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Millis, true).replace("+00:00", "Z"))
             .unwrap_or_else(|| "1970-01-01T00:00:00.000Z".to_string());
-        let hist_rows = sqlx::query("SELECT timestamp, provider, model, connectionId, apiKey, endpoint FROM usageHistory WHERE timestamp >= ?")
-            .bind(cutoff_iso)
-            .fetch_all(db)
-            .await?;
+        // ponytail: overlay asal (usageRepo.js) mengambil SEMUA baris periode
+        // lalu mem-bandingkan satu per satu hanya untuk mendapat timestamp
+        // maksimum per grup. Di sini agregasi itu dipindah ke SQL: satu baris
+        // per tuple (provider, model, connectionId, apiKey, endpoint) dengan
+        // MAX(timestamp). Hasilnya identik — yang dipakai dari tiap baris cuma
+        // timestamp, dan MAX per tuple halus = MAX per grup kasar (byModel,
+        // byAccount, byApiKey, byEndpoint) — tapi 5.373 baris jadi 44 baris.
+        // Komentar upstream juga sudah menunjuk arah ini ("Upgrade to a
+        // materialized per-key MAX(timestamp) table").
+        let hist_rows = sqlx::query(
+            "SELECT provider, model, connectionId, apiKey, endpoint, MAX(timestamp) AS lastTs \
+             FROM usageHistory WHERE timestamp >= ? \
+             GROUP BY provider, model, connectionId, apiKey, endpoint",
+        )
+        .bind(cutoff_iso)
+        .fetch_all(db)
+        .await?;
         for e in &hist_rows {
-            let ts: String = e.get("timestamp");
+            let ts: String = e.get::<Option<String>, _>("lastTs").unwrap_or_default();
             let provider = e.get::<Option<String>, _>("provider").unwrap_or_default();
             let model = e.get::<Option<String>, _>("model").unwrap_or_default();
             let model_key = if !provider.is_empty() { format!("{model} ({provider})") } else { model.clone() };

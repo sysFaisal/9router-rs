@@ -6,6 +6,13 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
 
 ## Unreleased
 
+- **Usage DB:** the `lastUsed` overlay in `getUsageStats` now aggregates in SQL
+  (`GROUP BY …, MAX(timestamp)`) instead of pulling every row of the period and
+  comparing in Rust — 5.373 rows became 44 on a 7-day window with identical
+  output (verified against the raw scan for all four groupings). SQLite pool is
+  now 2 connections instead of 1 so dashboard queries stop queueing behind
+  gateway writes (WAL allows concurrent readers; `cache_size` 64MB applies per
+  connection, so the cache ceiling doubles to 128MB).
 - **Per-model quotas:** enforce the cap on resolved combo/fusion members and
   capacity-adapter models (was skipped when a request entered through a combo),
   and on search/fetch provider-as-model routes. Matching is now

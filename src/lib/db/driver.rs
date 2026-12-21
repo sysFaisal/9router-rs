@@ -75,9 +75,14 @@ pub async fn opts_pool(file: PathBuf) -> Result<DbPool> {
         let _ = std::fs::create_dir_all(parent);
     }
     sqlx::sqlite::SqlitePoolOptions::new()
-        // 9router memakai satu koneksi better-sqlite3 (cache_size 64MB per
-        // koneksi); 8 koneksi sqlx = 8 cache + 8 worker thread (RSS naik).
-        .max_connections(1)
+        // 9router memakai satu koneksi better-sqlite3 sinkron (cache_size 64MB
+        // per koneksi), jadi tidak ada padanan pool async di upstream.
+        // ponytail (deviation): 2 koneksi supaya query dashboard tidak
+        // mengantre di belakang request gateway — WAL mengizinkan pembaca
+        // paralel, penulis tetap diserialkan busy_timeout. Ingat cache_size
+        // 64MB diterapkan per koneksi (lihat connect_options), jadi plafon
+        // memori cache naik 64MB -> 128MB.
+        .max_connections(2)
         .connect_with(connect_options(&file))
         .await
         .with_context(|| format!("[DB] open sqlite: {}", file.display()))
