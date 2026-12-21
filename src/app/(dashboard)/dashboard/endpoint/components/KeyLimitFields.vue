@@ -4,6 +4,7 @@ import { computed } from "vue";
 import Input from "@/shared/components/Input.vue";
 import Select from "@/shared/components/Select.vue";
 import SegmentedControl from "@/shared/components/SegmentedControl.vue";
+import Button from "@/shared/components/Button.vue";
 import { cn } from "@/shared/utils/cn.js";
 
 const KEY_LIMIT_RESETS = [
@@ -86,6 +87,35 @@ function set(patch) {
 function onModeChange(mode) {
   set({ mode, amount: mode === props.value.mode ? props.value.amount : "" });
 }
+
+const MODEL_MODE_OPTIONS = [
+  { value: "usd", label: "USD" },
+  { value: "tokens", label: "Tokens" },
+];
+const modelLimits = computed(() => props.value.modelLimits || []);
+const modelLimitCountLabel = computed(() =>
+  modelLimits.value.length === 0
+    ? "No per-model limits. The usage limit above applies to every model."
+    : `${modelLimits.value.length} model-specific limit${modelLimits.value.length === 1 ? "" : "s"} configured.`,
+);
+
+function setModelLimit(index, patch) {
+  const next = modelLimits.value.map((entry, i) => (i === index ? { ...entry, ...patch } : entry));
+  set({ modelLimits: next });
+}
+
+function addModelLimit() {
+  set({
+    modelLimits: [
+      ...modelLimits.value,
+      { model: "", mode: "usd", amount: "", reset: KEY_LIMIT_DEFAULT_RESET },
+    ],
+  });
+}
+
+function removeModelLimit(index) {
+  set({ modelLimits: modelLimits.value.filter((_, i) => i !== index) });
+}
 </script>
 
 <template>
@@ -109,6 +139,57 @@ function onModeChange(mode) {
         @input="set({ amount: $event.target.value })"
       />
       <Select :id="`${idPrefix}-limit-reset`" label="Resets" :options="RESET_OPTIONS" :value="value.reset" @change="(v) => set({ reset: v })" />
+    </div>
+
+    <div class="flex flex-col gap-2 border-t border-black/5 pt-4 dark:border-white/10">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <span class="text-sm font-medium text-text-main">Per-model limits</span>
+          <p class="text-xs text-text-muted">Cap a specific model per day, week, month or in total.</p>
+        </div>
+        <Button size="sm" variant="secondary" icon="add" @click="addModelLimit">Add</Button>
+      </div>
+      <p v-if="modelLimits.length === 0" class="text-xs text-text-muted">{{ modelLimitCountLabel }}</p>
+      <div v-for="(entry, index) in modelLimits" :key="index" class="grid grid-cols-1 gap-2 rounded-lg border border-black/5 p-3 sm:grid-cols-[minmax(0,2fr)_110px_120px_110px_auto] dark:border-white/10">
+        <Input
+          :id="`${idPrefix}-model-${index}`"
+          label="Model"
+          placeholder="provider/model"
+          :model-value="entry.model"
+          @input="setModelLimit(index, { model: $event.target.value })"
+        />
+        <Select
+          :id="`${idPrefix}-model-type-${index}`"
+          label="Type"
+          :options="MODEL_MODE_OPTIONS"
+          :value="entry.mode"
+          @change="(v) => setModelLimit(index, { mode: v, amount: v === entry.mode ? entry.amount : '' })"
+        />
+        <Input
+          :id="`${idPrefix}-model-amount-${index}`"
+          label="Amount"
+          type="number"
+          min="0"
+          :step="entry.mode === 'usd' ? '0.01' : '1000'"
+          :model-value="entry.amount"
+          @input="setModelLimit(index, { amount: $event.target.value })"
+        />
+        <Select
+          :id="`${idPrefix}-model-reset-${index}`"
+          label="Resets"
+          :options="RESET_OPTIONS"
+          :value="entry.reset"
+          @change="(v) => setModelLimit(index, { reset: v })"
+        />
+        <button
+          type="button"
+          aria-label="Remove model limit"
+          class="mt-auto flex size-8 items-center justify-center rounded-full text-red-500 transition-colors hover:bg-red-500/10"
+          @click="removeModelLimit(index)"
+        >
+          <span class="material-symbols-outlined text-[18px]">delete</span>
+        </button>
+      </div>
     </div>
 
     <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -158,6 +239,12 @@ export function limitFormFromKey(key) {
     mode: key?.limit?.type || NO_LIMIT,
     amount: key?.limit ? String(key.limit.value) : "",
     reset: key?.limit?.reset || KEY_LIMIT_DEFAULT_RESET,
+    modelLimits: (key?.modelLimits || []).map((entry) => ({
+      model: entry.model || "",
+      mode: entry.type || "usd",
+      amount: entry.value != null ? String(entry.value) : "",
+      reset: entry.reset || KEY_LIMIT_DEFAULT_RESET,
+    })),
     expiry: expires ? "custom" : "never",
     customDate: expires ? toDateInput(expires) : "",
     originalExpiresAt: key?.expiresAt || null,
@@ -181,6 +268,18 @@ export function limitFormError(form) {
     if (form.mode === "tokens" && !Number.isInteger(n)) return "Token limit must be a whole number.";
     if (n > KEY_LIMIT_MAX[form.mode]) return `Limit must be at most ${formatLimitAmount(form.mode, KEY_LIMIT_MAX[form.mode])}.`;
   }
+  const seen = new Set();
+  for (const entry of form.modelLimits || []) {
+    const model = (entry.model || "").trim();
+    if (!model) return "Enter a model for each per-model limit.";
+    const key = model.toLowerCase();
+    if (seen.has(key)) return `Duplicate model limit for "${model}".`;
+    seen.add(key);
+    const n = Number(entry.amount);
+    if (entry.amount === "" || !Number.isFinite(n) || n <= 0) return `Enter a limit greater than 0 for ${model}.`;
+    if (entry.mode === "tokens" && !Number.isInteger(n)) return `Token limit for ${model} must be a whole number.`;
+    if (n > KEY_LIMIT_MAX[entry.mode]) return `Limit for ${model} must be at most ${formatLimitAmount(entry.mode, KEY_LIMIT_MAX[entry.mode])}.`;
+  }
   if (form.expiry === "custom") {
     if (!form.customDate) return "Pick an expiry date.";
     const isOriginal = form.originalExpiresAt && toDateInput(new Date(form.originalExpiresAt)) === form.customDate;
@@ -193,6 +292,12 @@ export function limitPayloadFromForm(form) {
   const expires = expiryDate(form);
   return {
     limit: form.mode === NO_LIMIT ? null : { type: form.mode, value: Number(form.amount), reset: form.reset },
+    modelLimits: (form.modelLimits || []).map((entry) => ({
+      model: entry.model.trim(),
+      type: entry.mode,
+      value: Number(entry.amount),
+      reset: entry.reset,
+    })),
     expiresAt: expires ? expires.toISOString() : null,
   };
 }

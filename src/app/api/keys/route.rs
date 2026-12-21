@@ -112,6 +112,46 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
                 if let Some(obj) = k.as_object_mut() {
                     obj.insert("limitStatus".into(), status);
                 }
+                // Status per-model: usage tiap model dihitung terpisah.
+                let key_str = k.get("key").and_then(Value::as_str).unwrap_or("").to_string();
+                let model_limits = k
+                    .get("modelLimits")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let mut model_statuses: Vec<Value> = Vec::new();
+                for entry in model_limits {
+                    let Some(model) = entry.get("model").and_then(Value::as_str).map(str::to_string) else { continue };
+                    let reset = entry.get("reset").and_then(Value::as_str).unwrap_or("");
+                    let mut candidates = vec![model.trim().to_lowercase()];
+                    if let Some((_, rest)) = model.trim().split_once('/') {
+                        if !rest.is_empty() {
+                            candidates.push(rest.to_lowercase());
+                        }
+                    }
+                    candidates.sort();
+                    candidates.dedup();
+                    let usage = crate::db::repos::apiKeysRepo::get_api_key_model_period_usage(
+                        &state.db,
+                        &key_str,
+                        reset,
+                        &candidates,
+                    )
+                    .await
+                    .ok();
+                    let probe = json!({ "limit": entry, "expiresAt": Value::Null });
+                    let mut status = crate::stub_shared_utils_keyLimits::key_limit_status_now(
+                        &probe,
+                        usage.as_ref(),
+                    );
+                    if let Some(obj) = status.as_object_mut() {
+                        obj.insert("model".into(), json!(model));
+                    }
+                    model_statuses.push(status);
+                }
+                if let Some(obj) = k.as_object_mut() {
+                    obj.insert("modelLimitStatuses".into(), Value::Array(model_statuses));
+                }
             }
             Json(json!({ "keys": keys })).into_response()
         }

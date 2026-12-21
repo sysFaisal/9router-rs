@@ -106,6 +106,8 @@ pub fn tables() -> Vec<(&'static str, TableDef)> {
                 ("limitType", "TEXT"),
                 ("limitValue", "REAL"),
                 ("limitReset", "TEXT"),
+                // Per-key per-model limits (JSON array: [{model,type,value,reset}]).
+                ("modelLimits", "TEXT"),
                 ("expiresAt", "TEXT"),
             ],
             primary_key: None,

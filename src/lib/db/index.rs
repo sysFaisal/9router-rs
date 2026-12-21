@@ -220,8 +220,16 @@ pub async fn export_db(db: &DbPool) -> Result<Value> {
     }
 
     let mut api_keys: Vec<Value> = Vec::new();
-    for r in sqlx::query("SELECT id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow FROM apiKeys").fetch_all(db).await? {
+    for r in sqlx::query("SELECT id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, limitType, limitValue, limitReset, modelLimits, expiresAt FROM apiKeys").fetch_all(db).await? {
         let note = r.get::<Option<String>, _>("note").filter(|s| !s.is_empty());
+        let limit = match (r.get::<Option<String>, _>("limitType"), r.get::<Option<f64>, _>("limitValue")) {
+            (Some(typ), Some(value)) if value > 0.0 => json!({
+                "type": typ,
+                "value": value,
+                "reset": r.get::<Option<String>, _>("limitReset").unwrap_or_else(|| "never".to_string()),
+            }),
+            _ => Value::Null,
+        };
         api_keys.push(json!({
             "id": r.get::<String, _>("id"),
             "key": r.get::<String, _>("key"),
@@ -231,6 +239,9 @@ pub async fn export_db(db: &DbPool) -> Result<Value> {
             "isActive": r.get::<i64, _>("isActive") == 1,
             "createdAt": r.get::<String, _>("createdAt"),
             "access": key_access_from_columns(r.get::<Option<i64>, _>("accessRestricted"), r.get::<Option<String>, _>("accessAllow").as_deref()),
+            "limit": limit,
+            "modelLimits": parse_json(r.get::<Option<String>, _>("modelLimits").as_deref(), Value::Array(vec![])),
+            "expiresAt": r.get::<Option<String>, _>("expiresAt"),
         }));
     }
 
@@ -361,7 +372,30 @@ pub async fn import_db(db: &DbPool, payload: &Value) -> Result<Value> {
             }
         }
         let (restricted, allow) = key_access_to_columns(&access);
-        sqlx::query("INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        let limit = k.get("limit").cloned().unwrap_or(Value::Null);
+        let (limit_type, limit_value, limit_reset) = match limit.as_object() {
+            Some(obj) => (
+                obj.get("type").and_then(Value::as_str).map(str::to_string),
+                obj.get("value").and_then(Value::as_f64),
+                obj.get("reset").and_then(Value::as_str).map(str::to_string),
+            ),
+            None => (None, None, None),
+        };
+        let model_limits = match k.get("modelLimits") {
+            Some(v) => match crate::stub_shared_utils_keyLimits::parse_model_limits(v) {
+                Ok(v) => v,
+                Err(e) => {
+                    tx.rollback().await.ok();
+                    return Err(anyhow!("apiKeys {}: {e}", get_str(&k, "id").unwrap_or("")));
+                }
+            },
+            None => Value::Array(vec![]),
+        };
+        let model_limits_json = match model_limits.as_array() {
+            Some(arr) if !arr.is_empty() => Some(stringify_json(&model_limits)),
+            _ => None,
+        };
+        sqlx::query("INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, limitType, limitValue, limitReset, modelLimits, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
             .bind(get_str(&k, "id").unwrap_or(""))
             .bind(get_str(&k, "key").unwrap_or(""))
             .bind(get_str(&k, "name"))
@@ -371,6 +405,11 @@ pub async fn import_db(db: &DbPool, payload: &Value) -> Result<Value> {
             .bind(get_str(&k, "createdAt").unwrap_or(&now))
             .bind(restricted)
             .bind(allow)
+            .bind(limit_type)
+            .bind(limit_value)
+            .bind(limit_reset)
+            .bind(model_limits_json)
+            .bind(get_str(&k, "expiresAt"))
             .execute(&mut *tx)
             .await?;
     }

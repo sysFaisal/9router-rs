@@ -1071,6 +1071,12 @@ watch(
               <span class="text-xs text-text-muted">Created {{ new Date(key.createdAt).toLocaleDateString() }}</span>
               <KeyLimitStatus variant="meter" :status="key.limitStatus" />
             </div>
+            <div v-if="key.modelLimitStatuses?.length" class="flex flex-col gap-y-1">
+              <div v-for="(ms, index) in key.modelLimitStatuses" :key="index" class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span class="text-xs font-medium text-text-main">{{ ms.model }}</span>
+                <KeyLimitStatus variant="meter" :status="ms" />
+              </div>
+            </div>
             <KeyAccessControls
               inline
               :api-key="key"

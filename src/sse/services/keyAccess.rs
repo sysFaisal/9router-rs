@@ -235,9 +235,13 @@ pub async fn check_key_limits(db: &DbPool, record: &Value, now_ms: i64) -> Optio
 pub struct KeyAccessContext {
     pub key_id: String,
     pub key_name: String,
+    /// Nilai key mentah — dipakai query usage per-model.
+    pub key_str: String,
     pub restricted: bool,
     pub denied: Option<DeniedResponse>,
     pub allow: Vec<String>,
+    /// `[{ model, type, value, reset }]` dari kolom modelLimits.
+    pub model_limits: Vec<Value>,
     sets: Option<AllowSets>,
 }
 
@@ -279,7 +283,8 @@ pub async fn get_key_access_context(
     };
     let denied = check_key_limits(db, &record, now_ms()).await;
     let restricted = record.get("access").and_then(|a| a.get("restricted")).and_then(Value::as_bool) == Some(true);
-    if !restricted && denied.is_none() {
+    let model_limits = apiKeysRepo::model_limits_from_record(&record);
+    if !restricted && denied.is_none() && model_limits.is_empty() {
         return Ok(None);
     }
     let id = record.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -287,6 +292,7 @@ pub async fn get_key_access_context(
         .or_else(|| record.get("id").and_then(Value::as_str))
         .unwrap_or("")
         .to_string();
+    let key_str = record.get("key").and_then(Value::as_str).unwrap_or("").to_string();
     let allow: Vec<String> = record
         .get("access")
         .and_then(|a| a.get("allow"))
@@ -296,9 +302,11 @@ pub async fn get_key_access_context(
     Ok(Some(KeyAccessContext {
         key_id: id,
         key_name: name,
+        key_str,
         restricted,
         denied,
         allow,
+        model_limits,
         sets: None,
     }))
 }
@@ -374,6 +382,135 @@ pub fn key_access_denied_response(ctx: &KeyAccessContext, requested: &str) -> De
     }
 }
 
+/// Kandidat nama model untuk pencocokan limit + query usage.
+/// `cx/gpt-5` ikut mencocokkan `gpt-5` (usageHistory menyimpan id model mentah).
+fn push_model_candidates(out: &mut Vec<String>, raw: &str) {
+    let t = raw.trim();
+    if t.is_empty() {
+        return;
+    }
+    out.push(t.to_lowercase());
+    if let Some((_, rest)) = t.split_once('/') {
+        if !rest.is_empty() {
+            out.push(rest.to_lowercase());
+        }
+    }
+}
+
+fn model_limit_candidates(entry_model: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    push_model_candidates(&mut out, entry_model);
+    out.sort();
+    out.dedup();
+    out
+}
+
+fn request_model_candidates(
+    requested: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    resolved: Option<&crate::sse_services::model::ModelInfo>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    push_model_candidates(&mut out, requested);
+    if let (Some(p), Some(m)) = (provider, model) {
+        push_model_candidates(&mut out, &format!("{p}/{m}"));
+        push_model_candidates(&mut out, m);
+    }
+    if let Some(info) = resolved {
+        if let (Some(p), Some(m)) = (&info.provider, &info.model) {
+            push_model_candidates(&mut out, &format!("{p}/{m}"));
+            push_model_candidates(&mut out, m);
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `checkModelLimits` — limit per-model untuk key ini. `None` bila tidak ada
+/// entri yang cocok atau belum terlampaui.
+async fn check_model_limits(
+    db: &DbPool,
+    ctx: &KeyAccessContext,
+    requested: &str,
+    provider: Option<&str>,
+    model: Option<&str>,
+    now_ms: i64,
+) -> Result<Option<DeniedResponse>> {
+    if ctx.model_limits.is_empty() || ctx.key_str.is_empty() {
+        return Ok(None);
+    }
+    let resolved = if provider.is_none() || model.is_none() {
+        if requested.is_empty() {
+            None
+        } else {
+            get_model_info(db, requested).await.ok()
+        }
+    } else {
+        None
+    };
+    let request_candidates = request_model_candidates(requested, provider, model, resolved.as_ref());
+    if request_candidates.is_empty() {
+        return Ok(None);
+    }
+    for entry in &ctx.model_limits {
+        let Some(obj) = entry.as_object() else { continue };
+        let entry_model = obj.get("model").and_then(Value::as_str).unwrap_or("").trim();
+        if entry_model.is_empty() {
+            continue;
+        }
+        let entry_candidates = model_limit_candidates(entry_model);
+        let applies = entry_candidates.iter().any(|m| request_candidates.iter().any(|r| r == m));
+        if !applies {
+            continue;
+        }
+        let limit_type = obj.get("type").and_then(Value::as_str).unwrap_or("usd");
+        let value = obj.get("value").and_then(Value::as_f64).unwrap_or(0.0);
+        if !(value > 0.0) {
+            continue;
+        }
+        let reset = obj.get("reset").and_then(Value::as_str).unwrap_or("never");
+        let usage = apiKeysRepo::get_api_key_model_period_usage(db, &ctx.key_str, reset, &entry_candidates)
+            .await
+            .ok()
+            .unwrap_or(Value::Null);
+        let used = if limit_type == "tokens" {
+            usage.get("tokens").and_then(Value::as_f64).unwrap_or(0.0)
+        } else {
+            usage.get("cost").and_then(Value::as_f64).unwrap_or(0.0)
+        };
+        if used < value {
+            continue;
+        }
+        let period = if reset == "never" { "total" } else { reset };
+        let used_s = format_limit_amount(limit_type, used);
+        let limit_s = format_limit_amount(limit_type, value);
+        tracing::warn!(
+            "[AUTH] key-limits: key \"{}\" reached its {period} limit {limit_s} for model \"{entry_model}\" ({used_s} used)",
+            ctx.key_name
+        );
+        let (tail, retry_after_sec) = match limit_period_end_ms(reset, now_ms) {
+            Some(end) => {
+                let resets_at = chrono::DateTime::from_timestamp_millis(end)
+                    .map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                    .unwrap_or_default();
+                let secs = ((end - now_ms) as f64 / 1000.0).ceil().max(1.0) as i64;
+                (format!(" Resets at {resets_at}."), Some(secs))
+            }
+            None => (" Raise the limit in the dashboard to continue.".to_string(), None),
+        };
+        return Ok(Some(key_limit_response(
+            429,
+            "rate_limit_error",
+            "model_quota_exceeded",
+            &format!("API key \"{}\" reached its {period} limit of {limit_s} for model \"{entry_model}\" ({used_s} used).{tail}", ctx.key_name),
+            retry_after_sec,
+        )));
+    }
+    Ok(None)
+}
+
 /// `enforceKeyAccess(ctx, requested)` asal — model bisa combo atau model.
 pub async fn enforce_key_access(
     db: &DbPool,
@@ -383,6 +520,9 @@ pub async fn enforce_key_access(
     let Some(ctx) = ctx else { return Ok(None) };
     if let Some(denied) = &ctx.denied {
         return Ok(Some(denied.clone()));
+    }
+    if let Some(denied) = check_model_limits(db, ctx, requested, None, None, now_ms()).await? {
+        return Ok(Some(denied));
     }
     if !ctx.restricted {
         return Ok(None);
@@ -410,6 +550,9 @@ pub async fn enforce_key_access_resolved(
     let Some(ctx) = ctx else { return Ok(None) };
     if let Some(denied) = &ctx.denied {
         return Ok(Some(denied.clone()));
+    }
+    if let Some(denied) = check_model_limits(db, ctx, requested, provider, model, now_ms()).await? {
+        return Ok(Some(denied));
     }
     if !ctx.restricted {
         return Ok(None);
