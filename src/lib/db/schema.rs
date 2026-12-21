@@ -8,7 +8,7 @@
 // pre-change safety backup in migrate.js: when the stored version is lower,
 // one lightweight DB backup is taken before applying schema changes. Forgetting
 // to bump only skips that backup — it does NOT break the additive auto-sync.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 pub const PRAGMA_SQL: &str = "\
 PRAGMA journal_mode = WAL;
@@ -155,6 +155,7 @@ pub fn tables() -> Vec<(&'static str, TableDef)> {
                 "CREATE INDEX IF NOT EXISTS idx_uh_model ON usageHistory(model)",
                 "CREATE INDEX IF NOT EXISTS idx_uh_conn ON usageHistory(connectionId)",
                 "CREATE INDEX IF NOT EXISTS idx_uh_key_ts ON usageHistory(apiKey, timestamp)",
+                "CREATE INDEX IF NOT EXISTS idx_uh_key_ts_cover ON usageHistory(apiKey, timestamp, cost, promptTokens, completionTokens, provider, model)",
             ],
         }),
         ("usageDaily", TableDef {
@@ -248,6 +249,42 @@ mod tests {
         assert!(
             chart_plan.iter().any(|d| d.contains("COVERING INDEX idx_uh_ts_chart")),
             "expected COVERING INDEX idx_uh_ts_chart, got: {chart_plan:?}"
+        );
+
+        let key_period_plan: Vec<String> = sqlx::query(
+            "EXPLAIN QUERY PLAN SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(promptTokens + completionTokens), 0) \
+             FROM usageHistory WHERE apiKey = 'sk-test' AND timestamp >= '2026-12-20T00:00:00.000Z'",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get::<String, _>("detail"))
+        .collect();
+        assert!(
+            key_period_plan
+                .iter()
+                .any(|d| d.contains("COVERING INDEX idx_uh_key_ts_cover")),
+            "expected COVERING INDEX idx_uh_key_ts_cover, got: {key_period_plan:?}"
+        );
+
+        let key_model_plan: Vec<String> = sqlx::query(
+            "EXPLAIN QUERY PLAN SELECT LOWER(COALESCE(provider, '')), LOWER(COALESCE(model, '')), \
+             COALESCE(SUM(cost), 0), COALESCE(SUM(promptTokens + completionTokens), 0) \
+             FROM usageHistory WHERE apiKey = 'sk-test' AND timestamp >= '2026-12-20T00:00:00.000Z' \
+             GROUP BY LOWER(COALESCE(provider, '')), LOWER(COALESCE(model, ''))",
+        )
+        .fetch_all(&db)
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get::<String, _>("detail"))
+        .collect();
+        assert!(
+            key_model_plan
+                .iter()
+                .any(|d| d.contains("COVERING INDEX idx_uh_key_ts_cover")),
+            "expected COVERING INDEX idx_uh_key_ts_cover for model query, got: {key_model_plan:?}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);
