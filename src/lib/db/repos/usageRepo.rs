@@ -1065,34 +1065,23 @@ pub async fn get_usage_stats(db: &DbPool, period: &str) -> Result<Value> {
             (Local::now() - chrono::Duration::hours(24)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true).replace("+00:00", "Z")
         };
         // Aggregate live 24h/today rows in SQL by the finest grouping tuple
-        // (provider, model, connectionId, apiKey, endpoint) instead of
-        // pulling thousands of raw rows + JSON blobs across sqlx's channel.
-        // json_valid + json_type(..., ...) = 'integer' matches serde_json's
-        // Value::as_i64() fallback semantics verbatim.
+        // (provider, model, connectionId, apiKey, endpoint). Both
+        // save_request_usage and import_legacy_usage already store promptTokens
+        // and completionTokens from the JSON fallback chain, so only
+        // cachedTokens needs json_extract here.
         let filtered = sqlx::query(
             "SELECT \
                  provider, model, connectionId, apiKey, endpoint, \
                  COUNT(*) AS requests, \
                  MAX(timestamp) AS lastTs, \
+                 COALESCE(SUM(COALESCE(promptTokens, 0)), 0) AS promptTokens, \
+                 COALESCE(SUM(COALESCE(completionTokens, 0)), 0) AS completionTokens, \
                  COALESCE(SUM(CASE \
-                     WHEN json_valid(tokens) AND json_type(tokens, '$.prompt_tokens') = 'integer' AND json_extract(tokens, '$.prompt_tokens') != 0 \
-                         THEN json_extract(tokens, '$.prompt_tokens') \
-                     WHEN json_valid(tokens) AND json_type(tokens, '$.input_tokens') = 'integer' AND json_extract(tokens, '$.input_tokens') != 0 \
-                         THEN json_extract(tokens, '$.input_tokens') \
-                     ELSE COALESCE(promptTokens, 0) \
-                 END), 0) AS promptTokens, \
-                 COALESCE(SUM(CASE \
-                     WHEN json_valid(tokens) AND json_type(tokens, '$.completion_tokens') = 'integer' AND json_extract(tokens, '$.completion_tokens') != 0 \
-                         THEN json_extract(tokens, '$.completion_tokens') \
-                     WHEN json_valid(tokens) AND json_type(tokens, '$.output_tokens') = 'integer' AND json_extract(tokens, '$.output_tokens') != 0 \
-                         THEN json_extract(tokens, '$.output_tokens') \
-                     ELSE COALESCE(completionTokens, 0) \
-                 END), 0) AS completionTokens, \
-                 COALESCE(SUM(CASE \
-                     WHEN json_valid(tokens) AND json_type(tokens, '$.cached_tokens') = 'integer' \
-                         THEN json_extract(tokens, '$.cached_tokens') \
-                     WHEN json_valid(tokens) AND json_type(tokens, '$.cache_read_input_tokens') = 'integer' \
-                         THEN json_extract(tokens, '$.cache_read_input_tokens') \
+                     WHEN json_valid(tokens) THEN COALESCE( \
+                         CASE WHEN json_type(tokens, '$.cached_tokens') = 'integer' THEN json_extract(tokens, '$.cached_tokens') END, \
+                         CASE WHEN json_type(tokens, '$.cache_read_input_tokens') = 'integer' THEN json_extract(tokens, '$.cache_read_input_tokens') END, \
+                         0 \
+                     ) \
                      ELSE 0 \
                  END), 0) AS cachedTokens, \
                  COALESCE(SUM(COALESCE(cost, 0.0)), 0.0) AS cost \
@@ -1405,19 +1394,19 @@ mod tests {
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .replace("+00:00", "Z");
 
-        // Row 1: prompt_tokens / completion_tokens / cached_tokens in JSON
-        sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, 'openai', 'gpt-4o', 'c1', 'sk-1234567890abcdef', '/v1/chat/completions', 1, 2, 0.5, 'ok', '{\"prompt_tokens\":100,\"completion_tokens\":20,\"cached_tokens\":40}', '{}')")
+        // Row 1: columns already match save_request_usage; cached_tokens in JSON
+        sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, 'openai', 'gpt-4o', 'c1', 'sk-1234567890abcdef', '/v1/chat/completions', 100, 20, 0.5, 'ok', '{\"prompt_tokens\":100,\"completion_tokens\":20,\"cached_tokens\":40}', '{}')")
             .bind(&ts1)
             .execute(&db)
             .await
             .unwrap();
-        // Row 2: same tuple, input_tokens/output_tokens fallback + cached_tokens:null fallback to cache_read_input_tokens
-        sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, 'openai', 'gpt-4o', 'c1', 'sk-1234567890abcdef', '/v1/chat/completions', 9, 9, 0.25, 'ok', '{\"prompt_tokens\":0,\"input_tokens\":50,\"output_tokens\":10,\"cached_tokens\":null,\"cache_read_input_tokens\":15}', '{}')")
+        // Row 2: same tuple, cached_tokens:null falls back to cache_read_input_tokens
+        sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, 'openai', 'gpt-4o', 'c1', 'sk-1234567890abcdef', '/v1/chat/completions', 50, 10, 0.25, 'ok', '{\"prompt_tokens\":0,\"input_tokens\":50,\"output_tokens\":10,\"cached_tokens\":null,\"cache_read_input_tokens\":15}', '{}')")
             .bind(&ts2)
             .execute(&db)
             .await
             .unwrap();
-        // Row 3: malformed JSON + NULL apiKey/endpoint/provider falls back to columns
+        // Row 3: malformed JSON + NULL apiKey/endpoint/provider yields 0 cached and uses column counts
         sqlx::query("INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta) VALUES(?, NULL, 'm-x', NULL, NULL, NULL, 7, 3, 0.1, 'ok', '{bad-json', '{}')")
             .bind(&ts3)
             .execute(&db)
