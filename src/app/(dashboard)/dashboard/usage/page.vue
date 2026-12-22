@@ -32,6 +32,7 @@ const stats = ref({
 });
 const providers = ref([]);
 const logs = ref([]);
+const logsLoading = ref(false);
 const statsLoading = ref(true);
 const hasLoadedStats = ref(false);
 const statsError = ref("");
@@ -199,6 +200,7 @@ function logsFromDetails(list) {
   });
 }
 async function loadLogs() {
+  logsLoading.value = true;
   try {
     const res = await fetch("/api/usage/request-details?page=1&pageSize=50", { credentials: "same-origin" });
     const v = await res.json().catch(() => null);
@@ -208,6 +210,8 @@ async function loadLogs() {
   } catch (e) {
     logs.value = [];
     statsError.value = statsError.value || (e?.message || "Failed to load logs");
+  } finally {
+    logsLoading.value = false;
   }
 }
 // ponytail: SSE sama seperti asal UsageStats.js — hanya field real-time yang di-merge, total REST per periode tidak ditimpa. EventSource auto-reconnect bawaan browser.
@@ -254,6 +258,8 @@ const TAB_OPTIONS = [
 function handleTabChange(value) {
   if (value === activeTab.value) return;
   activeTab.value = value;
+  // Muat ulang saat masuk tab Logs supaya request terbaru langsung tampil.
+  if (value === "logs") loadLogs();
 }
 
 </script>
@@ -273,7 +279,7 @@ function handleTabChange(value) {
     <p v-else-if="statsError" role="alert" class="rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-sm text-red-500">{{ statsError }}</p>
     <UsageStats v-if="activeTab === 'overview' && !statsLoading && !statsError" hide-period-selector :period="period" :set-period="(v) => (period = v)" :stats="stats" :providers="providers" :sort-by="sortBy" :sort-order="sortOrder" @toggle-sort="toggleSort" @update:period="(v) => (period = v)" />
 
-    <RequestLogger v-else-if="activeTab === 'logs'" :logs="logs" />
+    <RequestLogger v-else-if="activeTab === 'logs'" :logs="logs" :loading="logsLoading" :on-refresh="loadLogs" />
 
     <RequestDetailsTab v-else-if="activeTab === 'details'" />
 

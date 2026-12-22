@@ -972,6 +972,16 @@ async fn handle_single_model_chat_ctx(
                 })
             },
         );
+        // ponytail: request logging (tab Usage → Logs) sebelumnya tidak
+        // terhubung di jalur chat nyata (saveRequestDetail hanya dipanggil
+        // dari streamingHandler yang tidak dieksekusi). Catat detail di sini
+        // memakai body klien + usage yang ditangkap record_response_usage.
+        let request_start_ms = chrono::Utc::now().timestamp_millis().max(0) as u128;
+        let detail_request = crate::open_sse_handlers_chat_core_request_detail::extract_request_config(
+            body,
+            &body.get("stream").cloned().unwrap_or(Value::Null),
+        );
+        let is_stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
         let result = handle_chat_core_with_abort(
             &executor,
             &provider,
@@ -1011,10 +1021,13 @@ async fn handle_single_model_chat_ctx(
                 {
                     if status.is_success() {
                         let db_usage = db.clone();
+                        let db_detail = db.clone();
                         let provider_c = provider.clone();
                         let model_c = model.clone();
                         let conn_c = conn_id.clone();
                         let endpoint_c = endpoint.to_string();
+                        let detail_request_c = detail_request.clone();
+                        let request_start_ms_c = request_start_ms;
                         // apiKey klien ikut dicatat: limit per-key (tokens/cost)
                         // dihitung dari usageHistory WHERE apiKey = ?, jadi
                         // mengirim None membuat limit tidak pernah tercapai.
@@ -1039,12 +1052,48 @@ async fn handle_single_model_chat_ctx(
                                     Some(&endpoint_c),
                                 )
                                 .await;
+                                let total = (chrono::Utc::now().timestamp_millis().max(0) as u128)
+                                    .saturating_sub(request_start_ms_c) as i64;
+                                let detail = build_chat_request_detail(
+                                    &provider_c,
+                                    &model_c,
+                                    &conn_c,
+                                    &detail_request_c,
+                                    usage.as_ref(),
+                                    json!({ "ttft": 0, "total": total }),
+                                    "success",
+                                    is_stream,
+                                );
+                                if let Err(e) =
+                                    crate::db::repos::requestDetailsRepo::save_request_detail(
+                                        &db_detail,
+                                        &detail,
+                                    )
+                                    .await
+                                {
+                                    tracing::error!("[RequestDetail] save failed: {e}");
+                                }
                             },
                             Some(pending_guard),
                         )
                         .await);
                     }
                     crate::db::repos::usageRepo::track_pending_request(&model, &provider, &conn_id, false, false);
+                    let total = (chrono::Utc::now().timestamp_millis().max(0) as u128)
+                        .saturating_sub(request_start_ms) as i64;
+                    let detail = build_chat_request_detail(
+                        &provider,
+                        &model,
+                        &conn_id,
+                        &detail_request,
+                        None,
+                        json!({ "ttft": 0, "total": total }),
+                        "error",
+                        is_stream,
+                    );
+                    if let Err(e) = crate::db::repos::requestDetailsRepo::save_request_detail(db, &detail).await {
+                        tracing::error!("[RequestDetail] save failed: {e}");
+                    }
                     return Ok(resp);
                 }
                 // Gagal retryable: lock akun USB (upstream body dibaca untuk
@@ -1204,6 +1253,52 @@ async fn save_usage_stats_entry(
         "endpoint": endpoint,
     });
     let _ = crate::db::repos::usageRepo::save_request_usage(db, &entry, &json!({})).await;
+}
+
+/// Detail satu request untuk tab Usage → Logs (`requestDetails`).
+///
+/// ponytail: jalur chat ini tidak mengakumulasi content/thinking (SseUsageTap
+/// hanya menangkap usage), dan `GET /api/usage/request-details` meredaksi
+/// `request`/`response`/`providerRequest`/`providerResponse`, jadi UI memang
+/// tidak menampilkan isi percakapan. Field yang dibutuhkan tab Logs
+/// (provider/model/connectionId/tokens/status/latency/timestamp) lengkap.
+fn build_chat_request_detail(
+    provider: &str,
+    model: &str,
+    connection_id: &str,
+    request_config: &Value,
+    tokens: Option<&Value>,
+    latency: Value,
+    status: &str,
+    is_stream: bool,
+) -> Value {
+    let tokens = tokens
+        .map(canonicalize_for_storage)
+        .unwrap_or_else(|| json!({ "prompt_tokens": 0, "completion_tokens": 0 }));
+    crate::open_sse_handlers_chat_core_request_detail::build_request_detail(
+        &json!({
+            "provider": provider,
+            "model": model,
+            "connectionId": if connection_id.is_empty() {
+                Value::Null
+            } else {
+                Value::String(connection_id.to_string())
+            },
+            "latency": latency,
+            "tokens": tokens,
+            "request": request_config,
+            "providerRequest": Value::Null,
+            "providerResponse": Value::Null,
+            "response": {
+                "content": Value::Null,
+                "thinking": Value::Null,
+                "type": if is_stream { "streaming" } else { "json" },
+            },
+            "pxpipe": Value::Null,
+            "status": status,
+        }),
+        None,
+    )
 }
 
 /// Scanner SSE inkremental untuk usage tracking tanpa batas ukuran stream:
@@ -1378,6 +1473,29 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
+
+    #[test]
+    fn build_chat_request_detail_has_log_fields() {
+        let cfg = json!({"messages": [], "model": "m", "stream": false});
+        let tokens = json!({"prompt_tokens": 10, "completion_tokens": 20});
+        let d = build_chat_request_detail(
+            "prov",
+            "mod",
+            "conn-1",
+            &cfg,
+            Some(&tokens),
+            json!({"ttft": 5, "total": 42}),
+            "success",
+            false,
+        );
+        assert_eq!(d["provider"], "prov");
+        assert_eq!(d["model"], "mod");
+        assert_eq!(d["connectionId"], "conn-1");
+        assert_eq!(d["status"], "success");
+        assert_eq!(d["tokens"]["prompt_tokens"], 10);
+        assert_eq!(d["latency"]["total"], 42);
+        assert!(d.get("timestamp").is_some());
+    }
 
     #[test]
     fn strip_model_context_marker_multibyte_no_panic() {

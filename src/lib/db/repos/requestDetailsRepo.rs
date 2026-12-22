@@ -358,3 +358,58 @@ pub async fn get_request_detail_by_id(db: &DbPool, id: &str) -> Result<Option<Va
 pub fn module_name() -> &'static str {
     "src/lib/db/repos/requestDetailsRepo.js"
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Regression: request details must persist when observability is enabled
+    /// (the chat path previously never wired `save_request_detail`).
+    #[tokio::test]
+    async fn save_request_detail_flushes_when_enabled() {
+        let dir = std::env::temp_dir().join(format!("9r-rd-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("data.sqlite");
+        let db = crate::db::driver::connect_pool_options(file)
+            .await
+            .expect("open db");
+        settingsRepo::update_settings(
+            &db,
+            &json!({
+                "enableObservability": true,
+                "observabilityFlushIntervalMs": 50,
+            }),
+        )
+        .await
+        .expect("enable observability");
+
+        let detail = json!({
+            "id": "test-detail-1",
+            "provider": "test-provider",
+            "model": "test-model",
+            "connectionId": "test-conn",
+            "timestamp": "2026-01-01T00:00:00.000Z",
+            "status": "success",
+            "latency": {"ttft": 1, "total": 2},
+            "tokens": {"prompt_tokens": 3, "completion_tokens": 4},
+            "request": {},
+            "response": {},
+        });
+        save_request_detail(&db, &detail).await.expect("save detail");
+        tokio::time::sleep(Duration::from_millis(400)).await;
+
+        let count: i64 = sqlx::query("SELECT COUNT(*) as c FROM requestDetails")
+            .fetch_one(&db)
+            .await
+            .expect("count")
+            .get("c");
+        assert_eq!(count, 1);
+
+        let found = get_request_detail_by_id(&db, "test-detail-1")
+            .await
+            .expect("read")
+            .expect("row");
+        assert_eq!(found["model"], "test-model");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

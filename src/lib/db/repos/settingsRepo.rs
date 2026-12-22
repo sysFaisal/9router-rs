@@ -62,7 +62,14 @@ fn default_settings() -> Value {
     m.insert("samlLoginLabel".into(), s("Sign in with SAML SSO"));
     m.insert("samlAttributeEmail".into(), s("email"));
     m.insert("samlAttributeName".into(), s("name"));
-    m.insert("enableObservability".into(), b(false));
+    // ponytail: default mengikuti OBSERVABILITY_ENABLED (default true), sama
+    // dengan `.env.example` dan fallback `build_config`. Sebelumnya hardcoded
+    // false sehingga requestDetails tidak pernah ditulis meski env
+    // OBSERVABILITY_ENABLED=true (settings menang atas env).
+    m.insert(
+        "enableObservability".into(),
+        b(std::env::var("OBSERVABILITY_ENABLED").map(|v| v != "false").unwrap_or(true)),
+    );
     m.insert("observabilityMaxRecords".into(), n(1000));
     m.insert("observabilityBatchSize".into(), n(20));
     m.insert("observabilityFlushIntervalMs".into(), n(5000));

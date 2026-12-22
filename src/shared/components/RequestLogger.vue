@@ -1,17 +1,41 @@
-<!-- ponytail: port statis dari 9router src/shared/components/RequestLogger.js. Tanpa polling/fetch; log hanya dari props logs. Toggle auto-refresh menjadi lokal saja (tidak memicu jaringan). -->
+<!-- ponytail: port dari 9router src/shared/components/RequestLogger.js. Log dari props logs (parent fetch nyata); toggle auto-refresh memicu `onRefresh` tiap 3s selama aktif. -->
 <script setup>
-import { computed, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import Card from "@/shared/components/Card.vue";
 import Toggle from "@/shared/components/Toggle.vue";
 
 const props = defineProps({
   logs: { type: Array, default: undefined },
   loading: { type: Boolean, default: false },
+  onRefresh: { type: Function, default: null },
 });
 
 // ponytail: log hanya dari props.logs (parent fetch nyata); tanpa props kosong.
 
 const autoRefresh = ref(true);
+let timer = null;
+
+function stopTimer() {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+function startTimer() {
+  stopTimer();
+  if (!props.onRefresh) return;
+  timer = setInterval(() => props.onRefresh(), 3000);
+}
+watch(autoRefresh, (on) => {
+  if (on) {
+    props.onRefresh?.();
+    startTimer();
+  } else {
+    stopTimer();
+  }
+});
+if (props.onRefresh) startTimer();
+onBeforeUnmount(stopTimer);
 
 const displayLogs = computed(() => (Array.isArray(props.logs) ? props.logs : []));
 const isLoading = computed(() => !!props.loading);
