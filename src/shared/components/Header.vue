@@ -226,7 +226,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
       </div>
     </div>
 
-    <div v-if="!isBasicChat" class="flex items-center gap-1.5 shrink-0">
+    <div v-if="!isBasicChat" class="flex w-full min-w-0 items-center gap-1.5 sm:w-auto sm:shrink-0">
       <span v-if="authError" role="alert" :title="authError" class="hidden min-[900px]:block text-xs text-red-500 max-w-40 truncate">{{ authError }}</span>
       <div v-else-if="displayName && (loginMethod === 'OIDC' || loginMethod === 'SAML')"
         class="hidden sm:flex h-9 items-center max-w-[220px] px-3 rounded-lg lg-inset text-xs text-text-muted truncate"
@@ -237,7 +237,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
         <span class="ml-2 shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[10px] font-medium text-text-muted">{{ loginMethod }}</span>
       </div>
 
-      <div v-if="filterVisible" class="relative w-[110px] sm:w-[130px] lg:w-[140px]">
+      <div v-if="filterVisible" class="relative w-[100px] shrink-0 sm:w-[130px] lg:w-[140px]">
         <select
           :value="filterValue"
           aria-label="Filter"
@@ -248,7 +248,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
         </select>
       </div>
 
-      <div v-if="searchVisible" class="relative w-[140px] min-[900px]:w-[180px] lg:w-[220px]">
+      <div v-if="searchVisible" class="relative min-w-0 flex-1 sm:flex-none sm:w-[140px] min-[900px]:w-[180px] lg:w-[220px]">
         <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted pointer-events-none" style="font-size: 18px">search</span>
         <input
           type="text"
@@ -279,7 +279,7 @@ const { visible: searchVisible, query: searchQuery, placeholder: searchPlacehold
         <span class="hidden sm:inline">Donate</span>
       </button>
 
-      <div class="flex h-9 items-center gap-0.5 rounded-lg lg-inset p-0.5">
+      <div class="flex h-9 shrink-0 items-center gap-0.5 rounded-lg lg-inset p-0.5">
         <ThemeToggle />
         <HeaderLanguage />
 

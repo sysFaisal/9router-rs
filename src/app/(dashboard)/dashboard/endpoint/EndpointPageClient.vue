@@ -1107,29 +1107,31 @@ watch(
               @change="handleUpdateKeyAccess(key.id, $event)"
               @request-restrict="confirmState = { title: 'Restrict API Key', message: `Restrict API key &quot;${key.name}&quot;?\n\nIt will only be able to call the combos and models you add. Until you add one, it can call nothing.`, variant: 'danger', onConfirm: () => { confirmState = null; handleUpdateKeyAccess(key.id, { restricted: true, allow: key.access?.allow || [] }); } }"
             />
-            <div v-if="key.modelLimitStatuses?.length" class="mt-2 flex w-full flex-col gap-1.5 rounded-lg border border-black/5 bg-black/[0.015] p-3 dark:border-white/10 dark:bg-white/[0.02]">
+            <div v-if="key.modelLimitStatuses?.length" class="mt-2 flex w-full flex-col gap-2 rounded-lg border border-black/5 bg-black/[0.015] p-3 dark:border-white/10 dark:bg-white/[0.02]">
               <div
                 v-for="(ms, index) in key.modelLimitStatuses"
                 :key="index"
-                class="flex items-center gap-2 text-xs text-text-muted"
+                class="flex min-w-0 flex-col gap-1 text-xs text-text-muted sm:flex-row sm:items-center sm:gap-2"
                 :title="`${modelUsageText(ms)} — ${ms.model}`"
               >
-                <span class="min-w-0 shrink truncate text-text-main" :title="ms.model">{{ ms.model }}</span>
-                <div
-                  role="progressbar"
-                  aria-label="Usage limit"
-                  :aria-valuemin="0"
-                  :aria-valuemax="100"
-                  :aria-valuenow="modelUsagePercent(ms)"
-                  class="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
-                >
+                <span class="min-w-0 truncate text-text-main" :title="ms.model">{{ ms.model }}</span>
+                <div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-1">
                   <div
-                    :class="['h-full rounded-full', modelUsagePercent(ms) >= 100 ? 'bg-red-500' : modelUsagePercent(ms) >= 80 ? 'bg-amber-500' : 'bg-orange-500']"
-                    :style="{ width: `${modelUsagePercent(ms)}%` }"
-                  />
+                    role="progressbar"
+                    aria-label="Usage limit"
+                    :aria-valuemin="0"
+                    :aria-valuemax="100"
+                    :aria-valuenow="modelUsagePercent(ms)"
+                    class="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10"
+                  >
+                    <div
+                      :class="['h-full rounded-full', modelUsagePercent(ms) >= 100 ? 'bg-red-500' : modelUsagePercent(ms) >= 80 ? 'bg-amber-500' : 'bg-orange-500']"
+                      :style="{ width: `${modelUsagePercent(ms)}%` }"
+                    />
+                  </div>
+                  <span class="tabular-nums">{{ modelUsageText(ms) }}</span>
+                  <span>· {{ modelResetsLabel(ms) }}</span>
                 </div>
-                <span class="shrink-0 whitespace-nowrap tabular-nums">{{ modelUsageText(ms) }}</span>
-                <span class="shrink-0 whitespace-nowrap">· {{ modelResetsLabel(ms) }}</span>
               </div>
             </div>
           </div>

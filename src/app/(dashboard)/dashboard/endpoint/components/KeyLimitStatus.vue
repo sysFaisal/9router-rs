@@ -52,7 +52,7 @@ const resetLabel = computed(() => {
   <template v-else-if="status">
     <div
       v-if="status.limit"
-      class="flex items-center gap-2 text-xs text-text-muted"
+      class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted"
       :title="`${formatLimitAmount(status.limit.type, status.used)} of ${formatLimitAmount(status.limit.type, status.limit.value)} used (${pct}%)`"
     >
       <div
