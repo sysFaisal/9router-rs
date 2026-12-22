@@ -548,6 +548,29 @@ fn serve_spa_dir(dir: &str) -> Router<AppState> {
     )
 }
 
+/// Frontend statis dari disk (bukan di-embed). Folder dipilih dari env
+/// `FRONTEND_DIR`, lalu kandidat lokasi standar. `vue-dist/` harus ikut
+/// terdistribusi bersama binary (Dockerfile & paket CLI sudah menyalinnya).
+fn frontend_router() -> Router<AppState> {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(dir) = std::env::var("FRONTEND_DIR") {
+        if !dir.trim().is_empty() {
+            candidates.push(dir);
+        }
+    }
+    candidates.extend(
+        ["vue-dist", "crates/frontend/dist", "dist"]
+            .iter()
+            .map(|s| s.to_string()),
+    );
+    for dir in candidates {
+        if Path::new(&format!("{dir}/index.html")).exists() {
+            return serve_spa_dir(&dir);
+        }
+    }
+    Router::new().fallback(spa_not_built)
+}
+
 /// Route gateway `/v1` di bawah `base` (`""` untuk `/v1/*`, `"/api"` untuk
 /// alias `/api/v1/*`, `"/v1"` untuk alias `/v1/v1/*` — parity rewrites
 /// Next.js asal, termasuk `/v1/v1/:path*` → `/api/v1/:path*` #1529/#1572).
@@ -605,20 +628,9 @@ fn gateway_routes(router: Router<AppState>, base: &str) -> Router<AppState> {
 }
 
 pub fn router(state: AppState) -> Router {
-    // ponytail: frontend di-embed (release); ServeDir hanya fallback bila
-    // build debug tanpa vue-dist ter-embed. Precompressed .br/.gz ditangani
-    // handler embedded maupun ServeDir.
-    let frontend: Router<AppState> = if crate::embedded_frontend::has_index() {
-        Router::new().fallback(crate::embedded_frontend::serve_asset)
-    } else if Path::new("crates/frontend/dist/index.html").exists() {
-        serve_spa_dir("crates/frontend/dist")
-    } else if Path::new("vue-dist/index.html").exists() {
-        serve_spa_dir("vue-dist")
-    } else if Path::new("dist/index.html").exists() {
-        serve_spa_dir("dist")
-    } else {
-        Router::new().fallback(spa_not_built)
-    };
+    // Frontend statis selalu dari disk (`vue-dist/` atau `FRONTEND_DIR`),
+    // tidak lagi di-embed ke binary.
+    let frontend: Router<AppState> = frontend_router();
 
     let auth_routes = Router::new()
         .route("/api/auth/login", axum::routing::post(auth_api::login::post::<auth_api::DbSettingsStore>))

@@ -13,7 +13,7 @@ quota/usage tracking, and optional cloud sync.
 
 Two Rust binaries live here (versions in root `Cargo.toml` and `cli/Cargo.toml`, both 0.5.123):
 
-- **Server** (root `Cargo.toml`, package `router9-rs`, binary `9router-rs`) — Axum + SQLx/SQLite + embedded Vue (`rust-embed`).
+- **Server** (root `Cargo.toml`, package `router9-rs`, binary `9router-rs`) — Axum + SQLx/SQLite + Vue SPA served from disk.
 - **CLI launcher** (`cli/`, package `router9-rs-cli`, binary `9router-rs`) — finds the server binary, forwards `--port`/`--host`/`DATA_DIR`, opens the dashboard. `connect`/`show`/`xai video` run without a local server.
 
 Folder structure is preserved 1:1 from upstream 9Router:
@@ -27,11 +27,11 @@ From the repo root:
 ```bash
 cp .env.example .env                 # set JWT_SECRET + INITIAL_PASSWORD
 npm install                          # frontend Vue (dev only, not runtime)
-npm run build                        # Vue → vue-dist/ (embedded by rust-embed at Rust build time)
-cargo build --release                # binary target/release/9router-rs, Vue embedded
+npm run build                        # Vue → vue-dist/ (served from disk by the server)
+cargo build --release                # binary target/release/9router-rs (ship vue-dist/ beside it)
 ./target/release/9router-rs          # port 20228, dashboard at http://localhost:20228
 npm run dev                          # Vite :5173, proxies /api + /v1 → localhost:20228
-cargo run                            # backend only (dev, no embed)
+cargo run                            # backend only (dev, serves vue-dist/)
 cargo test --test harness            # Rust integration tests (tests/harness.rs)
 docker build -t 9router-rs .         # multi-stage: Node builds Vue → Rust → Debian slim
 ```
@@ -67,7 +67,7 @@ Full detail in `docs/ARCHITECTURE.md`. Request flow:
 
 ```text
 Browser / CLI tool
-  → Axum router (src/proxy.rs): /v1/* gateway, /api/* management API, rest = Vue SPA (embedded_frontend.rs)
+  → Axum router (src/proxy.rs): /v1/* gateway, /api/* management API, rest = Vue SPA (vue-dist/ via ServeDir)
   → src/sse/handlers/chat.rs        (parse, combo expansion, account-selection loop)
   → open-sse/handlers/chatCore.rs   (detect source format, translate, dispatch executor, retry/refresh, stream setup)
   → open-sse/executors/*            (per-provider upstream call; default.rs for OpenAI-compatible providers)
@@ -132,9 +132,10 @@ out of these hooks. Skips `is_error`/`status:"error"` results to preserve error 
   and logic order follow the upstream 9Router files. Differences only where the
   language forces them. If you find an upstream bug, port it as-is first and note
   it — don't silently "fix" it into a new structure. Details: `PLAN.md`.
-- Static frontend `vue-dist/` is embedded into the binary via `rust-embed`
-  (`src/embedded_frontend.rs`). Release builds read embedded bytes; debug builds
-  read the folder from disk. Don't serve `dist/` from disk in production.
+- Static frontend `vue-dist/` is served from disk via `ServeDir` (SPA fallback
+  handled in `src/proxy.rs`). The folder is resolved from `FRONTEND_DIR`, then
+  `vue-dist/`, `crates/frontend/dist/`, `dist/`. Ship `vue-dist/` alongside the
+  binary (Dockerfile and the CLI package already copy it).
 - The main router is `src/proxy.rs`. Unregistered `/api/*` routes return JSON
   404 `not_found` (never the SPA); unimplemented gateway `/v1/{*path}` routes
   return JSON 501 `not_implemented`. Both are explicit — never a blank page.

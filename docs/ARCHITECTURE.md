@@ -5,7 +5,7 @@ _A concise map of the system. The code is the source of truth — this document 
 9router-rs is a local AI gateway: one OpenAI-compatible endpoint (`/v1/*`)
 in front of many upstream providers, plus a Vue dashboard for managing it all.
 The backend is Rust (Axum), storage is SQLite (SQLx), and the Vue 3 frontend
-build (`vue-dist/`) is embedded into the binary with `rust-embed`.
+build (`vue-dist/`) is served from disk by the same server via `ServeDir`.
 
 ## System at a glance
 
@@ -23,7 +23,7 @@ flowchart LR
 | Component | Location | Role |
 |---|---|---|
 | Main router | `src/proxy.rs` | Registers `/v1/*`, `/api/*`, SPA fallback. Strips client forwarding headers. |
-| Embedded frontend | `src/embedded_frontend.rs` | Serves `vue-dist/` from the binary (`.br` > `.gz` > raw), SPA fallback for extensionless paths. |
+| Static frontend | `vue-dist/` (served by `src/proxy.rs`) | Serves the built SPA from disk (`.br` > `.gz` > raw), SPA fallback for extensionless paths. Folder picked from `FRONTEND_DIR` or standard locations. |
 | Server entry | `src/main.rs` | Reads `PORT` (default 20228), opens the SQLite pool, wires every module tree. |
 | App chat handler | `src/sse/handlers/chat.rs` | Parses requests, expands combos, runs the account-selection loop. |
 | Gateway core | `open-sse/handlers/chatCore.rs` | Format detection, translation, executor dispatch, retry/refresh, stream setup. |

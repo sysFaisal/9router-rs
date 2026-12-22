@@ -75,8 +75,8 @@ Stop wasting money, tokens, and hitting limits:
 
 Result: never stop coding, minimal cost, 20–40% token savings via RTK.
 
-The Vue dashboard is served by the same binary — `vue-dist/` is embedded
-with `rust-embed`, so a release is a single self-contained executable.
+The Vue dashboard is served by the same binary from `vue-dist/` on disk, so a
+release ships the executable plus the `vue-dist/` folder.
 
 ---
 
@@ -92,7 +92,7 @@ cp .env.example .env        # set JWT_SECRET and INITIAL_PASSWORD
 
 npm install                 # frontend deps (dev/build only)
 npm run build               # Vue → vue-dist/
-cargo build --release       # target/release/9router-rs (Vue embedded)
+cargo build --release       # target/release/9router-rs (ship vue-dist/ beside it)
 ./target/release/9router-rs # port 20228
 ```
 

@@ -318,6 +318,15 @@ fn spawn_server(server: &Path, args: &LaunchArgs) -> std::io::Result<Child> {
         }
     } else {
         cmd = Command::new(server);
+        // Frontend statis tidak lagi di-embed: tunjuk vue-dist di samping
+        // binary bila ada (paket CLI menyalinnya), agar CWD pemanggil tidak
+        // menentukan. Server tetap punya fallback `vue-dist` di CWD.
+        if let Some(dir) = server.parent() {
+            let assets = dir.join("vue-dist");
+            if assets.join("index.html").is_file() {
+                cmd.env("FRONTEND_DIR", assets);
+            }
+        }
     }
     cmd.env("PORT", args.port.to_string());
     cmd.env("HOSTNAME", &args.host);

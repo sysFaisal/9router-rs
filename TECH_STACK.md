@@ -10,7 +10,7 @@ This is not a fork running side by side — it's a gradual, folder-by-folder por
 | DB | **SQLite via SQLx** (`sqlx` feature `sqlite`, `runtime-tokio`) | Schema v2, 11 tables, following `src/lib/db/schema.rs`. File: `$DATA_DIR/db/data.sqlite`. |
 | HTTP client | `reqwest` + `wreq` | Provider OAuth and upstream proxying. SSE streams pass through untouched, never buffered. |
 | Frontend | **Vue 3 + Vite** (`vue`, `vue-router`, `pinia`, Tailwind CSS v4) | `.vue` SFCs at 1:1 locations with the upstream React components in `src/app/`. Build output: `vue-dist/`. |
-| Frontend embedding | `rust-embed` (`src/embedded_frontend.rs`) | `vue-dist/` is baked into the binary on release builds; debug builds read from disk. Releases are self-contained. |
+| Frontend serving | `ServeDir` (`src/proxy.rs`) | `vue-dist/` is served from disk (`.br`/`.gz` precompressed, SPA fallback). Releases need `vue-dist/` alongside the binary. |
 | Frontend toolchain | **npm** (`npm install`, `npm run build`, `npm run dev`) | Node is only for building/developing the frontend. The Rust binary needs no Node at all. Bun is not this project's toolchain. |
 | CLI launcher | **Rust** (`cli/`, package `router9-rs-cli`, binary `9router-rs`) | Finds the server binary, forwards `--port`/`--host`/`DATA_DIR`, waits for HTTP, opens the dashboard. |
 | Provider auth | Rust (`reqwest`), following upstream `src/lib/oauth/` | Gemini = `authorization_code`, OpenCode Console & Kiro = `device_code` (Kiro via AWS SSO OIDC + client registration). No separate service. |
@@ -44,7 +44,7 @@ cargo build --release
 
 # Frontend development mode:
 npm run dev          # Vite port 5173, proxies /api and /v1 to localhost:20228
-cargo run            # Axum backend on 20228 (debug: reads vue-dist from disk)
+cargo run            # Axum backend on 20228 (serves vue-dist/ from disk)
 ```
 
 Env follows `.env.example` (`PORT`, `DATA_DIR`, `JWT_SECRET`,

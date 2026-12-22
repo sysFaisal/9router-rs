@@ -24,5 +24,5 @@ Or with Docker: `docker build -t 9router-rs .` — see [DOCKER.md](../DOCKER.md)
 ## In short
 
 - Backend: Rust + Axum; DB: SQLite (SQLx), default data dir `~/.9router-rs`.
-- Frontend: Vue 3 + Vite, build output embedded into the binary via `rust-embed`.
+- Frontend: Vue 3 + Vite, build output served from disk (`vue-dist/`) by the Axum server.
 - Architecture & development: [docs/ARCHITECTURE.md](../docs/ARCHITECTURE.md) and [CLAUDE.md](../CLAUDE.md).

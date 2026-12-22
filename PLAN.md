@@ -5,7 +5,7 @@
 - Stack: **Rust + Axum + SQLx/SQLite + Vue 3 + Vite**. npm is only for building/developing
   the frontend; the Rust binary needs no Node. See `TECH_STACK.md`.
 - Folder structure 1:1 with upstream 9Router (Next.js + JS). Frontend `vue-dist/`
-  is embedded into the binary via `rust-embed` (`src/embedded_frontend.rs`).
+  is served from disk by the Axum server via `ServeDir` (`src/proxy.rs`).
 - Already ported: most of the `src/` backend (including the `src/proxy.rs` router),
   all of `open-sse/`, and the Rust `cli/` launcher.
   The Vue frontend lives in `src/app/`; a few small JS files remain
