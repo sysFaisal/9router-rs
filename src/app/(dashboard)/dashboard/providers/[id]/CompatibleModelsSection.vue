@@ -10,6 +10,25 @@ const CAPACITY_META = {
   reasoning: { label: "Thinking", desc: "Supports reasoning / thinking", title: "Izinkan reasoning_effort / thinking" },
 };
 
+// Format thinking yang dikenali thinkingUnified/capabilities. Kosong = ikut
+// default provider (tabel statis / heuristik nama).
+const THINKING_FORMATS = [
+  "openai",
+  "claude-adaptive",
+  "claude-budget",
+  "gemini-budget",
+  "gemini-level",
+  "deepseek",
+  "kimi",
+  "zai",
+  "qwen",
+  "minimax",
+  "nous",
+  "hunyuan",
+  "step",
+  "commandcode",
+];
+
 const props = defineProps({
   providerStorageAlias: { type: String, required: true },
   providerDisplayAlias: { type: String, required: true },
@@ -51,6 +70,7 @@ const displayModels = allModels;
 
 const newModel = ref("");
 const adding = ref(false);
+const thinkingFormat = ref("");
 // Hanya key yang disentuh user yang dikirim: default (false) tetap berarti
 // "tidak dideklarasikan", bukan memaksa text-only.
 const caps = ref({ vision: false, reasoning: false });
@@ -87,8 +107,13 @@ async function handleAdd() {
   if (!id || adding.value) return;
   adding.value = true; sectionError.value = "";
   try {
-    await props.onAddCustomModel(id, capsToSend());
+    const declared = capsToSend();
+    const payload = thinkingFormat.value
+      ? { ...(declared || {}), thinkingFormat: thinkingFormat.value }
+      : declared;
+    await props.onAddCustomModel(id, payload);
     newModel.value = "";
+    thinkingFormat.value = "";
     caps.value = { vision: false, reasoning: false };
     capsTouched.value = { vision: false, reasoning: false };
   }
@@ -100,6 +125,20 @@ async function handleToggleCap(row, key) {
   const next = { ...(row.caps || {}), [key]: !(row.caps?.[key] === true) };
   try { await props.onAddCustomModel(row.id, next); }
   catch (err) { sectionError.value = err?.message || "Failed to update capabilities"; }
+}
+async function handleSetCap(row, key, value) {
+  if (row?.source !== "custom") return;
+  const next = { ...(row.caps || {}), [key]: value };
+  try { await props.onAddCustomModel(row.id, next); }
+  catch (err) { sectionError.value = err?.message || "Failed to update capabilities"; }
+}
+async function handleSetThinkingFormat(row, value) {
+  if (row?.source !== "custom") return;
+  const next = { ...(row.caps || {}) };
+  if (value) next.thinkingFormat = value;
+  else delete next.thinkingFormat;
+  try { await props.onAddCustomModel(row.id, next); }
+  catch (err) { sectionError.value = err?.message || "Failed to update thinking format"; }
 }
 async function handleImport() {
   const active = (props.connections || []).find((c) => c.isActive !== false);
@@ -169,6 +208,19 @@ async function handleDelete(row) {
       />
     </div>
 
+    <div class="flex items-center gap-2">
+      <label for="new-compatible-thinking-format" class="text-xs text-text-muted">Thinking format</label>
+      <select
+        id="new-compatible-thinking-format"
+        :value="thinkingFormat"
+        class="px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:outline-none focus:border-primary"
+        @change="thinkingFormat = $event.target.value"
+      >
+        <option value="">Auto / provider default</option>
+        <option v-for="f in THINKING_FORMATS" :key="f" :value="f">{{ f }}</option>
+      </select>
+    </div>
+
     <p v-if="sectionError" class="text-xs text-red-500 break-words">{{ sectionError }}</p>
     <p v-if="!canImport" class="text-xs text-text-muted">
       Add a connection to enable importing models.
@@ -220,7 +272,7 @@ async function handleDelete(row) {
               </span>
             </div>
           </div>
-          <div v-if="row.source === 'custom'" class="flex items-center gap-3 mt-1">
+          <div v-if="row.source === 'custom'" class="flex flex-wrap items-center gap-3 mt-1">
             <Toggle
               v-for="[key, meta] in Object.entries(CAPACITY_META)"
               :key="key"
@@ -229,6 +281,29 @@ async function handleDelete(row) {
               :title="meta.title"
               size="sm"
               @update:model-value="handleToggleCap(row, key)"
+            />
+            <select
+              :value="row.caps?.thinkingFormat || ''"
+              :aria-label="`Thinking format for ${row.id}`"
+              class="px-2 py-1 text-[11px] rounded-md border border-border bg-background focus:outline-none focus:border-primary"
+              @change="handleSetThinkingFormat(row, $event.target.value)"
+            >
+              <option value="">Thinking: auto</option>
+              <option v-for="f in THINKING_FORMATS" :key="f" :value="f">{{ `Thinking: ${f}` }}</option>
+            </select>
+            <Toggle
+              :model-value="row.caps?.thinkingCanDisable !== false"
+              label="Can disable"
+              title="Izinkan client mematikan thinking"
+              size="sm"
+              @update:model-value="handleSetCap(row, 'thinkingCanDisable', $event)"
+            />
+            <Toggle
+              :model-value="row.caps?.thinkingEffortSupported === true"
+              label="Effort"
+              title="Model mendukung reasoning_effort / level"
+              size="sm"
+              @update:model-value="handleSetCap(row, 'thinkingEffortSupported', $event)"
             />
           </div>
         </div>

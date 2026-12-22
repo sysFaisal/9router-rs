@@ -21,6 +21,7 @@
 //! Slot-nya `OnceLock<Mutex<bool>>` mengikuti pola repo (globalThis JS).
 
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -795,11 +796,68 @@ pub fn get_capabilities_for_model_with_catalog(
 }
 
 fn apply_declared_caps(caps: &mut Capabilities, declared: &crate::open_sse_providers_custom_caps_override::MapView) {
-    if let Some(v) = declared.get("vision") {
-        caps.vision = v;
+    for (key, field) in [
+        ("vision", &mut caps.vision),
+        ("pdf", &mut caps.pdf),
+        ("audioInput", &mut caps.audio_input),
+        ("videoInput", &mut caps.video_input),
+        ("imageOutput", &mut caps.image_output),
+        ("audioOutput", &mut caps.audio_output),
+        ("search", &mut caps.search),
+        ("tools", &mut caps.tools),
+        ("reasoning", &mut caps.reasoning),
+        ("thinkingCanDisable", &mut caps.thinking_can_disable),
+        ("thinkingEffortSupported", &mut caps.thinking_effort_supported),
+    ] {
+        if let Some(v) = declared.get(key) {
+            *field = v;
+        }
     }
-    if let Some(v) = declared.get("reasoning") {
-        caps.reasoning = v;
+    if let Some(v) = declared.get("forcedToolChoice") {
+        caps.forced_tool_choice = Some(v);
+    }
+    if let Some(v) = declared.get("longDecode") {
+        caps.long_decode = Some(v);
+    }
+    if let Some(s) = declared.get_value("thinkingFormat").and_then(Value::as_str) {
+        let t = s.trim();
+        caps.thinking_format = if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        };
+    }
+    if let Some(s) = declared.get_value("thinkingOffType").and_then(Value::as_str) {
+        let t = s.trim();
+        caps.thinking_off_type = if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        };
+    }
+    if let Some(obj) = declared.get_value("thinkingRange").and_then(Value::as_object) {
+        if let (Some(min), Some(max)) = (
+            obj.get("min").and_then(Value::as_i64),
+            obj.get("max").and_then(Value::as_i64),
+        ) {
+            if min >= 0 && max >= 0 && min <= max {
+                caps.thinking_range = Some(ThinkingRange { min, max });
+            }
+        }
+    }
+    if let Some(n) = declared
+        .get_value("contextWindow")
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+    {
+        caps.context_window = n;
+    }
+    if let Some(n) = declared
+        .get_value("maxOutput")
+        .and_then(Value::as_i64)
+        .filter(|n| *n > 0)
+    {
+        caps.max_output = n;
     }
 }
 
@@ -895,11 +953,26 @@ mod tests {
         assert!(caps.vision);
         assert!(!caps.reasoning);
         let mut declared = std::collections::HashMap::new();
-        declared.insert("vision".to_string(), false);
-        declared.insert("reasoning".to_string(), true);
+        declared.insert("vision".to_string(), serde_json::json!(false));
+        declared.insert("reasoning".to_string(), serde_json::json!(true));
+        declared.insert("thinkingFormat".to_string(), serde_json::json!("openai"));
+        declared.insert("thinkingCanDisable".to_string(), serde_json::json!(false));
+        declared.insert("thinkingEffortSupported".to_string(), serde_json::json!(true));
+        declared.insert(
+            "thinkingRange".to_string(),
+            serde_json::json!({ "min": 1024, "max": 32768 }),
+        );
+        declared.insert("contextWindow".to_string(), serde_json::json!(128000));
+        declared.insert("maxOutput".to_string(), serde_json::json!(64000));
         apply_declared_caps(&mut caps, &MapView::new(declared));
         assert!(!caps.vision);
         assert!(caps.reasoning);
+        assert_eq!(caps.thinking_format.as_deref(), Some("openai"));
+        assert!(!caps.thinking_can_disable);
+        assert!(caps.thinking_effort_supported);
+        assert_eq!(caps.thinking_range, Some(ThinkingRange { min: 1024, max: 32768 }));
+        assert_eq!(caps.context_window, 128000);
+        assert_eq!(caps.max_output, 64000);
     }
 
     #[test]

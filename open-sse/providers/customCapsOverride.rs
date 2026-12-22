@@ -6,6 +6,11 @@
 //! (`customModels` kv) yang dulu tidak pernah dibaca balik — tanpa itu
 //! model yang tidak terkatalog selalu text-only.
 //!
+//! Nilai disimpan apa adanya (`serde_json::Value`): capability boolean, teks
+//! (`thinkingFormat`/`thinkingOffType`), objek (`thinkingRange`), dan angka
+//! (`contextWindow`/`maxOutput`). `get` mengembalikan bool untuk key boolean;
+//! `get_value` untuk key non-boolean.
+//!
 //! Lookup sinkron per request; reader menyimpan parsed copy dan re-read
 //! sekali copy lebih tua dari `TTL_MS`. Re-read async dan tidak pernah
 //! memblokir: lookup memakai copy yang ada.
@@ -32,12 +37,12 @@ use serde_json::Value;
 /// `TTL_MS` asal: batas atas umur copy sebelum re-read.
 pub const TTL_MS: u64 = 5000;
 
-type CapsMap = HashMap<String, HashMap<String, HashMap<String, bool>>>;
+type CapsMap = HashMap<String, HashMap<String, HashMap<String, Value>>>;
 
 #[derive(Default)]
 struct CapsCache {
     providers: CapsMap,
-    prefixes: HashMap<String, HashMap<String, HashMap<String, bool>>>,
+    prefixes: CapsMap,
     loaded_at_ms: i64,
     reloading: bool,
 }
@@ -75,7 +80,7 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-async fn read_tables() -> (CapsMap, HashMap<String, HashMap<String, HashMap<String, bool>>>) {
+async fn read_tables() -> (CapsMap, CapsMap) {
     let Some(db) = custom_caps_db_pool() else {
         // Pool belum diisi koordinator: fail-open kosong (cache awal JS
         // juga kosong sampai read pertama selesai).
@@ -91,13 +96,14 @@ async fn read_tables() -> (CapsMap, HashMap<String, HashMap<String, HashMap<Stri
 }
 
 /// Jantung `read()` asal, dipisah agar bisa diuji tanpa DB: semua nilai
-/// boolean eksplisit (`true` maupun `false`) dihitung; row diindeks di bawah
-/// `providerAlias` dan juga di bawah `prefix` node-nya. `false` ikut disimpan
-/// agar deklarasi user bisa menimpa heuristik nama.
+/// eksplisit (`true`, `false`, teks, objek, angka) dihitung; row diindeks di
+/// bawah `providerAlias` dan juga di bawah `prefix` node-nya. `false` ikut
+/// disimpan agar deklarasi user bisa menimpa heuristik nama. Nilai `null`
+/// dibuang, sama seperti `undefined` di JS.
 pub fn build_tables_from_rows(
     custom_models: &[Value],
     nodes: &[Value],
-) -> (CapsMap, HashMap<String, HashMap<String, HashMap<String, bool>>>) {
+) -> (CapsMap, CapsMap) {
     let mut providers: CapsMap = HashMap::new();
     for custom in custom_models {
         let (Some(alias), Some(id)) = (
@@ -106,13 +112,13 @@ pub fn build_tables_from_rows(
         ) else {
             continue;
         };
-        let mut caps: HashMap<String, bool> = HashMap::new();
+        let mut caps: HashMap<String, Value> = HashMap::new();
         if let Some(caps_obj) = custom.get("caps").and_then(|v| v.as_object()) {
             for (key, value) in caps_obj {
-                if let Some(b) = value.as_bool() {
-                    // false dipertahankan: deklarasi user harus bisa menimpa
+                if !value.is_null() {
+                    // `false` dipertahankan: deklarasi user harus bisa menimpa
                     // heuristik nama (mis. vision:false pada nama "gpt-4o").
-                    caps.insert(key.clone(), b);
+                    caps.insert(key.clone(), value.clone());
                 }
             }
         }
@@ -127,7 +133,7 @@ pub fn build_tables_from_rows(
 
     // chatCore bertanya dengan provider-node id, capacity adapter dengan
     // prefix user-defined — indeks row yang sama di kedua kunci.
-    let mut prefixes: HashMap<String, HashMap<String, HashMap<String, bool>>> = HashMap::new();
+    let mut prefixes: CapsMap = HashMap::new();
     for node in nodes {
         if let (Some(prefix), Some(models)) = (
             node.get("prefix").and_then(|v| v.as_str()),
@@ -193,20 +199,26 @@ pub fn get_declared_caps(provider: Option<&str>, model: Option<&str>) -> Option<
     by_model.get(model).map(|caps| MapView { caps: caps.clone() })
 }
 
-/// Pandangan read-only atas caps terdeklarasi (nilai boolean apa adanya).
+/// Pandangan read-only atas caps terdeklarasi (nilai apa adanya).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapView {
-    caps: HashMap<String, bool>,
+    caps: HashMap<String, Value>,
 }
 
 impl MapView {
-    pub fn new(caps: HashMap<String, bool>) -> Self {
+    pub fn new(caps: HashMap<String, Value>) -> Self {
         Self { caps }
     }
+    /// Nilai boolean untuk key boolean; `None` bila tidak ada atau bukan bool.
     pub fn get(&self, capability: &str) -> Option<bool> {
-        self.caps.get(capability).copied()
+        self.caps.get(capability).and_then(Value::as_bool)
     }
-    pub fn capabilities(&self) -> &HashMap<String, bool> {
+    /// Nilai mentah untuk key non-boolean (`thinkingFormat`, `thinkingRange`,
+    /// `contextWindow`, ...).
+    pub fn get_value(&self, capability: &str) -> Option<&Value> {
+        self.caps.get(capability)
+    }
+    pub fn capabilities(&self) -> &HashMap<String, Value> {
         &self.caps
     }
     pub fn is_empty(&self) -> bool {
@@ -289,6 +301,26 @@ mod tests {
         assert!(!providers.contains_key("prov-b") || providers["prov-b"].is_empty());
         assert!(prefixes.contains_key("myprov"));
         assert!(!prefixes.contains_key("prov-b"));
+    }
+
+    #[test]
+    fn non_boolean_caps_and_null_handling() {
+        let customs = vec![json!({
+            "providerAlias": "prov-a",
+            "id": "m1",
+            "caps": {
+                "thinkingFormat": "openai",
+                "thinkingRange": {"min": 1024, "max": 32768},
+                "contextWindow": 128000,
+                "vision": null
+            }
+        })];
+        let (providers, _) = build_tables_from_rows(&customs, &[]);
+        let caps = &providers["prov-a"]["m1"];
+        assert_eq!(caps["thinkingFormat"], json!("openai"));
+        assert_eq!(caps["thinkingRange"], json!({"min": 1024, "max": 32768}));
+        assert_eq!(caps["contextWindow"], json!(128000));
+        assert!(caps.get("vision").is_none());
     }
 
     #[tokio::test]

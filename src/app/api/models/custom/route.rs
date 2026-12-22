@@ -11,8 +11,28 @@ use axum::{
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
-// CAPACITY_META asal: hanya vision + reasoning yang di-whitelist.
-const CAPACITY_META_KEYS: &[&str] = &["vision", "reasoning"];
+// Capability scalars yang boleh dideklarasikan user per custom model.
+// Boolean masuk apa adanya; teks/angka/objek divalidasi per tipe. Key di luar
+// daftar ini tidak pernah disimpan, jadi tidak bisa bocor ke `/v1/models`.
+const CAPABILITY_BOOL_KEYS: &[&str] = &[
+    "vision",
+    "pdf",
+    "audioInput",
+    "videoInput",
+    "imageOutput",
+    "audioOutput",
+    "search",
+    "tools",
+    "reasoning",
+    "thinkingCanDisable",
+    "thinkingEffortSupported",
+    "forcedToolChoice",
+    "longDecode",
+];
+const CAPABILITY_TEXT_KEYS: &[&str] = &["thinkingFormat", "thinkingOffType"];
+const CAPABILITY_INT_KEYS: &[&str] = &["contextWindow", "maxOutput"];
+const CAPABILITY_TEXT_MAX_CHARS: usize = 64;
+const CAPABILITY_INT_MAX: i64 = 10_000_000;
 
 // STT_TRANSPORT_META asal (src/shared/constants/models.js).
 const STT_TRANSPORT_KEYS: &[&str] = &["gemini-live"];
@@ -21,14 +41,56 @@ fn is_stt_transport(transport: &str) -> bool {
     STT_TRANSPORT_KEYS.contains(&transport.trim())
 }
 
+fn sanitize_cap_text(raw: Option<&Value>) -> Option<String> {
+    let s = raw.and_then(Value::as_str)?;
+    let trimmed = s.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > CAPABILITY_TEXT_MAX_CHARS
+        || trimmed.contains(['\r', '\n', '\0'])
+    {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+fn sanitize_cap_int(raw: Option<&Value>) -> Option<i64> {
+    raw.and_then(Value::as_i64)
+        .filter(|n| *n > 0 && *n <= CAPABILITY_INT_MAX)
+}
+
+/// Batas thinking boleh 0 (mis. `min: 0` = tanpa minimum).
+fn sanitize_cap_range_int(raw: Option<&Value>) -> Option<i64> {
+    raw.and_then(Value::as_i64)
+        .filter(|n| *n >= 0 && *n <= CAPABILITY_INT_MAX)
+}
+
 fn sanitize_caps(caps: Option<&Value>) -> Option<Value> {
     let Some(obj) = caps.and_then(Value::as_object) else {
         return None;
     };
     let mut clean = Map::new();
-    for key in CAPACITY_META_KEYS {
+    for key in CAPABILITY_BOOL_KEYS {
         if let Some(v) = obj.get(*key).and_then(Value::as_bool) {
             clean.insert((*key).to_string(), Value::Bool(v));
+        }
+    }
+    for key in CAPABILITY_TEXT_KEYS {
+        if let Some(v) = sanitize_cap_text(obj.get(*key)) {
+            clean.insert((*key).to_string(), Value::String(v));
+        }
+    }
+    for key in CAPABILITY_INT_KEYS {
+        if let Some(n) = sanitize_cap_int(obj.get(*key)) {
+            clean.insert((*key).to_string(), json!(n));
+        }
+    }
+    if let Some(range) = obj.get("thinkingRange").and_then(Value::as_object) {
+        let min = sanitize_cap_range_int(range.get("min"));
+        let max = sanitize_cap_range_int(range.get("max"));
+        if let (Some(min), Some(max)) = (min, max) {
+            if min <= max {
+                clean.insert("thinkingRange".into(), json!({ "min": min, "max": max }));
+            }
         }
     }
     if clean.is_empty() {
@@ -109,7 +171,12 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         upstream_model_id: clean_upstream,
     };
     match crate::db::repos::aliasRepo::add_custom_model(&state.db, &input).await {
-        Ok(added) => Json(json!({ "success": true, "added": added })).into_response(),
+        Ok(added) => {
+            // Caps di-cache 5s di reader capabilities; refresh segera agar
+            // /v1/models dan jalur chat memakai deklarasi baru.
+            crate::open_sse_providers_custom_caps_override::reload_custom_caps();
+            Json(json!({ "success": true, "added": added })).into_response()
+        }
         Err(e) => {
             tracing::error!("Error adding custom model: {e}");
             (
@@ -147,7 +214,10 @@ pub async fn delete(
     )
     .await
     {
-        Ok(()) => Json(json!({ "success": true })).into_response(),
+        Ok(()) => {
+            crate::open_sse_providers_custom_caps_override::reload_custom_caps();
+            Json(json!({ "success": true })).into_response()
+        }
         Err(e) => {
             tracing::error!("Error deleting custom model: {e}");
             (
@@ -162,6 +232,47 @@ pub async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sanitize_caps_keeps_whitelisted_scalars_only() {
+        let out = sanitize_caps(Some(
+            &json!({
+                "vision": true,
+                "reasoning": false,
+                "thinkingFormat": "openai",
+                "thinkingCanDisable": false,
+                "thinkingEffortSupported": true,
+                "thinkingRange": { "min": 1024, "max": 32768 },
+                "contextWindow": 128000,
+                "maxOutput": 64000,
+                "evil": true,
+                "search": "x"
+            }),
+        ))
+        .unwrap();
+        assert_eq!(out["vision"], true);
+        assert_eq!(out["reasoning"], false);
+        assert_eq!(out["thinkingFormat"], json!("openai"));
+        assert_eq!(out["thinkingCanDisable"], false);
+        assert_eq!(out["thinkingEffortSupported"], true);
+        assert_eq!(out["thinkingRange"], json!({ "min": 1024, "max": 32768 }));
+        assert_eq!(out["contextWindow"], json!(128000));
+        assert_eq!(out["maxOutput"], json!(64000));
+        assert!(out.get("evil").is_none());
+        // `search` bukan boolean valid di body ini, jadi dibuang.
+        assert!(out.get("search").is_none());
+    }
+
+    #[test]
+    fn sanitize_caps_rejects_bad_range_and_text() {
+        let out = sanitize_caps(Some(&json!({
+            "thinkingRange": { "min": 32768, "max": 1024 },
+            "thinkingFormat": "a\nb",
+            "thinkingOffType": "",
+            "contextWindow": 0
+        })));
+        assert!(out.is_none());
+    }
 
     #[test]
     fn sanitize_caps_whitelists_booleans_only() {

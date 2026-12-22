@@ -27,8 +27,26 @@ const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META_LOCAL).ma
 const modelId = ref("");
 const caps = ref(defaultCaps());
 const capsTouched = ref({});
+const thinkingFormat = ref("");
 const modelType = ref("llm");
 const transport = ref("");
+
+const THINKING_FORMATS = [
+  "openai",
+  "claude-adaptive",
+  "claude-budget",
+  "gemini-budget",
+  "gemini-level",
+  "deepseek",
+  "kimi",
+  "zai",
+  "qwen",
+  "minimax",
+  "nous",
+  "hunyuan",
+  "step",
+  "commandcode",
+];
 
 watch(
   () => props.isOpen,
@@ -37,6 +55,7 @@ watch(
       modelId.value = "";
       caps.value = defaultCaps();
       capsTouched.value = {};
+      thinkingFormat.value = "";
       modelType.value = "llm";
       transport.value = "";
     }
@@ -48,6 +67,7 @@ watch(
 const capsToSend = () => {
   const out = {};
   for (const key of Object.keys(caps.value)) if (capsTouched.value[key]) out[key] = caps.value[key];
+  if (thinkingFormat.value) out.thinkingFormat = thinkingFormat.value;
   return Object.keys(out).length ? out : undefined;
 };
 function setCap(key, value) {
@@ -147,6 +167,18 @@ async function handleSave() {
             @update:model-value="setCap(key, $event)"
             @change="setCap(key, $event)"
           />
+        </div>
+        <div class="flex items-center gap-2 mt-3">
+          <label for="add-custom-model-thinking-format" class="text-xs text-text-muted">Thinking format</label>
+          <select
+            id="add-custom-model-thinking-format"
+            :value="thinkingFormat"
+            class="px-2.5 py-1.5 text-xs rounded-lg border border-border bg-background focus:outline-none focus:border-primary"
+            @change="thinkingFormat = $event.target.value"
+          >
+            <option value="">Auto / provider default</option>
+            <option v-for="f in THINKING_FORMATS" :key="f" :value="f">{{ f }}</option>
+          </select>
         </div>
       </div>
 
