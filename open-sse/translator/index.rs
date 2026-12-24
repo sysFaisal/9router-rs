@@ -56,7 +56,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -132,11 +132,15 @@ pub struct TranslationOptions {
     pub preserve_cache_control: bool,
 }
 
-static REQUEST_REGISTRY: Mutex<Option<HashMap<String, RequestFn>>> = Mutex::new(None);
-static RESPONSE_REGISTRY: Mutex<Option<HashMap<String, ResponseFn>>> = Mutex::new(None);
+static REQUEST_REGISTRY: RwLock<Vec<(String, String, RequestFn)>> = RwLock::new(Vec::new());
+static RESPONSE_REGISTRY: RwLock<Vec<(String, String, ResponseFn)>> = RwLock::new(Vec::new());
 
-fn registry_key(from: &str, to: &str) -> String {
-    format!("{from}:{to}")
+fn upsert_pair<F>(entries: &mut Vec<(String, String, F)>, from: &str, to: &str, f: F) {
+    if let Some(existing) = entries.iter_mut().find(|(a, b, _)| a == from && b == to) {
+        existing.2 = f;
+    } else {
+        entries.push((from.to_string(), to.to_string(), f));
+    }
 }
 
 /// `register(from, to, requestFn, responseFn)` — Register translator.
@@ -148,14 +152,13 @@ pub fn register(
     request_fn: Option<RequestFn>,
     response_fn: Option<ResponseFn>,
 ) {
-    let key = registry_key(from, to);
     if let Some(f) = request_fn {
-        let mut guard = REQUEST_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
-        guard.get_or_insert_with(HashMap::new).insert(key.clone(), f);
+        let mut guard = REQUEST_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
+        upsert_pair(&mut guard, from, to, f);
     }
     if let Some(f) = response_fn {
-        let mut guard = RESPONSE_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
-        guard.get_or_insert_with(HashMap::new).insert(key, f);
+        let mut guard = RESPONSE_REGISTRY.write().unwrap_or_else(|e| e.into_inner());
+        upsert_pair(&mut guard, from, to, f);
     }
 }
 
@@ -171,13 +174,19 @@ pub fn register_response(from: &str, to: &str, response_fn: ResponseFn) {
 }
 
 fn get_request_fn(from: &str, to: &str) -> Option<RequestFn> {
-    let guard = REQUEST_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().and_then(|m| m.get(&registry_key(from, to)).copied())
+    let guard = REQUEST_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .find(|(a, b, _)| a == from && b == to)
+        .map(|(_, _, f)| *f)
 }
 
 fn get_response_fn(from: &str, to: &str) -> Option<ResponseFn> {
-    let guard = RESPONSE_REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
-    guard.as_ref().and_then(|m| m.get(&registry_key(from, to)).copied())
+    let guard = RESPONSE_REGISTRY.read().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter()
+        .find(|(a, b, _)| a == from && b == to)
+        .map(|(_, _, f)| *f)
 }
 
 /// Cek ketersediaan pair request untuk `source -> target` mengikuti pipeline

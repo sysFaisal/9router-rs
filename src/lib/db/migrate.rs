@@ -480,6 +480,7 @@ pub async fn run_migration_once(db: &DbPool) -> Result<()> {
         match tx_result {
             Ok(()) => {
                 tx.commit().await?;
+                super::repos::settingsRepo::invalidate_settings_cache(db);
                 let _ = std::fs::write(migrated_marker(), now_iso());
                 prune_old_backups();
                 println!("[DB][migrate] JSON → SQLite in {}ms | legacy JSON kept at DATA_DIR | backup: {}", t0.elapsed().as_millis(), backup_dir.display());

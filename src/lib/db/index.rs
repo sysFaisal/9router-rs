@@ -454,6 +454,7 @@ pub async fn import_db(db: &DbPool, payload: &Value) -> Result<Value> {
     }
 
     tx.commit().await?;
+    self::repos::settingsRepo::invalidate_settings_cache(db);
     export_db(db).await
 }
 

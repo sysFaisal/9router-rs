@@ -13,7 +13,94 @@
 
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{mpsc, OnceLock};
+
+enum LogWriteJob {
+    Json {
+        path: PathBuf,
+        filename: String,
+        data: Value,
+    },
+    Append {
+        path: PathBuf,
+        chunk: String,
+        error_label: Option<&'static str>,
+    },
+    LegacyError {
+        dir: PathBuf,
+        filename: String,
+        entry: Value,
+    },
+}
+
+fn log_writer() -> &'static mpsc::Sender<LogWriteJob> {
+    static TX: OnceLock<mpsc::Sender<LogWriteJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<LogWriteJob>();
+        let _ = std::thread::Builder::new()
+            .name("request-logger".to_string())
+            .spawn(move || {
+                use std::io::Write;
+                while let Ok(job) = rx.recv() {
+                    match job {
+                        LogWriteJob::Json { path, filename, data } => {
+                            let text = match serde_json::to_string_pretty(&data) {
+                                Ok(t) => t,
+                                Err(err) => {
+                                    println!("[LOG] Failed to write {filename}: {err}");
+                                    continue;
+                                }
+                            };
+                            if let Err(err) = std::fs::write(&path, text) {
+                                println!("[LOG] Failed to write {filename}: {err}");
+                            }
+                        }
+                        LogWriteJob::Append {
+                            path,
+                            chunk,
+                            error_label,
+                        } => {
+                            if let Ok(mut file) =
+                                std::fs::OpenOptions::new().create(true).append(true).open(&path)
+                            {
+                                if file.write_all(chunk.as_bytes()).is_err() {
+                                    if let Some(label) = error_label {
+                                        println!("[LOG] Failed to write {label}: append failed");
+                                    }
+                                }
+                            } else if let Some(label) = error_label {
+                                println!("[LOG] Failed to write {label}: open failed");
+                            }
+                        }
+                        LogWriteJob::LegacyError {
+                            dir,
+                            filename,
+                            entry,
+                        } => {
+                            if std::fs::create_dir_all(&dir).is_err() {
+                                continue;
+                            }
+                            let path = dir.join(filename);
+                            let text = format!(
+                                "{}\n",
+                                serde_json::to_string(&entry).unwrap_or_default()
+                            );
+                            if let Ok(mut file) =
+                                std::fs::OpenOptions::new().create(true).append(true).open(&path)
+                            {
+                                if file.write_all(text.as_bytes()).is_err() {
+                                    println!("[LOG] Failed to write error log: append failed");
+                                }
+                            } else {
+                                println!("[LOG] Failed to write error log: open failed");
+                            }
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
 
 /// `isNode` asal — selalu true di Rust (bukan Worker/Browser).
 const IS_NODE: bool = true;
@@ -104,22 +191,16 @@ fn create_log_session(source_format: &str, target_format: &str, model: Option<&s
     }
 }
 
-/// Write JSON file — `writeJsonFile(sessionPath, filename, data)` asal.
+/// Write JSON file asynchronously on the background logger thread — `writeJsonFile` asal.
 fn write_json_file(session_path: Option<&Path>, filename: &str, data: &Value) {
     let Some(session_path) = session_path else {
         return;
     };
-    let file_path = session_path.join(filename);
-    let text = match serde_json::to_string_pretty(data) {
-        Ok(text) => text,
-        Err(err) => {
-            println!("[LOG] Failed to write {filename}: {err}");
-            return;
-        }
-    };
-    if let Err(err) = std::fs::write(&file_path, text) {
-        println!("[LOG] Failed to write {filename}: {err}");
-    }
+    let _ = log_writer().send(LogWriteJob::Json {
+        path: session_path.join(filename),
+        filename: filename.to_string(),
+        data: data.clone(),
+    });
 }
 
 /// Mask sensitive data in headers (DISABLED - keep full token for testing) — `maskSensitiveHeaders` asal.
@@ -233,12 +314,11 @@ impl RequestLogger {
         let Some(session_path) = self.session_path.as_deref() else {
             return;
         };
-        let file_path = session_path.join(filename);
-        use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&file_path) {
-            let _ = file.write_all(chunk.as_bytes());
-        }
-        // Ignore append errors — persis asal.
+        let _ = log_writer().send(LogWriteJob::Append {
+            path: session_path.join(filename),
+            chunk: chunk.to_string(),
+            error_label: None,
+        });
     }
 
     // 5. Append streaming chunk to provider response
@@ -295,8 +375,16 @@ pub async fn create_request_logger(
         return RequestLogger::no_op();
     }
 
-    // Wait for session to be created before returning logger
-    let session_path = create_log_session(source_format, target_format, model);
+    // Wait for session to be created without blocking async worker threads.
+    let src = source_format.to_string();
+    let tgt = target_format.to_string();
+    let mdl = model.map(str::to_string);
+    let session_path = tokio::task::spawn_blocking(move || {
+        create_log_session(&src, &tgt, mdl.as_deref())
+    })
+    .await
+    .ok()
+    .flatten();
     RequestLogger { session_path }
 }
 
@@ -317,12 +405,9 @@ pub fn log_error_legacy(
         return;
     }
     let dir = logs_dir();
-    if std::fs::create_dir_all(&dir).is_err() {
-        return;
-    }
     let iso = now_iso();
     let date = &iso[..10];
-    let log_path = dir.join(format!("{provider}-{date}.log"));
+    let filename = format!("{provider}-{date}.log");
 
     let mut entry = Map::new();
     entry.insert("timestamp".to_string(), Value::String(iso.clone()));
@@ -336,15 +421,11 @@ pub fn log_error_legacy(
     }
     entry.insert("requestBody".to_string(), request_body.clone());
 
-    use std::io::Write;
-    let text = format!("{}\n", serde_json::to_string(&Value::Object(entry)).unwrap_or_default());
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&log_path) {
-        if file.write_all(text.as_bytes()).is_err() {
-            println!("[LOG] Failed to write error log: append failed");
-        }
-    } else {
-        println!("[LOG] Failed to write error log: open failed");
-    }
+    let _ = log_writer().send(LogWriteJob::LegacyError {
+        dir,
+        filename,
+        entry: Value::Object(entry),
+    });
 }
 
 pub fn module_name() -> &'static str {

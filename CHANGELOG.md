@@ -6,6 +6,22 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
 
 ## Unreleased
 
+- **Performance:**
+  - Reused a shared pooled `reqwest::Client` (`shared_http_client`, 60s idle
+    keep-alive) in `BaseExecutor`, `v1beta` Gemini native route, and
+    `mitm/handlers/base` instead of creating a new `reqwest::Client::new()` per
+    request.
+  - Added a 5s per-DB-file in-memory cache to `settingsRepo::get_settings`
+    (updated/invalidated on `update_settings`, `import_db`, and legacy import)
+    and collapsed the duplicate `get_settings` call on nested combos in
+    `src/sse/handlers/chat.rs`.
+  - Replaced `Mutex<Option<HashMap<String, _>>>` translator registries with
+    `RwLock<Vec<(String, String, _)>>` for lock-free concurrent reads and
+    zero-allocation per-chunk SSE lookups.
+  - Offloaded `requestLogger` JSON serialization and file I/O to a background
+    thread and ran session directory creation via `spawn_blocking`.
+  - Raised `proxyFetch::DEFAULT_KEEPALIVE_TIMEOUT_MS` from 4s to 60s so
+    upstream LLM TLS sessions stay warm between turns.
 - **Tests & translator bugfix:** wired all 8 translator behavioural tests from
   upstream `tests/translator/*.test.js` into
   `open-sse/translator/behavioural_tests.rs` (run via

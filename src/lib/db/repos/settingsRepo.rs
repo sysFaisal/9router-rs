@@ -1,6 +1,11 @@
 //! Settings repository returning raw JSON `Value` to preserve arbitrary keys.
 #![allow(dead_code)]
 
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
 use anyhow::Result;
 use serde_json::{json, Map, Value};
 use sqlx::Row;
@@ -148,10 +153,53 @@ pub fn merge_with_defaults(raw: &Value) -> Value {
     Value::Object(merged)
 }
 
-/// Returns settings merged with defaults.
+const SETTINGS_CACHE_TTL: Duration = Duration::from_secs(5);
+
+type SettingsCache = Mutex<HashMap<PathBuf, (Instant, Value)>>;
+
+fn settings_cache() -> &'static SettingsCache {
+    static CACHE: OnceLock<SettingsCache> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_key(db: &DbPool) -> Option<PathBuf> {
+    let path = db.connect_options().get_filename().to_path_buf();
+    let s = path.to_string_lossy();
+    if s.is_empty() || s == ":memory:" {
+        None
+    } else {
+        Some(path)
+    }
+}
+
+/// Drop cached settings for `db` after direct table mutations outside `update_settings`.
+pub fn invalidate_settings_cache(db: &DbPool) {
+    let Some(key) = cache_key(db) else { return };
+    if let Ok(mut guard) = settings_cache().lock() {
+        guard.remove(&key);
+    }
+}
+
+/// Returns settings merged with defaults (cached briefly per DB file; invalidated on writes).
 pub async fn get_settings(db: &DbPool) -> Result<Value> {
+    let key = cache_key(db);
+    if let Some(ref k) = key {
+        if let Ok(guard) = settings_cache().lock() {
+            if let Some((at, ref val)) = guard.get(k) {
+                if at.elapsed() < SETTINGS_CACHE_TTL {
+                    return Ok(val.clone());
+                }
+            }
+        }
+    }
     let raw = read_raw(db).await?;
-    Ok(merge_with_defaults(&raw))
+    let merged = merge_with_defaults(&raw);
+    if let Some(k) = key {
+        if let Ok(mut guard) = settings_cache().lock() {
+            guard.insert(k, (Instant::now(), merged.clone()));
+        }
+    }
+    Ok(merged)
 }
 
 /// Atomically merges updates into persisted settings.
@@ -176,8 +224,14 @@ pub async fn update_settings(db: &DbPool, updates: &Value) -> Result<Value> {
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    let merged = merge_with_defaults(&next);
+    if let Some(k) = cache_key(db) {
+        if let Ok(mut guard) = settings_cache().lock() {
+            guard.insert(k, (Instant::now(), merged.clone()));
+        }
+    }
     let _ = now_iso();
-    Ok(merge_with_defaults(&next))
+    Ok(merged)
 }
 
 /// Returns whether cloud mode is enabled.
@@ -214,4 +268,37 @@ pub async fn export_settings(db: &DbPool) -> Result<Value> {
 
 pub fn module_name() -> &'static str {
     "src/lib/db/repos/settingsRepo.js"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cache_isolates_db_files_and_refreshes_on_update() {
+        let dir = std::env::temp_dir().join(format!("9r-settings-cache-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db1 = crate::db::driver::opts_pool(dir.join("a.sqlite")).await.unwrap();
+        let db2 = crate::db::driver::opts_pool(dir.join("b.sqlite")).await.unwrap();
+        crate::db::migrate::sync_schema_from_tables(&db1).await.unwrap();
+        crate::db::migrate::sync_schema_from_tables(&db2).await.unwrap();
+
+        update_settings(&db1, &json!({ "comboStrategy": "round-robin" })).await.unwrap();
+        update_settings(&db2, &json!({ "comboStrategy": "fallback" })).await.unwrap();
+
+        assert_eq!(get_settings(&db1).await.unwrap()["comboStrategy"], "round-robin");
+        assert_eq!(get_settings(&db2).await.unwrap()["comboStrategy"], "fallback");
+
+        // Direct SQL write without update_settings stays hidden until invalidation.
+        sqlx::query("UPDATE settings SET data = ? WHERE id = 1")
+            .bind(r#"{"comboStrategy":"direct-sql"}"#)
+            .execute(&db1)
+            .await
+            .unwrap();
+        assert_eq!(get_settings(&db1).await.unwrap()["comboStrategy"], "round-robin");
+        invalidate_settings_cache(&db1);
+        assert_eq!(get_settings(&db1).await.unwrap()["comboStrategy"], "direct-sql");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

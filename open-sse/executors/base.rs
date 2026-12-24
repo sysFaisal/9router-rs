@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde_json::{json, Value as JsonValue};
@@ -63,6 +63,18 @@ pub const DEFAULT_RETRY_CONFIG: &[(u16, u32, u64)] = &[
     (503, 3, 2000),
     (504, 2, 3000),
 ];
+
+/// Shared pooled HTTP client for default (non-hooked) executor calls so
+/// consecutive upstream requests reuse TCP/TLS keep-alive connections.
+pub fn shared_http_client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .pool_idle_timeout(Duration::from_secs(60))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new())
+    })
+}
 
 /// `FETCH_CONNECT_TIMEOUT_MS` (runtimeConfig.js, env-or-default 60s).
 pub fn fetch_connect_timeout_ms() -> u64 {
@@ -587,8 +599,7 @@ impl BaseExecutor {
                     .await
                 } else {
                     let headers_map = headers.to_header_map()?;
-                    let client = reqwest::Client::new();
-                    client
+                    shared_http_client()
                         .post(&url)
                         .headers(headers_map)
                         .body(body_str.clone())

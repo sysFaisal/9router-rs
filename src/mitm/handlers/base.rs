@@ -56,7 +56,7 @@ pub async fn fetch_router(
         forwarded.insert("Authorization".to_string(), format!("Bearer {key}"));
     }
     let url = format!("{}{}", router_base(), path);
-    reqwest::Client::new()
+    crate::open_sse_executors::base::shared_http_client()
         .post(&url)
         .headers({
             let mut m = reqwest::header::HeaderMap::new();

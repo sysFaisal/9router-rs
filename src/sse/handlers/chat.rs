@@ -776,8 +776,7 @@ async fn handle_single_model_chat_ctx(
         // Provider null: nested combo — delegasi persis asal (filter
         // adapter models saja; keputusan akses sudah di target luar).
         if let Ok(Some(models)) = get_combo_models(db, model_str).await {
-            if crate::db::repos::settingsRepo::get_settings(db).await.is_ok() {
-                let settings = crate::db::repos::settingsRepo::get_settings(db).await.unwrap_or_else(|_| json!({}));
+            if let Ok(settings) = crate::db::repos::settingsRepo::get_settings(db).await {
                 return Ok(dispatch_combo(ctx, body, model_str, &settings, &models).await);
             }
         }

@@ -338,7 +338,9 @@ async fn forward_gemini_native_request(
             .unwrap_or("")
             .to_string();
 
-        let mut req = reqwest::Client::new().post(&upstream_url).header(
+        let mut req = crate::open_sse_executors::base::shared_http_client()
+            .post(&upstream_url)
+            .header(
             "content-type",
             headers
                 .get("content-type")

@@ -50,8 +50,8 @@ use crate::open_sse_executors::base::Headers;
 
 /// `MEMORY_CONFIG.proxyDispatchersMaxSize`.
 pub const PROXY_DISPATCHERS_MAX_SIZE: usize = 20;
-/// `DEFAULT_KEEPALIVE_TIMEOUT_MS`.
-pub const DEFAULT_KEEPALIVE_TIMEOUT_MS: u64 = 4_000;
+/// `DEFAULT_KEEPALIVE_TIMEOUT_MS` (60s keeps upstream LLM TLS sessions warm across turns).
+pub const DEFAULT_KEEPALIVE_TIMEOUT_MS: u64 = 60_000;
 /// `FRESH_RETRY_KEEPALIVE_TIMEOUT_MS`.
 pub const FRESH_RETRY_KEEPALIVE_TIMEOUT_MS: u64 = 1;
 
