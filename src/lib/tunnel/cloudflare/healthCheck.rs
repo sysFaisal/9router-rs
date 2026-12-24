@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use url::Url;
 
-use crate::stub_lib_tunnel_cloudflare_config::{
+use crate::lib_tunnel_cloudflare_config::{
     HEALTH_CHECK_DNS_TIMEOUT_MS, HEALTH_CHECK_FETCH_TIMEOUT_MS, HEALTH_CHECK_INTERVAL_MS,
     HEALTH_CHECK_TIMEOUT_MS,
 };
-use crate::stub_lib_tunnel_shared_dnsResolver::resolve_dns;
+use crate::lib_tunnel_shared_dnsResolver::resolve_dns;
 
 /// `probeUrlAlive(url)`: hostname parse → DNS resolve → GET {url}/api/health.
 pub async fn probe_url_alive(url: &str) -> bool {

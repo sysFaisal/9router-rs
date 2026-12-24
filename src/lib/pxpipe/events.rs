@@ -5,7 +5,7 @@
 //! get_pxpipe_stats`; privat: `ensureDir`, `emptyTotals`, `accumulate`,
 //! `finalize` -> snake_case sama.
 //! `PXPIPE_DIR` asal dari `./install.js` — di sini
-//! `crate::stub_lib_pxpipe_install::pxpipe_dir_pub()`.
+//! `crate::lib_pxpipe_install::pxpipe_dir_pub()`.
 //! Append fire-and-forget sama (error ditelan). Rotasi file >5MB sama.
 
 #![allow(dead_code)]
@@ -18,15 +18,15 @@ const MAX_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 fn events_file() -> PathBuf {
-    crate::stub_lib_pxpipe_install::pxpipe_dir_pub().join("events.jsonl")
+    crate::lib_pxpipe_install::pxpipe_dir_pub().join("events.jsonl")
 }
 
 fn rotated_file() -> PathBuf {
-    crate::stub_lib_pxpipe_install::pxpipe_dir_pub().join("events.jsonl.1")
+    crate::lib_pxpipe_install::pxpipe_dir_pub().join("events.jsonl.1")
 }
 
 fn ensure_dir() {
-    let dir = crate::stub_lib_pxpipe_install::pxpipe_dir_pub();
+    let dir = crate::lib_pxpipe_install::pxpipe_dir_pub();
     if !dir.exists() {
         let _ = std::fs::create_dir_all(&dir);
     }

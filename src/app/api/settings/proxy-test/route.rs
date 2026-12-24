@@ -73,7 +73,7 @@ pub async fn post(Json(body): Json<Value>) -> Response {
         .and_then(Value::as_str)
         .map(|s| s.to_string());
     let timeout_ms = body.get("timeoutMs").and_then(Value::as_f64);
-    let result = crate::stub_lib_network_proxyTest::test_proxy_url(
+    let result = crate::lib_network_proxyTest::test_proxy_url(
         proxy_url.as_deref(),
         test_url.as_deref(),
         timeout_ms,

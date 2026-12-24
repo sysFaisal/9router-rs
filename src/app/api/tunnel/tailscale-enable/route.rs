@@ -65,12 +65,12 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post(State(state): State<crate::AppState>) -> Response {
-    match crate::stub_lib_tunnel_tailscale_manager::enable_tailscale(state.config.port).await {
+    match crate::lib_tunnel_tailscale_manager::enable_tailscale(state.config.port).await {
         Ok(result) => {
             // configureTunnelMonitoring(getSettings()) asal — `.then()`
             // fire-and-forget: gagal hanya dicatat, respons tetap result.
             match crate::db::repos::settingsRepo::get_settings(&state.db).await {
-                Ok(s) => crate::stub_shared_services_initializeApp::configure_tunnel_monitoring(
+                Ok(s) => crate::shared_services_initializeApp::configure_tunnel_monitoring(
                     &state.db, &s,
                 ),
                 Err(e) => tracing::warn!("Tailscale monitor start failed: {e}"),

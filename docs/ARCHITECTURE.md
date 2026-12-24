@@ -89,7 +89,7 @@ Decisions follow `open-sse/services/accountFallback.rs`
   Unix paths are ignored on Windows; unwritable dirs fall back to the default.
 - **No automatic reads from `~/.9router`.** To reuse an old 9Router database,
   point `DATA_DIR` at that data folder — schema and JSON formats are preserved 1:1.
-- **Schema v2, 11 tables:** `_meta`, `settings`, `providerConnections`,
+- **Schema v5, 11 tables:** `_meta`, `settings`, `providerConnections`,
   `providerNodes`, `proxyPools`, `apiKeys`, `combos`, `kv`,
   `usageHistory`, `usageDaily`, `requestDetails`.
 - Table/column/index names stay camelCase exactly as upstream (they are SQLite
@@ -154,6 +154,7 @@ the local runtime keeps working — sync never blocks the gateway.
 | `BASE_URL`, `CLOUD_URL` | `http://localhost:20228`, `https://9router.com` | Cloud sync (server-side). |
 | `HTTP(S)_PROXY`, `ALL_PROXY`, `NO_PROXY` | — | Outbound proxy for upstream calls (lowercase variants too). |
 | `ENABLE_REQUEST_LOGS` | `false` | Full request logging (sensitive). |
+| `CORS_ALLOWED_ORIGINS` | loopback only | Comma-separated allowed CORS origins (`*` enables wildcard without credentials). |
 | `SEARXNG_URL` | — | Built-in unauthenticated web-search endpoint. |
 
 Full contract: [`.env.example`](../.env.example).

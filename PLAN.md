@@ -29,7 +29,7 @@
 | Topic | Rule |
 |---|---|
 | Port | **20228** everywhere (`PORT=20228`, `BASE_URL=http://localhost:20228`), so it can run side by side with 9Router. |
-| DB | SQLite via SQLx, DB at `$DATA_DIR/db/data.sqlite`. Schema v2, 11 tables. Additive migrations only, never destructive. Details below. |
+| DB | SQLite via SQLx, DB at `$DATA_DIR/db/data.sqlite`. Schema v5, 11 tables. Additive migrations only, never destructive. Details below. |
 | Old data | 9router-rs does **not** read `~/.9router` automatically. To use an old 9Router DB, point `DATA_DIR` at that folder. Schema + JSON formats are preserved 1:1 so old files stay readable. |
 | Code 1:1 | File/function/column/JSON-key/logic-order names follow upstream. Only language-forced differences. |
 | Frontend | Vue 3 SFCs, 1:1 locations. Pinia state (replacing upstream Zustand stores). Tailwind classes identical — **no redesign**. |
@@ -39,8 +39,8 @@
 
 ## Database
 
-Source of truth: `src/lib/db/schema.rs` (`SCHEMA_VERSION = 2`), copied exactly
-from the upstream schema.js.
+Source of truth: `src/lib/db/schema.rs` (`SCHEMA_VERSION = 5`), copied from
+the upstream schema.js with additive indexes/columns.
 
 Hard rules for anyone touching `src/lib/db/`:
 

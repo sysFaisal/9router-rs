@@ -29,8 +29,8 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-use crate::stub_mitm_dns_dnsConfig as dns;
-use crate::stub_mitm_logger::{err_msg, log_msg};
+use crate::mitm_dns_dnsConfig as dns;
+use crate::mitm_logger::{err_msg, log_msg};
 
 pub const DEFAULT_MITM_ROUTER_BASE: &str = "http://localhost:20228";
 pub const MITM_PORT: u16 = 443;
@@ -40,11 +40,11 @@ pub const MITM_RESTART_DELAYS_MS: &[u64] = &[5000, 10000, 20000, 30000, 60000];
 pub const MITM_RESTART_RESET_MS: u64 = 60000;
 
 pub fn pid_file() -> PathBuf {
-    crate::stub_mitm_paths::mitm_dir().join(".mitm.pid")
+    crate::mitm_paths::mitm_dir().join(".mitm.pid")
 }
 
 pub fn lock_file() -> PathBuf {
-    crate::stub_mitm_paths::mitm_dir().join(".mitm.lock")
+    crate::mitm_paths::mitm_dir().join(".mitm.lock")
 }
 
 pub fn shell_quote_single(s: &str) -> String {
@@ -252,12 +252,12 @@ fn from_hex(s: &str) -> Option<Vec<u8>> {
 }
 
 /// Kunci asal: SHA-256(getRawMachineId() + `ENCRYPT_SALT`) — sumbernya
-/// modul machineId yang sudah ada (`stub_shared_utils_machineId`),
+/// modul machineId yang sudah ada (`shared_utils_machineId`),
 /// BUKAN sumber kunci baru. Bila machine id kosong (tidak tersedia),
 /// fail-closed: None dan caller TIDAK menyimpan plaintext.
 fn encryption_key() -> Option<[u8; 32]> {
     use sha2::Digest as _;
-    let machine_id = crate::stub_shared_utils_machineId::get_raw_machine_id();
+    let machine_id = crate::shared_utils_machineId::get_raw_machine_id();
     if machine_id.is_empty() {
         return None;
     }
@@ -386,9 +386,9 @@ pub async fn restore_tool_dns(hooks: Option<&SettingsHooks>, sudo_password: Opti
 /// Privilege untuk mutasi hosts: Win admin / root / sudo tak perlu password / password ada.
 pub async fn has_dns_privilege(hooks: Option<&SettingsHooks>) -> bool {
     if cfg!(windows) {
-        return crate::stub_mitm_winElevated::is_admin();
+        return crate::mitm_winElevated::is_admin();
     }
-    if crate::stub_mitm_winElevated::is_admin() {
+    if crate::mitm_winElevated::is_admin() {
         return true;
     }
     if !dns::is_sudo_password_required() {
@@ -420,7 +420,7 @@ pub fn get_process_using_port443() -> Option<String> {
         }
         None
     } else {
-        let lsof = crate::stub_mitm_config::lsof_bin();
+        let lsof = crate::mitm_config::lsof_bin();
         let out = run_capture(&format!("{lsof} -i :443"))?;
         let mut lines = out.trim().lines();
         let _header = lines.next();
@@ -457,7 +457,7 @@ pub async fn get_port443_owner(_sudo_password: Option<&str>) -> Option<PortOwner
         let name = tasklist.split('"').nth(1).unwrap_or("unknown").to_string();
         return Some(PortOwner { pid, name });
     }
-    let lsof = crate::stub_mitm_config::lsof_bin();
+    let lsof = crate::mitm_config::lsof_bin();
     let out = run_capture(&format!("{lsof} -nP -iTCP:443 -sTCP:LISTEN -t"))?;
     let pid: u32 = out.trim().split('\n').next()?.trim().parse().ok()?;
     let name = run_capture(&format!("ps -p {pid} -o comm="))
@@ -592,10 +592,10 @@ pub async fn get_mitm_status() -> MitmStatus {
         }
     }
     let dns_status = dns::check_all_dns_status();
-    let cert_path = crate::stub_mitm_paths::mitm_dir().join("rootCA.crt");
+    let cert_path = crate::mitm_paths::mitm_dir().join("rootCA.crt");
     let cert_exists = cert_path.exists();
     let cert_trusted = if cert_exists {
-        crate::stub_mitm_cert_install::check_cert_installed(&cert_path).await
+        crate::mitm_cert_install::check_cert_installed(&cert_path).await
     } else {
         false
     };
@@ -770,10 +770,10 @@ async fn start_server_locked(
     }
 
     // Step 1: Root CA bila hilang/kedaluwarsa (+ uninstall lama).
-    let cert_path = crate::stub_mitm_paths::mitm_dir().join("rootCA.crt");
-    let key_path = crate::stub_mitm_paths::mitm_dir().join("rootCA.key");
+    let cert_path = crate::mitm_paths::mitm_dir().join("rootCA.crt");
+    let key_path = crate::mitm_paths::mitm_dir().join("rootCA.key");
     let cert_exists = cert_path.exists() && key_path.exists();
-    if !cert_exists || crate::stub_mitm_cert_rootCA::is_cert_expired(&cert_path) {
+    if !cert_exists || crate::mitm_cert_rootCA::is_cert_expired(&cert_path) {
         if cert_exists {
             log_msg("🔐 Cert expired — uninstalling old cert...");
             let password = sudo_password
@@ -781,15 +781,15 @@ async fn start_server_locked(
                 .or_else(get_cached_password)
                 .or_else(|| load_encrypted_password(hooks))
                 .unwrap_or_default();
-            let _ = crate::stub_mitm_cert_install::uninstall_cert(&password, &cert_path).await;
+            let _ = crate::mitm_cert_install::uninstall_cert(&password, &cert_path).await;
         }
         log_msg("🔐 Generating Root CA...");
-        crate::stub_mitm_cert_generate::generate_cert()
+        crate::mitm_cert_generate::generate_cert()
             .map_err(|e| format!("{e}"))?;
     }
 
     // Step 1.5: auto-install bila belum trusted.
-    let trusted = crate::stub_mitm_cert_install::check_cert_installed(&cert_path).await;
+    let trusted = crate::mitm_cert_install::check_cert_installed(&cert_path).await;
     let linux_no_system_trust = !cfg!(windows) && !cfg!(target_os = "macos") && !dns::is_sudo_available();
     if !trusted {
         log_msg("🔐 Cert: not trusted → installing...");
@@ -807,7 +807,7 @@ async fn start_server_locked(
             if password.is_empty() && dns::is_sudo_password_required() {
                 return Err("Sudo password required to install Root CA certificate".to_string());
             }
-            crate::stub_mitm_cert_install::install_cert(&password, &cert_path)
+            crate::mitm_cert_install::install_cert(&password, &cert_path)
                 .await
                 .map_err(|e| format!("Failed to trust certificate: {e}"))?;
             log_msg("🔐 Cert: ✅ trusted");
@@ -824,7 +824,7 @@ async fn start_server_locked(
     // TIDAK ditulis sebelum health OK (tidak palsu sukses).
     let (tx, mut rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
     let handle = tokio::spawn(async move {
-        let r = crate::stub_mitm_server::run_server().await;
+        let r = crate::mitm_server::run_server().await;
         let _ = tx.send(r.clone());
         r
     });
@@ -1134,7 +1134,7 @@ pub async fn disable_tool_dns(
 
 /// Install Root CA ke system store (standalone, tanpa start server).
 pub async fn trust_cert(hooks: Option<&SettingsHooks>, sudo_password: Option<&str>) -> Result<(), String> {
-    let cert_path = crate::stub_mitm_paths::mitm_dir().join("rootCA.crt");
+    let cert_path = crate::mitm_paths::mitm_dir().join("rootCA.crt");
     if !cert_path.exists() {
         return Err("Root CA not found. Start server first to generate it.".to_string());
     }
@@ -1150,7 +1150,7 @@ pub async fn trust_cert(hooks: Option<&SettingsHooks>, sudo_password: Option<&st
     if password.is_empty() && dns::is_sudo_password_required() {
         return Err("Sudo password required to trust certificate".to_string());
     }
-    crate::stub_mitm_cert_install::install_cert(&password, &cert_path).await?;
+    crate::mitm_cert_install::install_cert(&password, &cert_path).await?;
     if !password.is_empty() {
         set_cached_password(Some(password));
     }

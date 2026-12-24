@@ -41,11 +41,13 @@ test importing a missing `cloud/` dir, the timing-out xai oauth test, and live
 provider calls in `*.real.test.js`). The Rust harness covers the stable
 registry + translator subset only — a fully green port is not the target.
 
-## Ignored tests
+## Behavioural translator tests
 
-Translator behavioural tests are ignored because parts of
-`open-sse/translator/**` are still stubs. Each ignored test in
-`tests/harness/translator.rs` carries its reason and the upstream case it maps
-to. Known upstream bugs stay visible there, not hidden: Kiro `max_tokens`
-ignored (hardcoded 32000) and remote `image_url` flattened to text; Codex empty
-`tool_calls: []` and `input_image` `file_id` used as a raw URL.
+The 8 translator behavioural cases listed in `tests/harness/translator.rs`
+now run directly against the real Rust translator engine in
+`open-sse/translator/behavioural_tests.rs` (via `cargo test --bin 9router-rs behavioural_tests`).
+They remain `#[ignore]`d inside the standalone `harness` integration-test
+crate only because `router9-rs` is a binary crate with no `[lib]` target.
+Known upstream quirks stay documented: Kiro `max_tokens` hardcoded to 32000
+and remote `image_url` flattened to text; Codex empty `tool_calls: []` and
+`input_image` `file_id` used as a raw URL.

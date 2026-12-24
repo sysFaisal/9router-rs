@@ -321,10 +321,41 @@ fn bootstrap_headers() -> Headers {
     headers
 }
 
+async fn fetch_or_abort(
+    url: &str,
+    options: &ProxyAwareFetchOptions,
+    proxy_options: Option<&ProxyOptions>,
+    abort: Option<&tokio_util::sync::CancellationToken>,
+) -> Result<reqwest::Response, String> {
+    if let Some(token) = abort {
+        if token.is_cancelled() {
+            return Err("Request aborted".to_string());
+        }
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => Err("Request aborted".to_string()),
+            res = proxy_aware_fetch(url, options, proxy_options) => res,
+        }
+    } else {
+        proxy_aware_fetch(url, options, proxy_options).await
+    }
+}
+
 /// `bootstrapJwt(proxyOptions)` asal: cache valid -> pakai; selain itu POST
 /// `{client: fingerprint}`, error status tanpa JWT -> throw persis asal.
 /// JWT tidak pernah di-log.
 pub async fn bootstrap_jwt(proxy_options: Option<&ProxyOptions>) -> Result<String, String> {
+    bootstrap_jwt_with_abort(proxy_options, None).await
+}
+
+/// Abort-aware variant of [`bootstrap_jwt`].
+pub async fn bootstrap_jwt_with_abort(
+    proxy_options: Option<&ProxyOptions>,
+    abort: Option<&tokio_util::sync::CancellationToken>,
+) -> Result<String, String> {
+    if abort.is_some_and(|t| t.is_cancelled()) {
+        return Err("Request aborted".to_string());
+    }
     {
         let guard = jwt_cache().lock().map_err(|e| e.to_string())?;
         if let Some(jwt) = &guard.jwt {
@@ -340,7 +371,7 @@ pub async fn bootstrap_jwt(proxy_options: Option<&ProxyOptions>) -> Result<Strin
         body: Some(body.into_bytes()),
         ..Default::default()
     };
-    let response = proxy_aware_fetch(BOOTSTRAP_URL, &options, proxy_options).await?;
+    let response = fetch_or_abort(BOOTSTRAP_URL, &options, proxy_options, abort).await?;
     let status = response.status().as_u16();
     if !response.status().is_success() {
         return Err(format!("MiMo bootstrap failed: {status}"));
@@ -432,10 +463,17 @@ impl MimoFreeExecutor {
         stream: bool,
         credentials: &JsonValue,
         proxy_options: Option<&ProxyOptions>,
+        abort: Option<&tokio_util::sync::CancellationToken>,
     ) -> Result<reqwest::Response, String> {
-        let jwt = match bootstrap_jwt(proxy_options).await {
+        if abort.is_some_and(|t| t.is_cancelled()) {
+            return Err("Request aborted".to_string());
+        }
+        let jwt = match bootstrap_jwt_with_abort(proxy_options, abort).await {
             Ok(jwt) => jwt,
             Err(e) => {
+                if e == "Request aborted" {
+                    return Err(e);
+                }
                 tracing::error!(target: "AUTH", "MiMo bootstrap failed: {}", sanitize_log(&e));
                 return Err(e);
             }
@@ -466,13 +504,16 @@ impl MimoFreeExecutor {
             body: Some(body_str.clone().into_bytes()),
             ..Default::default()
         };
-        let response = proxy_aware_fetch(&url, &options, proxy_options).await?;
+        let response = fetch_or_abort(&url, &options, proxy_options, abort).await?;
         let status = response.status().as_u16();
         if status == 401 || status == 403 {
+            if abort.is_some_and(|t| t.is_cancelled()) {
+                return Err("Request aborted".to_string());
+            }
             // JWT tidak di-log; hanya status.
             tracing::debug!(target: "AUTH", "MiMo auth failed ({status}), re-bootstrapping...");
             reset_jwt_cache();
-            let jwt = bootstrap_jwt(proxy_options).await?;
+            let jwt = bootstrap_jwt_with_abort(proxy_options, abort).await?;
             let mut retry_headers = headers;
             retry_headers.set("Authorization", &format!("Bearer {jwt}"));
             let retry_options = ProxyAwareFetchOptions {
@@ -481,7 +522,7 @@ impl MimoFreeExecutor {
                 body: Some(body_str.into_bytes()),
                 ..Default::default()
             };
-            return proxy_aware_fetch(&url, &retry_options, proxy_options).await;
+            return fetch_or_abort(&url, &retry_options, proxy_options, abort).await;
         }
         Ok(response)
     }
@@ -526,6 +567,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MimoFreeExecutor {
             true,
             &req.credentials,
             proxy_options.as_ref(),
+            Some(&req.abort),
         )
         .await
     }
@@ -541,6 +583,7 @@ impl crate::open_sse_handlers::chat_core::ChatExecutor for MimoFreeExecutor {
             false,
             &req.credentials,
             proxy_options.as_ref(),
+            Some(&req.abort),
         )
         .await
     }
@@ -603,5 +646,24 @@ mod proxy_options_tests {
         // Tidak ada yang dimaksudkan -> None (resolusi env di proxyFetch).
         let req = req_with(json!({}));
         assert!(resolve_proxy_options(&req).is_none());
+    }
+
+    #[tokio::test]
+    async fn cancelled_token_aborts_before_bootstrap() {
+        let exec = MimoFreeExecutor::new();
+        let req = req_with(json!({}));
+        req.abort.cancel();
+        let err = exec
+            .execute_with_jwt(
+                &req.model,
+                &req.body,
+                true,
+                &req.credentials,
+                None,
+                Some(&req.abort),
+            )
+            .await
+            .expect_err("cancelled request must abort");
+        assert_eq!(err, "Request aborted");
     }
 }

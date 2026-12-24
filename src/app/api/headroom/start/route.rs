@@ -83,17 +83,17 @@ pub async fn post(State(state): State<crate::AppState>) -> Response {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| crate::stub_lib_headroom_detect::default_headroom_url());
-    if !crate::stub_lib_headroom_detect::is_loopback_headroom_url(Some(&url)) {
+        .unwrap_or_else(|| crate::lib_headroom_detect::default_headroom_url());
+    if !crate::lib_headroom_detect::is_loopback_headroom_url(Some(&url)) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "External Headroom proxies must be started outside 9Router", "code": "EXTERNAL_PROXY" }))).into_response();
     }
     let port = parse_port_from_url(&url).unwrap_or(8787);
-    let opts = crate::stub_lib_headroom_process::StartProxyOpts {
+    let opts = crate::lib_headroom_process::StartProxyOpts {
         port,
         code_aware: settings.get("headroomCodeAware").and_then(Value::as_bool) == Some(true),
         kompress: settings.get("headroomKompress").and_then(Value::as_bool) != Some(false),
     };
-    match crate::stub_lib_headroom_process::start_headroom_proxy(&opts).await {
+    match crate::lib_headroom_process::start_headroom_proxy(&opts).await {
         Ok(result) => Json(
             json!({ "success": true, "pid": result.pid, "alreadyRunning": result.already_running }),
         )

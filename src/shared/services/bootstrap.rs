@@ -23,7 +23,7 @@ pub fn bootstrap(db: &DbPool) {
     if BOOTSTRAPPED.set(()).is_err() {
         return;
     }
-    crate::stub_shared_services_initializeApp::initialize_app(db);
+    crate::shared_services_initializeApp::initialize_app(db);
 }
 
 pub fn module_name() -> &'static str {

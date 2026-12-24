@@ -77,10 +77,10 @@ pub async fn get(Query(q): Query<LogsQuery>) -> Response {
         .filter(|n| *n > 0)
         .map(|n| n.min(500))
         .unwrap_or(100);
-    let mut events = crate::stub_lib_pxpipe_events::read_pxpipe_events(None, Some(limit));
+    let mut events = crate::lib_pxpipe_events::read_pxpipe_events(None, Some(limit));
     events.reverse();
     Json(json!({
-        "installLog": crate::stub_lib_pxpipe_install::get_install_log_tail(200),
+        "installLog": crate::lib_pxpipe_install::get_install_log_tail(200),
         "events": events,
     }))
     .into_response()

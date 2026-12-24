@@ -63,8 +63,8 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post() -> Response {
-    let was_loaded = crate::stub_lib_pxpipe_loader::unload_pxpipe();
-    let mut obj = object_or_empty(&crate::stub_lib_pxpipe_service::get_pxpipe_status());
+    let was_loaded = crate::lib_pxpipe_loader::unload_pxpipe();
+    let mut obj = object_or_empty(&crate::lib_pxpipe_service::get_pxpipe_status());
     obj.insert("stopped".into(), json!(was_loaded));
     Json(Value::Object(obj)).into_response()
 }

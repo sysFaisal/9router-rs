@@ -15,11 +15,11 @@ use axum::{
     Router,
 };
 use std::net::SocketAddr;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tower_http::{
-    cors::CorsLayer,
+    cors::{AllowHeaders, AllowMethods, AllowOrigin, Any, CorsLayer},
     services::{ServeDir, ServeFile},
     trace::TraceLayer,
 };
@@ -183,78 +183,94 @@ async fn stamp_peer_headers(
 }
 
 // ── Dashboard guard (setara middleware.ts + dashboardGuard.js) ────────────
-// ponytail: hook getSettings/validateApiKey sinkron di dashboardGuard
-// membaca pool dari OnceLock. Query async dijalankan di spawn_blocking
-// dengan runtime lokal + mpsc (block_on Handle::current dari async worker
-// panic). Bila tidak ada runtime/pool, fail-closed.
+// All live request paths run through `dashboard_guard_gate` → `proxy_with_db`
+// asynchronously via `.await`. Only the sync `get_consistent_machine_id` hook
+// is wired here so CLI token verification uses the strong persistent
+// `cli-secret` (`src/shared/utils/machineId.rs`). Sync DB hooks stay
+// fail-closed defaults (never spawn a nested Tokio runtime per request).
 
-static GUARD_DB: OnceLock<Mutex<Option<crate::db::driver::DbPool>>> = OnceLock::new();
-
-fn guard_db() -> Option<crate::db::driver::DbPool> {
-    GUARD_DB
-        .get_or_init(|| Mutex::new(None))
-        .lock()
-        .ok()
-        .and_then(|g| g.clone())
-}
-
-/// Isi pool untuk hook dashboardGuard (dipanggil sekali dari main setelah init_db).
-pub fn init_dashboard_guard(pool: crate::db::driver::DbPool) {
-    if let Ok(mut g) = GUARD_DB.get_or_init(|| Mutex::new(None)).lock() {
-        *g = Some(pool.clone());
-    }
-    crate::stub_dashboardGuard::set_dashboard_guard_hooks(
-        crate::stub_dashboardGuard::DashboardGuardHooks {
-            get_settings: || {
-                let Some(db) = guard_db() else { return None };
-                // Sync hook dipanggil dari async worker; jangan block_on
-                // Handle::current (panic). Query jalan di blocking pool
-                // dengan runtime sendiri, hasil lewat mpsc.
-                let (tx, rx) = std::sync::mpsc::channel();
-                tokio::task::spawn_blocking(move || {
-                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                    {
-                        let v = rt.block_on(async move {
-                            crate::db::repos::settingsRepo::get_settings(&db)
-                                .await
-                                .ok()
-                        });
-                        let _ = tx.send(v);
-                    }
-                });
-                rx.recv().ok().flatten()
-            },
-            validate_api_key: |key: &str| {
-                let Some(db) = guard_db() else { return false };
-                let key = key.to_string();
-                let (tx, rx) = std::sync::mpsc::channel();
-                tokio::task::spawn_blocking(move || {
-                    if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                    {
-                        let v = rt.block_on(async move {
-                            crate::db::repos::apiKeysRepo::validate_api_key(&db, &key)
-                                .await
-                                .unwrap_or(false)
-                        });
-                        let _ = tx.send(v);
-                    }
-                });
-                rx.recv().unwrap_or(false)
-            },
+/// Wire dashboard guard hooks (called once from `main`).
+pub fn init_dashboard_guard() {
+    crate::dashboardGuard::set_dashboard_guard_hooks(
+        crate::dashboardGuard::DashboardGuardHooks {
+            get_settings: || None,
+            validate_api_key: |_| false,
             get_consistent_machine_id: |salt| {
-                // Versi KUAT (src/shared/utils/machineId.rs): untuk salt
-                // "9r-cli-auth" mencampur cli-secret persisten — bukan versi
-                // open-sse yang hanya sha256(machine-id + salt) yang bisa
-                // dipalsukan user lokal mana pun (machine-id world-readable).
-                crate::stub_shared_utils_machineId::get_consistent_machine_id(Some(salt))
+                // Strong variant (`src/shared/utils/machineId.rs`): mixes the
+                // persistent cli-secret for salt "9r-cli-auth" instead of the
+                // world-readable machine-id-only variant in open-sse.
+                crate::shared_utils_machineId::get_consistent_machine_id(Some(salt))
             },
             verify_dashboard_auth_token: None,
         },
     );
+}
+
+/// Evaluate whether an HTTP `Origin` header is allowed by CORS policy.
+///
+/// - If `CORS_ALLOWED_ORIGINS` is set to `*`, every origin is allowed
+///   (credentials stay disabled).
+/// - If `CORS_ALLOWED_ORIGINS` is a comma-separated list of origins, only
+///   exact matches (case-insensitive) are allowed.
+/// - Otherwise (unset/empty), only loopback origins (`localhost`, `127.0.0.1`,
+///   `[::1]`, including `::ffff:127.0.0.1`) on any port/scheme are allowed.
+fn parse_cors_allowed_origins(raw: Option<&str>) -> Option<Vec<String>> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let list: Vec<String> = raw
+        .split(',')
+        .map(|s| s.trim().trim_end_matches('/').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if list.is_empty() {
+        None
+    } else {
+        Some(list)
+    }
+}
+
+fn cors_origin_allowed(origin: &str, allowed: Option<&[String]>) -> bool {
+    let normalized = origin.trim().trim_end_matches('/').to_lowercase();
+    if normalized.is_empty() {
+        return false;
+    }
+    if let Some(list) = allowed {
+        return list.iter().any(|entry| entry == "*" || entry == &normalized);
+    }
+    match url::Url::parse(origin) {
+        Ok(u) => {
+            matches!(u.scheme(), "http" | "https")
+                && u.host_str()
+                    .is_some_and(crate::dashboardGuard::is_loopback_hostname)
+        }
+        Err(_) => false,
+    }
+}
+
+fn build_cors_layer() -> CorsLayer {
+    let raw = std::env::var("CORS_ALLOWED_ORIGINS").ok();
+    let allowed = parse_cors_allowed_origins(raw.as_deref());
+    let wildcard = allowed
+        .as_deref()
+        .is_some_and(|list| list.iter().any(|o| o == "*"));
+    if wildcard {
+        return CorsLayer::new()
+            .allow_origin(Any)
+            .allow_methods(Any)
+            .allow_headers(Any);
+    }
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |origin, _req_parts| {
+            origin
+                .to_str()
+                .map(|s| cors_origin_allowed(s, allowed.as_deref()))
+                .unwrap_or(false)
+        }))
+        .allow_methods(AllowMethods::mirror_request())
+        .allow_headers(AllowHeaders::mirror_request())
+        .allow_credentials(true)
 }
 
 /// Gate request dengan keputusan dashboardGuard::proxy_with_db (async, fail-closed).
@@ -266,7 +282,7 @@ async fn dashboard_guard_gate(
     let pathname = req.uri().path().to_string();
     let search = req.uri().query().map(str::to_string);
     let headers = req.headers().clone();
-    let decision = crate::stub_dashboardGuard::proxy_with_db(
+    let decision = crate::dashboardGuard::proxy_with_db(
         &state.db,
         &pathname,
         &headers,
@@ -275,12 +291,12 @@ async fn dashboard_guard_gate(
     )
     .await;
     match decision {
-        crate::stub_dashboardGuard::GuardDecision::Next => next.run(req).await,
-        crate::stub_dashboardGuard::GuardDecision::Json { status, body } => {
+        crate::dashboardGuard::GuardDecision::Next => next.run(req).await,
+        crate::dashboardGuard::GuardDecision::Json { status, body } => {
             (StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), Json(body))
                 .into_response()
         }
-        crate::stub_dashboardGuard::GuardDecision::Redirect { location } => {
+        crate::dashboardGuard::GuardDecision::Redirect { location } => {
             let mut resp = Response::new(axum::body::Body::empty());
             *resp.status_mut() =
                 StatusCode::from_u16(unwrap_redirect_status(&location)).unwrap_or(StatusCode::FOUND);
@@ -342,7 +358,7 @@ async fn reset_password_gated(
         .map(|t| {
             use sha2::{Digest, Sha256};
             let expected =
-                crate::stub_shared_utils_machineId::get_consistent_machine_id(Some("9r-cli-auth"));
+                crate::shared_utils_machineId::get_consistent_machine_id(Some("9r-cli-auth"));
             !t.is_empty() && Sha256::digest(t.as_bytes()) == Sha256::digest(expected.as_bytes())
         })
         .unwrap_or(false);
@@ -821,12 +837,10 @@ pub fn router(state: AppState) -> Router {
             )
         }))
         .route("/api/{*path}", any(api_not_found))
-        // ponytail: permissive CORS is for local dev only in this scaffold.
-        // Tighten origins before any non-local deployment.
-        //
-        // Urutan layer (paling luar = terakhir): cache → compression → stamp
-        // peer → trace → CORS → guard. Guard di layer paling dalam agar
-        // preflight CORS & trace tetap jalan sebelum auth.
+        // CORS defaults to loopback origins only; override with CORS_ALLOWED_ORIGINS.
+        // Layer order (outermost = last): cache → compression → stamp peer →
+        // trace → CORS → guard. Guard sits innermost so CORS preflight and
+        // tracing still run before auth.
         .layer(middleware::from_fn_with_state(state.clone(), dashboard_guard_gate))
         // Frontend di-merge SETELAH guard: guard sengaja hanya menjaga /api,
         // /v1, dan route lain; kalau static ikut guard, `/` → /dashboard dan
@@ -835,7 +849,7 @@ pub fn router(state: AppState) -> Router {
         // CORS/trace/stamp/compression/cache) agar middleware itu ikut
         // meng-cover aset embedded.
         .merge(frontend)
-        .layer(CorsLayer::permissive())
+        .layer(build_cors_layer())
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn(stamp_peer_headers))
         // ponytail: gzip/br/deflate respons API JSON & aset statis; DefaultPredicate tower-http tetap melewatkan SSE text/event-stream dan gambar.
@@ -930,5 +944,24 @@ mod gateway_alias_tests {
             assert!(!body.contains("not_implemented"), "{path}: {body}");
             assert_eq!(status, body_of("/v1/responses").await.0, "{path}");
         }
+    }
+
+    #[test]
+    fn cors_defaults_to_loopback_and_honors_allowlist() {
+        assert!(cors_origin_allowed("http://localhost:5173", None));
+        assert!(cors_origin_allowed("http://127.0.0.1:20228", None));
+        assert!(cors_origin_allowed("http://[::1]:20228", None));
+        assert!(cors_origin_allowed("https://localhost:20228", None));
+        assert!(!cors_origin_allowed("https://evil.example", None));
+        assert!(!cors_origin_allowed("javascript:alert(1)", None));
+        assert!(!cors_origin_allowed("", None));
+
+        let allow = parse_cors_allowed_origins(Some("https://dash.example.com/, http://10.0.0.5:3000"));
+        assert!(cors_origin_allowed("https://dash.example.com", allow.as_deref()));
+        assert!(cors_origin_allowed("HTTP://10.0.0.5:3000/", allow.as_deref()));
+        assert!(!cors_origin_allowed("http://localhost:5173", allow.as_deref()));
+
+        let star = parse_cors_allowed_origins(Some("*"));
+        assert!(cors_origin_allowed("https://any.example", star.as_deref()));
     }
 }

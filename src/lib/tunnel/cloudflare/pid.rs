@@ -1,6 +1,6 @@
 //! Port dari 9router `src/lib/tunnel/cloudflare/pid.js` (1:1).
 
-use crate::stub_lib_tunnel_shared_state::{ensure_tunnel_dir, tunnel_dir_path};
+use crate::lib_tunnel_shared_state::{ensure_tunnel_dir, tunnel_dir_path};
 
 fn pid_file() -> std::path::PathBuf {
     tunnel_dir_path().join("cloudflared.pid")

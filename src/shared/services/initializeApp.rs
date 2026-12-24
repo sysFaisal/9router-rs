@@ -54,15 +54,15 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::db::driver::DbPool;
-use crate::stub_lib_tunnel_cloudflare_cloudflared::{ensure_cloudflared, is_cloudflared_running, kill_cloudflared};
-use crate::stub_lib_tunnel_cloudflare_manager as tunnel_mgr;
-use crate::stub_lib_tunnel_shared_internetCheck::check_internet_async;
-use crate::stub_lib_tunnel_shared_watchdogConfig::{
+use crate::lib_tunnel_cloudflare_cloudflared::{ensure_cloudflared, is_cloudflared_running, kill_cloudflared};
+use crate::lib_tunnel_cloudflare_manager as tunnel_mgr;
+use crate::lib_tunnel_shared_internetCheck::check_internet_async;
+use crate::lib_tunnel_shared_watchdogConfig::{
     is_virtual_iface, NETWORK_CHECK_INTERVAL_MS, NETWORK_SETTLE_MS, RESTART_COOLDOWN_MS,
     WATCHDOG_INTERVAL_MS,
 };
-use crate::stub_lib_tunnel_tailscale_manager as tailscale_mgr;
-use crate::stub_lib_tunnel_tailscale_tailscale::{
+use crate::lib_tunnel_tailscale_manager as tailscale_mgr;
+use crate::lib_tunnel_tailscale_tailscale::{
     is_daemon_alive, is_tailscale_running, is_tailscale_running_strict, start_funnel,
 };
 
@@ -154,14 +154,14 @@ async fn run_signal_cleanup() {
     // ponytail: entri DNS yang butuh sudo password tidak bisa dibersihkan
     // tanpa password di cache; cabang tanpa password dibuang apa adanya
     // (fail-open di sini sama seperti try/catch asal).
-    let password = crate::stub_mitm_manager::get_cached_password().unwrap_or_default();
+    let password = crate::mitm_manager::get_cached_password().unwrap_or_default();
     if password.is_empty() {
         tracing::warn!("[InitApp] signal cleanup: no sudo password cached, DNS entries best-effort");
     }
-    crate::stub_mitm_dns_dnsConfig::remove_all_dns_entries(&password).await;
+    crate::mitm_dns_dnsConfig::remove_all_dns_entries(&password).await;
     // killAllBridges — async di asal, best effort; non-Send di hilir
     // (guard lintas await) → jembatan local-runtime.
-    via_local_runtime(crate::stub_lib_mcp_stdioSseBridge::kill_all_bridges).await;
+    via_local_runtime(crate::lib_mcp_stdioSseBridge::kill_all_bridges).await;
     kill_cloudflared(None);
 }
 
@@ -505,10 +505,10 @@ pub fn configure_tunnel_monitoring(db: &DbPool, settings: &Value) {
 
 // ── heavy startup ───────────────────────────────────────────────────────────
 
-pub fn settings_hooks(db: &DbPool) -> crate::stub_mitm_manager::SettingsHooks {
+pub fn settings_hooks(db: &DbPool) -> crate::mitm_manager::SettingsHooks {
     let db_get = db.clone();
     let db_update = db.clone();
-    crate::stub_mitm_manager::SettingsHooks {
+    crate::mitm_manager::SettingsHooks {
         get: Box::new(move || {
             let db = db_get.clone();
             tokio::task::block_in_place(|| {
@@ -536,13 +536,13 @@ async fn auto_start_mitm(db: &DbPool, settings: &Value) {
         if !setting_bool(settings, "mitmEnabled") {
             return Ok(());
         }
-        let status = crate::stub_mitm_manager::get_mitm_status().await;
+        let status = crate::mitm_manager::get_mitm_status().await;
         if status.running {
             return Ok(());
         }
         let hooks = settings_hooks(db);
-        let password = crate::stub_mitm_manager::load_encrypted_password(Some(&hooks));
-        if password.is_none() && crate::stub_mitm_manager::get_cached_password().is_none() {
+        let password = crate::mitm_manager::load_encrypted_password(Some(&hooks));
+        if password.is_none() && crate::mitm_manager::get_cached_password().is_none() {
             if !cfg!(windows) {
                 tracing::info!("[InitApp] MITM was enabled but no saved password found, skipping auto-start");
                 return Ok(());
@@ -558,7 +558,7 @@ async fn auto_start_mitm(db: &DbPool, settings: &Value) {
             .unwrap_or("sk_9router")
             .to_string();
         tracing::info!("[InitApp] MITM was enabled, auto-starting...");
-        crate::stub_mitm_manager::start_server(
+        crate::mitm_manager::start_server(
             Some(&hooks),
             Some(&active_key),
             password.as_deref(),
@@ -569,7 +569,7 @@ async fn auto_start_mitm(db: &DbPool, settings: &Value) {
         tracing::info!("[InitApp] MITM auto-started");
         // asal: try { await restoreToolDNS(password) } catch log — di Rust
         // restore_tool_dns fail-open per-tool (sudah log internal).
-        crate::stub_mitm_manager::restore_tool_dns(Some(&hooks), password.as_deref()).await;
+        crate::mitm_manager::restore_tool_dns(Some(&hooks), password.as_deref()).await;
         tracing::info!("[InitApp] DNS restored from saved state");
         Ok(())
     }
@@ -618,7 +618,7 @@ async fn run_heavy_startup(db: &DbPool) {
     }
 
     if setting_bool(&settings, "mitmEnabled") {
-        if let Err(e) = crate::stub_lib_mitmAliasCache::sync_to_json(db).await {
+        if let Err(e) = crate::lib_mitmAliasCache::sync_to_json(db).await {
             tracing::info!("[InitApp] MITM alias cache sync failed: {e}");
         }
         auto_start_mitm(db, &settings).await;

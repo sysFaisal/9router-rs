@@ -229,7 +229,7 @@ All variables are documented in [.env.example](./.env.example). The essentials:
 | `API_KEY_SECRET`, `MACHINE_ID_SALT` | — | Hashing secrets for local API keys / machine id. |
 | `BASE_URL`, `CLOUD_URL` | `http://localhost:20228`, `https://9router.com` | Cloud sync endpoints (server-side). |
 
-**Database:** SQLite via SQLx, schema v2, 11 tables (`_meta`, `settings`,
+**Database:** SQLite via SQLx, schema v5, 11 tables (`_meta`, `settings`,
 `providerConnections`, `providerNodes`, `proxyPools`, `apiKeys`, `combos`,
 `kv`, `usageHistory`, `usageDaily`, `requestDetails`). Schema and JSON formats
 (`providerConnections.data`, …) are preserved 1:1 from 9Router, so an old

@@ -322,9 +322,5 @@ pub fn should_default_claude_tool_type(
 }
 
 fn quirk_require_claude_tool_type(provider: &str) -> bool {
-    crate::registry::by_id(provider)
-        .and_then(|def| def.get("quirks"))
-        .and_then(|q| q.get("requireClaudeToolType"))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
+    super::provider_quirk_bool(Some(provider), "requireClaudeToolType")
 }

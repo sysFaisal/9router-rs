@@ -77,7 +77,7 @@ pub async fn get(Query(q): Query<StatsQuery>) -> Response {
         .filter(|n| *n > 0)
         .map(|n| n.min(500))
         .unwrap_or(100);
-    Json(crate::stub_lib_pxpipe_events::get_pxpipe_stats(
+    Json(crate::lib_pxpipe_events::get_pxpipe_stats(
         30,
         recent_limit,
     ))

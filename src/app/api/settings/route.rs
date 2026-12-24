@@ -221,7 +221,7 @@ pub async fn patch(State(state): State<crate::AppState>, Json(body): Json<Value>
                 || obj.contains_key("outboundProxyUrl")
                 || obj.contains_key("outboundNoProxy")
             {
-                crate::stub_lib_network_outboundProxy::apply_outbound_proxy_env(
+                crate::lib_network_outboundProxy::apply_outbound_proxy_env(
                     settings
                         .get("outboundProxyEnabled")
                         .and_then(Value::as_bool),
@@ -237,7 +237,7 @@ pub async fn patch(State(state): State<crate::AppState>, Json(body): Json<Value>
             }
             if obj.contains_key("claudeAutoPing") || obj.contains_key("codexAutoPing") {
                 // configureQuotaAutoPing(settings) asal — scheduler kini nyata.
-                crate::stub_shared_services_quotaAutoPing::configure_quota_auto_ping(
+                crate::shared_services_quotaAutoPing::configure_quota_auto_ping(
                     &state.db, &settings,
                 );
             }

@@ -68,7 +68,7 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
     let settings = crate::db::repos::settingsRepo::get_settings(&state.db)
         .await
         .unwrap_or_else(|_| json!({}));
-    let status = crate::stub_lib_pxpipe_service::get_pxpipe_status();
+    let status = crate::lib_pxpipe_service::get_pxpipe_status();
     let mut obj = object_or_empty(&status);
     obj.insert(
         "enabled".into(),

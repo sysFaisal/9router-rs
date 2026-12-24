@@ -219,7 +219,7 @@ async fn probe_media(provider: &str, api_key: &str) -> Option<bool> {
 
 pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
     let provider_raw = b.get("provider").and_then(Value::as_str).unwrap_or("");
-    let provider = crate::stub_lib_providerNormalization::normalize_provider_id_from_registry(
+    let provider = crate::lib_providerNormalization::normalize_provider_id_from_registry(
         Some(provider_raw),
     )
     .unwrap_or_default();

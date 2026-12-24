@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use crate::stub_mitm_logger::{err_msg, log_msg};
+use crate::mitm_logger::{err_msg, log_msg};
 
 /// Per-tool DNS hosts (asal: `src/shared/constants/mitmToolHosts.js`).
 pub fn tool_hosts() -> &'static [(&'static str, &'static [&'static str])] {
@@ -188,7 +188,7 @@ pub async fn add_dns_entry(tool: &str, sudo_password: &str) -> Result<(), String
             let to_append = to_add.iter().map(|h| format!("127.0.0.1 {h}")).collect::<Vec<_>>().join("\r\n");
             let next = format!("{trimmed}\r\n{to_append}\r\n");
             atomic_write_hosts_win(&hosts_file(), &current, &next)?;
-            crate::stub_mitm_winElevated::run_elevated_powershell("ipconfig /flushdns | Out-Null").await?;
+            crate::mitm_winElevated::run_elevated_powershell("ipconfig /flushdns | Out-Null").await?;
         } else {
             let current = std::fs::read_to_string(hosts_file()).map_err(|e| e.to_string())?;
             let trimmed = current.trim_end().to_string();
@@ -224,7 +224,7 @@ pub async fn remove_dns_entry(tool: &str, sudo_password: &str) -> Result<(), Str
                 .collect::<Vec<_>>().join("\r\n");
             let next = format!("{}\r\n", filtered.trim_end());
             atomic_write_hosts_win(&hosts_file(), &current, &next)?;
-            crate::stub_mitm_winElevated::run_elevated_powershell("ipconfig /flushdns | Out-Null").await?;
+            crate::mitm_winElevated::run_elevated_powershell("ipconfig /flushdns | Out-Null").await?;
         } else {
             let current = std::fs::read_to_string(hosts_file()).map_err(|e| e.to_string())?;
             let filtered = current

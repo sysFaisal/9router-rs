@@ -6,7 +6,7 @@
 //! `getInstallLogTail -> get_install_log_tail`, `runInstall -> run_install` (privat).
 //! Konstanta: `PXPIPE_DIR`, `PXPIPE_PACKAGE` sama persis.
 //! `PXPIPE_DIR` asal = `path.join(DATA_DIR, "pxpipe")` dengan DATA_DIR dari
-//! `src/lib/dataDir.js` — di Rust `crate::stub_lib_dataDir` (lihat kk).
+//! `src/lib/dataDir.js` — di Rust `crate::lib_dataDir` (lihat kk).
 //! Serialisasi install: `installInFlight` asal (promise bersama) -> atomik
 //! counter + Mutex; panggilan bersamaan menunggu run yang sama lewat
 //! `tokio::sync::Mutex` statis. Timeout 5 menit + SIGKILL sama persis.
@@ -25,7 +25,7 @@ pub const PXPIPE_PACKAGE: &str = "pxpipe-proxy";
 const INSTALL_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
 fn pxpipe_dir() -> PathBuf {
-    crate::stub_lib_dataDir::get_data_dir().join("pxpipe")
+    crate::lib_dataDir::get_data_dir().join("pxpipe")
 }
 
 fn install_log_path() -> PathBuf {

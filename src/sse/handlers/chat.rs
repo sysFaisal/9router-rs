@@ -586,7 +586,7 @@ pub async fn handle_chat_with_db_and_raw_headers(
     }
 
     if settings.get("requireApiKey").and_then(Value::as_bool) == Some(true)
-        && !crate::stub_dashboardGuard::session_same_origin(&headers)
+        && !crate::dashboardGuard::session_same_origin(&headers)
     {
         let Some(key) = &api_key else {
             tracing::warn!("[AUTH] Missing API key (requireApiKey=true)");

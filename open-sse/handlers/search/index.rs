@@ -7,7 +7,7 @@
 //!
 //! Perbedaan yang dipaksa port:
 //! - `fetchPublic` asal kini memakai port penuh
-//!   `crate::stub_shared_utils_ssrfGuard` (DNS lapis 2 + redirect manual
+//!   `crate::shared_utils_ssrfGuard` (DNS lapis 2 + redirect manual
 //!   lapis 3, maks 5 hop, Authorization dibuang cross-host). Seam
 //!   [`fetch_public`] di bawah meneruskan origin admin-configured
 //!   (trusted) apa adanya untuk URL awal saja — redirect tetap
@@ -149,13 +149,13 @@ async fn fetch_public(
     timeout_ms: u64,
     trusted_origins: &[String],
 ) -> Result<reqwest::Response, String> {
-    let init = crate::stub_shared_utils_ssrfGuard::FetchInit {
+    let init = crate::shared_utils_ssrfGuard::FetchInit {
         method: Some(method.to_string()),
         headers: headers.to_vec(),
         body: body.map(str::to_string),
     };
     let max_redirects = 5u32; // upstream fetchPublic default
-    crate::stub_shared_utils_ssrfGuard::fetch_public(url, &init, max_redirects, trusted_origins, Some(timeout_ms)).await
+    crate::shared_utils_ssrfGuard::fetch_public(url, &init, max_redirects, trusted_origins, Some(timeout_ms)).await
 }
 
 fn redact_token(text: &str, token: Option<&str>) -> String {

@@ -169,7 +169,7 @@ pub async fn proxy_handler(
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| crate::stub_lib_headroom_detect::default_headroom_url());
+        .unwrap_or_else(|| crate::lib_headroom_detect::default_headroom_url());
     let base = match url::Url::parse(&url_str) {
         Ok(u) if u.scheme() == "http" || u.scheme() == "https" => u,
         _ => {

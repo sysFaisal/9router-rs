@@ -74,7 +74,7 @@ pub async fn post(Json(body): Json<Value>) -> Response {
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
-        .unwrap_or_else(crate::stub_lib_tunnel_tailscale_manager::cached_or_stored_password);
+        .unwrap_or_else(crate::lib_tunnel_tailscale_manager::cached_or_stored_password);
     if needs_password && sudo_password.trim().is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -82,13 +82,13 @@ pub async fn post(Json(body): Json<Value>) -> Response {
         )
             .into_response();
     }
-    let short_id = crate::stub_lib_tunnel_shared_state::load_state()
+    let short_id = crate::lib_tunnel_shared_state::load_state()
         .and_then(|s| {
             s.get("shortId")
                 .and_then(Value::as_str)
                 .map(|v| v.to_string())
         })
-        .unwrap_or_else(|| crate::stub_lib_tunnel_shared_state::generate_short_id());
+        .unwrap_or_else(|| crate::lib_tunnel_shared_state::generate_short_id());
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     tokio::spawn(async move {
         let tx_progress = tx.clone();
@@ -98,7 +98,7 @@ pub async fn post(Json(body): Json<Value>) -> Response {
                 json!({ "message": msg })
             ));
         };
-        match crate::stub_lib_tunnel_tailscale_tailscale::install_tailscale(
+        match crate::lib_tunnel_tailscale_tailscale::install_tailscale(
             &sudo_password,
             &short_id,
             &on_progress,

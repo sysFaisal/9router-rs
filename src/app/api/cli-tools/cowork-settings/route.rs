@@ -25,7 +25,7 @@ use axum::{
 use serde_json::{json, Map, Value};
 
 use super::super::common::*;
-use crate::stub_shared_constants_coworkPlugins::{
+use crate::shared_constants_coworkPlugins::{
     build_managed_mcp_servers, default_plugins_json, local_stdio_plugins_json, DEFAULT_PLUGINS,
     LOCAL_STDIO_PLUGINS,
 };
@@ -36,7 +36,7 @@ const CLI_TOKEN_HEADER: &str = "x-9r-cli-token";
 const CLI_TOKEN_SALT: &str = "9r-cli-auth";
 
 fn app_port() -> u16 {
-    crate::stub_shared_constants_config::UPDATER_CONFIG.app_port
+    crate::shared_constants_config::UPDATER_CONFIG.app_port
 }
 
 fn local_mcp_prefix() -> String {
@@ -46,7 +46,7 @@ fn local_mcp_prefix() -> String {
 fn cli_token() -> &'static str {
     static TOKEN: OnceLock<String> = OnceLock::new();
     TOKEN.get_or_init(|| {
-        crate::stub_shared_utils_machineId::get_consistent_machine_id(Some(CLI_TOKEN_SALT))
+        crate::shared_utils_machineId::get_consistent_machine_id(Some(CLI_TOKEN_SALT))
     })
 }
 

@@ -415,7 +415,7 @@ pub async fn resolve_image_ref(reference: &str) -> Option<ResolvedImageRef> {
         // (validasi DNS + literal + redirect manual per hop) dan cap
         // ukuran streaming — reqwest polos mengikuti redirect kemana
         // saja dan membaca body tanpa batas (SSRF + memory DoS).
-        let init = crate::stub_shared_utils_ssrfGuard::FetchInit {
+        let init = crate::shared_utils_ssrfGuard::FetchInit {
             method: Some("GET".to_string()),
             headers: vec![
                 (
@@ -429,7 +429,7 @@ pub async fn resolve_image_ref(reference: &str) -> Option<ResolvedImageRef> {
             ],
             body: None,
         };
-        let mut response = crate::stub_shared_utils_ssrfGuard::fetch_public(
+        let mut response = crate::shared_utils_ssrfGuard::fetch_public(
             reference,
             &init,
             5,

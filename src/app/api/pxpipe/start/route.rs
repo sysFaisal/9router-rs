@@ -65,7 +65,7 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post(State(state): State<crate::AppState>) -> Response {
-    if !crate::stub_lib_pxpipe_install::get_install_info().installed {
+    if !crate::lib_pxpipe_install::get_install_info().installed {
         let settings = crate::db::repos::settingsRepo::get_settings(&state.db)
             .await
             .unwrap_or_else(|_| json!({}));
@@ -76,7 +76,7 @@ pub async fn post(State(state): State<crate::AppState>) -> Response {
             )
                 .into_response();
         }
-        if let Err(e) = crate::stub_lib_pxpipe_install::install_pxpipe().await {
+        if let Err(e) = crate::lib_pxpipe_install::install_pxpipe().await {
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "error": e, "code": Value::Null })),
@@ -84,8 +84,8 @@ pub async fn post(State(state): State<crate::AppState>) -> Response {
                 .into_response();
         }
     }
-    match crate::stub_lib_pxpipe_loader::load_pxpipe().await {
-        Ok(_) => Json(crate::stub_lib_pxpipe_service::get_pxpipe_status()).into_response(),
+    match crate::lib_pxpipe_loader::load_pxpipe().await {
+        Ok(_) => Json(crate::lib_pxpipe_service::get_pxpipe_status()).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e, "code": Value::Null })),

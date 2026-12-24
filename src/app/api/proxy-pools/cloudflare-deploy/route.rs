@@ -87,7 +87,7 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         "https://api.cloudflare.com/client/v4/accounts/{account_id}/workers/scripts/{project_name}"
     );
 
-    let upload = crate::stub_lib_cloudflare_worker_upload::build_cloudflare_worker_upload_request(
+    let upload = crate::lib_cloudflare_worker_upload::build_cloudflare_worker_upload_request(
         "index.js",
         RELAY_WORKER_CODE,
         &[],

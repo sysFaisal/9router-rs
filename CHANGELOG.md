@@ -6,6 +6,32 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
 
 ## Unreleased
 
+- **Tests & translator bugfix:** wired all 8 translator behavioural tests from
+  upstream `tests/translator/*.test.js` into
+  `open-sse/translator/behavioural_tests.rs` (run via
+  `cargo test --bin 9router-rs behavioural_tests`). This immediately caught a
+  real bug in `open-sse/translator/concerns/toolCall.rs`:
+  `should_default_claude_tool_type` read top-level `def.get("quirks")` instead
+  of `transport.quirks`, silently returning `false` for `minimax` and
+  `minimax-cn`; it now reuses `provider_quirk_bool`. Also isolated temp-DB unit
+  tests (`connectionsRepo`, `requestDetailsRepo`, `usage/stream`) by calling
+  `sync_schema_from_tables` directly instead of sharing the global `MIGRATED`
+  flag.
+- **Security & proxy:** replaced `CorsLayer::permissive()` in `src/proxy.rs`
+  with an origin policy defaulting to loopback hosts and configurable via
+  `CORS_ALLOWED_ORIGINS` (`*` disables credentials). Removed the unused
+  `GUARD_DB` / `spawn_blocking` nested-runtime hooks from `init_dashboard_guard`
+  (all live requests already use async `proxy_with_db`).
+- **Gateway cancellation:** forwarded `req.abort` (`CancellationToken`) into
+  `MimoFreeExecutor` (`bootstrap_jwt_with_abort` and chat fetch/retry) so client
+  disconnects abort in-flight MiMo requests instead of retrying.
+- **Cleanup & docs:** removed 182 unused `data-stub="route"` `.vue` files under
+  `src/app/api/`, renamed all 87 `stub_*` module declarations in `src/main.rs`
+  (484 references across 111 files) to drop the obsolete `stub_` prefix, pruned
+  the merged `perf/release-fast-incremental` worktree and branch, and synced
+  docs (`PLAN.md`, `CLAUDE.md`, `docs/ARCHITECTURE.md`, `README.md`,
+  `tests/README.md`, `tests/harness/README.md`) to schema v5 and disk-served
+  `vue-dist/`.
 - **Usage DB:** the `lastUsed` overlay in `getUsageStats` now aggregates in SQL
   (`GROUP BY …, MAX(timestamp)`) instead of pulling every row of the period and
   comparing in Rust — 5.373 rows became 44 on a 7-day window with identical
@@ -63,7 +89,8 @@ All notable changes to this project. The root (`Cargo.toml`) and `cli/`
   (gitignored); `[profile.release]` now uses `incremental = true` for faster
   rebuilds.
 - Documentation rewritten in English for 9router-rs: Rust + Axum backend,
-  Vue 3 frontend, SQLite via SQLx, and `vue-dist/` embedded via `rust-embed`.
+  Vue 3 frontend, SQLite via SQLx, and `vue-dist/` served from disk via
+  `ServeDir` (previously embedded with `rust-embed`).
   README, architecture, agent guide, Docker, tests, skills, and CLI docs now
   match the current code (port 20228, default data dir `~/.9router-rs`).
 

@@ -65,7 +65,7 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post(Path(plugin): Path<String>, Json(body): Json<Value>) -> Response {
-    if crate::stub_lib_mcp_stdioSseBridge::find_plugin(&plugin).is_none() {
+    if crate::lib_mcp_stdioSseBridge::find_plugin(&plugin).is_none() {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({ "error": format!("Unknown plugin: {plugin}") })),
@@ -81,7 +81,7 @@ pub async fn post(Path(plugin): Path<String>, Json(body): Json<Value>) -> Respon
             .build()
             .ok()?;
         Some(
-            rt.block_on(crate::stub_lib_mcp_stdioSseBridge::send_to_child(
+            rt.block_on(crate::lib_mcp_stdioSseBridge::send_to_child(
                 &plugin_call,
                 &body_call,
             )),

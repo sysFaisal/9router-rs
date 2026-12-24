@@ -168,8 +168,8 @@ pub async fn post(
             .into_response();
     }
     // SSRF guard untuk caller remote; host lokal tetap boleh MCP self-hosted.
-    if !crate::stub_dashboardGuard::is_local_request(&headers)
-        && crate::stub_shared_utils_ssrfGuard::assert_public_url(url).is_err()
+    if !crate::dashboardGuard::is_local_request(&headers)
+        && crate::shared_utils_ssrfGuard::assert_public_url(url).is_err()
     {
         return (
             StatusCode::BAD_REQUEST,

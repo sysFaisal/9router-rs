@@ -64,7 +64,7 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post() -> Response {
-    match crate::stub_lib_headroom_process::stop_headroom_proxy() {
+    match crate::lib_headroom_process::stop_headroom_proxy() {
         Ok(result) => {
             let status = if result.stopped {
                 StatusCode::OK

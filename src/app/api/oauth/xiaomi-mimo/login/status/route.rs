@@ -1,11 +1,11 @@
 //! Port GET /api/oauth/xiaomi-mimo/login/status (1:1 dari 9router).
 //! Parses the `9r_mimo_login` session cookie via
-//! `crate::stub_lib_mimoLoginSession::{session_from_cookie_header,
+//! `crate::lib_mimoLoginSession::{session_from_cookie_header,
 //! read_session_identity}` and returns the real status (done/pending/error/
 //! expired) instead of an unconditional `expired`.
 //! Coordinator wiring (main.rs): the module is currently registered as the
-//! private `mod stub_lib_mimoLoginSession` — no change needed here; if it is
-//! later made public, adjust the `crate::stub_lib_mimoLoginSession` path.
+//! private `mod lib_mimoLoginSession` — no change needed here; if it is
+//! later made public, adjust the `crate::lib_mimoLoginSession` path.
 use crate::AppState;
 use axum::{
     extract::{Query, State},
@@ -26,7 +26,7 @@ pub async fn get(
         .get(axum::http::header::COOKIE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let mut sess = match crate::stub_lib_mimoLoginSession::session_from_cookie_header(
+    let mut sess = match crate::lib_mimoLoginSession::session_from_cookie_header(
         cookie_header.as_deref(),
     ) {
         Some(s) => s,
@@ -36,23 +36,23 @@ pub async fn get(
         return (StatusCode::NOT_FOUND, Json(json!({"status": "expired"}))).into_response();
     }
     if sess.status != "done"
-        && crate::stub_lib_mimoLoginSession::read_session_identity(&sess).is_some()
+        && crate::lib_mimoLoginSession::read_session_identity(&sess).is_some()
     {
         sess.status = "done".to_string();
     }
     if sess.status != "done" {
         let mut resp = Json(json!({"status": "pending", "region": sess.region})).into_response();
-        crate::stub_lib_mimoLoginSession::attach_session_cookie(resp.headers_mut(), &sess);
+        crate::lib_mimoLoginSession::attach_session_cookie(resp.headers_mut(), &sess);
         return resp;
     }
-    let id = crate::stub_lib_mimoLoginSession::read_session_identity(&sess);
+    let id = crate::lib_mimoLoginSession::read_session_identity(&sess);
     let (pass_token, user_id, c_user_id) = match id {
         Some(v) => v,
         None => {
             let mut resp =
                 Json(json!({"status": "error", "error": "session captured but passToken missing"}))
                     .into_response();
-            crate::stub_lib_mimoLoginSession::attach_session_cookie(resp.headers_mut(), &sess);
+            crate::lib_mimoLoginSession::attach_session_cookie(resp.headers_mut(), &sess);
             return resp;
         }
     };
@@ -69,7 +69,7 @@ pub async fn get(
     let mut resp = Json(serde_json::Value::Object(payload)).into_response();
     // One-shot: clear the session cookie once identity has been read (JS parity).
     if let Ok(v) = axum::http::HeaderValue::from_str(
-        &crate::stub_lib_mimoLoginSession::cleared_session_cookie(),
+        &crate::lib_mimoLoginSession::cleared_session_cookie(),
     ) {
         resp.headers_mut().append(axum::http::header::SET_COOKIE, v);
     }

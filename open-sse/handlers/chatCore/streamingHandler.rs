@@ -323,7 +323,7 @@ pub fn handle_streaming_response(
         );
         // `log?.errorLine` asal; bila logger Rust tersedia pakai itu, selain itu warn.
         if !ctx.req_tag.is_empty() {
-            crate::stub_sse_utils_logger::error_line(&ctx.req_tag, "✗", &log_msg);
+            crate::sse_utils_logger::error_line(&ctx.req_tag, "✗", &log_msg);
         } else {
             tracing::warn!(
                 "[STREAM] {} | {} | blocked pipe: {} [{}]",
@@ -537,7 +537,7 @@ pub fn build_on_stream_complete(
                     .await;
                 });
             }
-            crate::stub_sse_utils_logger::line(req_tag_ref(&req_tag), "📊", &format_done_line(usage.as_ref(), Some(&latency)));
+            crate::sse_utils_logger::line(req_tag_ref(&req_tag), "📊", &format_done_line(usage.as_ref(), Some(&latency)));
         });
 
     (on_complete, stream_detail_id)

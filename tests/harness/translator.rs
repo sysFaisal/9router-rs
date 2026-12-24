@@ -5,16 +5,13 @@
 //! `bugs-codexCli-responses.test.js`, `bugs-3905-deepseek-tool-type.test.js`
 //! and `golden-request.test.js` (the stable, representative subset).
 //!
-//! Honest status: every Rust translator under `open-sse/translator/**` is
-//! still a `ponytail:` stub (`module_name()` only) — there is no
-//! `translateRequest` to call. So:
-//! - contract tests (`*_contract`) assert only fixture well-formedness
-//!   (valid JSON, required keys, tool-call/tool-result id pairing in the
-//!   *source* body) — these pass now and pin the fixtures against typos;
-//! - behavioural tests (`*_translate`) are `#[ignore]`d with the reason;
-//!   they must be un-ignored by wiring the real Rust translator in, with
-//!   the expected output taken from the upstream vitest assertion noted
-//!   in each test. Do not fake a pass against a hand-written expectation.
+//! Honest status: `router9-rs` is a binary crate (no `[lib]` target), so this
+//! standalone integration-test crate cannot import `crate::open_sse_translator`
+//! directly. Therefore:
+//! - contract tests (`*_contract`) assert fixture well-formedness here;
+//! - live behavioural tests for all 8 upstream cases run inside the binary
+//!   test target at `open-sse/translator/behavioural_tests.rs`
+//!   (`cargo test --bin 9router-rs behavioural_tests`).
 
 use serde_json::Value;
 
@@ -191,62 +188,61 @@ fn claude_tool_defs_fixture_is_typeless_by_design() {
 }
 
 // ---------------------------------------------------------------------------
-// Behavioural tests — blocked on the Rust translator port (all stubs).
-// Each documents the upstream expectation; un-ignore when wired.
+// Behavioural tests — executed inside the binary crate at
+// `open-sse/translator/behavioural_tests.rs` (this harness crate cannot import
+// the binary-only `router9-rs` translator module directly).
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "open-sse/translator/{index,formats}.rs are stubs; no translateRequest yet. Upstream: tests/translator/format-roundtrip.test.js (claude->openai keeps system/tool_use/tool_result with matching id call_1)."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::claude_to_openai_preserves_system_and_tool_ids"]
 fn claude_to_openai_preserves_system_and_tool_ids_translate() {
     let _body = claude_tool_roundtrip_body();
-    // TODO(port): translateRequest(CLAUDE, OPENAI, body); assert system role,
-    // assistant.tool_calls[0].id == "call_1", tool message tool_call_id == "call_1".
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }
 
 #[test]
-#[ignore = "open-sse/translator/** are stubs. Upstream: tests/translator/format-roundtrip.test.js (parallel tool_use call_a/call_b -> 2 distinct tool_calls + 2 tool messages)."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::claude_parallel_tool_calls_keep_distinct_ids"]
 fn claude_parallel_tool_calls_keep_distinct_ids_translate() {
     let _body = claude_parallel_tool_body();
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }
 
 #[test]
-#[ignore = "open-sse/translator/** are stubs. Upstream: tests/translator/golden-request.test.js (openai->claude/gemini/kiro full body snapshot)."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::openai_to_claude_full_body"]
 fn openai_to_claude_full_body_translate() {
     let _body = openai_weather_tool_body();
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }
 
 #[test]
-#[ignore = "open-sse/translator/** are stubs (openai-to-kiro). Upstream: tests/translator/bugs-kiro.test.js — reasoning.effort must land in additionalModelRequestFields.reasoning.effort with no <thinking_mode> systemPrompt injection."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::responses_to_kiro_preserves_reasoning_effort"]
 fn responses_to_kiro_preserves_reasoning_effort_translate() {
     let _body = responses_reasoning_body("high", "gpt-5.6-sol");
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }
 
 #[test]
-#[ignore = "open-sse/translator/** are stubs (openai-to-kiro). Upstream: tests/translator/bugs-kiro.test.js — malformed tool arguments must not throw the whole request. Known upstream bugs (it.fails): client max_tokens ignored (hardcoded 32000); remote image_url flattened to '[Image: url]' text."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::openai_to_kiro_malformed_tool_arguments_do_not_throw"]
 fn openai_to_kiro_malformed_tool_arguments_do_not_throw_translate() {
     let _body = malformed_tool_arguments_body();
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }
 
 #[test]
-#[ignore = "open-sse/translator/concerns/toolCall.rs is a stub; shouldDefaultClaudeToolType not ported. Upstream: tests/translator/bugs-3905-deepseek-tool-type.test.js — true only for minimax/minimax-cn with quirks.requireClaudeToolType; false for deepseek/claude/openai-format/no-tools."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::should_default_claude_tool_type_is_provider_scoped"]
 fn should_default_claude_tool_type_is_provider_scoped_translate() {
     let _tools = claude_tool_defs();
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }
 
 #[test]
-#[ignore = "open-sse/translator/** are stubs (claude/codex responses). Upstream: tests/translator/bugs-codexCli-responses.test.js — function_call arguments object -> JSON string; OpenAI->Responses maps developer->instructions and clamps call_id to <=64 chars. Known upstream bugs (it.fails): empty-name function_call leaves tool_calls: []; input_image file_id used as raw url."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::responses_function_call_arguments_become_string"]
 fn responses_function_call_arguments_become_string_translate() {
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }
 
 #[test]
-#[ignore = "open-sse/translator/** are stubs. Upstream: tests/translator/openai-thinking-display.test.js — reasoning_effort!=none (or reasoning.summary) towards Claude must set thinking.display=\"summarized\" and drop the redact-thinking beta; effort=none/absent keeps redacted thinking."]
+#[ignore = "Runs in binary unit tests: open-sse/translator/behavioural_tests.rs::openai_reasoning_effort_sets_claude_summarized_thinking"]
 fn openai_reasoning_effort_sets_claude_summarized_thinking_translate() {
-    panic!("translator not ported yet");
+    panic!("run via: cargo test --bin 9router-rs behavioural_tests");
 }

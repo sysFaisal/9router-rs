@@ -12,14 +12,14 @@ use std::io::Write;
 
 use serde_json::{json, Map, Value};
 
-use crate::stub_mitm_handlers_base::ResponseSink;
-use crate::stub_mitm_logger::err_msg;
+use crate::mitm_handlers_base::ResponseSink;
+use crate::mitm_logger::err_msg;
 
 fn dbg(msg: &str) {
-    if !crate::stub_mitm_config::is_dev() {
+    if !crate::mitm_config::is_dev() {
         return;
     }
-    let dir = crate::stub_mitm_paths::data_dir().join("logs").join("mitm");
+    let dir = crate::mitm_paths::data_dir().join("logs").join("mitm");
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("kiro-debug.log");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
@@ -581,14 +581,14 @@ async fn intercept_inner<S: ResponseSink>(
             obj.insert("tool_choice".to_string(), Value::String("auto".to_string()));
         }
     }
-    let router_res = crate::stub_mitm_handlers_base::fetch_router(
+    let router_res = crate::mitm_handlers_base::fetch_router(
         &openai_body,
         "/v1/chat/completions",
         client_headers,
     )
     .await?;
     let mut state = init_kiro_state(Some(mapped_model));
-    crate::stub_mitm_handlers_base::pipe_transformed_event_stream(
+    crate::mitm_handlers_base::pipe_transformed_event_stream(
         router_res,
         res,
         &mut state,

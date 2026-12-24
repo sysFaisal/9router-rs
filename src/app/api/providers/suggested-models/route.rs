@@ -32,15 +32,15 @@ pub async fn get(Query(q): Query<HashMap<String, String>>) -> Response {
         )
             .into_response();
     }
-    if crate::stub_shared_utils_ssrfGuard::assert_public_url_resolved(url)
+    if crate::shared_utils_ssrfGuard::assert_public_url_resolved(url)
         .await
         .is_err()
     {
         return Json(json!({ "data": [] })).into_response();
     }
-    let init = crate::stub_shared_utils_ssrfGuard::FetchInit::default();
+    let init = crate::shared_utils_ssrfGuard::FetchInit::default();
     let res =
-        match crate::stub_shared_utils_ssrfGuard::fetch_public(url, &init, 5, &[], Some(10000))
+        match crate::shared_utils_ssrfGuard::fetch_public(url, &init, 5, &[], Some(10000))
             .await
         {
             Ok(r) => r,

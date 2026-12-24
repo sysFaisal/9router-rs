@@ -73,7 +73,7 @@ pub async fn load_pxpipe() -> Result<LoadedModule, String> {
     if let Some(m) = cache().lock().unwrap().clone() {
         return Ok(m);
     }
-    let info = crate::stub_lib_pxpipe_install::get_install_info();
+    let info = crate::lib_pxpipe_install::get_install_info();
     if !info.installed {
         return Err("PXPIPE is not installed".to_string());
     }
@@ -106,7 +106,7 @@ pub async fn get_transform(auto_load: bool) -> Option<()> {
 
 // Health self-test: run a tiny synthetic Claude request through the transformer.
 pub async fn self_test() -> Result<Value, String> {
-    let info = crate::stub_lib_pxpipe_install::get_install_info();
+    let info = crate::lib_pxpipe_install::get_install_info();
     if !info.installed {
         return Err("PXPIPE is not installed".to_string());
     }

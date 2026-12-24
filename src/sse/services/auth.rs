@@ -276,7 +276,7 @@ async fn select_provider_credentials(
                     .filter(|p| p.get("proxyUrl").and_then(Value::as_str).is_some_and(|s| !s.is_empty()))
                     .filter_map(|p| p.get("id").and_then(Value::as_str).map(str::to_string))
                     .collect();
-                picked_id = crate::stub_lib_network_connectionProxy::pick_proxy_pool_id(
+                picked_id = crate::lib_network_connectionProxy::pick_proxy_pool_id(
                     &pool_ids,
                     Some(&strategy),
                     &provider_id,
@@ -284,7 +284,7 @@ async fn select_provider_credentials(
             }
         }
         let psd_in = json!({ "proxyPoolId": picked_id.clone().unwrap_or_default() });
-        let resolved = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd_in).await;
+        let resolved = crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd_in).await;
         return Ok(Some(json!({
             "id": "noauth",
             "connectionName": "Public",
@@ -575,7 +575,7 @@ async fn select_provider_credentials(
     };
 
     let psd_in = connection.get("providerSpecificData").cloned().unwrap_or_else(|| json!({}));
-    let resolved = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd_in).await;
+    let resolved = crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd_in).await;
     let mut psd_out = psd_in.as_object().cloned().unwrap_or_default();
     psd_out.insert("connectionProxyEnabled".to_string(), resolved.get("connectionProxyEnabled").cloned().unwrap_or(Value::Null));
     psd_out.insert("connectionProxyUrl".to_string(), resolved.get("connectionProxyUrl").cloned().unwrap_or(Value::Null));

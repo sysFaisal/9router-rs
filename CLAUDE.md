@@ -101,7 +101,7 @@ Browser / CLI tool
 
 Primary state is SQLite via SQLx at `$DATA_DIR/db/data.sqlite`
 (default `~/.9router-rs`; resolution in `src/lib/db/paths.rs` + `src/lib/dataDir.rs`).
-Schema v2, 11 tables — see the "Database" section in `PLAN.md`:
+Schema v5, 11 tables — see the "Database" section in `PLAN.md`:
 
 - Table/column/index names are **exactly** as upstream (`providerConnections`,
   `authType`, `createdAt` stay camelCase — those are SQLite column names, not Rust style).

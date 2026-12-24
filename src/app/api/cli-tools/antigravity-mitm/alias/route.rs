@@ -63,7 +63,7 @@ pub async fn put(s: State<AppState>, Json(b): Json<Value>) -> Response {
     let mappings = mappings.unwrap();
 
     // DNS gate per-tool persis asal.
-    let status = crate::stub_mitm_manager::get_mitm_status().await;
+    let status = crate::mitm_manager::get_mitm_status().await;
     if !status.dns_status.get(tool).copied().unwrap_or(false) {
         return (
             StatusCode::FORBIDDEN,
@@ -85,7 +85,7 @@ pub async fn put(s: State<AppState>, Json(b): Json<Value>) -> Response {
         )
             .into_response();
     }
-    crate::stub_lib_mitmAliasCache::write_alias_for_tool(tool, &filtered);
+    crate::lib_mitmAliasCache::write_alias_for_tool(tool, &filtered);
     Json(json!({ "success": true, "aliases": filtered })).into_response()
 }
 

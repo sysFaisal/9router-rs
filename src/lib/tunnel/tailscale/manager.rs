@@ -1,7 +1,7 @@
 //! Port dari 9router `src/lib/tunnel/tailscale/manager.js` (1:1).
 //!
 //! ponytail: seam `@/mitm/manager` (getCachedPassword/loadEncryptedPassword/
-//! initDbHooks) di luar owner — di-wire koordinator ke `crate::stub_mitm_manager`
+//! initDbHooks) di luar owner — di-wire koordinator ke `crate::mitm_manager`
 //! saat terport. Default fail-closed: password kosong (userspace fallback
 //! seperti JS tanpa sudo password), hooks no-op.
 
@@ -11,12 +11,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
-use crate::stub_lib_tunnel_shared_state::{
+use crate::lib_tunnel_shared_state::{
     generate_short_id, get_settings, load_state, update_settings,
 };
-use crate::stub_lib_tunnel_tailscale_config::HEALTH_CHECK_ENABLE_TIMEOUT_MS;
-use crate::stub_lib_tunnel_tailscale_healthCheck::wait_for_health;
-use crate::stub_lib_tunnel_tailscale_tailscale::{
+use crate::lib_tunnel_tailscale_config::HEALTH_CHECK_ENABLE_TIMEOUT_MS;
+use crate::lib_tunnel_tailscale_healthCheck::wait_for_health;
+use crate::lib_tunnel_tailscale_tailscale::{
     is_tailscale_logged_in, is_tailscale_logged_in_strict, is_tailscale_running,
     is_tailscale_running_strict, provision_cert, start_daemon_with_password, start_funnel,
     start_login, stop_funnel,

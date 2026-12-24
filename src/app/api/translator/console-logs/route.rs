@@ -64,13 +64,13 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn get() -> Response {
-    crate::stub_lib_consoleLogBuffer::init_console_log_capture();
-    Json(json!({ "success": true, "logs": crate::stub_lib_consoleLogBuffer::get_console_logs() }))
+    crate::lib_consoleLogBuffer::init_console_log_capture();
+    Json(json!({ "success": true, "logs": crate::lib_consoleLogBuffer::get_console_logs() }))
         .into_response()
 }
 
 pub async fn delete() -> Response {
-    crate::stub_lib_consoleLogBuffer::clear_console_logs();
+    crate::lib_consoleLogBuffer::clear_console_logs();
     Json(json!({ "success": true })).into_response()
 }
 

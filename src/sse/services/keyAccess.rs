@@ -21,9 +21,9 @@
 //! di sini `&DbPool` ditambahkan ke signature (pola `chat.rs`/`auth.rs`).
 //!
 //! Helper limit/expiry kini di modul upstream-nya
-//! (`stub_shared_utils_keyLimits`: `is_key_expired`/`key_limit_status`/
+//! (`shared_utils_keyLimits`: `is_key_expired`/`key_limit_status`/
 //! `format_limit_amount`) dan konstanta di
-//! `stub_shared_constants_keyAccess`; fungsi di bawah adalah re-export tipis
+//! `shared_constants_keyAccess`; fungsi di bawah adalah re-export tipis
 //! agar pemanggil lama tidak berubah. `check_key_limits` tetap di sini
 //! (asalnya memang di file ini pada master upstream).
 
@@ -67,8 +67,8 @@ impl DeniedResponse {
 }
 
 /// Re-export konstanta `shared/constants/keyAccess.js` asal — kini
-/// didefinisikan di `stub_shared_constants_keyAccess` (satu sumber).
-pub use crate::stub_shared_constants_keyAccess::{
+/// didefinisikan di `shared_constants_keyAccess` (satu sumber).
+pub use crate::shared_constants_keyAccess::{
     key_access_denied_message, KEY_ACCESS_COMBO_OWNER, KEY_ACCESS_PROVIDER_AS_MODEL_KINDS,
 };
 
@@ -102,7 +102,7 @@ pub fn extract_client_api_key(headers: &HeaderMap, query_key: Option<&str>) -> O
     query_key.filter(|s| !s.is_empty()).map(str::to_string)
 }
 
-// --- keyLimits.js (modul upstream `stub_shared_utils_keyLimits`) ----------
+// --- keyLimits.js (modul upstream `shared_utils_keyLimits`) ----------
 //
 // `limit_period_end_ms`/`key_limit_status`(lokal)/format manual lama kini
 // digantikan pemanggilan modul upstream; `key_limit_response` dan
@@ -120,8 +120,8 @@ fn parse_iso_ms(s: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp_millis())
 }
 
-/// `isKeyExpired(key, now)` asal — kini di `stub_shared_utils_keyLimits`.
-pub use crate::stub_shared_utils_keyLimits::{format_limit_amount, is_key_expired};
+/// `isKeyExpired(key, now)` asal — kini di `shared_utils_keyLimits`.
+pub use crate::shared_utils_keyLimits::{format_limit_amount, is_key_expired};
 
 /// `limitPeriodBounds(reset, now)` asal — akhir periode dalam ms epoch.
 /// Komponen kalender diambil dari waktu lokal (persis JS server-local).
@@ -130,7 +130,7 @@ fn limit_period_end_ms(reset: &str, now_ms: i64) -> Option<i64> {
     // `now_ms` adalah instant epoch; komponen kalender harus diambil di zona
     // lokal server, bukan UTC (JS `new Date()` server-local).
     let local_now = chrono::DateTime::from_timestamp_millis(now_ms)?.with_timezone(&chrono::Local);
-    let (_, end) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, local_now.naive_local());
+    let (_, end) = crate::shared_utils_keyLimits::limit_period_bounds(reset, local_now.naive_local());
     let end = end?;
     // `end` adalah waktu dinding lokal; ubah ke instant UTC, bukan ditandai Z.
     chrono::Local.from_local_datetime(&end).earliest().map(|d| d.timestamp_millis())
@@ -264,7 +264,7 @@ fn has_valid_cli_token(headers: &HeaderMap) -> bool {
     if token.is_empty() {
         return false;
     }
-    let expected = crate::stub_shared_utils_machineId::get_consistent_machine_id(Some("9r-cli-auth"));
+    let expected = crate::shared_utils_machineId::get_consistent_machine_id(Some("9r-cli-auth"));
     Sha256::digest(token.as_bytes()) == Sha256::digest(expected.as_bytes())
 }
 
@@ -648,7 +648,7 @@ pub async fn model_limit_statuses(db: &DbPool, record: &Value) -> Result<Vec<Val
             None => json!({ "cost": 0.0, "tokens": 0 }),
         };
         let probe = json!({ "limit": entry, "expiresAt": Value::Null });
-        let mut status = crate::stub_shared_utils_keyLimits::key_limit_status_now(&probe, Some(&usage));
+        let mut status = crate::shared_utils_keyLimits::key_limit_status_now(&probe, Some(&usage));
         if let Some(obj) = status.as_object_mut() {
             obj.insert("model".into(), json!(model));
         }

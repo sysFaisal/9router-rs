@@ -2,11 +2,11 @@
 //!
 //! Transport TLS nyata: listener :443 `tokio-rustls`/`rustls` 0.23
 //! dengan resolver SNI (`SniCertResolver`) yang memanggil
-//! `stub_mitm_cert_generate::get_cert_for_domain` (leaf per domain
-//! ditandatangani Root CA di `stub_mitm_cert_rootCA`, rcgen).
+//! `mitm_cert_generate::get_cert_for_domain` (leaf per domain
+//! ditandatangani Root CA di `mitm_cert_rootCA`, rcgen).
 //! Request terdekripsi diteruskan ke `handle_request` yang sudah
 //! ada lewat `BufferedSink` (mengimplementasikan trait sinkron
-//! `ResponseSink` di `stub_mitm_handlers_base`; status/headers/body
+//! `ResponseSink` di `mitm_handlers_base`; status/headers/body
 //! dikumpulkan lalu ditulis balik — routing TIDAK ditulis ulang).
 //! ALPN `h2` → framing HTTP/2 via crate `h2`; ALPN `http/1.1` atau
 //! tanpa ALPN → HTTP/1.1 manual, upstream tetap `passthrough_https`.
@@ -18,7 +18,7 @@
 //! (bypass `/etc/hosts`, seperti asal `resolveTargetIP` di
 //! `server.js`); koneksi dial ke IP hasil resolve dengan SNI/Host
 //! = effective host. IP hasil resolve dicek ke SSRF guard crate
-//! (`stub_shared_utils_ssrfGuard::is_blocked_ip`) — blokir → Err.
+//! (`shared_utils_ssrfGuard::is_blocked_ip`) — blokir → Err.
 //! Gagal resolve → Err (fail-closed, TANPA fallback resolver sistem,
 //! sama seperti asal: throw → request abort). `rejectUnauthorized:false`
 //! hanya untuk koneksi upstream tersebut (perilaku asal, dipertahankan).
@@ -33,11 +33,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::StreamExt as _;
 
-use crate::stub_mitm_config::{
+use crate::mitm_config::{
     extract_model, get_tool_for_host, is_binary_data, is_chat_request, is_model_no_map,
 };
-use crate::stub_mitm_handlers_base::ResponseSink;
-use crate::stub_mitm_logger::{err_msg, log_msg};
+use crate::mitm_handlers_base::ResponseSink;
+use crate::mitm_logger::{err_msg, log_msg};
 
 const REASON_PHRASES: &[(u16, &str)] = &[
     (200, "OK"),
@@ -120,7 +120,7 @@ impl SniCertResolver {
             return Some(hit.clone());
         }
         let (key_pem, cert_pem) =
-            crate::stub_mitm_cert_generate::get_cert_for_domain(&key)?;
+            crate::mitm_cert_generate::get_cert_for_domain(&key)?;
         let certs = pem_cert_chain(&cert_pem)?;
         let key_der = pem_private_key_der(&key_pem)?;
         let certified =
@@ -248,10 +248,10 @@ pub fn get_mapped_model(tool: &str, model: &str) -> Option<String> {
     if model.is_empty() {
         return None;
     }
-    let aliases = crate::stub_mitm_dbReader::get_mitm_alias(tool)?;
+    let aliases = crate::mitm_dbReader::get_mitm_alias(tool)?;
     let obj = aliases.as_object()?;
     let normalized = model.strip_prefix("models/").unwrap_or(model);
-    let lookup = crate::stub_mitm_config::model_synonyms(tool, normalized)
+    let lookup = crate::mitm_config::model_synonyms(tool, normalized)
         .unwrap_or_else(|| normalized.to_string());
     if let Some(v) = obj.get(&lookup).and_then(|v| v.as_str()) {
         if !v.is_empty() {
@@ -273,8 +273,8 @@ pub fn get_mapped_model(tool: &str, model: &str) -> Option<String> {
     if let Some(k) = prefix_key {
         return obj.get(&k).and_then(|v| v.as_str()).map(|s| s.to_string());
     }
-    for pat in crate::stub_mitm_config::model_patterns(tool) {
-        if crate::stub_mitm_config::model_pattern_matches(&lookup, pat) {
+    for pat in crate::mitm_config::model_patterns(tool) {
+        if crate::mitm_config::model_pattern_matches(&lookup, pat) {
             if let Some(v) = obj.get(pat.alias).and_then(|v| v.as_str()) {
                 if !v.is_empty() {
                     return Some(v.to_string());
@@ -538,7 +538,7 @@ pub async fn passthrough_https(
     let ip = resolve_target_ip(&effective_host)
         .await
         .ok_or_else(|| format!("DNS resolve failed for {effective_host}"))?;
-    if crate::stub_shared_utils_ssrfGuard::is_blocked_ip(IpAddr::V4(ip)) {
+    if crate::shared_utils_ssrfGuard::is_blocked_ip(IpAddr::V4(ip)) {
         return Err(format!("Blocked URL: {effective_host} resolves to an internal host"));
     }
     let fwd_url = format!("https://{effective_host}{url}");
@@ -595,13 +595,13 @@ pub async fn passthrough_https(
 ///   menyebut alamat + penyebab OS, bukan sukses palsu.
 pub async fn run_server() -> Result<(), String> {
     // Clear stale dump files on every MITM start (persis asal: server.js baris 20).
-    crate::stub_mitm_logger::clear_dump_dir();
+    crate::mitm_logger::clear_dump_dir();
     // Pastikan Root CA ada (asal: generate bila hilang, exit(1) bila gagal).
-    let key = crate::stub_mitm_paths::mitm_dir().join("rootCA.key");
-    let cert = crate::stub_mitm_paths::mitm_dir().join("rootCA.crt");
-    if !key.exists() || !cert.exists() || crate::stub_mitm_cert_rootCA::is_cert_expired(&cert) {
+    let key = crate::mitm_paths::mitm_dir().join("rootCA.key");
+    let cert = crate::mitm_paths::mitm_dir().join("rootCA.crt");
+    if !key.exists() || !cert.exists() || crate::mitm_cert_rootCA::is_cert_expired(&cert) {
         log_msg("Root CA missing, generating...");
-        crate::stub_mitm_cert_generate::generate_cert()
+        crate::mitm_cert_generate::generate_cert()
             .map_err(|e| format!("Root CA not found and generate failed: {e}"))?;
     }
 
@@ -909,18 +909,18 @@ pub async fn handle_request<S: ResponseSink>(
             );
         }
         RouteAction::CursorDelegate => {
-            crate::stub_mitm_handlers_cursor::intercept(res);
+            crate::mitm_handlers_cursor::intercept(res);
         }
         RouteAction::Passthrough => {
             let host = headers
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case("host"))
                 .map(|(_, v)| v.clone())
-                .unwrap_or_else(|| crate::stub_mitm_config::TARGET_HOSTS[0].to_string());
+                .unwrap_or_else(|| crate::mitm_config::TARGET_HOSTS[0].to_string());
             let bare = host.split(':').next().unwrap_or("").to_string();
             // Antigravity version override (generation endpoints).
             let (fwd_body, fwd_headers) = if get_tool_for_host(&host) == Some("antigravity") {
-                let o = crate::stub_mitm_antigravityIdeVersion::apply_antigravity_ide_version_override(
+                let o = crate::mitm_antigravityIdeVersion::apply_antigravity_ide_version_override(
                     body_buffer,
                     headers,
                     url,
@@ -947,25 +947,25 @@ pub async fn handle_request<S: ResponseSink>(
             let _ = is_binary_data(body_buffer);
             match tool {
                 "antigravity" => {
-                    crate::stub_mitm_handlers_antigravity::intercept(
+                    crate::mitm_handlers_antigravity::intercept(
                         url, headers, body_buffer, &mapped_model, res,
                     )
                     .await
                 }
                 "copilot" => {
-                    crate::stub_mitm_handlers_copilot::intercept(
+                    crate::mitm_handlers_copilot::intercept(
                         url, headers, body_buffer, &mapped_model, res,
                     )
                     .await
                 }
                 "kiro" => {
-                    crate::stub_mitm_handlers_kiro::intercept(
+                    crate::mitm_handlers_kiro::intercept(
                         headers, body_buffer, &mapped_model, res,
                     )
                     .await
                 }
                 _ => {
-                    crate::stub_mitm_handlers_cursor::intercept(res);
+                    crate::mitm_handlers_cursor::intercept(res);
                 }
             }
         }
@@ -975,7 +975,7 @@ pub async fn handle_request<S: ResponseSink>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::stub_mitm_handlers_base::VecSink;
+    use crate::mitm_handlers_base::VecSink;
 
     fn headers(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()

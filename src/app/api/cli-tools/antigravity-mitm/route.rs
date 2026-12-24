@@ -10,7 +10,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::stub_mitm_manager as mgr;
+use crate::mitm_manager as mgr;
 
 fn settings_hooks(state: &crate::AppState) -> mgr::SettingsHooks {
     let db_get = state.db.clone();
@@ -44,17 +44,17 @@ fn requires_sudo_password(pwd: &str, hooks: &mgr::SettingsHooks) -> bool {
     !is_win()
         && pwd.is_empty()
         && mgr::load_encrypted_password(Some(hooks)).is_none()
-        && crate::stub_mitm_dns_dnsConfig::is_sudo_password_required()
+        && crate::mitm_dns_dnsConfig::is_sudo_password_required()
 }
 
 fn check_privilege(pwd: &str, hooks: &mgr::SettingsHooks) -> bool {
     if is_win() {
-        return crate::stub_mitm_winElevated::is_admin();
+        return crate::mitm_winElevated::is_admin();
     }
-    if crate::stub_mitm_winElevated::is_admin() {
+    if crate::mitm_winElevated::is_admin() {
         return true;
     }
-    if !crate::stub_mitm_dns_dnsConfig::is_sudo_password_required() {
+    if !crate::mitm_dns_dnsConfig::is_sudo_password_required() {
         return true;
     }
     !pwd.is_empty() || mgr::load_encrypted_password(Some(hooks)).is_some()
@@ -107,8 +107,8 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
         "dnsStatus": Value::Object(dns_status),
         "hasCachedPassword": has_cached,
         "isWin": is_win(),
-        "needsSudoPassword": !is_win() && !has_cached && crate::stub_mitm_dns_dnsConfig::is_sudo_password_required(),
-        "isAdmin": crate::stub_mitm_winElevated::is_admin(),
+        "needsSudoPassword": !is_win() && !has_cached && crate::mitm_dns_dnsConfig::is_sudo_password_required(),
+        "isAdmin": crate::mitm_winElevated::is_admin(),
         "mitmRouterBaseUrl": settings.get("mitmRouterBaseUrl").and_then(Value::as_str).filter(|s| !s.trim().is_empty()).unwrap_or(mgr::DEFAULT_MITM_ROUTER_BASE),
     }))).into_response()
 }

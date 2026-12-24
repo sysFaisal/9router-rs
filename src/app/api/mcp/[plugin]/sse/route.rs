@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 
 pub async fn get(Path(plugin): Path<String>) -> Response {
-    if crate::stub_lib_mcp_stdioSseBridge::find_plugin(&plugin).is_none() {
+    if crate::lib_mcp_stdioSseBridge::find_plugin(&plugin).is_none() {
         return (StatusCode::NOT_FOUND, format!("Unknown plugin: {plugin}")).into_response();
     }
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
@@ -15,7 +15,7 @@ pub async fn get(Path(plugin): Path<String>) -> Response {
     let send_fn = move |chunk: &str| {
         let _ = tx_send.try_send(chunk.to_string());
     };
-    let sid = match crate::stub_lib_mcp_stdioSseBridge::register_session(&plugin, send_fn).await {
+    let sid = match crate::lib_mcp_stdioSseBridge::register_session(&plugin, send_fn).await {
         Ok(s) => s,
         Err(e) => return (StatusCode::INTERNAL_SERVER_ERROR, e).into_response(),
     };
@@ -32,7 +32,7 @@ pub async fn get(Path(plugin): Path<String>) -> Response {
                 .enable_all()
                 .build()
                 .ok()?;
-            rt.block_on(crate::stub_lib_mcp_stdioSseBridge::unregister_session(
+            rt.block_on(crate::lib_mcp_stdioSseBridge::unregister_session(
                 &plugin_cleanup,
                 &sid_cleanup,
             ));

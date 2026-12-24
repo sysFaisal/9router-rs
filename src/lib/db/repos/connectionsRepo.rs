@@ -512,7 +512,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("9router-rs-conn-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_file = dir.join("test.sqlite");
-        let pool = crate::db::driver::connect_pool_options(db_file.clone()).await.unwrap();
+        let pool = crate::db::driver::opts_pool(db_file.clone()).await.unwrap();
+        crate::db::migrate::sync_schema_from_tables(&pool).await.unwrap();
 
         let mut ids = Vec::new();
         for i in 0..8 {

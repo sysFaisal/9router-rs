@@ -10,8 +10,8 @@
 //! `getInstallLogTail -> get_install_log_tail`.
 //! Privat asal: `ensureDir`, `readPid`, `writePid`, `clearPid`,
 //! `extrasProxyArgs` -> snake_case sama.
-//! `DATA_DIR` dari `crate::stub_lib_dataDir`; deteksi dari modul sibling
-//! detect (`crate::stub_lib_headroom_detect`).
+//! `DATA_DIR` dari `crate::lib_dataDir`; deteksi dari modul sibling
+//! detect (`crate::lib_headroom_detect`).
 //! ponytail: `process.kill(pid, 0)` JS (probe keberadaan) di Unix memakai
 //! `kill -0` via `/bin/kill` — di Linux tersedia; di Windows memakai
 //! `tasklist` cek. Startup wait 8s + exit awal persis asal (polling pid).
@@ -21,7 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use crate::stub_lib_headroom_detect::{
+use crate::lib_headroom_detect::{
     extra_markers, find_headroom_binary, find_python310, get_installed_headroom_extras,
     HEADROOM_COMPRESSION_EXTRAS,
 };
@@ -30,7 +30,7 @@ pub const DEFAULT_PORT: u16 = 8787;
 const STARTUP_TIMEOUT_MS: u64 = 8000;
 
 fn headroom_dir() -> PathBuf {
-    crate::stub_lib_dataDir::get_data_dir().join("headroom")
+    crate::lib_dataDir::get_data_dir().join("headroom")
 }
 
 fn pid_file() -> PathBuf {

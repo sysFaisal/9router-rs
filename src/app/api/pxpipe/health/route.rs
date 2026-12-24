@@ -6,12 +6,12 @@ use axum::Json;
 use serde_json::json;
 
 pub async fn get() -> Response {
-    let result = crate::stub_lib_pxpipe_service::run_health_check().await;
+    let result = crate::lib_pxpipe_service::run_health_check().await;
     Json(result).into_response()
 }
 
 pub async fn post() -> Response {
-    let result = crate::stub_lib_pxpipe_service::run_health_check().await;
+    let result = crate::lib_pxpipe_service::run_health_check().await;
     Json(result).into_response()
 }
 

@@ -763,7 +763,7 @@ async fn resolve_live_models(
                 .cloned()
                 .unwrap_or_else(|| json!({}));
             let proxy =
-                crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd)
+                crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd)
                     .await;
             let proxy_json = json!({
                 "connectionProxyEnabled": proxy.get("connectionProxyEnabled").cloned().unwrap_or(Value::Bool(false)),

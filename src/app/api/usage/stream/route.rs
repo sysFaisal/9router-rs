@@ -196,7 +196,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("9road-sse-cache-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_file = dir.join("data.sqlite");
-        let db = crate::db::driver::connect_pool_options(db_file).await.unwrap();
+        let db = crate::db::driver::opts_pool(db_file).await.unwrap();
+        crate::db::migrate::sync_schema_from_tables(&db).await.unwrap();
         let cache = Mutex::new(None);
 
         let first = get_cached_usage_stats(&db, &cache, Duration::from_millis(200))

@@ -65,7 +65,7 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post() -> Response {
-    let _ = crate::stub_lib_appUpdater::kill_app_processes().await;
+    let _ = crate::lib_appUpdater::kill_app_processes().await;
     tokio::spawn(async {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         // Graceful: picu oneshot di main (axum::serve graceful shutdown)

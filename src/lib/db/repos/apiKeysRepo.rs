@@ -254,11 +254,11 @@ pub async fn delete_api_key(db: &DbPool, id: &str) -> Result<bool> {
     Ok(res.rows_affected() > 0)
 }
 
-/// Check expiry via `stub_shared_utils_keyLimits`.
+/// Check expiry via `shared_utils_keyLimits`.
 fn is_key_expired(expires_at: Option<&str>) -> bool {
     let Some(s) = expires_at else { return false };
     let key = json!({ "expiresAt": s });
-    crate::stub_shared_utils_keyLimits::is_key_expired_now(&key)
+    crate::shared_utils_keyLimits::is_key_expired_now(&key)
 }
 
 pub async fn validate_api_key(db: &DbPool, key: &str) -> Result<bool> {
@@ -277,7 +277,7 @@ pub async fn validate_api_key(db: &DbPool, key: &str) -> Result<bool> {
 /// Start of the current reset period as UTC RFC3339 (weeks start Monday, local time).
 fn limit_period_start_iso(reset: &str) -> Option<String> {
     let now = Local::now().naive_local();
-    let (start, _) = crate::stub_shared_utils_keyLimits::limit_period_bounds(reset, now);
+    let (start, _) = crate::shared_utils_keyLimits::limit_period_bounds(reset, now);
     let start = start?;
     // Convert local wall time to a UTC instant instead of appending "Z".
     let utc = Local.from_local_datetime(&start).earliest()?.with_timezone(&chrono::Utc);

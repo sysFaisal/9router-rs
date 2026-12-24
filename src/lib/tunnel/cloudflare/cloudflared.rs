@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tokio::sync::oneshot;
 
-use crate::stub_lib_tunnel_cloudflare_pid::{clear_pid, load_pid, pid_alive, save_pid};
+use crate::lib_tunnel_cloudflare_pid::{clear_pid, load_pid, pid_alive, save_pid};
 
 fn data_dir() -> PathBuf {
     crate::db::paths::data_dir()

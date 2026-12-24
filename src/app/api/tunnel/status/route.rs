@@ -26,15 +26,15 @@ pub async fn get() -> Response {
         Some(v) => v,
         None => {
             let (tunnel, tailscale) = tokio::join!(
-                crate::stub_lib_tunnel_cloudflare_manager::get_tunnel_status(),
-                crate::stub_lib_tunnel_tailscale_manager::get_tailscale_status()
+                crate::lib_tunnel_cloudflare_manager::get_tunnel_status(),
+                crate::lib_tunnel_tailscale_manager::get_tailscale_status()
             );
             let value = json!({ "tunnel": tunnel, "tailscale": tailscale });
             *STATUS_CACHE.lock().unwrap() = Some((value.clone(), Instant::now()));
             value
         }
     };
-    let download = crate::stub_lib_tunnel_cloudflare_cloudflared::get_download_status();
+    let download = crate::lib_tunnel_cloudflare_cloudflared::get_download_status();
     let mut out = object_or_empty(&probes);
     out.insert(
         "download".into(),

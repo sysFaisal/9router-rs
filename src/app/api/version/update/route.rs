@@ -68,8 +68,8 @@ pub async fn post() -> Response {
     if std::env::var("NODE_ENV").ok().as_deref() != Some("production") {
         return (StatusCode::FORBIDDEN, Json(json!({ "success": false, "message": "Update is only available in production build (9router CLI)" }))).into_response();
     }
-    let _ = crate::stub_lib_appUpdater::kill_app_processes().await;
-    crate::stub_lib_appUpdater::spawn_updater_and_exit("9router");
+    let _ = crate::lib_appUpdater::kill_app_processes().await;
+    crate::lib_appUpdater::spawn_updater_and_exit("9router");
     Json(json!({ "success": true, "message": "Updater started. This app will exit shortly." }))
         .into_response()
 }

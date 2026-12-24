@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 pub fn cache_file() -> PathBuf {
-    crate::stub_mitm_paths::data_dir().join("mitm").join("aliases.json")
+    crate::mitm_paths::data_dir().join("mitm").join("aliases.json")
 }
 
 pub fn read_cache() -> Option<Value> {

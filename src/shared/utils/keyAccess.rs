@@ -9,10 +9,10 @@ use serde_json::{json, Value};
 
 /// `KEY_ACCESS_MAX_ENTRIES` / `KEY_ACCESS_MAX_ENTRY_LENGTH` / `KEY_ACCESS_UNRESTRICTED`
 /// asal dari `@/shared/constants/keyAccess.js` — didefinisikan di sana.
-use crate::stub_shared_constants_keyAccess::key_access_unrestricted;
+use crate::shared_constants_keyAccess::key_access_unrestricted;
 
-const DEFAULT_MAX_ENTRIES: usize = crate::stub_shared_constants_keyAccess::KEY_ACCESS_MAX_ENTRIES;
-const DEFAULT_MAX_ENTRY_LENGTH: usize = crate::stub_shared_constants_keyAccess::KEY_ACCESS_MAX_ENTRY_LENGTH;
+const DEFAULT_MAX_ENTRIES: usize = crate::shared_constants_keyAccess::KEY_ACCESS_MAX_ENTRIES;
+const DEFAULT_MAX_ENTRY_LENGTH: usize = crate::shared_constants_keyAccess::KEY_ACCESS_MAX_ENTRY_LENGTH;
 
 /// Panjang string dalam satuan JS `String.length` (UTF-16 code units).
 fn js_len(s: &str) -> usize {

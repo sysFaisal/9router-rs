@@ -49,10 +49,9 @@ Asserted against the real upstream data; kept visible, not silently fixed:
 
 ## Ignored (translator behaviour)
 
-Every behavioural translator test is ignored with a written reason, because
-parts of `open-sse/translator/**` are still `ponytail:` stubs — there is no
-complete `translateRequest` to call yet. The ignored tests name the upstream
-case each one maps to; un-ignore them when the Rust translator is wired in,
-and take the expected output from the upstream vitest assertion (never a
-hand-invented expectation). The passing `*_contract` tests in `translator.rs`
-pin the fixtures themselves (valid JSON, tool-id pairing).
+The standalone `harness` integration-test crate cannot import the binary-only
+`router9-rs` translator module directly. The 8 behavioural translator tests are
+actively wired and run inside the binary unit-test target in
+`open-sse/translator/behavioural_tests.rs` (`cargo test --bin 9router-rs behavioural_tests`).
+The passing fixture tests in `tests/harness/translator.rs` pin the source
+request bodies themselves (valid JSON, tool-id pairing).

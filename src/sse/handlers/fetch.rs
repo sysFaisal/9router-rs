@@ -1,6 +1,6 @@
 //! Port dari `src/sse/handlers/fetch.js` (`handleFetch`).
 //! SECURITY: SSRF guard `assertPublicUrlResolved` di JS (DNS resolve + literal)
-//! adalah stub `stub_shared_utils_ssrfGuard` di tree Rust. Seam lokal
+//! adalah stub `shared_utils_ssrfGuard` di tree Rust. Seam lokal
 //! [`assert_public_url_resolved`] memakai `assert_public_url` layer-1 dari
 //! search/callers (fail-closed literal internal) dan menolak semua host bila
 //! DNS tidak tersedia — jangan pernah longgarkan tanpa port penuh.

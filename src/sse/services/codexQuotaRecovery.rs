@@ -68,7 +68,7 @@ fn build_proxy_options(config: &Value) -> ProxyOptions {
 async fn probe_connection(db: &DbPool, conn: &Value) -> bool {
     let mut connection = conn.clone();
     let psd = connection.get("providerSpecificData").cloned().unwrap_or(json!({}));
-    let effective = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+    let effective = crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
     let proxy_options = build_proxy_options(&effective);
 
     let refreshed = check_and_refresh_token(db, "codex", &connection, false).await;

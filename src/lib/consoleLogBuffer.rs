@@ -13,7 +13,7 @@
 //! proses adalah tanggung jawab pemanggil (mis. tracing subscriber layer)
 //! saat integrasi server — seam eksplisit, bukan sukses palsu.
 //! `CONSOLE_LOG_CONFIG.maxLines` asal = 200 (config.js) — kini dibaca dari
-//! `stub_shared_constants_config::CONSOLE_LOG_CONFIG` (satu sumber).
+//! `shared_constants_config::CONSOLE_LOG_CONFIG` (satu sumber).
 //! Upgrade path: kaitkan `append_line` ke tracing layer saat server landing.
 
 #![allow(dead_code)]
@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-pub const MAX_LINES: usize = crate::stub_shared_constants_config::CONSOLE_LOG_CONFIG.max_lines;
+pub const MAX_LINES: usize = crate::shared_constants_config::CONSOLE_LOG_CONFIG.max_lines;
 const FLUSH_INTERVAL_MS: u64 = 100;
 const MAX_BATCH_LINES: usize = 50;
 

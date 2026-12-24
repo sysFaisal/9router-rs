@@ -115,7 +115,7 @@ pub async fn post(headers: HeaderMap, body: Bytes) -> Response {
             .into_response();
     }
 
-    if !crate::stub_dashboardGuard::is_local_request(&headers) {
+    if !crate::dashboardGuard::is_local_request(&headers) {
         if crate::open_sse_handlers_search_callers::assert_public_url(&base_url).is_err() {
             return (
                 StatusCode::BAD_REQUEST,

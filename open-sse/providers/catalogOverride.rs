@@ -7,7 +7,7 @@
 //!
 //! Struktur Rust mengikuti asal: `catalog_file()` menggantikan konstanta
 //! `CATALOG_FILE` (path absolut dihitung dari `DATA_DIR` via
-//! `crate::stub_lib_dataDir::get_data_dir()` — kontrak 9router-rs: default
+//! `crate::lib_dataDir::get_data_dir()` — kontrak 9router-rs: default
 //! `~/.9router-rs`, `DATA_DIR` menang; versi skema 3 bersama writer sync).
 //!
 //! `install_catalog_source` memasang slot di `capabilities.rs`
@@ -41,7 +41,7 @@ pub fn catalog_raw_file() -> PathBuf {
 }
 
 fn data_dir() -> PathBuf {
-    crate::stub_lib_dataDir::get_data_dir()
+    crate::lib_dataDir::get_data_dir()
 }
 
 /// Parsed catalog di memori (cerminan `{models, providers, prices}` asal).

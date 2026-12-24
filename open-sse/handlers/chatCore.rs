@@ -127,9 +127,9 @@ pub type CredentialsRefreshedHook = std::sync::Arc<
 /// `req.abort.cancelled().await` in `tokio::select!`. Cloning the request
 /// clones the token handle — all clones share one cancellation state, so
 /// cancelling the client request cancels every attempt sharing the token.
-/// ponytail: not every executor polls the token in its internal loops yet;
-/// dispatch-level checks in `handle_chat_core_with_abort` (pre-flight +
-/// refresh-backoff sleep) are wired — executor loop polling is a follow-up.
+/// Dispatch checks (`handle_chat_core_with_abort`) and every HTTP chat
+/// executor forward `req.abort`; media-only executors (`uc-web`,
+/// `veoaifree-web`) return immediate 400 on chat and poll abort in media loops.
 /// `proxy_options` mirrors the upstream JS `proxyOptions` execute argument
 /// (built in chatCore.js from `credentials.providerSpecificData`):
 /// executors that fetch via `proxy_aware_fetch` forward it as-is instead of

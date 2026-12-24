@@ -27,11 +27,11 @@ const ROOT_CA_VALIDITY_DAYS: i64 = 3650;
 const LEAF_VALIDITY_DAYS: i64 = 365;
 
 pub fn root_ca_key_path() -> PathBuf {
-    crate::stub_mitm_paths::mitm_dir().join("rootCA.key")
+    crate::mitm_paths::mitm_dir().join("rootCA.key")
 }
 
 pub fn root_ca_cert_path() -> PathBuf {
-    crate::stub_mitm_paths::mitm_dir().join("rootCA.crt")
+    crate::mitm_paths::mitm_dir().join("rootCA.crt")
 }
 
 fn pem_to_der(pem: &str) -> Option<Vec<u8>> {
@@ -379,7 +379,7 @@ pub fn generate_root_ca() -> Result<(PathBuf, PathBuf), String> {
     let key = root_ca_key_path();
     let cert = root_ca_cert_path();
     if key.exists() && cert.exists() && !is_cert_expired(&cert) {
-        crate::stub_mitm_logger::log_msg("✅ Root CA already exists");
+        crate::mitm_logger::log_msg("✅ Root CA already exists");
         return Ok((key, cert));
     }
     let (key_pair, algo) = generate_ca_keypair()?;
@@ -388,7 +388,7 @@ pub fn generate_root_ca() -> Result<(PathBuf, PathBuf), String> {
         .self_signed(&key_pair)
         .map_err(|e| format!("sign Root CA gagal: {e}"))?;
     write_pem_files(&key, &cert, &key_pair.serialize_pem(), &cert_obj.pem())?;
-    crate::stub_mitm_logger::log_msg(&format!("Root CA generated ({algo})"));
+    crate::mitm_logger::log_msg(&format!("Root CA generated ({algo})"));
     Ok((key, cert))
 }
 

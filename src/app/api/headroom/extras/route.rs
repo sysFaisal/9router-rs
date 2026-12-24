@@ -71,13 +71,13 @@ pub struct ExtrasQuery {
 
 pub async fn get(Query(q): Query<ExtrasQuery>) -> Response {
     if q.log.as_deref() == Some("1") {
-        return Json(json!({ "log": crate::stub_lib_headroom_process::get_install_log_tail(15) }))
+        return Json(json!({ "log": crate::lib_headroom_process::get_install_log_tail(15) }))
             .into_response();
     }
-    let python = crate::stub_lib_headroom_detect::find_python310();
-    let status = crate::stub_lib_headroom_detect::get_installed_headroom_extras(python.as_deref());
+    let python = crate::lib_headroom_detect::find_python310();
+    let status = crate::lib_headroom_detect::get_installed_headroom_extras(python.as_deref());
     Json(json!({
-        "available": crate::stub_lib_headroom_detect::HEADROOM_COMPRESSION_EXTRAS,
+        "available": crate::lib_headroom_detect::HEADROOM_COMPRESSION_EXTRAS,
         "installed": status.installed,
         "version": status.version,
         "extras": { "code": status.code, "ml": status.ml },
@@ -96,7 +96,7 @@ pub async fn post(Json(body): Json<Value>) -> Response {
         })
         .unwrap_or_default();
     let refs: Vec<&str> = requested.iter().map(|s| s.as_str()).collect();
-    match crate::stub_lib_headroom_process::install_headroom_extras(&refs).await {
+    match crate::lib_headroom_process::install_headroom_extras(&refs).await {
         Ok(result) => Json(result).into_response(),
         Err(e) => {
             let status = if e.code == "NOT_INSTALLED" || e.code == "NO_PYTHON" {
@@ -120,7 +120,7 @@ pub async fn delete(Json(body): Json<Value>) -> Response {
         })
         .unwrap_or_default();
     let refs: Vec<&str> = requested.iter().map(|s| s.as_str()).collect();
-    match crate::stub_lib_headroom_process::uninstall_headroom_extras(&refs).await {
+    match crate::lib_headroom_process::uninstall_headroom_extras(&refs).await {
         Ok(result) => Json(result).into_response(),
         Err(e) => {
             let status = if e.code == "NO_PYTHON" || e.code == "INVALID_EXTRAS" {

@@ -9,11 +9,11 @@ use serde_json::{json, Value};
 /// Aggregate status for the Token Saver card and /api/pxpipe/status.
 /// "running" in library mode = module loaded into this process.
 pub fn get_pxpipe_status() -> Value {
-    let install = crate::stub_lib_pxpipe_install::get_install_info();
-    let loaded = crate::stub_lib_pxpipe_loader::get_loaded_info();
+    let install = crate::lib_pxpipe_install::get_install_info();
+    let loaded = crate::lib_pxpipe_loader::get_loaded_info();
     json!({
         "installed": install.installed,
-        "installing": crate::stub_lib_pxpipe_install::is_installing(),
+        "installing": crate::lib_pxpipe_install::is_installing(),
         "version": install.version,
         "path": install.path,
         "running": loaded.loaded,
@@ -23,7 +23,7 @@ pub fn get_pxpipe_status() -> Value {
         } else {
             0
         },
-        "npmAvailable": crate::stub_lib_pxpipe_install::find_npm().is_some(),
+        "npmAvailable": crate::lib_pxpipe_install::find_npm().is_some(),
         "mode": "library",
     })
 }
@@ -40,7 +40,7 @@ fn now_ms() -> i64 {
 pub async fn run_health_check() -> Value {
     let mut checks: Vec<Value> = Vec::new();
 
-    let install = crate::stub_lib_pxpipe_install::get_install_info();
+    let install = crate::lib_pxpipe_install::get_install_info();
     checks.push(json!({
         "id": "installed",
         "label": "PXPIPE installed",
@@ -51,7 +51,7 @@ pub async fn run_health_check() -> Value {
         return json!({"healthy": false, "checks": checks, "error": "pxpipe not installed"});
     }
 
-    match crate::stub_lib_pxpipe_loader::load_pxpipe().await {
+    match crate::lib_pxpipe_loader::load_pxpipe().await {
         Ok(_) => {
             checks.push(json!({
                 "id": "module",
@@ -75,7 +75,7 @@ pub async fn run_health_check() -> Value {
         }
     }
 
-    match crate::stub_lib_pxpipe_loader::self_test().await {
+    match crate::lib_pxpipe_loader::self_test().await {
         Ok(test) => {
             let duration = test.get("durationMs").and_then(Value::as_i64).unwrap_or(0);
             let reason = test.get("reason").and_then(Value::as_str).unwrap_or("");

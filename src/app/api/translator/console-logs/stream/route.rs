@@ -64,11 +64,11 @@ pub fn lang_display_name(code: &str) -> String {
 
 // ponytail: JS memakai emitter (line/lines/clear) + keepalive 25s + abort cleanup. Rust consoleLogBuffer hanya punya on_lines/on_clear (tanpa on_line tunggal, tanpa unregister). SSE di bawah: init dari buffer + lines/clear via channel; keepalive tiap 25s. Upgrade path: tambah on_line + off di consoleLogBuffer.rs.
 pub async fn get() -> Response {
-    crate::stub_lib_consoleLogBuffer::init_console_log_capture();
-    let buffered = crate::stub_lib_consoleLogBuffer::get_console_logs();
+    crate::lib_consoleLogBuffer::init_console_log_capture();
+    let buffered = crate::lib_consoleLogBuffer::get_console_logs();
     let (tx, rx) = tokio::sync::mpsc::channel::<String>(64);
     let tx_lines = tx.clone();
-    crate::stub_lib_consoleLogBuffer::on_lines_while(move |lines: &[String]| {
+    crate::lib_consoleLogBuffer::on_lines_while(move |lines: &[String]| {
         match tx_lines.try_send(format!(
             "data: {}\n\n",
             json!({ "type": "lines", "lines": lines })
@@ -78,7 +78,7 @@ pub async fn get() -> Response {
         }
     });
     let tx_clear = tx.clone();
-    crate::stub_lib_consoleLogBuffer::on_clear_while(move || {
+    crate::lib_consoleLogBuffer::on_clear_while(move || {
         match tx_clear.try_send(format!("data: {}\n\n", json!({ "type": "clear" }))) {
             Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => true,
             Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => false,

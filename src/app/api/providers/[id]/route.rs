@@ -55,7 +55,7 @@ unsafe fn reg_val_to_json(v: &crate::registry::Value) -> Value {
     }
 }
 fn safe(c: &Value) -> Value {
-    crate::stub_lib_providerConnectionResponse::to_provider_connection_response_from_registry(c)
+    crate::lib_providerConnectionResponse::to_provider_connection_response_from_registry(c)
 }
 fn conflict_resp(e: &Box<dyn std::error::Error + Send + Sync>) -> Option<Response> {
     let s = e.to_string();

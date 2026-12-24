@@ -23,7 +23,7 @@ use serde_json::Value;
 use tokio::sync::Mutex as AsyncMutex;
 
 /// `CLIENT_STORE_TTL_MS` dari `@/shared/constants/config` (60000) — dedup.
-pub use crate::stub_shared_constants_config::CLIENT_STORE_TTL_MS;
+pub use crate::shared_constants_config::CLIENT_STORE_TTL_MS;
 
 fn now_ms() -> i64 {
     std::time::SystemTime::now()

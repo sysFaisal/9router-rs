@@ -10,7 +10,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use crate::stub_mitm_logger::log_msg;
+use crate::mitm_logger::log_msg;
 
 const ROOT_CA_CN: &str = "9Router MITM Root CA";
 
@@ -173,7 +173,7 @@ async fn install_cert_mac(sudo_password: &str, cert_path: &std::path::Path) -> R
         "security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain \"{}\"",
         cert_path.display()
     );
-    match crate::stub_mitm_dns_dnsConfig::exec_with_password(
+    match crate::mitm_dns_dnsConfig::exec_with_password(
         &format!("{delete_old} && {install}"),
         sudo_password,
     ).await {
@@ -192,10 +192,10 @@ async fn install_cert_mac(sudo_password: &str, cert_path: &std::path::Path) -> R
 async fn install_cert_windows(cert_path: &std::path::Path) -> Result<(), String> {
     let script = format!(
         "\n    certutil -delstore Root {} 2>$null | Out-Null\n    $exit = & certutil -addstore Root {} 2>&1\n    if ($LASTEXITCODE -ne 0) {{ throw \"certutil exit $LASTEXITCODE\" }}\n  ",
-        crate::stub_mitm_winElevated::quote_ps(ROOT_CA_CN),
-        crate::stub_mitm_winElevated::quote_ps(&cert_path.display().to_string()),
+        crate::mitm_winElevated::quote_ps(ROOT_CA_CN),
+        crate::mitm_winElevated::quote_ps(&cert_path.display().to_string()),
     );
-    crate::stub_mitm_winElevated::run_elevated_powershell(&script)
+    crate::mitm_winElevated::run_elevated_powershell(&script)
         .await
         .map(|_| log_msg("🔐 Cert: ✅ installed to Windows Root store"))
         .map_err(|e| format!("Failed to install certificate: {e}"))
@@ -248,7 +248,7 @@ done
 }
 
 async fn install_cert_linux(sudo_password: &str, cert_path: &std::path::Path) -> Result<(), String> {
-    if !crate::stub_mitm_dns_dnsConfig::is_sudo_available() {
+    if !crate::mitm_dns_dnsConfig::is_sudo_available() {
         log_msg(&format!(
             "🔐 Cert: cannot install to system store without sudo — trust this file on clients: {}",
             cert_path.display()
@@ -264,7 +264,7 @@ async fn install_cert_linux(sudo_password: &str, cert_path: &std::path::Path) ->
         dest,
         config.cmd
     );
-    crate::stub_mitm_dns_dnsConfig::exec_with_password(&cmd, sudo_password)
+    crate::mitm_dns_dnsConfig::exec_with_password(&cmd, sudo_password)
         .await
         .map_err(|e| format!("Certificate install failed: {e}"))?;
     update_nss_databases(Some(cert_path), "add").await;
@@ -293,15 +293,15 @@ pub async fn uninstall_cert(sudo_password: &str, cert_path: &std::path::Path) ->
 async fn uninstall_cert_mac(sudo_password: &str, cert_path: &std::path::Path) -> Result<(), String> {
     let fp = get_cert_fingerprint(cert_path).map_err(|e| e.to_string())?.replace(':', "");
     let cmd = format!("security delete-certificate -Z \"{fp}\" /Library/Keychains/System.keychain");
-    crate::stub_mitm_dns_dnsConfig::exec_with_password(&cmd, sudo_password)
+    crate::mitm_dns_dnsConfig::exec_with_password(&cmd, sudo_password)
         .await
         .map(|_| log_msg("🔐 Cert: ✅ uninstalled from system keychain"))
         .map_err(|_| "Failed to uninstall certificate".to_string())
 }
 
 async fn uninstall_cert_windows() -> Result<(), String> {
-    let script = format!("certutil -delstore Root {}", crate::stub_mitm_winElevated::quote_ps(ROOT_CA_CN));
-    crate::stub_mitm_winElevated::run_elevated_powershell(&script)
+    let script = format!("certutil -delstore Root {}", crate::mitm_winElevated::quote_ps(ROOT_CA_CN));
+    crate::mitm_winElevated::run_elevated_powershell(&script)
         .await
         .map(|_| log_msg("🔐 Cert: ✅ uninstalled from Windows Root store"))
         .map_err(|e| format!("Failed to uninstall certificate: {e}"))
@@ -309,13 +309,13 @@ async fn uninstall_cert_windows() -> Result<(), String> {
 
 async fn uninstall_cert_linux(sudo_password: &str) -> Result<(), String> {
     update_nss_databases(None, "delete").await;
-    if !crate::stub_mitm_dns_dnsConfig::is_sudo_available() {
+    if !crate::mitm_dns_dnsConfig::is_sudo_available() {
         return Ok(());
     }
     let config = get_linux_cert_config();
     let dest = format!("{}/9router-root-ca.crt", config.dir);
     let cmd = format!("rm -f \"{dest}\" && ({} 2>/dev/null || true)", config.cmd);
-    crate::stub_mitm_dns_dnsConfig::exec_with_password(&cmd, sudo_password)
+    crate::mitm_dns_dnsConfig::exec_with_password(&cmd, sudo_password)
         .await
         .map(|_| log_msg("🔐 Cert: ✅ uninstalled from Linux trust store and user browser databases"))
         .map_err(|_| "Failed to uninstall certificate".to_string())

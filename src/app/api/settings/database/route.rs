@@ -135,7 +135,7 @@ pub async fn post(
     match crate::db::import_db(&state.db, &Value::Object(payload)).await {
         Ok(_) => {
             if let Ok(settings) = crate::db::repos::settingsRepo::get_settings(&state.db).await {
-                crate::stub_lib_network_outboundProxy::apply_outbound_proxy_env(
+                crate::lib_network_outboundProxy::apply_outbound_proxy_env(
                     settings
                         .get("outboundProxyEnabled")
                         .and_then(Value::as_bool),

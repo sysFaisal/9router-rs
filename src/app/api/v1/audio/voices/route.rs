@@ -76,7 +76,7 @@ pub async fn get(Query(query): Query<HashMap<String, String>>, headers: HeaderMa
             .and_then(|v| v.to_str().ok())
             .map(|s| s.strip_prefix("Bearer ").unwrap_or(s).to_string());
         let _ = PROVIDER_API_KEYS;
-        crate::stub_lib_ttsVoices::list_tts_voices(&provider, lang.as_deref(), api_key.as_deref())
+        crate::lib_ttsVoices::list_tts_voices(&provider, lang.as_deref(), api_key.as_deref())
             .await
     }
     .await;

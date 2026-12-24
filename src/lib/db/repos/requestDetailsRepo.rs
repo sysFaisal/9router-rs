@@ -370,9 +370,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("9r-rd-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("data.sqlite");
-        let db = crate::db::driver::connect_pool_options(file)
+        let db = crate::db::driver::opts_pool(file)
             .await
             .expect("open db");
+        crate::db::migrate::sync_schema_from_tables(&db)
+            .await
+            .expect("sync schema");
         settingsRepo::update_settings(
             &db,
             &json!({

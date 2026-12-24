@@ -10,12 +10,12 @@ use axum::{
 use serde_json::{json, Value};
 
 fn catalog_file_path() -> std::path::PathBuf {
-    crate::stub_lib_modelCatalog_sync::catalog_file()
+    crate::lib_modelCatalog_sync::catalog_file()
 }
 
 /// `GET /api/models/catalog-sync`
 pub async fn get(State(_state): State<crate::AppState>) -> Response {
-    let state = crate::stub_lib_modelCatalog_sync::get_sync_state();
+    let state = crate::lib_modelCatalog_sync::get_sync_state();
     let mut catalog: Value = Value::Null;
     let path = catalog_file_path();
     if let Ok(text) = std::fs::read_to_string(&path) {
@@ -46,10 +46,10 @@ pub async fn get(State(_state): State<crate::AppState>) -> Response {
 
 /// `POST /api/models/catalog-sync`
 pub async fn post(State(_state): State<crate::AppState>) -> Response {
-    match crate::stub_lib_modelCatalog_sync::sync_model_catalog().await {
+    match crate::lib_modelCatalog_sync::sync_model_catalog().await {
         Some(result) => Json(json!({ "success": true, "result": result })).into_response(),
         None => {
-            let last_error = crate::stub_lib_modelCatalog_sync::get_sync_state()
+            let last_error = crate::lib_modelCatalog_sync::get_sync_state()
                 .get("lastError")
                 .and_then(Value::as_str)
                 .map(str::to_string)

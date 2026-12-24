@@ -64,10 +64,10 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post() -> Response {
-    match crate::stub_lib_pxpipe_install::install_pxpipe().await {
+    match crate::lib_pxpipe_install::install_pxpipe().await {
         Ok(info) => {
-            crate::stub_lib_pxpipe_loader::unload_pxpipe();
-            let health = crate::stub_lib_pxpipe_service::run_health_check().await;
+            crate::lib_pxpipe_loader::unload_pxpipe();
+            let health = crate::lib_pxpipe_service::run_health_check().await;
             Json(json!({
                 "installed": info.installed,
                 "version": info.version,

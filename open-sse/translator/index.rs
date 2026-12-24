@@ -268,7 +268,7 @@ fn register_request_openai_responses() {
 // Quirks provider (PROVIDERS[provider]?.quirks asal)
 // ---------------------------------------------------------------------------
 
-fn provider_quirk_bool(provider: Option<&str>, key: &str) -> bool {
+pub fn provider_quirk_bool(provider: Option<&str>, key: &str) -> bool {
     let Some(provider) = provider else { return false };
     let Some(def) = crate::registry::by_id(provider) else { return false };
     // JS asal: PROVIDERS[id] = buildTransport(transport) — `quirks` hidup di
@@ -968,6 +968,10 @@ pub mod web_tools;
 pub mod deepseek_web_tools;
 #[path = "deepseekWebToolBinding.rs"]
 pub mod deepseek_web_tool_binding;
+
+#[cfg(test)]
+#[path = "behavioural_tests.rs"]
+mod behavioural_tests;
 
 #[cfg(test)]
 mod pipeline_tests {

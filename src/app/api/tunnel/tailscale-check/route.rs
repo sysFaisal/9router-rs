@@ -81,11 +81,11 @@ pub async fn has_brew() -> bool {
 }
 
 pub async fn is_custom_daemon_running() -> bool {
-    let bin = match crate::stub_lib_tunnel_tailscale_tailscale::get_tailscale_bin() {
+    let bin = match crate::lib_tunnel_tailscale_tailscale::get_tailscale_bin() {
         Some(b) => b,
         None => return false,
     };
-    let socket = crate::stub_lib_tunnel_tailscale_tailscale::tailscale_socket();
+    let socket = crate::lib_tunnel_tailscale_tailscale::tailscale_socket();
     let extended_path = format!(
         "/usr/local/bin:/opt/homebrew/bin:/usr/sbin:/usr/bin:/bin:/snap/bin:{}",
         std::env::var("PATH").unwrap_or_default()
@@ -112,7 +112,7 @@ pub async fn is_custom_daemon_running() -> bool {
 }
 
 pub async fn get() -> Response {
-    let installed = crate::stub_lib_tunnel_tailscale_tailscale::is_tailscale_installed();
+    let installed = crate::lib_tunnel_tailscale_tailscale::is_tailscale_installed();
     let platform = if cfg!(target_os = "macos") {
         "darwin"
     } else if cfg!(target_os = "windows") {
@@ -139,7 +139,7 @@ pub async fn get() -> Response {
     };
     let system_fut = async move {
         if installed {
-            crate::stub_lib_tunnel_tailscale_tailscale::is_system_daemon_running()
+            crate::lib_tunnel_tailscale_tailscale::is_system_daemon_running()
         } else {
             false
         }
@@ -148,11 +148,11 @@ pub async fn get() -> Response {
         tokio::join!(brew_fut, custom_fut, system_fut);
     let daemon_running = custom_daemon_running || system_daemon_running;
     let logged_in = if daemon_running {
-        crate::stub_lib_tunnel_tailscale_tailscale::is_tailscale_logged_in()
+        crate::lib_tunnel_tailscale_tailscale::is_tailscale_logged_in()
     } else {
         false
     };
-    let has_cached_password = crate::stub_lib_tunnel_tailscale_manager::has_mitm_password();
+    let has_cached_password = crate::lib_tunnel_tailscale_manager::has_mitm_password();
     Json(json!({
         "installed": installed,
         "loggedIn": logged_in,

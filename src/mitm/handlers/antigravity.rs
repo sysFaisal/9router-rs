@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::stub_mitm_handlers_base::ResponseSink;
-use crate::stub_mitm_logger::{err_msg, ResponseDumper};
+use crate::mitm_handlers_base::ResponseSink;
+use crate::mitm_logger::{err_msg, ResponseDumper};
 
 /// Intercept Antigravity — forward body Gemini apa adanya ke `/v1/chat/completions`.
 pub async fn intercept<S: ResponseSink>(
@@ -16,8 +16,8 @@ pub async fn intercept<S: ResponseSink>(
     res: &mut S,
 ) {
     let is_stream = req_url.contains(":streamGenerateContent");
-    let mut dumper: Option<ResponseDumper> = if crate::stub_mitm_config::is_dev() {
-        crate::stub_mitm_logger::create_response_dumper(req_url, client_headers, "intercept-antigravity")
+    let mut dumper: Option<ResponseDumper> = if crate::mitm_config::is_dev() {
+        crate::mitm_logger::create_response_dumper(req_url, client_headers, "intercept-antigravity")
     } else {
         None
     };
@@ -30,7 +30,7 @@ pub async fn intercept<S: ResponseSink>(
                 obj.insert("model".to_string(), Value::String(mapped_model.to_string()));
             }
         }
-        let router_res = crate::stub_mitm_handlers_base::fetch_router(
+        let router_res = crate::mitm_handlers_base::fetch_router(
             &body,
             "/v1/chat/completions",
             client_headers,
@@ -51,7 +51,7 @@ pub async fn intercept<S: ResponseSink>(
                 .collect();
             d.write_header(status, hdrs);
         }
-        crate::stub_mitm_handlers_base::pipe_sse(status, &ct, router_res, res).await;
+        crate::mitm_handlers_base::pipe_sse(status, &ct, router_res, res).await;
         Ok::<(), String>(())
     };
 

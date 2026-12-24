@@ -1,5 +1,5 @@
 //! Port POST /api/oauth/xiaomi-mimo/login/start (1:1 dari 9router).
-//! Cookie sesi memakai `crate::stub_lib_mimoLoginSession::begin_session` +
+//! Cookie sesi memakai `crate::lib_mimoLoginSession::begin_session` +
 //! `session_cookie_header_value` (nama `9r_mimo_login`, format v2 jar, Path=/)
 //! agar parser status (`session_from_cookie_header`) cocok persis.
 //! Probe proxy lokal (CONNECT) memakai TcpStream native.
@@ -180,10 +180,10 @@ pub async fn post(
     // a bare `state|region` value decodes to expired in status. Reuse the
     // shared encoder so start/status agree on name (`9r_mimo_login`), body
     // format, Path=/ and Max-Age exactly.
-    let mut sess = crate::stub_lib_mimoLoginSession::begin_session(&region);
+    let mut sess = crate::lib_mimoLoginSession::begin_session(&region);
     sess.state = state.clone();
     sess.proxy_url = egress.clone();
-    let set_cookie = crate::stub_lib_mimoLoginSession::session_cookie_header_value(&sess);
+    let set_cookie = crate::lib_mimoLoginSession::session_cookie_header_value(&sess);
     let mut resp = (
         StatusCode::OK,
         Json(json!({"success": true, "state": state, "pageUrl": page_path, "region": region})),

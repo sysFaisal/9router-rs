@@ -73,7 +73,7 @@ pub async fn post(State(state): State<crate::AppState>) -> Response {
             .build()
             .ok()?;
         Some(
-            rt.block_on(crate::stub_lib_tunnel_cloudflare_manager::enable_tunnel(
+            rt.block_on(crate::lib_tunnel_cloudflare_manager::enable_tunnel(
                 port,
             )),
         )
@@ -96,7 +96,7 @@ pub async fn post(State(state): State<crate::AppState>) -> Response {
             // configureTunnelMonitoring(getSettings()) asal — `.then()`
             // fire-and-forget: gagal hanya dicatat, respons tetap result.
             match crate::db::repos::settingsRepo::get_settings(&state.db).await {
-                Ok(s) => crate::stub_shared_services_initializeApp::configure_tunnel_monitoring(
+                Ok(s) => crate::shared_services_initializeApp::configure_tunnel_monitoring(
                     &state.db, &s,
                 ),
                 Err(e) => tracing::warn!("Tunnel monitor start failed: {e}"),

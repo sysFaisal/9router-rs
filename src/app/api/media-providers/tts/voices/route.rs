@@ -198,7 +198,7 @@ pub async fn get(State(_state): State<crate::AppState>, Query(q): Query<VoicesQu
     if let Some(payload) = hardcoded_tts_voices_response(&provider, q.model.as_deref()) {
         return (StatusCode::OK, Json(payload)).into_response();
     }
-    let data = crate::stub_lib_ttsVoices::list_tts_voices(
+    let data = crate::lib_ttsVoices::list_tts_voices(
         &provider,
         q.lang.as_deref(),
         q.api_key.as_deref(),

@@ -73,9 +73,9 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| crate::stub_lib_headroom_detect::default_headroom_url());
-    let status = crate::stub_lib_headroom_detect::get_headroom_status(Some(&url)).await;
-    let managed_pid = crate::stub_lib_headroom_process::get_managed_pid();
+        .unwrap_or_else(|| crate::lib_headroom_detect::default_headroom_url());
+    let status = crate::lib_headroom_detect::get_headroom_status(Some(&url)).await;
+    let managed_pid = crate::lib_headroom_process::get_managed_pid();
     // ponytail: HeadroomStatus Rust memakai field code_extra/ml_extra; JS getHeadroomStatus mengembalikan extras:{code,ml}. Bentuk respons di bawah mengikuti JS asal ({...status,url,managedPid}) dengan extras dari code_extra/ml_extra.
     Json(json!({
         "installed": status.installed,

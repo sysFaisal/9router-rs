@@ -2,7 +2,7 @@
 //! (`POST /api/proxy-pools/netlify-deploy`).
 //!
 //! ponytail: SHA-1/SHA-256 dan zip relay memakai helper Rust yang sudah ada
-//! (`crate::stub_lib_network_netlifyRelay`, SHA-1 lokal FIPS 180-1 di sana) —
+//! (`crate::lib_network_netlifyRelay`, SHA-1 lokal FIPS 180-1 di sana) —
 //! tidak ada crate baru.
 
 use axum::{
@@ -80,9 +80,9 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
             .into_response();
     }
 
-    use crate::stub_lib_network_netlifyRelay::{NETLIFY_API, NETLIFY_FUNCTION_NAME};
+    use crate::lib_network_netlifyRelay::{NETLIFY_API, NETLIFY_FUNCTION_NAME};
     let client = reqwest::Client::new();
-    let base_headers = crate::stub_lib_network_netlifyRelay::netlify_headers(&netlify_token);
+    let base_headers = crate::lib_network_netlifyRelay::netlify_headers(&netlify_token);
 
     // 1. Create site
     let mut site_req = client.post(format!("{NETLIFY_API}/sites"));
@@ -145,8 +145,8 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
     }
 
     // 2. Digest deploy: index.html (SHA1) + relay function bundle (SHA256).
-    let relay = crate::stub_lib_network_netlifyRelay::build_relay_function_zip();
-    let index = crate::stub_lib_network_netlifyRelay::build_index_file();
+    let relay = crate::lib_network_netlifyRelay::build_relay_function_zip();
+    let index = crate::lib_network_netlifyRelay::build_index_file();
 
     let mut deploy_req = client.post(format!("{NETLIFY_API}/sites/{site_id}/deploys"));
     for (k, v) in &base_headers {
@@ -273,7 +273,7 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
     }
 
     // 4. Poll until the deploy is live.
-    if let Err(msg) = crate::stub_lib_network_netlifyRelay::poll_deploy_ready(
+    if let Err(msg) = crate::lib_network_netlifyRelay::poll_deploy_ready(
         &deploy_id,
         &netlify_token,
         120_000,
@@ -287,7 +287,7 @@ pub async fn post(State(state): State<crate::AppState>, body: Bytes) -> Response
         )
             .into_response();
     }
-    let relay_url = crate::stub_lib_network_netlifyRelay::build_relay_url(Some(&site_url));
+    let relay_url = crate::lib_network_netlifyRelay::build_relay_url(Some(&site_url));
 
     let pool_input = json!({
         "name": site_name,

@@ -1,15 +1,15 @@
 //! Port dari 9router `src/app/api/keys/route.js` (1:1).
 //!
 //! Helper limit/expiry kini di modul upstream-nya
-//! (`stub_shared_utils_keyLimits` + `stub_shared_constants_apiKeys`);
+//! (`shared_utils_keyLimits` + `shared_constants_apiKeys`);
 //! fungsi di bawah adalah re-export tipis agar pemanggil lama tidak berubah.
 
 #![allow(dead_code)]
 
-pub use crate::stub_shared_constants_apiKeys::{
+pub use crate::shared_constants_apiKeys::{
     API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH, KEY_LIMIT_MAX_TOKENS, KEY_LIMIT_MAX_USD,
 };
-pub use crate::stub_shared_utils_keyLimits::{
+pub use crate::shared_utils_keyLimits::{
     format_limit_amount, is_key_expired, limit_period_bounds, validate_key_limit_input,
 };
 use axum::extract::State;
@@ -78,7 +78,7 @@ pub fn lang_display_name(code: &str) -> String {
 /// `key_limit_status(key, usage)` — wrapper kompatibilitas pemanggil lama
 /// (JS `keyLimitStatus(key, usage, now = new Date())`).
 pub fn key_limit_status(key: &Value, usage: Option<&Value>) -> Value {
-    crate::stub_shared_utils_keyLimits::key_limit_status_now(key, usage)
+    crate::shared_utils_keyLimits::key_limit_status_now(key, usage)
 }
 
 pub async fn get(State(state): State<crate::AppState>) -> Response {
@@ -105,7 +105,7 @@ pub async fn get(State(state): State<crate::AppState>) -> Response {
                     }
                     None => None,
                 };
-                let status = crate::stub_shared_utils_keyLimits::key_limit_status_now(
+                let status = crate::shared_utils_keyLimits::key_limit_status_now(
                     k,
                     usage_value.as_ref(),
                 );
@@ -146,7 +146,7 @@ pub async fn post(State(state): State<crate::AppState>, Json(body): Json<Value>)
         Ok(v) => v,
         Err(e) => return err_json(StatusCode::BAD_REQUEST, e),
     };
-    let machine_id = crate::stub_shared_utils_machineId::get_consistent_machine_id(None);
+    let machine_id = crate::shared_utils_machineId::get_consistent_machine_id(None);
     match crate::db::repos::apiKeysRepo::create_api_key(&state.db, Some(name), &machine_id, &limits)
         .await
     {

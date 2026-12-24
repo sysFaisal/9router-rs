@@ -6,7 +6,7 @@
 //! `resolveBundledUpdaterPath`, `ensureRuntimeUpdater`,
 //! `resolveRelaunchCommand` — fn privat dengan nama snake_case sama.
 //! `UPDATER_CONFIG` asal (`src/shared/constants/config.js`) kini terport di
-//! `stub_shared_constants_config` — konstanta lokal di bawah adalah re-export
+//! `shared_constants_config` — konstanta lokal di bawah adalah re-export
 //! tipis agar pemanggil lama tidak berubah.
 //! ponytail: seluruh modul ini memanipulasi proses OS (taskkill/kill -9,
 //! spawn updater). Port mempertahankan perintah & urutan persis; tidak ada
@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 // UPDATER_CONFIG (config.js asal) — re-export dari modul kanoniknya
-// `stub_shared_constants_config` (appPort 20228 = port runtime 9router-rs).
-pub use crate::stub_shared_constants_config::UPDATER_CONFIG;
+// `shared_constants_config` (appPort 20228 = port runtime 9router-rs).
+pub use crate::shared_constants_config::UPDATER_CONFIG;
 pub const NPM_PACKAGE_NAME: &str = UPDATER_CONFIG.npm_package_name;
 pub const EXIT_DELAY_MS: u64 = UPDATER_CONFIG.exit_delay_ms;
 pub const STATUS_PORT: u16 = UPDATER_CONFIG.status_port;

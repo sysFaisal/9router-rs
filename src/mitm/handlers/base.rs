@@ -137,7 +137,7 @@ pub fn parse_sse_chunks(text: &str) -> Vec<Value> {
             continue;
         }
         if std::env::var("DEBUG_MITM").is_ok() {
-            crate::stub_mitm_logger::log_msg(&format!("[SSE in] {}", &data[..data.len().min(200)]));
+            crate::mitm_logger::log_msg(&format!("[SSE in] {}", &data[..data.len().min(200)]));
         }
         if let Ok(v) = serde_json::from_str::<Value>(data) {
             out.push(v);
@@ -207,7 +207,7 @@ pub async fn pipe_transformed_sse_state<S, St, F>(
             let data = trimmed[5..].trim();
             if data == "[DONE]" { continue; }
             if std::env::var("DEBUG_MITM").is_ok() {
-                crate::stub_mitm_logger::log_msg(&format!("[SSE in] {}", &data[..data.len().min(200)]));
+                crate::mitm_logger::log_msg(&format!("[SSE in] {}", &data[..data.len().min(200)]));
             }
             if let Ok(parsed) = serde_json::from_str::<Value>(data) {
                 if let Some(outputs) = transform(Some(&parsed), state) {
@@ -269,7 +269,7 @@ async fn pipe_transformed_sse_eventstream_inner<S, St, F>(
             let data = trimmed[5..].trim();
             if data == "[DONE]" { continue; }
             if std::env::var("DEBUG_MITM").is_ok() {
-                crate::stub_mitm_logger::log_msg(&format!("[SSE in] {}", &data[..data.len().min(200)]));
+                crate::mitm_logger::log_msg(&format!("[SSE in] {}", &data[..data.len().min(200)]));
             }
             if let Ok(parsed) = serde_json::from_str::<Value>(data) {
                 if let Some(outputs) = transform(Some(&parsed), state) {

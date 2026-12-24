@@ -9,7 +9,7 @@ use std::io::Write;
 use std::path::PathBuf;
 
 fn dump_dir() -> PathBuf {
-    let dir = crate::stub_mitm_paths::data_dir().join("logs").join("mitm");
+    let dir = crate::mitm_paths::data_dir().join("logs").join("mitm");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -56,7 +56,7 @@ fn slugify(s: &str, max: usize) -> String {
 const EMPTY_BODY_HINT: &str = "empty";
 
 fn is_blacklisted(url: &str) -> bool {
-    crate::stub_mitm_config::is_blacklisted_url(url)
+    crate::mitm_config::is_blacklisted_url(url)
 }
 
 fn iso_ts() -> String {

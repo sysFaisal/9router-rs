@@ -7,7 +7,7 @@
 //!
 //! `refreshAndUpdateCredentials` diganti `check_and_refresh_token` lokal
 //! sebelum probe (efek sama: token segar sebelum usage probe).
-//! Proxy: `resolveConnectionProxyConfig` nyata (`stub_lib_network_connectionProxy`)
+//! Proxy: `resolveConnectionProxyConfig` nyata (`lib_network_connectionProxy`)
 //! me-resolve pool + legacy field; `build_proxy_options` membaca hasilnya apa
 //! adanya persis asal.
 
@@ -134,7 +134,7 @@ fn parse_weekly_family(key: &str) -> Option<String> {
 async fn probe_connection(db: &DbPool, conn: &Value, model: Option<&str>) -> bool {
     let mut connection = conn.clone();
     let psd = connection.get("providerSpecificData").cloned().unwrap_or(json!({}));
-    let effective = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+    let effective = crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
     let proxy_options = build_proxy_options(&effective);
 
     let refreshed = check_and_refresh_token(db, "claude", &connection, false).await;

@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::db::driver::DbPool;
-use crate::stub_lib_network_outboundProxy::apply_outbound_proxy_env;
+use crate::lib_network_outboundProxy::apply_outbound_proxy_env;
 
 static INITIALIZED: AtomicBool = AtomicBool::new(false);
 

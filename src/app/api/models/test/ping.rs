@@ -75,7 +75,7 @@ async fn get_internal_headers(db: &crate::db::driver::DbPool) -> Vec<(String, St
     }
     headers.push((
         "x-9r-cli-token".into(),
-        crate::stub_shared_utils_machineId::get_consistent_machine_id(Some(CLI_TOKEN_SALT)),
+        crate::shared_utils_machineId::get_consistent_machine_id(Some(CLI_TOKEN_SALT)),
     ));
     headers
 }

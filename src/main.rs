@@ -486,7 +486,7 @@ pub mod open_sse_utils_kiro_session_replay;
 // Generated Fase 0: one #[path] leaf module per existing mirror stub under src/.
 // proxy.rs is excluded here (declared as `mod proxy` above); regenerate if stubs are added/renamed.
 #[path = "dashboardGuard.rs"]
-mod stub_dashboardGuard;
+mod dashboardGuard;
 #[path = "i18n/RuntimeI18nProvider.rs"]
 pub mod i18n_runtime_provider;
 #[path = "i18n/config.rs"]
@@ -496,183 +496,183 @@ pub mod i18n_preference;
 #[path = "i18n/runtime.rs"]
 pub mod i18n_runtime;
 #[path = "instrumentation.rs"]
-mod stub_instrumentation;
+mod instrumentation;
 #[path = "lib/appUpdater.rs"]
-mod stub_lib_appUpdater;
+mod lib_appUpdater;
 #[path = "lib/auth/index.rs"]
 pub mod auth;
 #[path = "lib/cloudflare-worker-upload.rs"]
-mod stub_lib_cloudflare_worker_upload;
+mod lib_cloudflare_worker_upload;
 #[path = "lib/comboPresets.rs"]
-mod stub_lib_comboPresets;
+mod lib_comboPresets;
 #[path = "lib/consoleLogBuffer.rs"]
-mod stub_lib_consoleLogBuffer;
+mod lib_consoleLogBuffer;
 #[path = "lib/dataDir.rs"]
-mod stub_lib_dataDir;
+mod lib_dataDir;
 #[path = "lib/db/index.rs"]
 mod db;
 #[path = "lib/disabledModelsDb.rs"]
-mod stub_lib_disabledModelsDb;
+mod lib_disabledModelsDb;
 #[path = "lib/grokBuildConfig.rs"]
-mod stub_lib_grokBuildConfig;
+mod lib_grokBuildConfig;
 #[path = "lib/headroom/detect.rs"]
-mod stub_lib_headroom_detect;
+mod lib_headroom_detect;
 #[path = "lib/headroom/process.rs"]
-mod stub_lib_headroom_process;
+mod lib_headroom_process;
 #[path = "lib/localDb.rs"]
-mod stub_lib_localDb;
+mod lib_localDb;
 #[path = "lib/mcp/stdioSseBridge.rs"]
-mod stub_lib_mcp_stdioSseBridge;
+mod lib_mcp_stdioSseBridge;
 #[path = "lib/mimoLoginSession.rs"]
-mod stub_lib_mimoLoginSession;
+mod lib_mimoLoginSession;
 #[path = "lib/mitmAliasCache.rs"]
-mod stub_lib_mitmAliasCache;
+mod lib_mitmAliasCache;
 #[path = "lib/modelCatalog/sync.rs"]
-mod stub_lib_modelCatalog_sync;
+mod lib_modelCatalog_sync;
 #[path = "lib/network/connectionProxy.rs"]
-mod stub_lib_network_connectionProxy;
+mod lib_network_connectionProxy;
 #[path = "lib/network/initOutboundProxy.rs"]
-mod stub_lib_network_initOutboundProxy;
+mod lib_network_initOutboundProxy;
 #[path = "lib/network/netlifyRelay.rs"]
-mod stub_lib_network_netlifyRelay;
+mod lib_network_netlifyRelay;
 #[path = "lib/network/outboundProxy.rs"]
-mod stub_lib_network_outboundProxy;
+mod lib_network_outboundProxy;
 #[path = "lib/network/proxyTest.rs"]
-mod stub_lib_network_proxyTest;
+mod lib_network_proxyTest;
 #[path = "lib/oauth/providers.rs"]
 pub mod oauth;
 #[path = "lib/providerConnectionResponse.rs"]
-mod stub_lib_providerConnectionResponse;
+mod lib_providerConnectionResponse;
 #[path = "lib/providerNormalization.rs"]
-mod stub_lib_providerNormalization;
+mod lib_providerNormalization;
 #[path = "lib/pxpipe/events.rs"]
-mod stub_lib_pxpipe_events;
+mod lib_pxpipe_events;
 #[path = "lib/pxpipe/install.rs"]
-mod stub_lib_pxpipe_install;
+mod lib_pxpipe_install;
 #[path = "lib/pxpipe/loader.rs"]
-mod stub_lib_pxpipe_loader;
+mod lib_pxpipe_loader;
 #[path = "lib/pxpipe/service.rs"]
-mod stub_lib_pxpipe_service;
+mod lib_pxpipe_service;
 #[path = "lib/qoder/constants.rs"]
-mod stub_lib_qoder_constants;
+mod lib_qoder_constants;
 #[path = "lib/qoder/cosy.rs"]
-mod stub_lib_qoder_cosy;
+mod lib_qoder_cosy;
 #[path = "lib/qoder/encoding.rs"]
-mod stub_lib_qoder_encoding;
+mod lib_qoder_encoding;
 #[path = "lib/requestDetailsDb.rs"]
-mod stub_lib_requestDetailsDb;
+mod lib_requestDetailsDb;
 #[path = "lib/ttsVoices.rs"]
-mod stub_lib_ttsVoices;
+mod lib_ttsVoices;
 #[path = "lib/tunnel/cloudflare/cloudflared.rs"]
-mod stub_lib_tunnel_cloudflare_cloudflared;
+mod lib_tunnel_cloudflare_cloudflared;
 #[path = "lib/tunnel/cloudflare/config.rs"]
-mod stub_lib_tunnel_cloudflare_config;
+mod lib_tunnel_cloudflare_config;
 #[path = "lib/tunnel/cloudflare/healthCheck.rs"]
-mod stub_lib_tunnel_cloudflare_healthCheck;
+mod lib_tunnel_cloudflare_healthCheck;
 #[path = "lib/tunnel/cloudflare/manager.rs"]
-mod stub_lib_tunnel_cloudflare_manager;
+mod lib_tunnel_cloudflare_manager;
 #[path = "lib/tunnel/cloudflare/pid.rs"]
-mod stub_lib_tunnel_cloudflare_pid;
+mod lib_tunnel_cloudflare_pid;
 #[path = "lib/tunnel/index.rs"]
-mod stub_lib_tunnel_index;
+mod lib_tunnel_index;
 #[path = "lib/tunnel/shared/dnsResolver.rs"]
-mod stub_lib_tunnel_shared_dnsResolver;
+mod lib_tunnel_shared_dnsResolver;
 #[path = "lib/tunnel/shared/internetCheck.rs"]
-mod stub_lib_tunnel_shared_internetCheck;
+mod lib_tunnel_shared_internetCheck;
 #[path = "lib/tunnel/shared/state.rs"]
-mod stub_lib_tunnel_shared_state;
+mod lib_tunnel_shared_state;
 #[path = "lib/tunnel/shared/watchdogConfig.rs"]
-mod stub_lib_tunnel_shared_watchdogConfig;
+mod lib_tunnel_shared_watchdogConfig;
 #[path = "lib/tunnel/tailscale/config.rs"]
-mod stub_lib_tunnel_tailscale_config;
+mod lib_tunnel_tailscale_config;
 #[path = "lib/tunnel/tailscale/healthCheck.rs"]
-mod stub_lib_tunnel_tailscale_healthCheck;
+mod lib_tunnel_tailscale_healthCheck;
 #[path = "lib/tunnel/tailscale/manager.rs"]
-mod stub_lib_tunnel_tailscale_manager;
+mod lib_tunnel_tailscale_manager;
 #[path = "lib/tunnel/tailscale/tailscale.rs"]
-mod stub_lib_tunnel_tailscale_tailscale;
+mod lib_tunnel_tailscale_tailscale;
 #[path = "lib/updater/updater.rs"]
-mod stub_lib_updater_updater;
+mod lib_updater_updater;
 #[path = "lib/usageDb.rs"]
-mod stub_lib_usageDb;
+mod lib_usageDb;
 #[path = "mitm/antigravityIdeVersion.rs"]
-mod stub_mitm_antigravityIdeVersion;
+mod mitm_antigravityIdeVersion;
 #[path = "mitm/cert/generate.rs"]
-mod stub_mitm_cert_generate;
+mod mitm_cert_generate;
 #[path = "mitm/cert/install.rs"]
-mod stub_mitm_cert_install;
+mod mitm_cert_install;
 #[path = "mitm/cert/rootCA.rs"]
-mod stub_mitm_cert_rootCA;
+mod mitm_cert_rootCA;
 #[path = "mitm/config.rs"]
-mod stub_mitm_config;
+mod mitm_config;
 #[path = "mitm/dbReader.rs"]
-mod stub_mitm_dbReader;
+mod mitm_dbReader;
 #[path = "mitm/dns/dnsConfig.rs"]
-mod stub_mitm_dns_dnsConfig;
+mod mitm_dns_dnsConfig;
 #[path = "mitm/handlers/antigravity.rs"]
-mod stub_mitm_handlers_antigravity;
+mod mitm_handlers_antigravity;
 #[path = "mitm/handlers/base.rs"]
-mod stub_mitm_handlers_base;
+mod mitm_handlers_base;
 #[path = "mitm/handlers/copilot.rs"]
-mod stub_mitm_handlers_copilot;
+mod mitm_handlers_copilot;
 #[path = "mitm/handlers/cursor.rs"]
-mod stub_mitm_handlers_cursor;
+mod mitm_handlers_cursor;
 #[path = "mitm/handlers/kiro.rs"]
-mod stub_mitm_handlers_kiro;
+mod mitm_handlers_kiro;
 #[path = "mitm/logger.rs"]
-mod stub_mitm_logger;
+mod mitm_logger;
 #[path = "mitm/manager.rs"]
-mod stub_mitm_manager;
+mod mitm_manager;
 #[path = "mitm/paths.rs"]
-mod stub_mitm_paths;
+mod mitm_paths;
 #[path = "mitm/server.rs"]
-mod stub_mitm_server;
+mod mitm_server;
 #[path = "mitm/winElevated.rs"]
-mod stub_mitm_winElevated;
+mod mitm_winElevated;
 #[path = "shared/constants/apiKeys.rs"]
-mod stub_shared_constants_apiKeys;
+mod shared_constants_apiKeys;
 #[path = "shared/constants/config.rs"]
-mod stub_shared_constants_config;
+mod shared_constants_config;
 #[path = "shared/constants/coworkPlugins.rs"]
-mod stub_shared_constants_coworkPlugins;
+mod shared_constants_coworkPlugins;
 #[path = "shared/constants/keyAccess.rs"]
-mod stub_shared_constants_keyAccess;
+mod shared_constants_keyAccess;
 #[path = "shared/hooks/index.rs"]
-mod stub_shared_hooks_index;
+mod shared_hooks_index;
 #[path = "shared/hooks/useCopyToClipboard.rs"]
-mod stub_shared_hooks_useCopyToClipboard;
+mod shared_hooks_useCopyToClipboard;
 #[path = "shared/hooks/useModelCaps.rs"]
-mod stub_shared_hooks_useModelCaps;
+mod shared_hooks_useModelCaps;
 #[path = "shared/hooks/useTheme.rs"]
-mod stub_shared_hooks_useTheme;
+mod shared_hooks_useTheme;
 #[path = "shared/services/bootstrap.rs"]
-mod stub_shared_services_bootstrap;
+mod shared_services_bootstrap;
 #[path = "shared/services/initializeApp.rs"]
-mod stub_shared_services_initializeApp;
+mod shared_services_initializeApp;
 #[path = "shared/services/quotaAutoPing.rs"]
-mod stub_shared_services_quotaAutoPing;
+mod shared_services_quotaAutoPing;
 #[path = "shared/services/quotaPingSchedule.rs"]
-mod stub_shared_services_quotaPingSchedule;
+mod shared_services_quotaPingSchedule;
 #[path = "shared/utils/keyAccess.rs"]
-mod stub_shared_utils_keyAccess;
+mod shared_utils_keyAccess;
 #[path = "shared/utils/keyLimits.rs"]
-mod stub_shared_utils_keyLimits;
+mod shared_utils_keyLimits;
 #[path = "shared/utils/machineId.rs"]
-mod stub_shared_utils_machineId;
+mod shared_utils_machineId;
 #[path = "shared/utils/ssrfGuard.rs"]
-mod stub_shared_utils_ssrfGuard;
+mod shared_utils_ssrfGuard;
 #[path = "sse/utils/logger.rs"]
-mod stub_sse_utils_logger;
+mod sse_utils_logger;
 #[path = "store/headerFilterStore.rs"]
-mod stub_store_headerFilterStore;
+mod store_headerFilterStore;
 #[path = "store/headerSearchStore.rs"]
-mod stub_store_headerSearchStore;
+mod store_headerSearchStore;
 #[path = "store/index.rs"]
-mod stub_store_index;
+mod store_index;
 #[path = "store/notificationStore.rs"]
-mod stub_store_notificationStore;
+mod store_notificationStore;
 #[path = "store/providerStore.rs"]
-mod stub_store_providerStore;
+mod store_providerStore;
 // --- end generated stub declarations ---
 
 #[derive(Clone)]
@@ -726,13 +726,13 @@ static SHUTDOWN_TX: std::sync::OnceLock<
 static MITM_SETTINGS_DB: std::sync::OnceLock<SqlitePool> = std::sync::OnceLock::new();
 
 fn mitm_cached_password() -> String {
-    crate::stub_mitm_manager::get_cached_password().unwrap_or_default()
+    crate::mitm_manager::get_cached_password().unwrap_or_default()
 }
 
 fn mitm_load_encrypted_password() -> Option<String> {
     let db = MITM_SETTINGS_DB.get()?;
-    let hooks = crate::stub_shared_services_initializeApp::settings_hooks(db);
-    crate::stub_mitm_manager::load_encrypted_password(Some(&hooks))
+    let hooks = crate::shared_services_initializeApp::settings_hooks(db);
+    crate::mitm_manager::load_encrypted_password(Some(&hooks))
 }
 
 pub(crate) fn trigger_graceful_shutdown() {
@@ -777,7 +777,7 @@ async fn shutdown_signal() {
 /// menjalankan transport MITM lalu keluar dengan error apa adanya;
 /// tidak membuka dashboard/API dan tidak menerima secret lewat argv/env.
 async fn run_mitm_server_helper() -> anyhow::Result<()> {
-    crate::stub_mitm_server::run_server()
+    crate::mitm_server::run_server()
         .await
         .map_err(|e| anyhow::anyhow!(e))
 }
@@ -798,7 +798,7 @@ async fn async_main() -> anyhow::Result<()> {
         return run_mitm_server_helper().await;
     }
     if std::env::args().nth(1).as_deref() == Some("__updater") {
-        crate::stub_lib_updater_updater::run_updater().await;
+        crate::lib_updater_updater::run_updater().await;
         return Ok(());
     }
     // Console Log capture: output tracing diteruskan ke buffer
@@ -811,7 +811,7 @@ async fn async_main() -> anyhow::Result<()> {
             let _ = std::io::stderr().write_all(buf);
             if let Ok(s) = std::str::from_utf8(buf) {
                 for line in s.split_inclusive('\n') {
-                    crate::stub_lib_consoleLogBuffer::capture_line(line);
+                    crate::lib_consoleLogBuffer::capture_line(line);
                 }
             }
             Ok(buf.len())
@@ -842,11 +842,11 @@ async fn async_main() -> anyhow::Result<()> {
         .with_timer(tracing_subscriber::fmt::time::ChronoLocal::rfc_3339())
         .with_writer(ConsoleCaptureWriter)
         .init();
-    crate::stub_lib_consoleLogBuffer::init_console_log_capture();
+    crate::lib_consoleLogBuffer::init_console_log_capture();
     // Seam Xiaomi login: tukar passToken dengan service-session cookie via
     // `get_mimo_account_cookie` asli (hook async; pemanggil meng-await).
     // Token/cookie tidak pernah di-log; kegagalan -> None (fail-closed).
-    crate::stub_lib_mimoLoginSession::set_service_exchange_hook(|region, pass_token, user_id, c_user_id, proxy_url| {
+    crate::lib_mimoLoginSession::set_service_exchange_hook(|region, pass_token, user_id, c_user_id, proxy_url| {
         Box::pin(async move {
             crate::open_sse_executors::mimo_account::exchange_pass_token_for_service_cookie(
                 &region,
@@ -860,7 +860,7 @@ async fn async_main() -> anyhow::Result<()> {
     });
     // instrumentation.js register(): init console capture -> install
     // catalog source -> start model catalog sync (idempoten internal).
-    crate::stub_instrumentation::register();
+    crate::instrumentation::register();
 
     let config = AppConfig {
         port: env_port(),
@@ -879,16 +879,16 @@ async fn async_main() -> anyhow::Result<()> {
     .await
     .context("open sqlite database")?;
     crate::db::init_db(&db).await.context("initialize database schema")?;
-    crate::stub_lib_tunnel_shared_state::set_settings_db_pool(db.clone());
+    crate::lib_tunnel_shared_state::set_settings_db_pool(db.clone());
     open_sse_services_thought_signature_store::set_db_pool(db.clone());
-    // Batch 5: isi seam pool customCapsOverride + hook dashboardGuard.
+    // Wire customCapsOverride DB pool + dashboardGuard CLI-token hook.
     open_sse_providers_custom_caps_override::set_custom_caps_db_pool(db.clone());
-    proxy::init_dashboard_guard(db.clone());
+    proxy::init_dashboard_guard();
     // Wire MITM password seam agar enable_tailscale bisa sudo pakai password
     // tersimpan (mitmSudoEncrypted) alih-alih string kosong.
     let _ = MITM_SETTINGS_DB.set(db.clone());
-    crate::stub_lib_tunnel_tailscale_manager::set_mitm_password_hooks(
-        crate::stub_lib_tunnel_tailscale_manager::MitmHooks {
+    crate::lib_tunnel_tailscale_manager::set_mitm_password_hooks(
+        crate::lib_tunnel_tailscale_manager::MitmHooks {
             get_cached_password: mitm_cached_password,
             load_encrypted_password: mitm_load_encrypted_password,
         },
@@ -897,7 +897,7 @@ async fn async_main() -> anyhow::Result<()> {
     // bila ada opt-in tersimpan; perubahan settings mengonfigurasi ulang.
     match crate::db::repos::settingsRepo::get_settings(&db).await {
         Ok(saved_settings) => {
-            crate::stub_shared_services_quotaAutoPing::configure_quota_auto_ping(&db, &saved_settings);
+            crate::shared_services_quotaAutoPing::configure_quota_auto_ping(&db, &saved_settings);
         }
         Err(e) => {
             tracing::warn!("[AutoPing] initial configure failed: {e}");
@@ -905,7 +905,7 @@ async fn async_main() -> anyhow::Result<()> {
     }
     // bootstrap.js asal: initializeApp sekali (signal handler segera,
     // heavy startup ditunda 3s — lihat initializeApp.rs).
-    crate::stub_shared_services_bootstrap::bootstrap(&db);
+    crate::shared_services_bootstrap::bootstrap(&db);
 
     let state = AppState {
         db,

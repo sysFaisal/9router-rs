@@ -71,7 +71,7 @@ pub struct PresetsQuery {
 
 pub fn parse_source(v: Option<&str>) -> Option<String> {
     match v {
-        Some(s) if crate::stub_lib_comboPresets::PRESET_SOURCES.contains(&s) => Some(s.to_string()),
+        Some(s) if crate::lib_comboPresets::PRESET_SOURCES.contains(&s) => Some(s.to_string()),
         _ => None,
     }
 }
@@ -102,7 +102,7 @@ async fn fetch_cursor_live_models(db: &crate::db::driver::DbPool) -> Option<Vec<
 async fn resolve_preset_items(
     db: &crate::db::driver::DbPool,
     source: &str,
-) -> Vec<crate::stub_lib_comboPresets::PresetItem> {
+) -> Vec<crate::lib_comboPresets::PresetItem> {
     let combos = crate::db::repos::combosRepo::get_combos(db)
         .await
         .unwrap_or_default();
@@ -115,11 +115,11 @@ async fn resolve_preset_items(
     } else {
         None
     };
-    let opts = crate::stub_lib_comboPresets::PresetOpts {
+    let opts = crate::lib_comboPresets::PresetOpts {
         live_models,
         existing_names,
     };
-    crate::stub_lib_comboPresets::build_preset_items(source, &opts)
+    crate::lib_comboPresets::build_preset_items(source, &opts)
 }
 
 pub async fn get(State(state): State<crate::AppState>, Query(q): Query<PresetsQuery>) -> Response {

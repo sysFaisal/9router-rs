@@ -370,7 +370,7 @@ pub async fn import_db(db: &DbPool, payload: &Value) -> Result<Value> {
             None => (None, None, None),
         };
         let model_limits = match k.get("modelLimits") {
-            Some(v) => match crate::stub_shared_utils_keyLimits::parse_model_limits(v) {
+            Some(v) => match crate::shared_utils_keyLimits::parse_model_limits(v) {
                 Ok(v) => v,
                 Err(e) => {
                     tx.rollback().await.ok();

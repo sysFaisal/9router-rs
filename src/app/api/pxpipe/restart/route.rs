@@ -64,9 +64,9 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post() -> Response {
-    crate::stub_lib_pxpipe_loader::unload_pxpipe();
-    match crate::stub_lib_pxpipe_loader::load_pxpipe().await {
-        Ok(_) => Json(crate::stub_lib_pxpipe_service::get_pxpipe_status()).into_response(),
+    crate::lib_pxpipe_loader::unload_pxpipe();
+    match crate::lib_pxpipe_loader::load_pxpipe().await {
+        Ok(_) => Json(crate::lib_pxpipe_service::get_pxpipe_status()).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": e, "code": Value::Null })),

@@ -12,7 +12,7 @@
 //!   `crate::open_sse_translator::formats::responses_api::normalize_responses_input`.
 //! - `resolveSessionId` -> `crate::open_sse_utils_session_manager::resolve_session_id`.
 //! - `getConsistentMachineId` (open-sse/shared/machineId.js) ->
-//!   `crate::stub_shared_utils_machineId::get_consistent_machine_id`
+//!   `crate::shared_utils_machineId::get_consistent_machine_id`
 //!   (crate root, pola `src/proxy.rs`); versi sinkron, nilai efektif sama
 //!   (hex 16 char pertama sha256(raw+salt)).
 //! - `GROK_CLI_*`/`supportsGrokCliReasoningEffort` ->
@@ -1155,7 +1155,7 @@ impl GrokCliExecutor {
         {
             let mut state = self.lock_state();
             if state.agent_id.is_none() && device_id.is_none() {
-                let mid = crate::stub_shared_utils_machineId::get_consistent_machine_id(Some(
+                let mid = crate::shared_utils_machineId::get_consistent_machine_id(Some(
                     "grok-cli-agent",
                 ));
                 // Format as UUID-ish for header aesthetics (slice JS atas

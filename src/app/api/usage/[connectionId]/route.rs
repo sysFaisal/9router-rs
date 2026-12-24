@@ -66,7 +66,7 @@ pub async fn build_proxy_options(db: &crate::db::driver::DbPool, connection: &Va
         .cloned()
         .unwrap_or(Value::Null);
     let cfg =
-        crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+        crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
     json!({
         "connectionProxyEnabled": cfg.get("connectionProxyEnabled").and_then(Value::as_bool) == Some(true),
         "connectionProxyUrl": cfg.get("connectionProxyUrl").and_then(Value::as_str).unwrap_or(""),

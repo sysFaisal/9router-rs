@@ -95,7 +95,7 @@ pub async fn post(
         (r.ok, r.status, r.status_text, r.error, r.elapsed_ms)
     } else {
         let r =
-            crate::stub_lib_network_proxyTest::test_proxy_url(Some(&proxy_url), None, None).await;
+            crate::lib_network_proxyTest::test_proxy_url(Some(&proxy_url), None, None).await;
         (r.ok, r.status, Some(r.status_text), r.error, r.elapsed_ms)
     };
 

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::stub_mitm_handlers_base::ResponseSink;
-use crate::stub_mitm_logger::err_msg;
+use crate::mitm_handlers_base::ResponseSink;
+use crate::mitm_logger::err_msg;
 
 /// Copilot endpoint → 9Router path.
 pub const URL_MAP: &[(&str, &str)] = &[
@@ -63,7 +63,7 @@ async fn intercept_inner<S: ResponseSink>(
     }
     let router_path = resolve_router_path(req_url);
     let router_res =
-        crate::stub_mitm_handlers_base::fetch_router(&body, router_path, client_headers).await?;
+        crate::mitm_handlers_base::fetch_router(&body, router_path, client_headers).await?;
     let status = router_res.status().as_u16();
     let ct = router_res
         .headers()
@@ -71,7 +71,7 @@ async fn intercept_inner<S: ResponseSink>(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/json")
         .to_string();
-    crate::stub_mitm_handlers_base::pipe_sse(status, &ct, router_res, res).await;
+    crate::mitm_handlers_base::pipe_sse(status, &ct, router_res, res).await;
     Ok(())
 }
 

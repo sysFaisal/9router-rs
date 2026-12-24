@@ -128,7 +128,7 @@ async fn run_versioned_migrations(db: &DbPool) -> Result<(usize, i64, i64)> {
 }
 
 /// Additively create missing tables, columns, and indexes.
-async fn sync_schema_from_tables(db: &DbPool) -> Result<()> {
+pub async fn sync_schema_from_tables(db: &DbPool) -> Result<()> {
     for (table_name, def) in schema::tables() {
         // Create table if missing.
         sqlx::query(&schema::build_create_table_sql(table_name, &def)).execute(db).await?;

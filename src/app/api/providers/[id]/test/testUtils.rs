@@ -2153,7 +2153,7 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
         .cloned()
         .unwrap_or(json!({}));
     let effective_proxy =
-        crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+        crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
     let conn_enabled = effective_proxy
         .get("connectionProxyEnabled")
         .and_then(JsonValue::as_bool)
@@ -2168,7 +2168,7 @@ pub async fn test_single_connection(db: &crate::db::driver::DbPool, id: &str) ->
         .unwrap_or("");
     if conn_enabled && !conn_url.is_empty() && vercel.is_empty() {
         let proxy_result =
-            crate::stub_lib_network_proxyTest::test_proxy_url(Some(conn_url), None, None).await;
+            crate::lib_network_proxyTest::test_proxy_url(Some(conn_url), None, None).await;
         if !proxy_result.ok {
             let proxy_error = proxy_result
                 .error

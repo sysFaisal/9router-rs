@@ -569,7 +569,7 @@ async fn ensure_resolved_proxy_psd(db: &DbPool, creds: &mut Value) {
             }
         }
     }
-    let resolved = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd_for_resolve).await;
+    let resolved = crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd_for_resolve).await;
     ensure_psd_carried(creds);
     let strict_was = psd.get("strictProxy").and_then(Value::as_bool) == Some(true);
     let mut merged = creds.get("providerSpecificData").and_then(|v| v.as_object()).cloned().unwrap_or_default();

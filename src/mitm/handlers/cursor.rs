@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::stub_mitm_handlers_base::{ResponseSink, VecSink};
+use crate::mitm_handlers_base::{ResponseSink, VecSink};
 
 /// Intercept Cursor — belum diimplementasikan (asal mengembalikan 501).
 pub fn intercept<S: ResponseSink>(_res: &mut S) {

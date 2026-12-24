@@ -47,7 +47,7 @@ unsafe fn reg_val_to_json(v: &crate::registry::Value) -> Value {
     }
 }
 fn safe(c: &Value) -> Value {
-    crate::stub_lib_providerConnectionResponse::to_provider_connection_response_from_registry(c)
+    crate::lib_providerConnectionResponse::to_provider_connection_response_from_registry(c)
 }
 fn conflict_resp(e: &Box<dyn std::error::Error + Send + Sync>) -> Option<Response> {
     let s = e.to_string();
@@ -136,7 +136,7 @@ fn proxy_cfg(b: &Value) -> Result<(bool, String, String), String> {
 }
 pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
     let provider_raw = b.get("provider").and_then(Value::as_str).unwrap_or("");
-    let provider = crate::stub_lib_providerNormalization::normalize_provider_id_from_registry(
+    let provider = crate::lib_providerNormalization::normalize_provider_id_from_registry(
         Some(provider_raw),
     )
     .unwrap_or_default();
@@ -233,7 +233,7 @@ pub async fn post(s: State<AppState>, Json(b): Json<Value>) -> Response {
         )
             .into_response();
     };
-    let mut psd = crate::stub_lib_providerNormalization::normalize_provider_specific_data(
+    let mut psd = crate::lib_providerNormalization::normalize_provider_specific_data(
         &provider,
         &b,
         b.get("providerSpecificData"),

@@ -11,7 +11,7 @@
 //! `getStore -> get_store`.
 //!
 //! `LOCAL_STDIO_PLUGINS` asal (`src/shared/constants/coworkPlugins.js`)
-//! kini terport di `stub_shared_constants_coworkPlugins`; `local_stdio_plugins()`
+//! kini terport di `shared_constants_coworkPlugins`; `local_stdio_plugins()`
 //! di bawah memetakannya ke struct lokal (perilaku identik). Spawn memakai
 //! `tokio::process::Command`; sesi SSE = callback `Fn(String)` (pemanggil
 //! membungkus Response stream). Stdout anak dibaca sebagai baris
@@ -44,9 +44,9 @@ pub struct LocalStdioPlugin {
 }
 
 /// `LOCAL_STDIO_PLUGINS` asal — kini dari modul kanonik
-/// `stub_shared_constants_coworkPlugins` (lihat header).
+/// `shared_constants_coworkPlugins` (lihat header).
 pub fn local_stdio_plugins() -> Vec<LocalStdioPlugin> {
-    crate::stub_shared_constants_coworkPlugins::LOCAL_STDIO_PLUGINS
+    crate::shared_constants_coworkPlugins::LOCAL_STDIO_PLUGINS
         .iter()
         .map(|p| LocalStdioPlugin {
             name: p.name.to_string(),

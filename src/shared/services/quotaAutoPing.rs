@@ -14,7 +14,7 @@
 //!   Rust memakai fungsi repo langsung; seam yang tetap dipertahankan
 //!   hanya di mana signature JS sudah menyediakannya.
 //! - `QUOTA_AUTOPING_CONFIG.providers` asal adalah objek; di Rust dua
-//!   entri tetap (claude/codex) dari `stub_shared_constants_config`.
+//!   entri tetap (claude/codex) dari `shared_constants_config`.
 //! - `pingMaxTokens` JS tidak ada di konstanta upstream config
 //!   (hanya di objek JS lokal handler) — nilai 1 dipertahankan di sini
 //!   sebagai konstanta lokal persis `providerConfig.pingMaxTokens` asal.
@@ -34,8 +34,8 @@ use serde_json::{json, Map, Value};
 
 use crate::db::driver::DbPool;
 use crate::open_sse_handlers::chat_core::{ChatExecutor, ExecutorRequest};
-use crate::stub_shared_constants_config::{QuotaAutopingConfig, QuotaAutopingProvider, QUOTA_AUTOPING_CONFIG};
-use crate::stub_shared_services_quotaPingSchedule as sched;
+use crate::shared_constants_config::{QuotaAutopingConfig, QuotaAutopingProvider, QUOTA_AUTOPING_CONFIG};
+use crate::shared_services_quotaPingSchedule as sched;
 
 /// `CLAUDE_PING_URL` asal.
 const CLAUDE_PING_URL: &str = "https://api.anthropic.com/v1/messages?beta=true";
@@ -319,7 +319,7 @@ async fn ping_connection(
 
     let psd = conn.get("providerSpecificData").cloned().unwrap_or(Value::Null);
     // Returns Value (fail-open internal, pola repo) — bukan Result.
-    let proxy_cfg = crate::stub_lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
+    let proxy_cfg = crate::lib_network_connectionProxy::resolve_connection_proxy_config(db, &psd).await;
     let proxy_options = build_proxy_options(&proxy_cfg);
 
     let mut connection = conn.clone();

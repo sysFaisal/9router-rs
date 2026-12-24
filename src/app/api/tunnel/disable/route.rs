@@ -64,11 +64,11 @@ pub fn lang_display_name(code: &str) -> String {
 }
 
 pub async fn post(axum::extract::State(state): axum::extract::State<crate::AppState>) -> Response {
-    let result = crate::stub_lib_tunnel_cloudflare_manager::disable_tunnel().await;
+    let result = crate::lib_tunnel_cloudflare_manager::disable_tunnel().await;
     // configureTunnelMonitoring(getSettings()) asal — `.then()` fire-and-forget.
     match crate::db::repos::settingsRepo::get_settings(&state.db).await {
         Ok(s) => {
-            crate::stub_shared_services_initializeApp::configure_tunnel_monitoring(&state.db, &s)
+            crate::shared_services_initializeApp::configure_tunnel_monitoring(&state.db, &s)
         }
         Err(e) => tracing::warn!("Tunnel monitor update failed: {e}"),
     }
