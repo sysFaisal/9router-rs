@@ -1,6 +1,6 @@
 //! Port dari 9router `src/mitm/cert/rootCA.js`.
 //!
-//! Generate memakai `rcgen` 0.14 dengan fitur `aws_lc_rs` (keygen
+//! Generate memakai `rcgen` 0.14 dengan backend `ring` (RSA fallback ke ECDSA P-256 via `KeyPair::generate`).
 //! RSA-2048/sha256WithRSAEncryption setara asal `node-forge`); fallback
 //! ECDSA P-384/SHA-384 (`KeyPair::generate`) hanya bila keygen RSA gagal.
 //! Leaf ditandatangani issuer yang dibangun dari Root CA ter-parse

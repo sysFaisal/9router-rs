@@ -40,7 +40,7 @@ sha1 = "0.10"
 url = "2"
 toml = "1"
 yaml_serde = "0.10"
-tokio-rustls = "0.26"
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 h2 = { version = "0.4", features = ["stream"] }
 bytes = "1"
@@ -48,7 +48,7 @@ webpki-roots = "0.26"
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-native-roots"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 brotli = "7"
-rcgen = { version = "0.14", features = ["aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 x509-cert = "0.2"
 aes-gcm = "0.10"
 aes = "0.8"
@@ -62,6 +62,15 @@ ecdsa = { version = "0.16", default-features = false, features = ["signing", "ve
 rand_core = "0.6"
 interprocess = { version = "2", features = ["tokio"] }
 mimalloc = { version = "0.1", default-features = false }
+
+# Dev build: keep line numbers in our own crate's backtraces while dropping
+# heavy DWARF debug info from dependencies (cuts target/debug/9router-rs
+# from 464 MB down to 163 MB and speeds up linking).
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 # Binary release: full LTO, opt-level 3, stripped; panic=unwind agar catch_unwind
 # fail-open (RTK/per-task) berfungsi dan panic tunggal tidak mematikan server.
